@@ -23,8 +23,8 @@ import {
 export const ALTERNATE_SEND_COMMAND = "Composer: Send the Other Way";
 
 /**
- * The other way: steer becomes queue and queue becomes steer.
- * Called by `preferredFollowUp`; calls nothing.
+ * The other way: steer becomes queue, while queue and auto flip to steer so
+ * Ctrl+Enter / Ctrl+M always forces immediate mid-turn steering when needed.
  */
 export function otherFollowUp(behavior: FollowUpBehavior): FollowUpBehavior {
   return behavior === "steer" ? "queue" : "steer";
@@ -127,12 +127,18 @@ export function alternateModifier(
 }
 
 /**
- * Whether a key press in the composer is the alternate send: Ctrl+Enter
- * (Cmd+Enter on macOS) unless the owner remapped or turned off
- * `ALTERNATE_SEND_COMMAND`. Called by `Composer.tsx` onKeyDown; calls
- * `keybindingPressed` and `alternateModifier`.
+ * Whether a key press in the composer is an explicit mid-turn alternate/steer send:
+ * Ctrl+Enter (Cmd+Enter on macOS), Ctrl+M (quick mid-task steer), or the remapped
+ * `ALTERNATE_SEND_COMMAND`.
  */
 export function isAlternateSend(event: ModifierEvent, mac: boolean): boolean {
+  const isCtrlM =
+    event.ctrlKey &&
+    !event.altKey &&
+    !event.shiftKey &&
+    !event.metaKey &&
+    (event.key.toLowerCase() === "m" || event.code === "KeyM");
+  if (isCtrlM) return true;
   return keybindingPressed(
     ALTERNATE_SEND_COMMAND,
     { ...event, code: event.code ?? "" },

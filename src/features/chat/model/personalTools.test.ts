@@ -26,6 +26,7 @@ describe("detectPersonalToolNeeds", () => {
     interests: false,
     relationships: false,
     mediaSharing: false,
+    coding: false,
   };
 
   it("detects email, calendar (including typos), whatsapp, feed, research, interests, relationships, and media sharing", () => {

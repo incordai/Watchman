@@ -43,6 +43,10 @@ export type SubmitOptions = ComposerTurnOptions & {
   refreshTitle?: boolean;
   /** Internal guard for the retry after resolving a renamed project. */
   projectLocationReady?: boolean;
+  /** Bypass Haru read-only direct answers and force dispatch to the main coding model. */
+  forceCoder?: boolean;
+  /** Skip Haru intake packing for internal/automated turns. */
+  skipHaruIntake?: boolean;
 };
 
 export type Submit = (

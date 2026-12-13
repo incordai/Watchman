@@ -5,6 +5,7 @@
 
 import {
   useCallback,
+  useRef,
   type Dispatch,
   type MutableRefObject,
   type SetStateAction,
@@ -235,16 +236,26 @@ function settleBtwOutput(
   });
 }
 
+export type QueuedBtwSubmission = {
+  sessionId: string;
+  turn: Block[];
+  threadId: string;
+  messageId: string;
+  text: string;
+  model?: string;
+  modelSettings?: Record<string, string>;
+};
+
 function executeBtwRequest(
   req: BtwRequestInput,
   btwRequestsRef: BtwThreadsInput["btwRequestsRef"],
   updateBtwThread: UpdateBtwThreadFn,
+  onSettled?: (key: string) => void,
 ): void {
   const prepared = prepareBtwExecution(req, updateBtwThread);
   if (!prepared) return;
 
   const key = `${req.sessionId}:${req.thread.id}`;
-  btwRequestsRef.current.get(key)?.controller.abort();
   const controller = new AbortController();
   btwRequestsRef.current.set(key, { sessionId: req.sessionId, controller });
 
@@ -311,6 +322,9 @@ function executeBtwRequest(
       dropAside(req.thread.id);
       if (btwRequestsRef.current.get(key)?.controller === controller) {
         btwRequestsRef.current.delete(key);
+        if (!controller.signal.aborted) {
+          onSettled?.(key);
+        }
       }
     });
 }
@@ -515,6 +529,7 @@ function retryBtwTurn(
 
 export function useBtwThreads(input: BtwThreadsInput) {
   const { sessionsRef, setSessions, persistSession, btwRequestsRef } = input;
+  const btwQueuesRef = useRef<Map<string, QueuedBtwSubmission[]>>(new Map());
 
   const updateBtwThread = useCallback<UpdateBtwThreadFn>(
     (sessionId, userBlockId, threadId, update) =>
@@ -528,10 +543,21 @@ export function useBtwThreads(input: BtwThreadsInput) {
     [persistSession, sessionsRef, setSessions],
   );
 
+  const drainNextRef = useRef<(key: string) => void>(() => undefined);
+
   const runBtwRequest = useCallback(
-    (req: BtwRequestInput) => executeBtwRequest(req, btwRequestsRef, updateBtwThread),
+    (req: BtwRequestInput) =>
+      executeBtwRequest(req, btwRequestsRef, updateBtwThread, (key) => drainNextRef.current(key)),
     [btwRequestsRef, updateBtwThread],
   );
+
+  drainNextRef.current = (key: string) => {
+    const queued = btwQueuesRef.current.get(key);
+    if (!queued || queued.length === 0) return;
+    const next = queued.shift()!;
+    if (queued.length === 0) btwQueuesRef.current.delete(key);
+    submitBtwTurn(sessionsRef.current, updateBtwThread, runBtwRequest, next);
+  };
 
   const onBtwSubmit = useCallback(
     (
@@ -542,8 +568,8 @@ export function useBtwThreads(input: BtwThreadsInput) {
       text: string,
       model?: string,
       modelSettings?: Record<string, string>,
-    ) =>
-      submitBtwTurn(sessionsRef.current, updateBtwThread, runBtwRequest, {
+    ) => {
+      const submission: QueuedBtwSubmission = {
         sessionId,
         turn,
         threadId,
@@ -551,8 +577,17 @@ export function useBtwThreads(input: BtwThreadsInput) {
         text,
         model,
         modelSettings,
-      }),
-    [runBtwRequest, sessionsRef, updateBtwThread],
+      };
+      const key = `${sessionId}:${threadId}`;
+      if (btwRequestsRef.current.has(key)) {
+        const list = btwQueuesRef.current.get(key) ?? [];
+        list.push(submission);
+        btwQueuesRef.current.set(key, list);
+        return true;
+      }
+      return submitBtwTurn(sessionsRef.current, updateBtwThread, runBtwRequest, submission);
+    },
+    [btwRequestsRef, runBtwRequest, sessionsRef, updateBtwThread],
   );
 
   const onBtwModelChange = useCallback(
@@ -572,6 +607,7 @@ export function useBtwThreads(input: BtwThreadsInput) {
       const target = resolveTurnTarget(sessionsRef.current, sessionId, turn, threadId);
       if (!target || !supportsBtwHarness(target.threadHarness)) return;
       const requestKey = `${sessionId}:${threadId}`;
+      btwQueuesRef.current.delete(requestKey);
       btwRequestsRef.current.get(requestKey)?.controller.abort();
       btwRequestsRef.current.delete(requestKey);
       removeBtwThread(sessionId, target.sourceUserId, threadId);
@@ -584,6 +620,7 @@ export function useBtwThreads(input: BtwThreadsInput) {
       const sourceUserId = turn.find((block) => block.role === "user")?.id;
       if (!sourceUserId) return;
       const key = `${sessionId}:${threadId}`;
+      btwQueuesRef.current.delete(key);
       btwRequestsRef.current.get(key)?.controller.abort();
       btwRequestsRef.current.delete(key);
       updateBtwThread(sessionId, sourceUserId, threadId, sealStoppedThread);

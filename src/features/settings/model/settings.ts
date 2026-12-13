@@ -1347,14 +1347,14 @@ const TAB_ANIMATIONS_ENABLED_KEY = "watchman.tabAnimationsEnabled";
 
 const COLLAPSED_PROJECT_RAIL_MODE_KEY = "watchman.collapsedProjectRailMode";
 
-export type FollowUpBehavior = "steer" | "queue";
+export type FollowUpBehavior = "auto" | "steer" | "queue";
 
-export const FOLLOW_UP_BEHAVIOR_DEFAULT: FollowUpBehavior = "steer";
+export const FOLLOW_UP_BEHAVIOR_DEFAULT: FollowUpBehavior = "auto";
 
 export function loadFollowUpBehavior(): FollowUpBehavior {
   try {
     const raw = localStorage.getItem(FOLLOW_UP_BEHAVIOR_KEY);
-    return raw === "queue" || raw === "steer"
+    return raw === "auto" || raw === "queue" || raw === "steer"
       ? raw
       : FOLLOW_UP_BEHAVIOR_DEFAULT;
   } catch {

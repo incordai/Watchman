@@ -43,6 +43,7 @@ import { createDanceController } from "./vrmDance";
 import { createPropStage, laptopBridge, measureCharacter, propsForClip, type CharacterSize, type PropStage } from "./vrmProps";
 import { logClipStart, logLoadFailed } from "./clipLog";
 import { characterPresent, markCharacterArrived, markCharacterLeft } from "../../model/characterPresence";
+import { activeVoiceSurface } from "../../model/voiceSurface";
 import { bundledVoice } from "../../model/bundledVoice";
 
 /*
@@ -716,6 +717,7 @@ function mountStage(
   const talk = startTalkGestures({
     canTalk: () => !dance.active() && state.vrm !== null && !gestures.busy() && state.pose.role === "talking",
     gesture: (name) => gestures.gesture([name], "center", true),
+    codeMode: () => activeVoiceSurface()?.startsWith("station") ?? false,
   });
   const stopFrames = startFrameLoop(view, state, live, () => {
     state.props?.update(player.current()?.time ?? 0);

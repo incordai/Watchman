@@ -159,16 +159,16 @@ describe("the VRoid clip pools", () => {
     expect(pools.general).toEqual([{ path: "/c/dance.vrma", motion: 3 }]);
   });
 
-  it("keeps the pack's laptop, floor, listening and talking clips out of the general rotation", () => {
+  it("keeps the pack's laptop, phone, listening and talking clips out of the general rotation", () => {
     const pools = newClipPools();
     poolLoadedClip(pools, "/c/laptop_type_stand.vrma", 1);
-    poolLoadedClip(pools, "/c/floor_crosslegged.vrma", 1);
+    poolLoadedClip(pools, "/c/phone_scroll.vrma", 1);
     poolLoadedClip(pools, "/c/idle_breathe.vrma", 1);
     poolLoadedClip(pools, "/c/stretch_yawn.vrma", 1);
     poolLoadedClip(pools, "/c/talk_base.vrma", 1);
     poolLoadedClip(pools, "/c/talk_explain.vrma", 1);
     poolLoadedClip(pools, "/c/laptop_take_out.vrma", 1);
-    expect(pools.scene.map((c) => c.path)).toEqual(["/c/laptop_type_stand.vrma", "/c/floor_crosslegged.vrma", "/c/laptop_take_out.vrma"]);
+    expect(pools.scene.map((c) => c.path)).toEqual(["/c/laptop_type_stand.vrma", "/c/phone_scroll.vrma", "/c/laptop_take_out.vrma"]);
     expect(pools.listen.map((c) => c.path)).toEqual(["/c/idle_breathe.vrma"]);
     // The talking stance loops while she speaks; its gestures play over it, one at a time (vrmGestures.ts).
     expect(pools.talk.map((c) => c.path)).toEqual(["/c/talk_base.vrma"]);
@@ -177,23 +177,19 @@ describe("the VRoid clip pools", () => {
     expect(pools.general).toEqual([]);
   });
 
-  it("with only the shipped clips, the general rotation is empty, so idle and talking rotate mixed idle poses", () => {
+  it("with only the shipped clips, idle gaps use calm idle_relaxed / idle_breathe instead of random casual poses", () => {
     const pools = newClipPools();
     for (const name of ["stretch_yawn", "cheer_jump", "victory", "idle_relaxed", "waiting", "idle_breathe", "laptop_type_stand"]) {
       poolLoadedClip(pools, `/c/${name}.vrma`, 1);
     }
     expect(pools.general).toEqual([]);
     expect(rotationPool("idle", pools).map((c) => c.path)).toEqual([
-      "/c/stretch_yawn.vrma",
       "/c/idle_relaxed.vrma",
-      "/c/waiting.vrma",
       "/c/idle_breathe.vrma",
     ]);
-    // Without the talking stance (a character with clips of its own only), talking mixes idle poses too.
+    // Without the talking stance (a character with clips of its own only), talking falls back to calm idle poses too.
     expect(rotationPool("talking", pools).map((c) => c.path)).toEqual([
-      "/c/stretch_yawn.vrma",
       "/c/idle_relaxed.vrma",
-      "/c/waiting.vrma",
       "/c/idle_breathe.vrma",
     ]);
   });

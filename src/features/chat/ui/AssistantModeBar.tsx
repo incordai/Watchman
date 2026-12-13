@@ -228,6 +228,7 @@ export function usePersonalAssistant(enabled: boolean) {
     settings,
     settingsLoaded,
     ownerName,
+    liveContext,
     setSettings,
     setSoulAnchorBlock,
     systemContext,
@@ -601,17 +602,19 @@ function AssistantSettingsDrawer({
             Assistant identity &amp; schedule
           </div>
           <div className="grid grid-cols-2 gap-1.5 text-[11px]">
-            <label className="flex flex-col gap-0.5 text-content/70">
+            <div className="flex flex-col gap-0.5 text-content/70">
               <span>Assistant name</span>
-              <input
-                type="text"
+              <div
                 data-assistant-settings-name
-                placeholder="e.g. budy"
-                value={settings.assistant_name ?? ""}
-                onChange={(e) => onUpdateField({ assistant_name: e.target.value })}
-                className="rounded border border-stroke bg-content/5 px-1.5 py-0.5 text-[11.5px] text-content"
-              />
-            </label>
+                className="rounded border border-stroke bg-content/5 px-1.5 py-0.5 text-[11.5px] font-medium text-content"
+                title="Change assistant name and wake-word pronunciations on the DNA page"
+              >
+                {settings.assistant_name?.trim() || "Uma"}
+              </div>
+              <span className="text-[10px] text-content/45">
+                Rename &amp; pronunciations in DNA
+              </span>
+            </div>
             <label className="flex flex-col gap-0.5 text-content/70">
               <span>Gender (AI DNA)</span>
               <select

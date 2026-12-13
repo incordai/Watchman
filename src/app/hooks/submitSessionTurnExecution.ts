@@ -52,6 +52,12 @@ import {
   preparePromptAndPlanMemory,
   primeTurnMemoryAndHandoff,
 } from "./submitSessionMemoryAndPlan";
+import {
+  formatDirectAnswerMessage,
+  formatIntakeEnvelope,
+  requestHaruIntake,
+} from "../../features/sessions/model/haruIntake";
+import { emitCodingLiveEvent } from "../../features/chat/model/codingBridge";
 import { assembleFinalSendText } from "./submitSessionPromptTails";
 import {
   handleOuterTurnCatch,
@@ -258,19 +264,54 @@ async function executeTurnCore(
   const assembled = await assembleFinalSendText(ctx, state, prep.turnPrompt, agentMemory);
   if (!assembled) return;
 
+  let finalSendText = assembled.sendText;
+  const finalTails = [...assembled.tails];
+  const eligibleForHaruIntake = Boolean(
+    !ctx.v.rawCommand &&
+      !state.proposalDraft &&
+      !ctx.v.current.inboxAsk &&
+      !ctx.v.current.orchestrationLeadId &&
+      !orchestrator.activeRun(ctx.v.sessionId) &&
+      !ctx.v.options?.skipHaruIntake &&
+      !ctx.v.options?.agentPrompt,
+  );
+  if (eligibleForHaruIntake) {
+    const intake = await requestHaruIntake({
+      sessionId: ctx.v.sessionId,
+      cwd: state.workCwd,
+      prompt: ctx.v.harnessText,
+      forceCoder: Boolean(ctx.v.options?.forceCoder),
+    });
+    if (ctx.input.turnGen.current.get(ctx.v.sessionId) !== ctx.gen) return;
+    if (intake?.route === "answer_directly" && intake.direct_answer?.trim()) {
+      const answerText = formatDirectAnswerMessage(intake.direct_answer, intake.model);
+      router.routeTurnEvent({ type: "message.delta", text: answerText });
+      router.routeTurnEvent({ type: "message.completed" });
+      router.acceptEditedResend();
+      settleConsumedHandoff(ctx, state);
+      state.buildSucceeded = true;
+      return;
+    }
+    if (intake?.packet && intake.route !== "passthrough") {
+      const envelopeStart = finalSendText.length;
+      finalSendText += formatIntakeEnvelope(intake.packet);
+      finalTails.push({ start: envelopeStart, origin: "automated:memory_packet" });
+    }
+  }
+
   await sendSingleHarnessTurn(
     ctx,
     state,
     router,
-    assembled.sendText,
+    finalSendText,
     prep.prepared,
     promptParts({
-      text: assembled.sendText,
+      text: finalSendText,
       origin: submitOrigin(ctx.v.options),
       words: ctx.v.options?.ownerWords ?? prep.prompt,
       headLength: assembled.headLength,
       head: state.wrap ? "automated:handoff" : "automated:memory_packet",
-      tails: assembled.tails,
+      tails: finalTails,
     }),
   );
   router.acceptEditedResend();
@@ -299,6 +340,7 @@ async function runLiveTurnAsync(ctx: LiveTurnExecutionContext, state: TurnRunSta
 
   const router = createTurnEventRouter(ctx, state);
   if (!v.current.inboxAsk && !orchestrator.activeRun(v.sessionId)) {
+    emitCodingLiveEvent(v.sessionId, state.workCwd, "prompt", v.text);
     await beginSessionTurn(v.sessionId, state.workCwd).catch(() => undefined);
   }
   if (input.turnGen.current.get(v.sessionId) !== gen) return;

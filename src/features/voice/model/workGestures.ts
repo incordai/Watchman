@@ -49,56 +49,44 @@ export const WORK_LOOPS: Partial<Record<WorkPhase, string>> = {
   searching: "laptop_think_stand",
   web: "phone_scroll",
   editing: "laptop_type_stand",
-  helper: "floor_crosslegged",
+  helper: "laptop_think_stand",
   shipping: "laptop_type_stand",
   testing: "laptop_type_stand",
   command: "laptop_think_stand",
-  queued: "floor_crosslegged",
+  queued: "idle_breathe",
   background: "laptop_think_stand",
   compacting: "laptop_read_stand",
 };
 
 /**
- * Large mixed pool played while the agent works/codes so she uses dozens of
- * varied work, thinking, prop and standing poses instead of repeating 2-3 clips.
+ * Professional coding work pool rotated while the agent works/codes (laptops,
+ * thinking stances, calm waiting, and `talk_*` gestures — no floor-sitting or casual poses).
  */
 export const WORK_MIX_CLIPS: readonly string[] = [
   "laptop_type_stand",
   "laptop_read_stand",
   "laptop_think_stand",
   "phone_scroll",
-  "floor_crosslegged",
   "thinking",
   "thinking_left_hand",
   "thinking_casualty_pose",
   "thinking_deep_pose",
   "thinking_what_to_tell_pose",
   "asking_you_your_decision",
-  "bored",
-  "bragging",
-  "cheer",
-  "clap",
-  "finger_shot",
-  "happy_pose",
   "nod_yes",
-  "posing",
-  "posing_cute",
-  "posing_for_attention",
   "relax_pose",
   "replying_with_ok",
-  "showing_affection",
   "shrug",
-  "sitting_down_showing_affection",
-  "sitting_on_floor_looking_at_you",
-  "stretch_yawn",
+  "talk_beat",
   "talk_count",
   "talk_explain",
+  "talk_offer",
   "talk_open_palms",
   "talk_pace",
   "talk_point",
+  "talk_self",
   "talk_shrug",
   "talk_think",
-  "victory_with_one_hand",
   "waiting",
   "wating_for_reply",
 ];
@@ -163,8 +151,13 @@ const ROUTINE_THINK_CLIPS: ReadonlySet<string> = new Set([
 ]);
 
 /** Whether a spoken-reply clip should override the character's talking animations right now. */
-export function spokenClipAllowed(clip: string | null | undefined, busy: boolean): boolean {
+export function spokenClipAllowed(
+  clip: string | null | undefined,
+  busy: boolean,
+  codeMode = false,
+): boolean {
   if (!clip) return false;
+  if (codeMode && clip.startsWith("talking_")) return false;
   if (TALKING_SET.has(clip) || TASK_SPEECH_EXCEPTIONS.has(clip)) return true;
   if (busy) return false;
   return !ROUTINE_THINK_CLIPS.has(clip);

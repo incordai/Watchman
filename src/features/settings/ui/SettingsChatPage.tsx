@@ -177,12 +177,13 @@ function ChatComposerGroup() {
       <Row
         id="follow-up"
         label="Follow-up behavior"
-        description="Queue follow-ups until the active turn finishes, or steer the active turn immediately."
+        description="Smart Auto via Haru steers same-task corrections mid-turn and queues new tasks, or always Queue / Steer."
       >
         <Segmented
           label="Follow-up behavior"
           value={followUpBehavior}
           options={[
+            { value: "auto", label: "Auto" },
             { value: "queue", label: "Queue" },
             { value: "steer", label: "Steer" },
           ]}

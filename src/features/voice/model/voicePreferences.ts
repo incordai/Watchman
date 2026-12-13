@@ -23,6 +23,7 @@ const NOTIFY_ENGINE_VOICE_KEY = "watchman.voice.notifyEngineVoice";
 const NOTIFY_SPEECH_VOICE_KEY = "watchman.voice.notifySpeechVoice";
 const CLIP_SOUNDS_KEY = "watchman.voice.clipSounds";
 const LIVE_WORK_NARRATION_KEY = "watchman.voice.liveNarration";
+const WAKE_WORD_KEY = "watchman.voice.wakeWord";
 
 /** Who speaks replies: the Incord engine's voice, or this computer's own. */
 export type VoiceSource = "engine" | "system";
@@ -71,6 +72,8 @@ export interface VoicePreferences {
   clipSounds: boolean;
   /** Stream live mid-task explanations while the agent builds and tests in hands-free mode. On by default. */
   liveWorkNarration: boolean;
+  /** Local standby wake-word listener ("Hey Uma" / "Hi Uma" / "OK Uma") turns Hands-Free ON. Off by default. */
+  wakeWordEnabled: boolean;
 }
 
 function read(key: string): string | null {
@@ -110,6 +113,7 @@ export function loadVoicePreferences(): VoicePreferences {
     notifySpeechVoice: read(NOTIFY_SPEECH_VOICE_KEY) ?? "",
     clipSounds: read(CLIP_SOUNDS_KEY) !== "false",
     liveWorkNarration: read(LIVE_WORK_NARRATION_KEY) !== "false",
+    wakeWordEnabled: read(WAKE_WORD_KEY) === "true",
   };
 }
 
@@ -127,6 +131,7 @@ export const saveNotifyEngineVoice = (name: string) => write(NOTIFY_ENGINE_VOICE
 export const saveNotifySpeechVoice = (name: string) => write(NOTIFY_SPEECH_VOICE_KEY, name);
 export const saveClipSounds = (on: boolean) => write(CLIP_SOUNDS_KEY, String(on));
 export const saveLiveWorkNarration = (on: boolean) => write(LIVE_WORK_NARRATION_KEY, String(on));
+export const saveWakeWordEnabled = (on: boolean) => write(WAKE_WORD_KEY, String(on));
 
 /** The language the model is told: the owner's choice, else the system's. */
 export const dictationLanguage = () =>

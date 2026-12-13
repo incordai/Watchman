@@ -19,7 +19,9 @@ const enter = { key: "Enter", code: "Enter", metaKey: false, ctrlKey: false, alt
 beforeEach(() => localStorage.clear());
 
 describe("followUpSend", () => {
-  it("the alternate send flips the Settings choice", () => {
+  it("the alternate send flips the Settings choice (auto flips to explicit steer)", () => {
+    expect(preferredFollowUp(false, "auto")).toBe("auto");
+    expect(preferredFollowUp(true, "auto")).toBe("steer");
     expect(preferredFollowUp(false, "steer")).toBe("steer");
     expect(preferredFollowUp(true, "steer")).toBe("queue");
     expect(preferredFollowUp(true, "queue")).toBe("steer");
@@ -67,8 +69,14 @@ describe("followUpSend", () => {
     expect(isAlternateSend({ ...enter, ctrlKey: true, shiftKey: true }, false)).toBe(false);
   });
 
-  it("the owner can turn the alternate send off in Keyboard settings", () => {
+  it("the owner can turn the alternate send off in Keyboard settings, while Ctrl+M always steers", () => {
     saveKeybindingOverride(ALTERNATE_SEND_COMMAND, { disabled: true });
     expect(isAlternateSend({ ...enter, ctrlKey: true }, false)).toBe(false);
+    expect(
+      isAlternateSend(
+        { key: "m", code: "KeyM", ctrlKey: true, metaKey: false, altKey: false, shiftKey: false },
+        false,
+      ),
+    ).toBe(true);
   });
 });

@@ -110,19 +110,16 @@ pub(crate) fn handle_run_event(handle: &tauri::AppHandle, event: tauri::RunEvent
     match event {
         #[cfg(target_os = "macos")]
         tauri::RunEvent::Reopen {
-            has_visible_windows: false,
+            has_visible_windows,
             ..
         } => {
-            let _ = crate::window::show_hidden_or_open_new(handle);
-        }
-        // The Dock's click while the bar is up: the bar is itself a visible window, so
-        // macOS says a window is visible and the click used to do nothing.
-        #[cfg(target_os = "macos")]
-        tauri::RunEvent::Reopen {
-            has_visible_windows: true,
-            ..
-        } if crate::minibar::has_hidden() => {
-            crate::minibar::restore_hidden(handle);
+            // Clicking the Dock icon or launching Watchman while it is hidden behind the minibar,
+            // minimized from `--autostart`, or has no visible windows must always bring it forward.
+            if crate::minibar::has_hidden() {
+                crate::minibar::restore_hidden(handle);
+            } else if !has_visible_windows || crate::window::any_minimized_workspace_window(handle) {
+                let _ = crate::window::show_hidden_or_open_new(handle);
+            }
         }
         // A workspace window in front again, however it came back: the bar has nothing
         // left to stand for once none is hidden. The same on every OS.

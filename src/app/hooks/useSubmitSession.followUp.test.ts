@@ -166,4 +166,25 @@ describe("a message sent while the turn runs", () => {
     expect(steered).toEqual(["now"]);
     expect(queuedTexts(after)).toEqual([]);
   });
+
+  it("Smart Auto via Haru: steers same-task constraints immediately, queues next-task messages, and lets Ctrl+M force steer", async () => {
+    saveFollowUpBehavior("auto");
+    // 1. Next-task message -> queues cleanly in FIFO
+    let after = await send("after this, update the MSI icon");
+    expect(steered).toEqual([]);
+    expect(queuedTexts(after)).toEqual(["after this, update the MSI icon"]);
+
+    // 2. Same-task constraint -> steers mid-turn immediately without disturbing the queued next task!
+    after = await send("remember in chat ui use ghost buttons not glass");
+    expect(steered).toEqual(["remember in chat ui use ghost buttons not glass"]);
+    expect(queuedTexts(after)).toEqual(["after this, update the MSI icon"]);
+
+    // 3. Explicit Ctrl+M / alternate send in Auto mode -> forces immediate Steer even on a next-task prompt
+    after = await send("after this, also check ports", { alternateFollowUp: true });
+    expect(steered).toEqual([
+      "remember in chat ui use ghost buttons not glass",
+      "after this, also check ports",
+    ]);
+    expect(queuedTexts(after)).toEqual(["after this, update the MSI icon"]);
+  });
 });

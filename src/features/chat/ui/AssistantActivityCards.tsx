@@ -34,7 +34,21 @@ import {
   undoActionCard,
   type ActivityCard,
   type EarnedAutonomySuggestion,
+  type LiveSystemContext,
 } from "../model/inagentClient";
+import {
+  classifyCardChannel,
+  extractNewsFromCard,
+  extractRadarChartsFromCard,
+  extractTodayChannelCounts,
+  normalizeWeatherCardData,
+  type TodayChannelKey,
+  type WeatherCardData,
+} from "../model/chatCardsData";
+import { NewsBox } from "./NewsBox";
+import { RadarChartBox } from "./RadarChartBox";
+import { TodayChannelStrip } from "./TodayChannelStrip";
+import { WeatherBox } from "./WeatherBox";
 import { Dictation, type DictationState } from "../../voice/model/dictation";
 import { fetchEngineVoices, type EngineVoices } from "../../voice/model/engineSpeech";
 import { speak, stopSpeaking } from "../../voice/model/speech";
@@ -64,6 +78,8 @@ export interface AssistantActivityCardsProps {
   onActivityLoaded?: (latestTimestampMs: number, count: number) => void;
   /** Optional clock override for deterministic unit tests (epoch seconds). */
   nowUnix?: () => number;
+  /** Optional live system context (weather, date/day) from `GET /v1/personal/context/live`. */
+  liveContext?: LiveSystemContext | null;
 }
 
 function defaultNowUnix(): number {
@@ -372,11 +388,11 @@ function ConnectorLogo({ connector }: { connector: string }) {
   );
 }
 
-const CARD_SURFACE = "relative border-l-2 border-content/15 pl-3 py-1";
+const CARD_SURFACE = "wm-msg-draft-card liquid-glass relative";
 const CARD_BODY = "flex flex-col gap-1.5";
 const CARD_FOOTER = "mt-1.5 flex flex-wrap items-center gap-1.5";
-const PRIMARY_BTN = "btn btn-primary btn-xs active:scale-[0.97]";
-const SECONDARY_BTN = "btn btn-xs active:scale-[0.97]";
+const PRIMARY_BTN = "btn btn-ghost btn-xs text-accent font-semibold active:scale-[0.97]";
+const SECONDARY_BTN = "btn btn-ghost btn-xs active:scale-[0.97]";
 
 function ReceiptCardRow({
   card,
@@ -682,7 +698,7 @@ function DraftApprovalCardRow({
                   data-card-voice-preview={card.id}
                   onClick={handlePreviewVoice}
                   title={previewingVoice ? "Stop voice preview" : "Preview draft in selected voice"}
-                  className="inline-flex items-center gap-1 rounded border border-stroke/70 px-1.5 py-0.5 text-[10.5px] text-content/75 hover:bg-content/8 hover:text-content"
+                  className="btn btn-ghost btn-xs inline-flex items-center gap-1 text-[10.5px]"
                 >
                   <Play className="h-2.5 w-2.5" aria-hidden="true" />
                   <span>{previewingVoice ? "Stop" : "Listen"}</span>
@@ -700,7 +716,7 @@ function DraftApprovalCardRow({
               className="w-full rounded-sm border border-content/15 bg-transparent px-2.5 py-1.5 text-[12px] leading-relaxed text-content outline-none focus:border-content/35"
             />
           ) : card.body ? (
-            <div className="rounded-sm border border-stroke/70 bg-content/[0.025] px-2.5 py-2">
+            <div className="wm-draft-box">
               <p className="whitespace-pre-wrap text-[12px] leading-relaxed text-content/85 select-text">
                 {draftText}
               </p>
@@ -846,10 +862,12 @@ function DraftApprovalCardRow({
 
 function WatchTrendCalendarCardRow({
   card,
+  weather,
   onAskToDraft,
   onDismiss,
 }: {
   card: ActivityCard;
+  weather?: WeatherCardData | null;
   onAskToDraft?: (prompt: string) => void;
   onDismiss: (id: string) => void;
 }) {
@@ -872,12 +890,30 @@ function WatchTrendCalendarCardRow({
           ? "Email"
           : brandId === "whatsapp"
             ? "WhatsApp"
-            : "Watch";
+            : brandId === "x"
+              ? "X"
+              : "Watch";
   const timeText = formatCardTimestamp(card);
   const view = useMemo(() => parseStructuredCard(card), [card]);
+  const radarCharts = useMemo(() => extractRadarChartsFromCard(card), [card]);
+  const chartSymbolSet = useMemo(
+    () => new Set(radarCharts.map((c) => c.symbol.toUpperCase())),
+    [radarCharts],
+  );
+  const newsItems = useMemo(
+    () => extractNewsFromCard(card, chartSymbolSet),
+    [card, chartSymbolSet],
+  );
+  const showWeather = Boolean(briefingSlot && weather);
+  const isRadarCard = card.connector === "research" || card.kind === "trend";
+  const hideRawDump = isRadarCard && (radarCharts.length > 0 || newsItems.length > 0);
   const isLongBody = view.cleanBody.length > 220;
   const shownBody =
-    isLongBody && !expanded ? `${view.cleanBody.slice(0, 220).trimEnd()}…` : view.cleanBody;
+    hideRawDump
+      ? ""
+      : isLongBody && !expanded
+        ? `${view.cleanBody.slice(0, 220).trimEnd()}…`
+        : view.cleanBody;
 
   return (
     <article
@@ -960,7 +996,42 @@ function WatchTrendCalendarCardRow({
           <p className="text-[11.5px] font-medium leading-snug text-content/80">{view.summaryLine}</p>
         ) : null}
 
-        {/* Clean message body (stripped of raw From:/Subject: headers) */}
+        {/* High-end graphical Market Radar Charts + AI Up/Down Outlook */}
+        {radarCharts.length > 0 ? <RadarChartBox assets={radarCharts} /> : null}
+
+        {/* Location Weather Box & Structured News Box */}
+        {showWeather && newsItems.length > 0 && weather ? (
+          <div className="wm-cards-duo">
+            <WeatherBox weather={weather} />
+            <NewsBox
+              items={newsItems}
+              onAskAboutNews={
+                onAskToDraft
+                  ? (item) =>
+                      onAskToDraft(
+                        `Summarize and draft a takeaway about "${item.title}" (${item.source}).`,
+                      )
+                  : undefined
+              }
+            />
+          </div>
+        ) : showWeather && weather ? (
+          <WeatherBox weather={weather} />
+        ) : newsItems.length > 0 ? (
+          <NewsBox
+            items={newsItems}
+            onAskAboutNews={
+              onAskToDraft
+                ? (item) =>
+                    onAskToDraft(
+                      `Summarize and draft a takeaway about "${item.title}" (${item.source}).`,
+                    )
+                : undefined
+            }
+          />
+        ) : null}
+
+        {/* Clean message body (stripped of raw From:/Subject: headers; hidden when visual charts/news replace raw dump) */}
         {shownBody ? (
           <div className="space-y-1">
             <p className="whitespace-pre-wrap text-[12px] leading-relaxed text-content/75 select-text">
@@ -1085,10 +1156,12 @@ export function useAssistantActivityTimeline({
   onAskToDraft,
   onActivityLoaded,
   nowUnix = defaultNowUnix,
+  liveContext = null,
 }: AssistantActivityCardsProps & { enabled?: boolean }): readonly AssistantTimelineItem[] {
   const [cards, setCards] = useState<ActivityCard[]>([]);
   const [earnedAutonomy, setEarnedAutonomy] = useState<EarnedAutonomySuggestion[]>([]);
   const [dismissedIds, setDismissedIds] = useState<string[]>(() => loadPersistedDismissedIds());
+  const [activeChannel, setActiveChannel] = useState<TodayChannelKey>("all");
   const [busyIds, setBusyIds] = useState<Record<string, boolean>>({});
   const [cardErrors, setCardErrors] = useState<Record<string, string>>({});
   const [nowSec, setNowSec] = useState<number>(() => nowUnix());
@@ -1294,6 +1367,16 @@ export function useAssistantActivityTimeline({
     setEarnedAutonomy([]);
   }, [cards]);
 
+  const todayCounts = useMemo(() => extractTodayChannelCounts(visibleCards), [visibleCards]);
+  const weatherData = useMemo(
+    () => normalizeWeatherCardData(liveContext?.weather),
+    [liveContext],
+  );
+  const filteredCards = useMemo(() => {
+    if (activeChannel === "all") return visibleCards;
+    return visibleCards.filter((card) => classifyCardChannel(card) === activeChannel);
+  }, [visibleCards, activeChannel]);
+
   return useMemo(() => {
     if (!enabled) return [];
     const items: AssistantTimelineItem[] = [];
@@ -1311,6 +1394,25 @@ export function useAssistantActivityTimeline({
         ),
       });
     }
+    const hasChannelSummary =
+      todayCounts.email > 0 ||
+      todayCounts.whatsapp > 0 ||
+      todayCounts.x > 0 ||
+      todayCounts.calendar > 0 ||
+      visibleCards.some((c) => Boolean(parseBriefingSlot(c.connector, c.title)));
+    if (hasChannelSummary && visibleCards.length > 0) {
+      items.push({
+        id: "today-channel-strip",
+        timestampMs: Math.max(0, activityCardTimestampMs(visibleCards[0]!) - 2),
+        node: (
+          <TodayChannelStrip
+            counts={todayCounts}
+            activeChannel={activeChannel}
+            onSelectChannel={setActiveChannel}
+          />
+        ),
+      });
+    }
     if (visibleCards.length > 1) {
       items.push({
         id: "clear-all-notifications",
@@ -1321,7 +1423,7 @@ export function useAssistantActivityTimeline({
               type="button"
               data-clear-all-notifications
               onClick={handleClearAllCards}
-              className="inline-flex items-center gap-1 rounded px-2 py-0.5 text-[11px] text-content/50 transition hover:bg-content/8 hover:text-content/85"
+              className="btn btn-ghost btn-xs inline-flex items-center gap-1 text-[11px] text-content/55"
             >
               <X className="h-3 w-3" aria-hidden="true" />
               <span>Clear all ({visibleCards.length})</span>
@@ -1330,7 +1432,7 @@ export function useAssistantActivityTimeline({
         ),
       });
     }
-    for (const card of visibleCards) {
+    for (const card of filteredCards) {
       const timestampMs = activityCardTimestampMs(card);
       const node =
         card.kind === "receipt" ? (
@@ -1359,6 +1461,7 @@ export function useAssistantActivityTimeline({
           <WatchTrendCalendarCardRow
             key={card.id}
             card={card}
+            weather={weatherData}
             onAskToDraft={onAskToDraft}
             onDismiss={handleDismissCard}
           />
@@ -1370,6 +1473,10 @@ export function useAssistantActivityTimeline({
     enabled,
     earnedAutonomy,
     visibleCards,
+    filteredCards,
+    todayCounts,
+    activeChannel,
+    weatherData,
     busyIds,
     cardErrors,
     nowSec,

@@ -46,6 +46,11 @@ import {
   type SystemCalendarEvent,
 } from "./inagentClient";
 import { rankRelationshipsForContext, sanitizeResearchText } from "./assistantModes";
+import {
+  buildLiveCodingSnapshot,
+  dispatchCodingMessageFromUma,
+  getCodingBridgeHost,
+} from "./codingBridge";
 import { appLog } from "../../../shared/appLog";
 
 export interface PersonalToolNeeds {
@@ -60,6 +65,7 @@ export interface PersonalToolNeeds {
   interests: boolean;
   relationships: boolean;
   mediaSharing: boolean;
+  coding: boolean;
 }
 
 export interface WatchmanActionCall {
@@ -72,7 +78,11 @@ export interface WatchmanActionCall {
     | "remove_interest"
     | "deep_research"
     | "set_relationship"
-    | "save_dna_field";
+    | "save_dna_field"
+    | "coding_status"
+    | "coding_read_session"
+    | "coding_send"
+    | "coding_draft";
   args: Record<string, unknown>;
 }
 
@@ -114,6 +124,9 @@ const RELATIONSHIP_RE =
 const MEDIA_SHARING_RE =
   /\b(?:media\s+shar\w*|(?:allow|block|don'?t|never)?\s*(?:shar(?:e|ing)|send(?:ing)?|forward(?:ing)?)\s+(?:my\s+|family\s+)?(?:photos?|pictures?|pics?|images?|videos?|media|files?)\s+(?:with|to))\b/i;
 
+const CODING_RE =
+  /\b(?:cod(?:ing|er|e)\s+(?:work|status|statu\w*|session\w*|agent\w*|station\w*|task\w*|progress|update\w*|chat)|cosig\s+work|statu(?:s|rd)\s+of\s+(?:my\s+)?cod\w*|tell\s+(?:the\s+)?cod(?:er|ing\s+agent)|send\s+(?:to|this\s+to)\s+(?:the\s+)?(?:cod(?:er|ing)|station)|ask\s+(?:the\s+)?cod(?:er|ing\s+agent)|add\s+(?:this|that)\s+to\s+(?:the\s+)?cod(?:er|ing)|draft\s+(?:for|to)\s+(?:the\s+)?cod(?:er|ing)|active\s+(?:coding\s+)?stations?|what(?:'s| is)\s+(?:the\s+)?(?:cod(?:er|ing\s+agent)|station)\s+(?:doing|working)|check\s+(?:the\s+)?(?:coding|station|coder|work)\s+statu\w*)\b/i;
+
 /** Detects which live personal data sources a chat message is asking about (typo-tolerant). */
 export function detectPersonalToolNeeds(message: string): PersonalToolNeeds {
   const text = message.trim();
@@ -130,6 +143,7 @@ export function detectPersonalToolNeeds(message: string): PersonalToolNeeds {
       interests: false,
       relationships: false,
       mediaSharing: false,
+      coding: false,
     };
   }
   return {
@@ -144,6 +158,7 @@ export function detectPersonalToolNeeds(message: string): PersonalToolNeeds {
     interests: INTEREST_RE.test(text),
     relationships: RELATIONSHIP_RE.test(text),
     mediaSharing: MEDIA_SHARING_RE.test(text),
+    coding: CODING_RE.test(text),
   };
 }
 
@@ -159,7 +174,8 @@ export function hasAnyPersonalToolNeed(needs: PersonalToolNeeds): boolean {
     needs.research ||
     needs.interests ||
     needs.relationships ||
-    needs.mediaSharing
+    needs.mediaSharing ||
+    needs.coding
   );
 }
 
@@ -337,6 +353,7 @@ export interface ResearchRowItem {
   url?: string;
   summary?: string;
   date?: string;
+  metrics?: Record<string, unknown>;
 }
 
 export interface TrackedRelationshipItem {
@@ -456,13 +473,13 @@ export interface PersonalContextDeps {
  * EVERY model (Z.AI API, OpenAI, Anthropic, Claude, Codex, Antigravity, Incode) has
  * real-time interconnected access with zero MCP.
  */
-export async function fetchPersonalContextBlock(
+export async function fetchPersonalContextWithData(
   message: string,
   signal?: AbortSignal,
   deps: PersonalContextDeps = {},
-): Promise<string> {
+): Promise<{ block: string; researchRows: ResearchRowItem[] }> {
   const needs = detectPersonalToolNeeds(message);
-  if (!hasAnyPersonalToolNeed(needs)) return "";
+  if (!hasAnyPersonalToolNeed(needs)) return { block: "", researchRows: [] };
 
   const needFeed = needs.email || needs.whatsapp || needs.feed || needs.calendar || needs.github || needs.social;
   const needRel = needs.relationships || needs.mediaSharing;
@@ -489,6 +506,7 @@ export async function fetchPersonalContextBlock(
     researchRows,
     researchTemplate,
     connectorsCtx,
+    codingSnapshot,
   ] = await Promise.all([
     needs.calendar
       ? (deps.fetchCalendar ?? fetchSystemCalendarEvents)(14).catch(() => [] as SystemCalendarEvent[])
@@ -532,6 +550,9 @@ export async function fetchPersonalContextBlock(
           ? deps.fetchConnectorsContext(connectorScope, signal)
           : fetchLiveConnectorsContext(connectorScope, signal)
         ).catch(() => null)
+      : Promise.resolve(null),
+    needs.coding
+      ? buildLiveCodingSnapshot(signal).catch(() => null)
       : Promise.resolve(null),
   ]);
 
@@ -932,9 +953,13 @@ export async function fetchPersonalContextBlock(
     }
   }
 
+  if (needs.coding && codingSnapshot) {
+    sections.push(codingSnapshot.text);
+  }
+
   sections.push(
     [
-      "If the user asks to sync their inbox/calendar, draft or send a reply/social post, clean up emails, create a calendar event, save/remove a tracked interest, or update a contact's relationship/media-sharing rule, include ONE fenced ```watchman``` JSON-lines block (executed via Watchman's fast local HTTP API and stripped before display). For `draft_reply`, ALWAYS write the exact finished, ready-to-send message inside `draft_text` (zero extra tokens — NEVER put a prompt instruction inside `draft_text`!):",
+      "If the user asks to sync their inbox/calendar, draft or send a reply/social post, clean up emails, create a calendar event, save/remove a tracked interest, update a contact's relationship/media-sharing rule, or coordinate a coding agent (send/draft a task to an open coding station via Smart Auto queue/steer), include ONE fenced ```watchman``` JSON-lines block (executed via Watchman's fast local HTTP API and stripped before display). For `draft_reply`, ALWAYS write the exact finished, ready-to-send message inside `draft_text` (zero extra tokens — NEVER put a prompt instruction inside `draft_text`!):",
       "```watchman",
       '{"tool":"sync_inbox","args":{}}',
       '{"tool":"draft_reply","args":{"platform":"whatsapp","contact_name":"Marjorie","target":"Marjorie","is_reply":true,"draft_text":"<exact finished ready-to-send message>"}}',
@@ -944,11 +969,25 @@ export async function fetchPersonalContextBlock(
       '{"tool":"remove_interest","args":{"id":"interest:ai-agents"}}',
       '{"tool":"set_relationship","args":{"display_name":"My Queen of Heart","aliases":["Marjorie"],"relation":"wife","channel":"whatsapp","media_sharing":"allow"}}',
       '{"tool":"save_dna_field","args":{"field_id":"food.food_likes","group":"food","value":"Spicy Indian food"}}',
+      '{"tool":"coding_send","args":{"project":"watchman","prompt":"<clear coding instruction routed via Smart Auto queue/steer>"}}',
+      '{"tool":"coding_draft","args":{"project":"watchman","prompt":"<draft prompt placed in coding composer for review>"}}',
       "```",
     ].join("\n"),
   );
   sections.push("</watchman_live_personal_data>");
-  return sections.join("\n\n");
+  return {
+    block: sections.join("\n\n"),
+    researchRows,
+  };
+}
+
+export async function fetchPersonalContextBlock(
+  message: string,
+  signal?: AbortSignal,
+  deps: PersonalContextDeps = {},
+): Promise<string> {
+  const res = await fetchPersonalContextWithData(message, signal, deps);
+  return res.block;
 }
 
 const WATCHMAN_FENCE_RE = /```watchman[ \t]*\r?\n([\s\S]*?)```/gi;
@@ -962,6 +1001,10 @@ const ALLOWED_ACTIONS = new Set<WatchmanActionCall["tool"]>([
   "deep_research",
   "set_relationship",
   "save_dna_field",
+  "coding_status",
+  "coding_read_session",
+  "coding_send",
+  "coding_draft",
 ]);
 
 function parseActionObj(raw: unknown): WatchmanActionCall | null {
@@ -1114,6 +1157,30 @@ export async function runWatchmanActionCalls(
             timeoutMs: 15_000,
           });
         }
+      } else if (call.tool === "coding_status") {
+        await buildLiveCodingSnapshot(opts.signal);
+      } else if (call.tool === "coding_read_session") {
+        const host = getCodingBridgeHost();
+        const sid = String(call.args.session_id ?? call.args.sessionId ?? call.args.target ?? "").trim();
+        if (!host || !sid) throw new Error("coding_read_session requires an open coding session id");
+        const read = await host.readSession(sid, typeof call.args.limit === "number" ? call.args.limit : 6);
+        if (!read) throw new Error(`coding session '${sid}' not found`);
+      } else if (call.tool === "coding_send" || call.tool === "coding_draft") {
+        const prompt = String(call.args.prompt ?? call.args.text ?? call.args.message ?? "").trim();
+        const res = await dispatchCodingMessageFromUma({
+          target: typeof call.args.session_id === "string"
+            ? call.args.session_id
+            : typeof call.args.sessionId === "string"
+              ? call.args.sessionId
+              : typeof call.args.target === "string"
+                ? call.args.target
+                : undefined,
+          project: typeof call.args.project === "string" ? call.args.project : undefined,
+          prompt,
+          forceDraft: call.tool === "coding_draft",
+          signal: opts.signal,
+        });
+        if (!res.ok) throw new Error(res.detail);
       } else if (call.tool === "save_dna_field") {
         const fieldId = String(call.args.field_id ?? call.args.fieldId ?? call.args.id ?? "").trim();
         const value = String(call.args.value ?? "").trim();

@@ -50,7 +50,12 @@ fn init_logs_and_single_instance(app: &tauri::App) -> tauri::Result<()> {
             #[cfg(target_os = "macos")]
             if !crate::autostart::launched_at_login() {
                 let _ = std::process::Command::new("osascript")
-                    .args(["-e", "tell application \"Watchman\" to activate"])
+                    .args([
+                        "-e",
+                        "tell application \"Watchman\" to reopen",
+                        "-e",
+                        "tell application \"Watchman\" to activate",
+                    ])
                     .status();
             }
             std::process::exit(0);

@@ -4,7 +4,14 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
 import { useEffect, useLayoutEffect } from "react";
+import { flushSync } from "react-dom";
 import { orchestrator } from "../../features/orchestration/model/orchestrator";
+import { getSession } from "../../features/sessions/data/sessionStore";
+import {
+  readSessionTurns,
+  registerCodingBridgeHost,
+  summarizeOpenSessions,
+} from "../../features/chat/model/codingBridge";
 import {
   attachOrchestrationWorkers,
   consolidateOrchestrationTabs,
@@ -57,6 +64,40 @@ export function useOrchestrationHost(input: OrchestrationHostInput) {
   useLayoutEffect(() => {
     orchestrator.bind(buildOrchestrationHost(input));
   }, [checkOpenWorktreeFiles, submitSession, onStop]);
+
+  useLayoutEffect(() => {
+    registerCodingBridgeHost({
+      listSessions: () => summarizeOpenSessions(input.sessionsRef.current),
+      readSession: async (id, limit) => {
+        const found =
+          input.sessionsRef.current.find((s) => s.id === id) ?? (await getSession(id));
+        if (!found || found.orchestrationLeadId) return null;
+        return readSessionTurns(found, limit);
+      },
+      sendToSession: async (id, prompt) => {
+        const target = await input.ensureOpenSessionRef.current(id);
+        if (!target || target.orchestrationLeadId) {
+          return { ok: false, detail: `Coding session ${id} is unavailable.` };
+        }
+        // Routes through submitSession -> automatically uses Smart Auto queue/steer + Haru intake!
+        const accepted = await input.submitSessionRef.current(id, prompt, []);
+        return accepted
+          ? { ok: true, detail: `Submitted to ${target.title}.` }
+          : { ok: false, detail: `Coding session ${target.title} could not accept the message.` };
+      },
+      draftToSession: async (id, prompt) => {
+        const target = await input.ensureOpenSessionRef.current(id);
+        if (!target || target.orchestrationLeadId) {
+          return { ok: false, detail: `Coding session ${id} is unavailable.` };
+        }
+        const saved = flushSync(() => input.saveDraftRef.current(id, prompt, []));
+        return saved
+          ? { ok: true, detail: `Drafted in ${target.title}.` }
+          : { ok: false, detail: `Could not save draft in ${target.title}.` };
+      },
+    });
+    return () => registerCodingBridgeHost(null);
+  }, []);
 
   useEffect(() => {
     if (isWebClient()) return;

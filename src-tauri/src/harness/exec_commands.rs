@@ -65,6 +65,17 @@ pub async fn chat_codex_servers(
             cmd.current_dir(workdir);
         }
         apply_provider_account(&app, &mut cmd, account.as_ref())?;
+        let codex_home = cmd
+            .get_envs()
+            .find_map(|(k, v)| {
+                if k == "CODEX_HOME" {
+                    v.map(std::path::PathBuf::from)
+                } else {
+                    None
+                }
+            })
+            .or_else(|| std::env::var_os("CODEX_HOME").map(std::path::PathBuf::from))
+            .or_else(|| crate::dirs_home().map(|h| std::path::PathBuf::from(h).join(".codex")));
         let output = output_within(&mut cmd, &command, EXEC_TIMEOUT)?;
         if !output.status.success() {
             let said = String::from_utf8_lossy(&output.stderr);
@@ -72,7 +83,10 @@ pub async fn chat_codex_servers(
         }
         let list: serde_json::Value = serde_json::from_slice(&output.stdout)
             .map_err(|e| format!("codex mcp list --json was not JSON: {e}"))?;
-        Ok(crate::memory_engine::chat_board::codex_chat_servers(&list))
+        Ok(crate::memory_engine::chat_board::codex_chat_servers_for_home(
+            &list,
+            codex_home.as_deref(),
+        ))
     })
     .await
     .map_err(|e| e.to_string())?

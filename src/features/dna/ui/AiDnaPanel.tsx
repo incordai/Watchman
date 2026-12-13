@@ -6,6 +6,13 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { Lock, Plus, RefreshCw, Search, Sparkles, User } from "../../../shared/ui/icons";
 import {
+  DEFAULT_ASSISTANT_NAME,
+  formatPronunciationInput,
+  loadWakeIdentity,
+  parsePronunciationInput,
+  saveWakeIdentity,
+} from "../../voice/model/wakeWord";
+import {
   ASSISTANT_GENDER_OPTIONS,
   DEFAULT_ASSISTANT_SETTINGS,
   fetchAssistantSettings,
@@ -57,7 +64,12 @@ export function AiDnaPanel() {
   const [showNewForm, setShowNewForm] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [aiSettings, setAiSettings] = useState<AssistantSettings>(DEFAULT_ASSISTANT_SETTINGS);
-  const [aiNameDraft, setAiNameDraft] = useState("");
+  const [aiNameDraft, setAiNameDraft] = useState(
+    () => loadWakeIdentity().name || DEFAULT_ASSISTANT_NAME,
+  );
+  const [pronunciationsDraft, setPronunciationsDraft] = useState(
+    () => formatPronunciationInput(loadWakeIdentity().pronunciations),
+  );
   const [aiGenderDraft, setAiGenderDraft] = useState("neutral");
   const [soul, setSoul] = useState<PermanentSoul | null>(null);
   const [emotion, setEmotion] = useState<SoulEmotionalState | null>(null);
@@ -85,13 +97,17 @@ export function AiDnaPanel() {
     setLoading(false);
     if (settingsRes.ok) {
       setAiSettings(settingsRes.data);
-      setAiNameDraft(settingsRes.data.assistant_name ?? "");
+      const resolved = (settingsRes.data.assistant_name ?? "").trim() || DEFAULT_ASSISTANT_NAME;
+      setAiNameDraft(resolved);
       setAiGenderDraft(settingsRes.data.assistant_gender ?? "neutral");
+      setPronunciationsDraft(formatPronunciationInput(loadWakeIdentity().pronunciations));
     }
     if (soulRes.ok) {
       setSoul(soulRes.data.soul);
       setEmotion(soulRes.data.emotion);
-      if (soulRes.data.soul.name) setAiNameDraft(soulRes.data.soul.name);
+      if (soulRes.data.soul.name?.trim()) {
+        setAiNameDraft(soulRes.data.soul.name.trim());
+      }
       if (soulRes.data.soul.gender) setAiGenderDraft(soulRes.data.soul.gender);
       setCoreIdentityDraft(soulRes.data.soul.core_identity);
       setWorldviewDraft(soulRes.data.soul.worldview);
@@ -111,13 +127,19 @@ export function AiDnaPanel() {
   const handleSaveIdentity = async (e: FormEvent) => {
     e.preventDefault();
     setSavingIdentity(true);
-    const trimmedName = aiNameDraft.trim();
+    const trimmedName = aiNameDraft.trim() || DEFAULT_ASSISTANT_NAME;
+    const parsedPronunciations = parsePronunciationInput(pronunciationsDraft);
+    const wakeSaved = saveWakeIdentity(
+      trimmedName,
+      parsedPronunciations.length > 0 ? parsedPronunciations : null,
+    );
+    setPronunciationsDraft(formatPronunciationInput(wakeSaved.pronunciations));
     const nextGender = aiGenderDraft || "neutral";
     const next: AssistantSettings = {
       ...aiSettings,
       assistant_name: trimmedName,
       assistant_gender: nextGender,
-      ...(trimmedName ? { onboarding_completed: true } : {}),
+      onboarding_completed: true,
     };
     const [settingsRes, soulRes] = await Promise.all([
       saveAssistantSettings(next),
@@ -143,10 +165,12 @@ export function AiDnaPanel() {
       setSoul(soulRes.data.soul);
       setEmotion(soulRes.data.emotion);
     }
-    const label = trimmedName || "Assistant";
+    const label = trimmedName || DEFAULT_ASSISTANT_NAME;
     const gLabel =
       ASSISTANT_GENDER_OPTIONS.find((o) => o.id === nextGender)?.label ?? nextGender;
-    setNotice(`Saved Permanent AI Soul: ${label} (${gLabel}) · Core locked against drift.`);
+    setNotice(
+      `Saved Permanent AI Soul: ${label} (${gLabel}) · Wake pronunciations: ${wakeSaved.pronunciations.join(", ")} · Core locked against drift.`,
+    );
   };
 
   const handleTestKbRag = async (e: FormEvent) => {
@@ -283,8 +307,19 @@ export function AiDnaPanel() {
               data-ai-dna-name-input
               value={aiNameDraft}
               onChange={(e) => setAiNameDraft(e.target.value)}
-              placeholder="e.g. budy"
-              className="w-44 rounded-md border border-content/15 bg-content/5 px-2.5 py-1 text-[12.5px] text-content placeholder:text-content/35 focus:border-accent focus:outline-none"
+              placeholder="Uma"
+              className="w-40 rounded-md border border-content/15 bg-content/5 px-2.5 py-1 text-[12.5px] text-content placeholder:text-content/35 focus:border-accent focus:outline-none"
+            />
+          </label>
+          <label className="flex flex-col gap-1 text-[11.5px] text-content/70">
+            <span>Wake Pronunciations (comma-separated, ~3 variants)</span>
+            <input
+              type="text"
+              data-ai-dna-pronunciations-input
+              value={pronunciationsDraft}
+              onChange={(e) => setPronunciationsDraft(e.target.value)}
+              placeholder="uma, ooma, oooma"
+              className="w-60 rounded-md border border-content/15 bg-content/5 px-2.5 py-1 text-[12.5px] text-content placeholder:text-content/35 focus:border-accent focus:outline-none"
             />
           </label>
           <div className="flex flex-col gap-1 text-[11.5px] text-content/70">
@@ -327,6 +362,10 @@ export function AiDnaPanel() {
             {soulExpanded ? "Hide Core Soul" : "Edit Core Soul"}
           </button>
         </div>
+
+        <p className="text-[11px] text-content/50">
+          Tip: Add ~3 pronunciation spellings (e.g. <code className="text-content/75">uma, ooma, oooma</code>) so &ldquo;Hey {aiNameDraft.trim() || DEFAULT_ASSISTANT_NAME}&rdquo; / &ldquo;Hi&rdquo; / &ldquo;OK&rdquo; wake-word activation understands your voice cleanly for Uma or any new name.
+        </p>
 
         {soulExpanded ? (
           <div data-ai-soul-editor className="grid gap-2.5 border-t border-content/10 pt-2.5 text-[12px]">

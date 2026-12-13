@@ -76,6 +76,18 @@ import { AssistantOnboardingCard } from "./AssistantOnboardingCard";
 import { AssistantFeedbackCard, shouldAutoShowFeedbackCheckIn } from "./AssistantFeedbackCard";
 import { useAssistantActivityTimeline } from "./AssistantActivityCards";
 import {
+  createQueuedChatMessage,
+  enqueueChatMessage,
+  popNextQueuedMessage,
+  queuedForChat,
+  removeQueuedChatMessage,
+  updateQueuedChatMessage,
+  type QueuedChatMessage,
+} from "../model/chatQueue";
+import { NewsBox } from "./NewsBox";
+import { RadarChartBox } from "./RadarChartBox";
+import { WeatherBox } from "./WeatherBox";
+import {
   computeLearnedMorningTime,
   currentGreetingSlot,
   detectOutboundDraftCommand,
@@ -694,6 +706,17 @@ function useChatPageController(params: {
   const activeChat = state.chats.find((c) => c.id === activeChatId) ?? null;
   const selectedChatDate = useMemo(() => chatDateKey(activeChat), [activeChat]);
   const [runningChatId, setRunningChatId] = useState<string | null>(null);
+  const dispatchingRef = useRef(false);
+  const [queuedMessages, setQueuedMessages] = useState<QueuedChatMessage[]>([]);
+  const queuedMessagesRef = useRef<QueuedChatMessage[]>([]);
+  const [editingQueuedId, setEditingQueuedId] = useState<string | null>(null);
+  const editingQueuedIdRef = useRef<string | null>(null);
+  editingQueuedIdRef.current = editingQueuedId;
+  const setQueue = useCallback((updater: (prev: QueuedChatMessage[]) => QueuedChatMessage[]) => {
+    const next = updater(queuedMessagesRef.current);
+    queuedMessagesRef.current = next;
+    setQueuedMessages(next);
+  }, []);
   const runningChat = state.chats.find((c) => c.id === runningChatId) ?? null;
   usePushChat(scope.storeKey, runningChat, live, busy);
   useReplyOnBar(runningChatId, runningChat?.title ?? "", busy, Boolean(live?.text));
@@ -706,8 +729,54 @@ function useChatPageController(params: {
   useChatSyncEffects({ pageScope, scope, state, store, access, busy, runningChatId, forgetHere: crud.forgetHere });
   const blocks = useMemo(() => buildTranscriptBlocks(activeChat, live, showAiView), [activeChat, live, showAiView]);
 
-  const send = (raw: string, attached: readonly Attachment[] = []): boolean => {
-    if (busy || (!raw.trim() && attached.length === 0)) return false;
+  const sendRef = useRef<(raw: string, attached?: readonly Attachment[], opts?: { bypassBusy?: boolean; targetChatId?: string }) => boolean>(() => false);
+
+  const drainNextQueued = useCallback((settledChatId: string) => {
+    if (abort.current !== null || dispatchingRef.current) return;
+    const { head, rest } = popNextQueuedMessage(
+      queuedMessagesRef.current,
+      settledChatId,
+      editingQueuedIdRef.current,
+    );
+    if (!head) return;
+    queuedMessagesRef.current = rest;
+    setQueuedMessages(rest);
+    sendRef.current(head.text, head.attached, { bypassBusy: true, targetChatId: settledChatId });
+  }, []);
+
+  const removeQueued = useCallback((id: string) => {
+    setQueue((prev) => removeQueuedChatMessage(prev, id));
+    setEditingQueuedId((cur) => (cur === id ? null : cur));
+  }, [setQueue]);
+
+  const saveQueuedEdit = useCallback((id: string, nextText: string) => {
+    setQueue((prev) => updateQueuedChatMessage(prev, id, nextText));
+    setEditingQueuedId(null);
+  }, [setQueue]);
+
+  const send = (
+    raw: string,
+    attached: readonly Attachment[] = [],
+    opts?: { bypassBusy?: boolean; targetChatId?: string },
+  ): boolean => {
+    if (!raw.trim() && attached.length === 0) return false;
+    if (!opts?.bypassBusy && (busy || abort.current !== null || dispatchingRef.current)) {
+      const targetKey = opts?.targetChatId ?? activeChatId ?? runningChatId;
+      const item = createQueuedChatMessage(targetKey, raw.trim(), attached);
+      setQueue((prev) => enqueueChatMessage(prev, item));
+      return true;
+    }
+    const targetChat = opts?.targetChatId
+      ? (access.load().chats.find((c) => c.id === opts.targetChatId) ?? activeChat)
+      : activeChat;
+    const handleSettled = (info?: { chatId: string; aborted: boolean }) => {
+      dispatchingRef.current = false;
+      if (personalAssistantEnabled) bumpFeedRefresh();
+      onTurnSettled?.();
+      if (info && !info.aborted) {
+        window.setTimeout(() => drainNextQueued(info.chatId), 0);
+      }
+    };
     // Zero-token local replay: if the user says "come again" / "can you repeat
     // that" / "say that again", re-read the previous assistant reply directly
     // instead of spending LLM tokens on a brand-new chat turn.
@@ -726,6 +795,7 @@ function useChatPageController(params: {
         return true;
       }
     }
+    dispatchingRef.current = true;
     const dispatch = async () => {
       // Fast local Hybrid RAG lookup (Haru + Tantivy BM25 + Embedder, bounded fail-soft)
       // so the LLM gets the exact Permanent Soul anchor + top 3 conversational guidance cards
@@ -763,13 +833,14 @@ function useChatPageController(params: {
           : "";
         const kbExtra = [soulOverride.trim(), kbWithHeader].filter(Boolean).join("\n\n") || undefined;
         const plainScope = kbExtra ? withExtraSystemContext(scope, kbExtra) : scope;
-        startChatTurn({
-          raw, attached, busy, harness, model, modelSettings: state.modelSettings, activeChat, scope: plainScope,
+        const started = startChatTurn({
+          raw, attached, busy: opts?.bypassBusy ? false : busy, harness, model, modelSettings: state.modelSettings, activeChat: targetChat, scope: plainScope,
           researchOn, whiteboardOn: wb.whiteboardOn, newChatWhiteboard: wb.newChatWhiteboard, transformPrompt,
           access, abortRef: abort, setActiveChatId, setNewChatWhiteboard: wb.setNewChatWhiteboard,
           setRunningChatId, setBusy, setLive, setResearchProgress,
-          onTurnSettled,
+          onTurnSettled: handleSettled,
         });
+        if (!started) dispatchingRef.current = false;
         return;
       }
       const routedSystemContext = assistant.classifyMessage(raw, undefined, kbRagBlock, soulOverride);
@@ -795,20 +866,20 @@ function useChatPageController(params: {
       if (/(?:\br\/[a-z0-9_]{2,32}\b|https?:\/\/)/i.test(raw)) {
         void pushResearchChatSignals([raw.slice(0, 400)]);
       }
-      startChatTurn({
-        raw, attached, busy, harness, model, modelSettings: state.modelSettings, activeChat, scope: turnScope,
-        researchOn, whiteboardOn: wb.whiteboardOn, newChatWhiteboard: wb.newChatWhiteboard, transformPrompt,
+      const started = startChatTurn({
+        raw, attached, busy: opts?.bypassBusy ? false : busy, harness, model, modelSettings: state.modelSettings, activeChat: targetChat, scope: turnScope,
+        researchOn, whiteboardOn: wb.whiteboardOn, newChatWhiteboard: wb.newChatWhiteboard,
+        liveContext: assistant.liveContext, transformPrompt,
         access, abortRef: abort, setActiveChatId, setNewChatWhiteboard: wb.setNewChatWhiteboard,
         setRunningChatId, setBusy, setLive, setResearchProgress,
-        onTurnSettled: () => {
-          bumpFeedRefresh();
-          onTurnSettled?.();
-        },
+        onTurnSettled: handleSettled,
       });
+      if (!started) dispatchingRef.current = false;
     };
     void dispatch();
     return true;
   };
+  sendRef.current = send;
   useChatBridgeAndTopBar({
     bridgeRef, activeChatId, onActiveChatChange, scopeIdPrefix: scope.idPrefix, access, pageRef, split,
     showTab: tabCtl.showTab, newChatTab: tabCtl.newChatTab, setActiveChatId, setProfileDismissed, setDraftResetToken, addToChat,
@@ -817,7 +888,8 @@ function useChatPageController(params: {
   return {
     state, scope, access, personalAssistantEnabled, homeWorkspaceId, assistant, carryOverDate, selectedChatDate,
     feedRefreshToken, bumpFeedRefresh, recordNotificationInHistory, tabCtl, browsing: browserBar?.active != null, sidebarChats, activeChatId, setActiveChatId,
-    activeChat, blocks, busy, harness, model, pickModel, researchOn, setResearchOn, researchProgress,
+    activeChat, blocks, busy, queuedMessages, editingQueuedId, setEditingQueuedId, removeQueued, saveQueuedEdit,
+    harness, model, pickModel, researchOn, setResearchOn, researchProgress,
     showAiView, setShowAiView,
     wb, profileStatus: profile.status, profileDismissed, setProfileDismissed, draftResetToken, quoteRequest,
     setQuoteRequest, confirm, setConfirm, crud, send, abort, addToChat,
@@ -1198,15 +1270,51 @@ function ChatMainSection(props: {
     enabled: showDailyTimeline,
     date: ctl.selectedChatDate,
     refreshToken: ctl.feedRefreshToken,
+    liveContext: ctl.assistant.liveContext,
     onAskToDraft,
     onActivityLoaded,
   });
   const combinedTimeline = useMemo(() => {
+    const visualItems = (ctl.activeChat?.messages ?? [])
+      .filter((m) => m.role === "assistant" && m.visualCards)
+      .map((m) => {
+        const vc = m.visualCards!;
+        return {
+          id: `chat-visual:${m.id}`,
+          timestampMs: m.at + 1,
+          node: (
+            <div className="flex flex-col gap-2" data-chat-turn-visuals={m.id}>
+              {vc.charts && vc.charts.length > 0 ? <RadarChartBox assets={vc.charts} /> : null}
+              {vc.weather && vc.news && vc.news.length > 0 ? (
+                <div className="wm-cards-duo">
+                  <WeatherBox weather={vc.weather} />
+                  <NewsBox
+                    items={vc.news}
+                    onAskAboutNews={(item) =>
+                      onAskToDraft(`Summarize and draft a note about "${item.title}" (${item.source}).`)
+                    }
+                  />
+                </div>
+              ) : vc.weather ? (
+                <WeatherBox weather={vc.weather} />
+              ) : vc.news && vc.news.length > 0 ? (
+                <NewsBox
+                  items={vc.news}
+                  onAskAboutNews={(item) =>
+                    onAskToDraft(`Summarize and draft a note about "${item.title}" (${item.source}).`)
+                  }
+                />
+              ) : null}
+            </div>
+          ),
+        };
+      });
+    const baseTimeline = visualItems.length > 0 ? [...inlineTimeline, ...visualItems] : inlineTimeline;
     const needsOnboarding =
       ctl.personalAssistantEnabled &&
       ctl.assistant.settingsLoaded &&
       !ctl.assistant.settings.onboarding_completed;
-    if (!needsOnboarding) return inlineTimeline;
+    if (!needsOnboarding) return baseTimeline;
     const onboardingItem = {
       id: "assistant-onboarding-inline",
       timestampMs: 0,
@@ -1218,14 +1326,16 @@ function ChatMainSection(props: {
         />
       ),
     };
-    return [onboardingItem, ...inlineTimeline];
+    return [onboardingItem, ...baseTimeline];
   }, [
+    ctl.activeChat?.messages,
     ctl.personalAssistantEnabled,
     ctl.assistant.settingsLoaded,
     ctl.assistant.settings,
     ctl.assistant.ownerName,
     ctl.assistant.setSettings,
     inlineTimeline,
+    onAskToDraft,
   ]);
   const showProfile = profileCardShown(
     ctl.profileStatus,
@@ -1334,6 +1444,11 @@ function ChatMainComposer(props: {
   onModelSettingsChange: (settings: Record<string, string>) => void;
 }) {
   const { ctl } = props;
+  const [editDraft, setEditDraft] = useState("");
+  const activeQueued = useMemo(
+    () => queuedForChat(ctl.queuedMessages, ctl.activeChatId),
+    [ctl.queuedMessages, ctl.activeChatId],
+  );
   return (
     <div data-chat-composer className="mx-auto w-full max-w-4xl shrink-0 p-1.5 pt-0">
       {props.renderComposer ? (
@@ -1347,6 +1462,71 @@ function ChatMainComposer(props: {
         <>
           {props.composerTop ? (
             <div className="max-h-[35vh] overflow-y-auto overscroll-contain">{props.composerTop}</div>
+          ) : null}
+          {activeQueued.length > 0 ? (
+            <div
+              data-chat-queued-strip="true"
+              className="mb-1.5 flex flex-col gap-1 rounded-lg border border-stroke/60 bg-content/[0.03] px-2.5 py-1.5"
+            >
+              <span className="text-[10.5px] font-semibold uppercase tracking-wide text-content/55">
+                Queued ({activeQueued.length}) · will send after current reply
+              </span>
+              {activeQueued.map((item) => {
+                const isEditing = ctl.editingQueuedId === item.id;
+                return (
+                  <div key={item.id} className="flex items-center justify-between gap-2 text-[12px] text-content/85">
+                    {isEditing ? (
+                      <input
+                        type="text"
+                        value={editDraft}
+                        onChange={(e) => setEditDraft(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter") {
+                            e.preventDefault();
+                            ctl.saveQueuedEdit(item.id, editDraft);
+                          } else if (e.key === "Escape") {
+                            ctl.setEditingQueuedId(null);
+                          }
+                        }}
+                        className="min-w-0 flex-1 rounded border border-stroke bg-transparent px-2 py-0.5 text-[12px] text-content outline-none focus:border-accent"
+                        aria-label="Edit queued message"
+                      />
+                    ) : (
+                      <span className="truncate">{item.text}</span>
+                    )}
+                    <div className="flex shrink-0 items-center gap-1">
+                      {isEditing ? (
+                        <button
+                          type="button"
+                          className="btn btn-ghost btn-xs text-accent"
+                          onClick={() => ctl.saveQueuedEdit(item.id, editDraft)}
+                        >
+                          Save
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          className="btn btn-ghost btn-xs"
+                          onClick={() => {
+                            setEditDraft(item.text);
+                            ctl.setEditingQueuedId(item.id);
+                          }}
+                        >
+                          Edit
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        className="btn btn-ghost btn-xs"
+                        onClick={() => ctl.removeQueued(item.id)}
+                      >
+                        Remove
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
           ) : null}
           <Composer
             compact
@@ -1368,7 +1548,7 @@ function ChatMainComposer(props: {
             allowedModelHarnesses={CHAT_HARNESSES}
             modelHarnessAvailable={isHarnessAvailable}
             busy={ctl.busy}
-            allowBusySubmit={false}
+            allowBusySubmit={true}
             draftResetToken={ctl.draftResetToken}
             onDraftChange={props.onDraftChange}
             onStop={() => ctl.abort.current?.abort()}

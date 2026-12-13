@@ -36,7 +36,7 @@ afterEach(() => {
 });
 
 describe("AssistantOnboardingCard", () => {
-  it("greets the owner, displays connected apps, saves the chosen name, and confirms naturally", async () => {
+  it("introduces Uma by default, displays connected apps, points rename to DNA, and saves onboarding on continue", async () => {
     let savedBody: AssistantSettings | undefined;
     vi.stubGlobal(
       "fetch",
@@ -70,30 +70,20 @@ describe("AssistantOnboardingCard", () => {
     await settle();
 
     expect(host.textContent).toContain("Hi Ravikash!");
+    expect(host.textContent).toContain("Uma");
+    expect(host.textContent).toContain("DNA");
     expect(host.textContent).toContain("Gmail");
     expect(host.textContent).toContain("WhatsApp");
     expect(host.textContent).toContain("Connected");
-    expect(host.textContent).toContain("Want to give me a name?");
-
+    expect(host.querySelector("[data-assistant-name-input]")).toBeNull();
     expect(host.querySelector("[data-greeting-dot-art]")).not.toBeNull();
     expect(host.querySelector("[data-greeting-spark]")?.textContent?.trim().length).toBeGreaterThan(10);
 
-    const input = host.querySelector<HTMLInputElement>("[data-assistant-name-input]")!;
-    act(() => {
-      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
-      setter.call(input, "budy");
-      input.dispatchEvent(new Event("input", { bubbles: true }));
-    });
-    act(() => host.querySelector<HTMLButtonElement>("[data-assistant-gender-option='male']")!.click());
-    act(() => host.querySelector<HTMLButtonElement>("[data-assistant-name-save]")!.click());
+    act(() => host.querySelector<HTMLButtonElement>("[data-assistant-onboarding-continue]")!.click());
     await settle();
 
-    expect(savedBody?.assistant_name).toBe("budy");
-    expect(savedBody?.assistant_gender).toBe("male");
+    expect(savedBody?.assistant_name).toBe("Uma");
     expect(savedBody?.onboarding_completed).toBe(true);
     expect(onSettingsSaved).toHaveBeenCalled();
-    expect(host.textContent).toContain("I'll save my name as budy.");
-    expect(host.textContent).toContain("It's official: I'm budy.");
-    expect(host.textContent).toContain("Anything top of mind?");
   });
 });

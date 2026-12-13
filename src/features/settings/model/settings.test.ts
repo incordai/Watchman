@@ -84,19 +84,21 @@ describe("follow-up behavior setting", () => {
     localStorage.removeItem(FOLLOW_UP_BEHAVIOR_KEY);
   });
 
-  it("defaults to steer", () => {
-    expect(FOLLOW_UP_BEHAVIOR_DEFAULT).toBe("steer");
-    expect(loadFollowUpBehavior()).toBe("steer");
+  it("defaults to auto (Smart Auto via Haru)", () => {
+    expect(FOLLOW_UP_BEHAVIOR_DEFAULT).toBe("auto");
+    expect(loadFollowUpBehavior()).toBe("auto");
   });
 
-  it("persists queue behavior", () => {
+  it("persists queue and steer behavior", () => {
     saveFollowUpBehavior("queue");
     expect(loadFollowUpBehavior()).toBe("queue");
+    saveFollowUpBehavior("steer");
+    expect(loadFollowUpBehavior()).toBe("steer");
   });
 
   it("ignores unknown stored values", () => {
     localStorage.setItem(FOLLOW_UP_BEHAVIOR_KEY, "interrupt");
-    expect(loadFollowUpBehavior()).toBe("steer");
+    expect(loadFollowUpBehavior()).toBe("auto");
   });
 });
 

@@ -29,6 +29,11 @@ import {
   followUpBehaviorFor,
   preferredFollowUp,
 } from "../../features/sessions/model/followUpSend";
+import {
+  classifyBusyFollowUpLocal,
+  extractRecentFilesFromSession,
+  requestHaruBusyRoute,
+} from "../../features/sessions/model/haruIntake";
 import { orchestrator } from "../../features/orchestration/model/orchestrator";
 import { orchEngine } from "../../features/orchestration/engine/orchEngine";
 import { pathKey } from "../../shared/lib/paths";
@@ -51,8 +56,20 @@ function wakeWaitingLead(v: ValidatedSubmitTurn): void {
   });
 }
 
-function enqueueBusyFollowUp(v: ValidatedSubmitTurn, input: SubmitSessionInput): true {
+function enqueueBusyFollowUp(
+  v: ValidatedSubmitTurn,
+  input: SubmitSessionInput,
+  priority: "tail" | "front" = "tail",
+): true {
   wakeWaitingLead(v);
+  const nextItem = {
+    id: crypto.randomUUID(),
+    text: v.text,
+    attachments: v.attachments,
+    noteCard: v.noteCard,
+    handoffCard: v.handoffCard,
+    intent: v.intent,
+  };
   input.setSessions((prev) =>
     prev.map((s) =>
       s.id === v.sessionId
@@ -61,17 +78,10 @@ function enqueueBusyFollowUp(v: ValidatedSubmitTurn, input: SubmitSessionInput):
             inboxCard: v.rawCommand ? s.inboxCard : undefined,
             noteCard: v.rawCommand ? s.noteCard : undefined,
             handoffCard: v.rawCommand ? s.handoffCard : undefined,
-            queuedMessages: [
-              ...(s.queuedMessages ?? []),
-              {
-                id: crypto.randomUUID(),
-                text: v.text,
-                attachments: v.attachments,
-                noteCard: v.noteCard,
-                handoffCard: v.handoffCard,
-                intent: v.intent,
-              },
-            ],
+            queuedMessages:
+              priority === "front"
+                ? [nextItem, ...(s.queuedMessages ?? [])]
+                : [...(s.queuedMessages ?? []), nextItem],
             queueStatus: s.queueStatus === "paused" ? "paused" : "active",
           }
         : s,
@@ -160,16 +170,79 @@ export function tryHandleBusyFollowUp(
     return false;
   }
   const steerable = isLiveHarness(v.current.harness) && canSteerHarness(v.current.harness);
+  const activeOrchestrator = Boolean(orchestrator.activeRun(v.sessionId));
+  const requested =
+    v.options?.followUpBehavior ?? preferredFollowUp(v.options?.alternateFollowUp === true);
+  const modeTurn = v.intent === "plan" || v.intent === "orchestrate" || v.operatorMatched;
   const followUpBehavior = followUpBehaviorFor({
-    requested:
-      v.options?.followUpBehavior ?? preferredFollowUp(v.options?.alternateFollowUp === true),
-    modeTurn: v.intent === "plan" || v.intent === "orchestrate" || v.operatorMatched,
+    requested,
+    modeTurn,
     worktreePreparing: Boolean(v.current.worktreePreparing),
     backgroundWork: Boolean(v.current.backgroundTasks?.length),
     compacting: Boolean(v.current.compacting),
     steerable,
   });
-  if (followUpBehavior === "queue") return enqueueBusyFollowUp(v, input);
+
+  if (followUpBehavior === "auto") {
+    const recentFiles = extractRecentFilesFromSession(v.current);
+    const immediate = classifyBusyFollowUpLocal(v.harnessText, recentFiles);
+    const applyDecision = (action: "steer" | "queue", reason: string) => {
+      if (action === "steer") {
+        if (steerable) {
+          input.enqueueHarnessEvent(v.sessionId, {
+            type: "status",
+            text: activeOrchestrator
+              ? `Steered into active Orchestrator Lead (Haru: ${reason})`
+              : `Steered into active task (Haru: ${reason})`,
+          });
+          input.flushHarnessEvents();
+          return steerBusyFollowUp(v, input);
+        }
+        input.enqueueHarnessEvent(v.sessionId, {
+          type: "status",
+          text: `Prioritized next in queue (Haru: ${reason})`,
+        });
+        input.flushHarnessEvents();
+        return enqueueBusyFollowUp(v, input, "front");
+      }
+      return enqueueBusyFollowUp(v, input, "tail");
+    };
+    if (immediate) {
+      return applyDecision(immediate.action, immediate.reason);
+    }
+    void requestHaruBusyRoute({
+      sessionId: v.sessionId,
+      cwd: v.initialWorkCwd,
+      prompt: v.harnessText,
+      recentFiles,
+      activeOrchestrator,
+    }).then((decision) => {
+      const latest = input.sessionsRef.current.find((s) => s.id === v.sessionId);
+      if (latest && (latest.busy || latest.compacting)) {
+        applyDecision(decision.action, decision.reason);
+      } else {
+        enqueueBusyFollowUp(v, input, "tail");
+      }
+    });
+    return true;
+  }
+
+  if (followUpBehavior === "queue") {
+    // On non-steerable harnesses (e.g. agy) when Smart Auto was active, prioritize same-task constraints at front of queue!
+    if (!steerable && requested === "auto") {
+      const recentFiles = extractRecentFilesFromSession(v.current);
+      const immediate = classifyBusyFollowUpLocal(v.harnessText, recentFiles);
+      if (immediate?.action === "steer") {
+        input.enqueueHarnessEvent(v.sessionId, {
+          type: "status",
+          text: `Prioritized next in queue (Haru: ${immediate.reason})`,
+        });
+        input.flushHarnessEvents();
+        return enqueueBusyFollowUp(v, input, "front");
+      }
+    }
+    return enqueueBusyFollowUp(v, input, "tail");
+  }
   if (!steerable) {
     input.enqueueHarnessEvent(v.sessionId, {
       type: "status",

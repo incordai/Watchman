@@ -6,6 +6,7 @@
 import { CHAT_ID_PREFIX } from "./chatMemory";
 import type { ChatFile } from "./chatFiles";
 import type { ChatUsage } from "./chatUsage";
+import type { ChatVisualPayload } from "./chatCardsData";
 import type { ExplainMeta } from "../../explain/model/explainTool";
 import { activeCli, activeModel } from "../../providers/model/activeCli";
 
@@ -42,6 +43,8 @@ export type ChatMessage = {
    * id (the card's seed), shown before the reply's text (`features/explain`, `ui/ChatPage.tsx`).
    */
   explains?: ChatExplain[];
+  /** Structured interactive visual boxes (market radar charts, local weather, news) attached to an assistant reply. */
+  visualCards?: ChatVisualPayload;
 };
 
 /** One explanation in a reply: its tool call's id and what it says. */

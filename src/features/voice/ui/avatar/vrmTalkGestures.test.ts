@@ -68,4 +68,24 @@ describe("the talking gestures", () => {
     run(TALK_GAP_MS[1] * 3);
     expect(played).toHaveLength(1);
   });
+
+  it("in code mode plays ONLY professional talk_* gestures and never casual talking_* poses", () => {
+    const played: string[] = [];
+    const talk = startTalkGestures({
+      canTalk: () => true,
+      codeMode: () => true,
+      gesture: (name) => played.push(name) > 0,
+      random: () => 0,
+      now: () => now,
+    });
+    for (let i = 0; i < 15; i += 1) {
+      run(TALK_GAP_MS[0] + TALK_CHECK_MS * 2);
+    }
+    talk.stop();
+    expect(played.length).toBeGreaterThanOrEqual(10);
+    for (const clip of played) {
+      expect(clip.startsWith("talk_"), `code mode must only play talk_*, got "${clip}"`).toBe(true);
+      expect(clip.startsWith("talking_"), `code mode must never play talking_*, got "${clip}"`).toBe(false);
+    }
+  });
 });

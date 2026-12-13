@@ -74,10 +74,12 @@ import { judgeChatReply, recordReplyJudgeTurn, SELF_CORRECT_MESSAGE } from "./re
 import { recordAutoTaskBenchmark } from "../../settings/model/modelUserBenchmark";
 import {
   extractWatchmanActionCalls,
-  fetchPersonalContextBlock,
+  fetchPersonalContextWithData,
   runWatchmanActionCalls,
   syncChatDetectedRelationshipAndMedia,
 } from "./personalTools";
+import { buildChatVisualsFromTurn, type ChatVisualPayload } from "./chatCardsData";
+import type { LiveSystemContext } from "./inagentClient";
 import type { ExplainMeta } from "../../explain/model/explainTool";
 
 export const REPLY_TIMEOUT_MS = 180_000;
@@ -140,6 +142,8 @@ export interface ReplyTurn {
   toolsUsed: string[];
   /** Captured outbound privacy & prompt preview for the Chat AI View inspector. */
   aiTrace?: ChatAiTrace;
+  /** Structured visual cards (charts, local weather, news) captured during this turn. */
+  visualCards?: ChatVisualPayload;
 }
 
 export const newReplyTurn = (): ReplyTurn => ({
@@ -225,6 +229,8 @@ export interface ReplyRequest {
   withResearch: boolean;
   /** The chat is in Whiteboard mode (whiteboard/model/whiteboardMode.ts): the reply is drawn on the board. */
   whiteboard?: boolean;
+  /** Optional live system context (weather, date/day) so weather questions render visual boxes. */
+  liveContext?: LiveSystemContext | null;
   signal: AbortSignal;
 }
 
@@ -388,7 +394,7 @@ async function buildReplyPromptInput(params: {
     .filter((s) => s.trim().length > 0)
     .join(" ")
     .slice(0, 360);
-  const [requestBlock, indexedDnaRes, personalContext] = await Promise.all([
+  const [requestBlock, indexedDnaRes, personalContextData] = await Promise.all([
     chatRequestBlock(req.text || req.asked, req.scope.save),
     req.scope.chatWindow && dnaLookupQuery.trim()
       ? queryScopedDna({
@@ -398,11 +404,15 @@ async function buildReplyPromptInput(params: {
           limit: 6,
         }).catch(() => null)
       : Promise.resolve(null),
-    !local ? fetchPersonalContextBlock(req.text || req.asked, req.signal).catch(() => "") : Promise.resolve(""),
+    !local
+      ? fetchPersonalContextWithData(req.text || req.asked, req.signal).catch(() => ({ block: "", researchRows: [] }))
+      : Promise.resolve({ block: "", researchRows: [] }),
     req.scope.chatWindow
       ? syncChatDetectedRelationshipAndMedia(req.text || req.asked, req.images.length > 0, req.signal).catch(() => false)
       : Promise.resolve(false),
   ]);
+  const personalContext = personalContextData.block;
+  const researchRows = personalContextData.researchRows;
   const indexedDnaLines: string[] = [];
   const rawDnaResults = indexedDnaRes?.ok ? (indexedDnaRes.data as { results?: unknown }).results : null;
   if (Array.isArray(rawDnaResults)) {
@@ -449,6 +459,7 @@ async function buildReplyPromptInput(params: {
   return {
     plainFor,
     prompt,
+    researchRows,
     profile: profile.status === "saved" ? profile.profile : undefined,
     privacyProtected: profile.status === "saved" ? profile.privacyProtected !== false : true,
   };
@@ -467,7 +478,14 @@ export async function produceReply(req: ReplyRequest, hooks: ReplyHooks, turn: R
   if (!req.asked.trim()) throw new Error("None of the files could be read, and the message had no words.");
 
   const { earlyReply, sources, news } = await resolveNewsAndLocalEarlyExit(req, hooks, local);
-  if (earlyReply !== null) return earlyReply;
+  if (earlyReply !== null) {
+    turn.visualCards = buildChatVisualsFromTurn({
+      userPrompt: req.text || req.asked,
+      news,
+      liveContext: req.liveContext,
+    });
+    return earlyReply;
+  }
 
   const answerer = findModel(model)?.name ?? model;
   const cwd = await chatWorkspaceDir();
@@ -481,12 +499,18 @@ export async function produceReply(req: ReplyRequest, hooks: ReplyHooks, turn: R
   });
   const reader = tools.localReader ? localWebReader : undefined;
   const findings = req.withResearch ? await researchFindings(req, hooks, turn, cwd, reader) : undefined;
-  const { plainFor, prompt, profile, privacyProtected } = await buildReplyPromptInput({
+  const { plainFor, prompt, researchRows, profile, privacyProtected } = await buildReplyPromptInput({
     req,
     agentTools: tools.agentTools,
     local,
     sources,
     news,
+  });
+  turn.visualCards = buildChatVisualsFromTurn({
+    userPrompt: req.text || req.asked,
+    news,
+    liveContext: req.liveContext,
+    researchRows: researchRows as Array<Record<string, unknown>>,
   });
 
   const webTool = tools.webTool;

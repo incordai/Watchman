@@ -64,6 +64,9 @@ pub struct NewsItem {
     /// The first of its "Questions & Answers".
     pub question: String,
     pub answer: String,
+    /// Optional article cover/thumbnail image URL when provided by the news source.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub image_url: String,
 }
 
 /// The section headings a TrendKia article's `content` carries, as plain lines.
@@ -85,6 +88,16 @@ fn clip(text: &str) -> String {
 /// article lacks stays empty.
 pub(crate) fn article_brief(item: &mut NewsItem, article: &Value) {
     item.summary = clip(article.get("summary").and_then(Value::as_str).unwrap_or(""));
+    if item.image_url.is_empty() {
+        for key in ["imageUrl", "image_url", "featuredImage", "featured_image", "image", "thumbnail"] {
+            if let Some(raw) = article.get(key).and_then(Value::as_str).map(str::trim) {
+                if raw.starts_with("https://") || raw.starts_with("http://") {
+                    item.image_url = raw.to_string();
+                    break;
+                }
+            }
+        }
+    }
     let content = article.get("content").and_then(Value::as_str).unwrap_or("");
     let lines: Vec<&str> = content
         .lines()
@@ -281,6 +294,11 @@ pub(crate) fn parse_articles(markdown: &str, topic: &str) -> Vec<NewsItem> {
                 item.url = url.trim().into();
             } else if let Some(category) = line.strip_prefix("- Category:") {
                 item.category = category.trim().into();
+            } else if let Some(img) = line.strip_prefix("- Image:") {
+                let raw = img.trim();
+                if raw.starts_with("https://") || raw.starts_with("http://") {
+                    item.image_url = raw.into();
+                }
             }
         }
     }

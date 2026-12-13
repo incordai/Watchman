@@ -4318,3 +4318,550 @@ html.theme-light .btw-burst {
     color: var(--color-content);
   }
 }
+
+/* ==========================================================================
+   Chat Visual Cards: Today Channel Strip, Radar Charts, Weather, News, Drafts
+   ========================================================================== */
+:root {
+  --wm-chart-blue: #3987e5;
+  --wm-chart-orange: #e06538;
+  --wm-chart-sage: oklch(74% 0.085 152);
+  --wm-chart-violet: #a78bfa;
+  --wm-chart-muted: color-mix(in srgb, var(--color-content) 60%, transparent);
+  --wm-chart-grid: color-mix(in srgb, var(--color-content) 10%, transparent);
+}
+
+html.theme-light {
+  --wm-chart-blue: #256ec9;
+  --wm-chart-orange: #d95224;
+  --wm-chart-sage: oklch(52% 0.095 152);
+  --wm-chart-violet: #7c3aed;
+  --wm-chart-muted: color-mix(in srgb, var(--color-content) 64%, transparent);
+  --wm-chart-grid: color-mix(in srgb, var(--color-content) 11%, transparent);
+}
+
+/* So Far Today Strip */
+.wm-today-strip {
+  border-radius: 13px;
+  padding: 9px 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.wm-today-strip-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: color-mix(in srgb, var(--color-content) 86%, transparent);
+}
+
+.wm-today-channels {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.wm-chan-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 28px;
+  padding: 0 9px;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: color-mix(in srgb, var(--color-content) 82%, transparent);
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+
+.wm-chan-pill:hover {
+  background: color-mix(in srgb, var(--color-accent) 10%, transparent);
+  border-color: color-mix(in srgb, var(--color-accent) 32%, transparent);
+  color: var(--color-content);
+}
+
+.wm-chan-pill[aria-pressed="true"] {
+  border-color: color-mix(in srgb, var(--color-accent) 42%, transparent);
+  background: color-mix(in srgb, var(--color-accent) 12%, transparent);
+  color: var(--color-content);
+}
+
+.wm-chan-pill.is-empty {
+  opacity: 0.58;
+}
+
+.wm-chan-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  background: color-mix(in srgb, var(--color-content) 12%, transparent);
+}
+
+.wm-chan-count.has-new {
+  background: color-mix(in srgb, var(--color-accent) 22%, transparent);
+  color: var(--color-accent);
+}
+
+.wm-chan-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--color-accent);
+  box-shadow: 0 0 8px var(--color-accent);
+}
+
+/* Liquid-Glass Inbox / Draft / Receipt Cards */
+.wm-msg-draft-card {
+  border-radius: 13px;
+  padding: 11px 13px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  transition: border-color 140ms ease;
+}
+
+.wm-msg-draft-card:hover {
+  border-color: color-mix(in srgb, var(--color-accent) 32%, transparent);
+}
+
+.wm-msg-card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11px;
+}
+
+.wm-msg-card-who {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.wm-incoming-quote {
+  border-left: 2px solid color-mix(in srgb, var(--color-content) 20%, transparent);
+  padding: 3px 0 3px 9px;
+  font-size: 11.5px;
+  line-height: 1.44;
+  color: var(--wm-chart-muted);
+}
+
+.wm-draft-box {
+  border-radius: 9px;
+  border: 1px solid color-mix(in srgb, var(--color-content) 10%, transparent);
+  background: color-mix(in srgb, var(--color-content) 4%, transparent);
+  padding: 8px 10px;
+}
+
+.wm-draft-box-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 10px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--wm-chart-muted);
+  margin-bottom: 4px;
+}
+
+/* Radar Chart Box */
+.wm-radar-box {
+  border-radius: 14px;
+  padding: 14px 16px 15px;
+  overflow: hidden;
+}
+
+.wm-asset-tabs-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding-bottom: 11px;
+  margin-bottom: 11px;
+  border-bottom: 1px solid color-mix(in srgb, var(--color-content) 10%, transparent);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.wm-asset-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 9px;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: color-mix(in srgb, var(--color-content) 74%, transparent);
+  font-size: 12px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+
+.wm-asset-tab:hover {
+  background: color-mix(in srgb, var(--color-accent) 9%, transparent);
+  border-color: color-mix(in srgb, var(--color-accent) 28%, transparent);
+  color: var(--color-content);
+}
+
+.wm-asset-tab[aria-selected="true"] {
+  border-color: color-mix(in srgb, var(--color-accent) 42%, transparent);
+  background: color-mix(in srgb, var(--color-accent) 12%, transparent);
+  color: var(--color-content);
+}
+
+.wm-dir-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 6px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+}
+
+.wm-dir-up {
+  background: color-mix(in srgb, var(--wm-chart-sage) 18%, transparent);
+  color: var(--wm-chart-sage);
+}
+
+.wm-dir-down {
+  background: color-mix(in srgb, var(--wm-chart-orange) 18%, transparent);
+  color: var(--wm-chart-orange);
+}
+
+.wm-dir-neutral {
+  background: color-mix(in srgb, var(--color-content) 12%, transparent);
+  color: var(--wm-chart-muted);
+}
+
+.wm-two-asset-stack {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+@media (max-width: 720px) {
+  .wm-two-asset-stack {
+    grid-template-columns: 1fr;
+  }
+}
+
+.wm-chart-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+
+.wm-asset-price {
+  font-size: 22px;
+  font-weight: 650;
+  letter-spacing: -0.025em;
+  font-variant-numeric: tabular-nums;
+}
+
+.wm-up-text { color: var(--wm-chart-sage); }
+.wm-down-text { color: var(--wm-chart-orange); }
+
+.wm-ai-outlook-box {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 10px;
+  border-radius: 10px;
+  border: 1px solid color-mix(in srgb, var(--color-content) 12%, transparent);
+  background: color-mix(in srgb, var(--color-content) 4%, transparent);
+}
+
+.wm-ai-meter-track {
+  height: 5px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--color-content) 10%, transparent);
+  display: flex;
+  overflow: hidden;
+  gap: 1.5px;
+}
+
+.wm-chart-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.wm-tf-pills {
+  display: inline-flex;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 8px;
+  background: transparent;
+}
+
+.wm-tf-btn {
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--wm-chart-muted);
+  font-size: 11px;
+  font-weight: 600;
+  padding: 3px 8px;
+  border-radius: 6px;
+  cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+
+.wm-tf-btn:hover {
+  background: color-mix(in srgb, var(--color-accent) 9%, transparent);
+  color: var(--color-content);
+}
+
+.wm-tf-btn[aria-pressed="true"] {
+  border-color: color-mix(in srgb, var(--color-accent) 35%, transparent);
+  background: color-mix(in srgb, var(--color-accent) 11%, transparent);
+  color: var(--color-content);
+}
+
+.wm-scaled-chart {
+  position: relative;
+  padding: 8px 66px 6px 6px;
+  border-radius: 10px;
+  border: 1px solid color-mix(in srgb, var(--color-content) 8%, transparent);
+  background: color-mix(in srgb, var(--color-background) 28%, transparent);
+}
+
+.wm-chart-svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  cursor: crosshair;
+  touch-action: none;
+  overflow: visible;
+}
+
+.wm-scale-tick {
+  position: absolute;
+  right: 8px;
+  width: 56px;
+  text-align: right;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  color: var(--wm-chart-muted);
+  pointer-events: none;
+}
+
+.wm-tick-top { top: 8px; }
+.wm-tick-mid { top: 50%; transform: translateY(-50%); }
+.wm-tick-bot { bottom: 7px; }
+
+.wm-hover-callout {
+  position: absolute;
+  top: 8px;
+  left: 10px;
+  padding: 4px 8px;
+  border-radius: 7px;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+  background: color-mix(in srgb, var(--color-background) 84%, transparent);
+  border: 1px solid color-mix(in srgb, var(--color-content) 16%, transparent);
+  backdrop-filter: blur(12px);
+  display: inline-flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.wm-subcharts-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
+  gap: 8px;
+}
+
+@media (max-width: 720px) {
+  .wm-subcharts-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.wm-subchart-card {
+  border-radius: 10px;
+  border: 1px solid color-mix(in srgb, var(--color-content) 8%, transparent);
+  background: color-mix(in srgb, var(--color-background) 24%, transparent);
+  padding: 8px 10px;
+}
+
+.wm-levels-grid {
+  margin-top: 10px;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+@media (max-width: 680px) {
+  .wm-levels-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.wm-level-track-card {
+  padding: 7px 9px;
+  border-radius: 8px;
+  border: 1px solid color-mix(in srgb, var(--color-content) 8%, transparent);
+  background: color-mix(in srgb, var(--color-content) 3%, transparent);
+}
+
+.wm-range-track {
+  position: relative;
+  height: 5px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--color-content) 11%, transparent);
+}
+
+.wm-range-fill {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  border-radius: 999px;
+  background: linear-gradient(90deg, var(--wm-chart-blue), var(--wm-chart-sage));
+}
+
+.wm-range-pin {
+  position: absolute;
+  top: 50%;
+  width: 9px;
+  height: 9px;
+  border-radius: 999px;
+  transform: translate(-50%, -50%);
+  background: var(--color-content);
+  border: 2px solid var(--wm-chart-blue);
+  box-shadow: 0 0 8px rgb(57 135 229 / 0.6);
+}
+
+/* Weather & News Boxes */
+.wm-cards-duo {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr);
+  gap: 10px;
+  align-items: start;
+}
+
+@media (max-width: 780px) {
+  .wm-cards-duo {
+    grid-template-columns: 1fr;
+  }
+}
+
+.wm-weather-box,
+.wm-news-box {
+  border-radius: 14px;
+  padding: 13px 15px;
+}
+
+.wm-weather-curve-wrap {
+  border-radius: 10px;
+  border: 1px solid color-mix(in srgb, var(--color-content) 8%, transparent);
+  background: color-mix(in srgb, var(--color-background) 24%, transparent);
+  padding: 8px 10px 6px;
+  margin-bottom: 10px;
+}
+
+.wm-weather-hours {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 4px;
+  margin-top: 4px;
+  text-align: center;
+  font-size: 10px;
+  color: var(--wm-chart-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.wm-weather-gauges {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 7px;
+}
+
+.wm-w-gauge {
+  padding: 6px 8px;
+  border-radius: 8px;
+  border: 1px solid color-mix(in srgb, var(--color-content) 8%, transparent);
+  background: color-mix(in srgb, var(--color-content) 3%, transparent);
+}
+
+.wm-mini-bar {
+  height: 4px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--color-content) 10%, transparent);
+  overflow: hidden;
+}
+
+.wm-mini-bar > span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+}
+
+.wm-news-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  padding: 8px 9px;
+  border-radius: 10px;
+  border: 1px solid color-mix(in srgb, var(--color-content) 8%, transparent);
+  background: color-mix(in srgb, var(--color-content) 3%, transparent);
+  transition: background-color 140ms ease, border-color 140ms ease;
+}
+
+.wm-news-item:hover {
+  background: color-mix(in srgb, var(--color-content) 6.5%, transparent);
+  border-color: color-mix(in srgb, var(--color-accent) 30%, transparent);
+}
+
+.wm-source-badge {
+  width: 24px;
+  height: 24px;
+  border-radius: 7px;
+  display: grid;
+  place-items: center;
+  font-size: 11px;
+  font-weight: 700;
+  flex-shrink: 0;
+  border: 1px solid color-mix(in srgb, var(--color-content) 14%, transparent);
+  background: color-mix(in srgb, var(--color-content) 8%, transparent);
+}
+
+.wm-news-thumb {
+  width: 68px;
+  height: 50px;
+  border-radius: 8px;
+  object-fit: cover;
+  flex-shrink: 0;
+  border: 1px solid color-mix(in srgb, var(--color-content) 14%, transparent);
+  background: color-mix(in srgb, var(--color-content) 6%, transparent);
+}

@@ -7,11 +7,11 @@ import { useEffect, useState } from "react";
 import { ConnectorBrandIcon } from "../../../shared/ui/ConnectorBrandIcon";
 import { Check, Sparkles, X } from "../../../shared/ui/icons";
 import {
-  ASSISTANT_GENDER_OPTIONS,
   currentGreetingSlot,
   saveAssistantSettings,
   type AssistantSettings,
 } from "../model/assistantModes";
+import { DEFAULT_ASSISTANT_NAME } from "../../voice/model/wakeWord";
 import {
   fetchConnectedAppsSummary,
   type ConnectedAppBadge,
@@ -35,12 +35,10 @@ export function AssistantOnboardingCard({
   onSettingsSaved,
 }: AssistantOnboardingCardProps) {
   const [apps, setApps] = useState<ConnectedAppBadge[]>([]);
-  const [nameDraft, setNameDraft] = useState(settings.assistant_name ?? "");
-  const [genderDraft, setGenderDraft] = useState(settings.assistant_gender ?? "neutral");
   const [saving, setSaving] = useState(false);
-  const [confirmedName, setConfirmedName] = useState<string | null>(null);
   const [dismissed, setDismissed] = useState(false);
   const slot = currentGreetingSlot();
+  const assistantName = settings.assistant_name?.trim() || DEFAULT_ASSISTANT_NAME;
 
   useEffect(() => {
     const controller = new AbortController();
@@ -51,146 +49,84 @@ export function AssistantOnboardingCard({
   }, []);
 
   if (dismissed) return null;
-  if (settings.onboarding_completed && !confirmedName) return null;
+  if (settings.onboarding_completed) return null;
 
   const greetingName = ownerName?.trim() || "there";
 
-  const commitName = async (rawName: string) => {
-    const chosen = rawName.trim();
+  const completeOnboarding = async () => {
     setSaving(true);
     const next: AssistantSettings = {
       ...settings,
-      assistant_name: chosen,
-      assistant_gender: genderDraft || "neutral",
+      assistant_name: assistantName,
       onboarding_completed: true,
     };
     const res = await saveAssistantSettings(next);
     setSaving(false);
     const saved = res.ok ? res.data : next;
     onSettingsSaved(saved);
-    if (chosen) {
-      setConfirmedName(chosen);
-    } else {
-      setDismissed(true);
-    }
+    setDismissed(true);
   };
 
   return (
     <section
       data-assistant-onboarding
-      aria-label="Meet your personal assistant"
+      aria-label={`Meet ${assistantName}`}
       className="w-full py-2 text-[13px] leading-relaxed text-content"
     >
       <div className="mb-1.5 flex items-center justify-between gap-2">
         <div className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-accent">
           <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
-          <span>{confirmedName ? confirmedName : "Personal Assistant"}</span>
+          <span>{assistantName} · Personal Assistant</span>
         </div>
         <button
           type="button"
           aria-label="Dismiss welcome"
-          onClick={() => void commitName(nameDraft)}
-          className="rounded p-0.5 text-content/40 hover:bg-content/10 hover:text-content"
+          onClick={() => void completeOnboarding()}
+          className="btn btn-ghost btn-xs p-0.5 text-content/45 hover:text-content"
         >
           <X className="h-3.5 w-3.5" aria-hidden="true" />
         </button>
       </div>
 
-      {confirmedName ? (
-        <div data-assistant-onboarding-confirmed className="space-y-2.5 text-content/90">
-          <GreetingDotArt slot={slot} assistantName={confirmedName} ownerName={ownerName} compact />
-          <div className="space-y-1">
-            <p>I&apos;ll save my name as <strong className="font-semibold text-content">{confirmedName}</strong>.</p>
-            <p>It&apos;s official: I&apos;m <strong className="font-semibold text-content">{confirmedName}</strong>.</p>
-            <p className="text-content/75">I&apos;ll start looking for ways to help. Anything top of mind?</p>
-          </div>
-        </div>
-      ) : (
-        <div className="space-y-2.5">
-          <GreetingDotArt slot={slot} ownerName={ownerName} compact />
-          <p className="text-content/95">
-            Hi <strong className="font-semibold text-content">{greetingName}</strong>! I&apos;m your personal AI assistant. I can spot ways to help before you ask and learn to get work done your way.
-          </p>
-          <p className="text-[12.5px] text-content/75">
-            I can stay on top of important emails, WhatsApp messages, and your research radar with apps you choose to connect. You can always manage these apps in settings.
-          </p>
+      <div className="space-y-2.5">
+        <GreetingDotArt slot={slot} assistantName={assistantName} ownerName={ownerName} compact />
+        <p className="text-content/95">
+          Hi <strong className="font-semibold text-content">{greetingName}</strong>! I&apos;m{" "}
+          <strong className="font-semibold text-content">{assistantName}</strong>, your personal AI assistant. I can spot ways to help before you ask, check or coordinate your coding stations, and stay hands-free whenever you call{" "}
+          <strong className="font-semibold text-content">&ldquo;Hey {assistantName}&rdquo;</strong>.
+        </p>
+        <p className="text-[12.5px] text-content/75">
+          You can change my name or tune voice pronunciations anytime on the{" "}
+          <strong className="font-medium text-content/90">DNA</strong> page.
+        </p>
 
-          {apps.length > 0 ? (
-            <div data-onboarding-connected-apps className="flex flex-wrap items-center gap-3 pt-0.5 text-[12px]">
-              {apps.map((app) => (
-                <span key={app.id} className="inline-flex items-center gap-1.5">
-                  <ConnectorBrandIcon brand={app.id} className="size-3.5 shrink-0" />
-                  <span className="font-medium text-content">{app.label}</span>
-                  <span className="inline-flex items-center gap-0.5 text-[11px] font-medium text-emerald-500 dark:text-emerald-400">
-                    <Check className="h-3 w-3" aria-hidden="true" />
-                    <span>Connected</span>
-                  </span>
+        {apps.length > 0 ? (
+          <div data-onboarding-connected-apps className="flex flex-wrap items-center gap-3 pt-0.5 text-[12px]">
+            {apps.map((app) => (
+              <span key={app.id} className="inline-flex items-center gap-1.5">
+                <ConnectorBrandIcon brand={app.id} className="size-3.5 shrink-0" />
+                <span className="font-medium text-content">{app.label}</span>
+                <span className="inline-flex items-center gap-0.5 text-[11px] font-medium text-emerald-500 dark:text-emerald-400">
+                  <Check className="h-3 w-3" aria-hidden="true" />
+                  <span>Connected</span>
                 </span>
-              ))}
-            </div>
-          ) : null}
+              </span>
+            ))}
+          </div>
+        ) : null}
 
-          <form
-            className="flex flex-wrap items-center gap-2 pt-1"
-            onSubmit={(e) => {
-              e.preventDefault();
-              if (!saving) void commitName(nameDraft);
-            }}
+        <div className="flex flex-wrap items-center gap-2 pt-1">
+          <button
+            type="button"
+            data-assistant-onboarding-continue
+            disabled={saving}
+            onClick={() => void completeOnboarding()}
+            className="btn btn-ghost btn-xs"
           >
-            <label htmlFor="assistant-onboarding-name" className="text-[12.5px] font-medium text-content">
-              Want to give me a name?
-            </label>
-            <input
-              id="assistant-onboarding-name"
-              data-assistant-name-input
-              type="text"
-              value={nameDraft}
-              disabled={saving}
-              onChange={(e) => setNameDraft(e.target.value)}
-              placeholder="e.g. budy"
-              className="w-36 rounded-md border border-stroke bg-content/[0.04] px-2.5 py-1 text-[12.5px] text-content outline-none focus:border-accent"
-            />
-            <div role="group" aria-label="Assistant gender" className="inline-flex items-center gap-1">
-              {ASSISTANT_GENDER_OPTIONS.map((opt) => {
-                const active = genderDraft === opt.id;
-                return (
-                  <button
-                    key={opt.id}
-                    type="button"
-                    data-assistant-gender-option={opt.id}
-                    aria-pressed={active}
-                    disabled={saving}
-                    onClick={() => setGenderDraft(opt.id)}
-                    className={`rounded-md border px-2 py-0.5 text-[11px] transition-colors ${
-                      active
-                        ? "border-accent bg-accent/15 font-medium text-accent"
-                        : "border-stroke bg-content/[0.03] text-content/65 hover:text-content"
-                    }`}
-                  >
-                    {opt.label}
-                  </button>
-                );
-              })}
-            </div>
-            <button
-              type="submit"
-              data-assistant-name-save
-              disabled={saving || !nameDraft.trim()}
-              className="btn btn-primary btn-xs"
-            >
-              {saving ? "Saving…" : "Save name"}
-            </button>
-            <button
-              type="button"
-              disabled={saving}
-              onClick={() => void commitName("")}
-              className="text-[11.5px] text-content/50 hover:text-content"
-            >
-              Skip
-            </button>
-          </form>
+            {saving ? "Saving…" : `Continue with ${assistantName}`}
+          </button>
         </div>
-      )}
+      </div>
     </section>
   );
 }

@@ -32,6 +32,7 @@ import {
   PAUSE_GESTURE_DELAY_MS,
   spokenClipAllowed,
 } from "../model/workGestures";
+import { activeVoiceSurface } from "../model/voiceSurface";
 
 /**
  * A mouse press on a voice button leaves focus where it was (the chat box), as
@@ -154,7 +155,8 @@ function useVoiceSpeechAndGestures(busy: boolean) {
   useEffect(
     () =>
       subscribeSpokenReply((text, clip) => {
-        if (spokenClipAllowed(clip, speechStateRef.current.busy)) {
+        const codeMode = activeVoiceSurface()?.startsWith("station") ?? false;
+        if (spokenClipAllowed(clip, speechStateRef.current.busy, codeMode)) {
           saidLine.push(text, clip);
         }
       }),

@@ -23,6 +23,11 @@ import {
 } from "../../features/sessions/model/checkpoint";
 import { isProviderFailureText } from "../../features/sessions/model/plan";
 import { saveSessionTurn } from "../../features/sessions/model/sessionMemory";
+import {
+  extractRecentFilesFromSession,
+  updateHaruCompactState,
+} from "../../features/sessions/model/haruIntake";
+import { emitCodingLiveEvent } from "../../features/chat/model/codingBridge";
 import { closeRun } from "../../features/sessions/model/sessionRunLog";
 import { runAutoSnapshot } from "../../features/browser/model/autoSnapshot";
 import { orchestrator } from "../../features/orchestration/model/orchestrator";
@@ -237,6 +242,24 @@ export async function settleTurnInFinally(
     await stopHarnessSession(v.current.harness, v.sessionId).catch(() => undefined);
   }
   await flushSessionCheckpoint(v.sessionId);
+  if (!failed && !orchestrator.activeRun(v.sessionId)) {
+    const settledSnap = input.sessionsRef.current.find((s) => s.id === v.sessionId);
+    if (settledSnap) {
+      const replySummary = lastAssistantTextInTurn(settledSnap).replace(/\s+/g, " ").trim().slice(0, 380);
+      const touchedFiles = extractRecentFilesFromSession(settledSnap);
+      if (replySummary) {
+        emitCodingLiveEvent(v.sessionId, state.workCwd, "reply", replySummary);
+      }
+      if (replySummary || touchedFiles.length > 0) {
+        await updateHaruCompactState({
+          sessionId: v.sessionId,
+          cwd: state.workCwd,
+          compactState: replySummary || undefined,
+          touchedFiles,
+        });
+      }
+    }
+  }
   input.setSessions((prev) => prev.map((s) => finalizeSessionAfterTurn(s, ctx, state)));
   if (
     state.proposalDraft?.engine &&

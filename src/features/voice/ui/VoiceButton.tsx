@@ -8,6 +8,7 @@ import { ChevronDown, LoaderCircle, Mic } from "../../../shared/ui/icons";
 import { Popover } from "../../../shared/ui/Popover";
 import { Switch } from "../../memory/ui/Switch";
 import { isWebClient } from "../../../platform/web/mode";
+import { windowIsServing } from "../../../platform/tauri/serving";
 import { Dictation, spokenSend, type DictationState } from "../model/dictation";
 import { speechUnavailableText } from "../model/modelDownloads";
 import { languageCode, type VoiceStatus } from "../model/voiceEngine";
@@ -53,8 +54,15 @@ import {
   saveAutoSendMs,
   saveLiveWorkNarration,
   saveSpokenSend,
+  saveWakeWordEnabled,
   subscribeVoicePreferences,
 } from "../model/voicePreferences";
+import {
+  loadWakeIdentity,
+  subscribeWakeIdentity,
+  WakeWordListener,
+  type WakeWordMatch,
+} from "../model/wakeWord";
 import { workNarrator } from "../model/workNarration";
 import { clearError, reportError } from "../../notifications/model/errorNotices";
 import { heardOverTheVoice, isVoiceEcho } from "../model/voiceEcho";
@@ -87,6 +95,9 @@ type VoiceSurfaceParticipant = {
   panelOwner: { end: () => void };
   scope: () => VoiceScope | null;
   isShown: () => boolean;
+  isListening: () => boolean;
+  isReady: () => boolean;
+  openFromWake: (remainder: string) => void;
   adopt: (muted: boolean) => void;
   yieldToTransfer: () => void;
   pauseForOtherPage: () => void;
@@ -100,6 +111,62 @@ type VoiceSurfaceParticipant = {
  */
 let handsFreeFollow: { active: boolean; muted: boolean } = { active: false, muted: false };
 const voiceParticipants = new Set<VoiceSurfaceParticipant>();
+let standbyWakeListener: WakeWordListener | null = null;
+
+function pickWakeTargetParticipant(): VoiceSurfaceParticipant | null {
+  const surface = activeVoiceSurface();
+  const bySurface = surface ? findParticipantForSurface(surface) : null;
+  if (bySurface && bySurface.isShown()) return bySurface;
+  for (const participant of voiceParticipants) {
+    if (participant.isShown()) return participant;
+  }
+  return bySurface ?? [...voiceParticipants][0] ?? null;
+}
+
+function handleStandbyWake(match: WakeWordMatch): void {
+  const target = pickWakeTargetParticipant();
+  if (!target) return;
+  target.openFromWake(match.remainder);
+}
+
+let wakeStandbyRun = 0;
+
+function syncWakeWordStandby(): void {
+  const prefs = loadVoicePreferences();
+  const anyListening = [...voiceParticipants].some((p) => p.isListening());
+  const anyReady = [...voiceParticipants].some((p) => p.isReady());
+  const hasMic = typeof navigator !== "undefined" && Boolean(navigator.mediaDevices?.getUserMedia);
+  const shouldListen =
+    prefs.wakeWordEnabled &&
+    hasMic &&
+    !isWebClient() &&
+    anyReady &&
+    !voicePanelOwner &&
+    !handsFreeFollow.active &&
+    !anyListening &&
+    voiceParticipants.size > 0;
+
+  const run = ++wakeStandbyRun;
+  if (!shouldListen) {
+    standbyWakeListener?.stop();
+    standbyWakeListener = null;
+    return;
+  }
+  void windowIsServing().then((serving) => {
+    if (serving || run !== wakeStandbyRun) return;
+    if (voicePanelOwner || handsFreeFollow.active) return;
+    if (!standbyWakeListener) {
+      standbyWakeListener = new WakeWordListener({
+        language: () => languageCode(dictationLanguage()),
+        identity: loadWakeIdentity,
+        onWake: handleStandbyWake,
+      });
+    }
+    if (!standbyWakeListener.isRunning()) {
+      void standbyWakeListener.start();
+    }
+  });
+}
 
 function findParticipantForSurface(surface: ActiveVoiceSurface): VoiceSurfaceParticipant | null {
   if (!isConversationSurface(surface)) return null;
@@ -152,6 +219,8 @@ subscribeActiveVoiceSurface((next) => {
 /** Tests only: resets hands-free page-follow state between tests. */
 export function resetHandsFreeFollowForTests(): void {
   handsFreeFollow = { active: false, muted: false };
+  standbyWakeListener?.stop();
+  standbyWakeListener = null;
 }
 
 export function onShownPage(el: Element | null): boolean {
@@ -221,6 +290,7 @@ type DictationFlowDeps = {
   dictationRef: MutableRefObject<Dictation | null>;
   voiceModeRef: MutableRefObject<boolean>;
   autoRef: MutableRefObject<boolean>;
+  asleepRef: MutableRefObject<boolean>;
   unsent: MutableRefObject<boolean>;
   speaking: MutableRefObject<boolean>;
   transcribing: MutableRefObject<boolean>;
@@ -350,6 +420,7 @@ function createVoiceRouterInstance(
       deps.armSend();
     },
     spokenSend: (text) => (loadVoicePreferences().spokenSend ? spokenSend(text) : { text, send: false }),
+    isSleeping: () => deps.asleepRef.current,
   });
 }
 
@@ -558,6 +629,8 @@ function handleVoiceButtonCommand(command: VoiceCommand, heard: string, ctx: Com
   return true;
 }
 
+const wakeIdentitySnapshot = () => JSON.stringify(loadWakeIdentity());
+
 function VoiceHandsFreePopover({
   anchor,
   prefs,
@@ -567,6 +640,10 @@ function VoiceHandsFreePopover({
   prefs: VoicePrefs;
   onDismiss: () => void;
 }) {
+  const wakeIdentity = JSON.parse(
+    useSyncExternalStore(subscribeWakeIdentity, wakeIdentitySnapshot, wakeIdentitySnapshot),
+  ) as ReturnType<typeof loadWakeIdentity>;
+  const wakeName = wakeIdentity.name || "Uma";
   return (
     <Popover
       anchor={anchor}
@@ -610,6 +687,19 @@ function VoiceHandsFreePopover({
         <Switch label="Say send or go to send" on={prefs.spokenSend} onChange={saveSpokenSend} />
       </div>
       <div className="flex items-center gap-3 px-2 py-1.5">
+        <span className="min-w-0 flex-1 text-[12.5px] text-content/75">
+          Wake word (“Hey {wakeName}”)
+        </span>
+        <Switch
+          label={`Wake word Hey ${wakeName}`}
+          on={prefs.wakeWordEnabled}
+          onChange={(on) => {
+            saveWakeWordEnabled(on);
+            syncWakeWordStandby();
+          }}
+        />
+      </div>
+      <div className="flex items-center gap-3 px-2 py-1.5">
         <span className="min-w-0 flex-1 text-[12.5px] text-content/75">Explain work live</span>
         <Switch
           label="Explain work live"
@@ -624,7 +714,7 @@ function VoiceHandsFreePopover({
       <div role="group" aria-label="What you can say" data-voice-command-guide="">
         <div className="px-2 pt-1 text-[11px] font-medium text-content/45">What you can say</div>
         <p className="px-2 pb-1 text-[11px] leading-snug text-content/45">
-          Say it on its own. Inside a sentence it goes to the agent.
+          Say “Hey {wakeName}” to start hands-free, or just “{wakeName}” while sleeping.
         </p>
         {voiceCommandGuide().map((row) => (
           <div key={row.command} className="px-2 py-1 text-[12px] leading-snug">
@@ -832,11 +922,13 @@ function useVoiceSendHold(
 
 type VoiceModeControllerOpts = {
   ready: boolean;
+  wakeWordEnabled: boolean;
   status: VoiceStatus | null;
   listening: boolean;
   auto: boolean;
   stopped: boolean;
   sessionId?: string;
+  handlers: MutableRefObject<VoiceHandlers>;
   autoRef: MutableRefObject<boolean>;
   voiceModeRef: MutableRefObject<boolean>;
   routerRef: MutableRefObject<VoiceRouter | null>;
@@ -861,6 +953,8 @@ function openVoicePanelSession(
   if (voicePanelOwner && voicePanelOwner !== panelOwner.current) voicePanelOwner.end();
   voicePanelOwner = panelOwner.current;
   handsFreeFollow = { active: true, muted: false };
+  standbyWakeListener?.stop();
+  standbyWakeListener = null;
   opts.setVoiceError(null);
   setVoiceModeOpen(true, opts.sessionId);
   opts.setVoiceMode(true);
@@ -957,6 +1051,7 @@ function closeVoicePanelSession(
   setChatMode(false);
   opts.setVoiceMode(false);
   markCharacterLeft();
+  queueMicrotask(syncWakeWordStandby);
 }
 
 function runVoiceGoodbyeSequence(
@@ -1058,6 +1153,16 @@ function useVoiceModeController(
     whenReady(() => {
       if (mounted.current) openVoicePanelSession(latestOpts.current, panelOwner, startHandsFree);
     });
+  const openVoiceModeFromWake = (remainder: string) =>
+    whenReady(() => {
+      if (!mounted.current) return;
+      openVoicePanelSession(latestOpts.current, panelOwner, startHandsFree);
+      const clean = remainder.trim();
+      if (clean) {
+        latestOpts.current.handlers.current.onText(clean);
+        latestOpts.current.handlers.current.onSend?.();
+      }
+    });
   const endVoiceMode = () => closeVoicePanelSession(latestOpts.current, panelOwner, cancelGoodbye);
   panelOwner.current.end = endVoiceMode;
 
@@ -1067,6 +1172,9 @@ function useVoiceModeController(
       panelOwner: panelOwner.current,
       scope: () => scopeRef.current,
       isShown: () => onShownPage(participantMeta.root.current),
+      isListening: () => latestOpts.current.listening,
+      isReady: () => latestOpts.current.ready,
+      openFromWake: openVoiceModeFromWake,
       adopt: (muted) => adoptVoicePanelSession(latestOpts.current, panelOwner, startHandsFree, muted),
       yieldToTransfer: () => yieldVoicePanelSession(latestOpts.current, panelOwner, cancelGoodbye),
       pauseForOtherPage: () => pauseVoicePanelForOtherPage(latestOpts.current),
@@ -1078,6 +1186,7 @@ function useVoiceModeController(
     };
     voiceParticipants.add(participant);
     syncHandsFreeToSurface(activeVoiceSurface());
+    syncWakeWordStandby();
     return () => {
       mounted.current = false;
       voiceParticipants.delete(participant);
@@ -1105,8 +1214,13 @@ function useVoiceModeController(
           });
         }
       }
+      queueMicrotask(syncWakeWordStandby);
     };
   }, []);
+
+  useEffect(() => {
+    syncWakeWordStandby();
+  }, [opts.ready, opts.listening, opts.auto, opts.wakeWordEnabled]);
 
   useEffect(() => {
     if (handsFreeFollow.active && scopeRef.current) {
@@ -1133,6 +1247,7 @@ function useVoicePipeline({
   cwd,
   auto,
   voiceModeRef,
+  asleepRef,
   handlers,
   setState,
   setAuto,
@@ -1141,6 +1256,7 @@ function useVoicePipeline({
   cwd: string;
   auto: boolean;
   voiceModeRef: MutableRefObject<boolean>;
+  asleepRef: MutableRefObject<boolean>;
   handlers: MutableRefObject<VoiceHandlers>;
   setState: (next: DictationState) => void;
   setAuto: (next: boolean) => void;
@@ -1156,7 +1272,7 @@ function useVoicePipeline({
   const commandRef = useRef<(command: VoiceCommand, heard: string) => boolean>(() => false);
   const hold = useVoiceSendHold(routerRef, voiceModeRef, autoRef);
   const flowDeps: DictationFlowDeps = {
-    handlers, routerRef, dictationRef, voiceModeRef, autoRef, micLevel, cwdRef,
+    handlers, routerRef, dictationRef, voiceModeRef, autoRef, asleepRef, micLevel, cwdRef,
     ...hold, setState, setAuto, setVoiceError,
   };
   if (!routerRef.current) routerRef.current = createVoiceRouterInstance(flowDeps, commandRef);
@@ -1190,9 +1306,11 @@ export function VoiceButton(props: VoiceButtonProps) {
   const [dancing, setDancing] = useState(false);
 
   const { asleep, sendCharacterAway, resetCharacterAway } = useCharacterSleepState(voiceModeRef, busy);
+  const asleepRef = useRef(false);
+  asleepRef.current = asleep;
   const handlers = useRef<VoiceHandlers>({ onText, onSend, onAside });
   handlers.current = { onText, onSend, onAside };
-  const pipe = useVoicePipeline({ cwd, auto, voiceModeRef, handlers, setState, setAuto, setVoiceError });
+  const pipe = useVoicePipeline({ cwd, auto, voiceModeRef, asleepRef, handlers, setState, setAuto, setVoiceError });
 
   const ready = voiceReady(status);
   const listening = state !== "idle";
@@ -1202,7 +1320,7 @@ export function VoiceButton(props: VoiceButtonProps) {
 
   const ctrl = useVoiceModeController(
     {
-      ready, status, listening, auto, stopped, sessionId, voiceModeRef, ...pipe,
+      ready, wakeWordEnabled: prefs.wakeWordEnabled, status, listening, auto, stopped, sessionId, handlers, voiceModeRef, ...pipe,
       setAuto, setVoiceMode, setVoiceError, setStopped, setChat, setDancing,
       sendCharacterAway, resetCharacterAway,
     },

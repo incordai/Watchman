@@ -3,11 +3,21 @@
 //
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
-import { useState, type ReactNode } from "react";
-import { Eye, LoaderCircle, Mic, X } from "../../../shared/ui/icons";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { ArrowLeft, Check, ChevronRight, Eye, LoaderCircle, Mic, X } from "../../../shared/ui/icons";
 import { SecretInput } from "../../../shared/ui/PrivateText";
 import { useMaskEmails } from "../../settings/model/displayPrefs";
+import { Dictation, type DictationState } from "../../voice/model/dictation";
+import { languageCode } from "../../voice/model/voiceEngine";
+import { dictationLanguage } from "../../voice/model/voicePreferences";
+import { loadWakeIdentity } from "../../voice/model/wakeWord";
 import { TellAboutYouModal } from "./TellAboutYouModal";
+import {
+  PROFILE_STEPS,
+  cleanSpokenProfileValue,
+  detectSpokenStepNav,
+  stepValueFromDraft,
+} from "../model/profileSteps";
 import {
   EMPTY_PROFILE,
   parseInterests,
@@ -326,34 +336,309 @@ export function ProfileForm({
 }
 
 /**
- * The card a chat opens with while no profile is saved. Closing it hides it
- * for this chat only; a new chat asks again, until the name is given.
+ * Compact step-by-step inline strip a new chat opens with while no profile is saved.
+ * Shows ONE question at a time (Name -> City -> Country -> Work -> Interests -> Birthday)
+ * with inline voice dictation on every step (no bulky multi-field box, no popup modal).
+ * Uses ghost buttons to match Watchman's Chat UI styling.
  */
 export function ProfileCard({ onClose, onSaved }: { onClose: () => void; onSaved: () => void }) {
+  const [stepIndex, setStepIndex] = useState(0);
+  const [draft, setDraft] = useState<UserProfile>(EMPTY_PROFILE);
+  const [interestsRaw, setInterestsRaw] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [voiceState, setVoiceState] = useState<DictationState>("idle");
+  const [voiceError, setVoiceError] = useState<string | null>(null);
+
+  const step = PROFILE_STEPS[stepIndex] ?? PROFILE_STEPS[0]!;
+  const isLast = stepIndex >= PROFILE_STEPS.length - 1;
+  const assistantName = loadWakeIdentity().name || "Uma";
+  const currentValue = stepValueFromDraft(draft, interestsRaw, step.key);
+
+  const stepRef = useRef(step);
+  stepRef.current = step;
+  const draftRef = useRef(draft);
+  draftRef.current = draft;
+  const interestsRef = useRef(interestsRaw);
+  interestsRef.current = interestsRaw;
+  const stepIndexRef = useRef(stepIndex);
+  stepIndexRef.current = stepIndex;
+
+  const dictationRef = useRef<Dictation | null>(null);
+
+  const stopMic = () => {
+    dictationRef.current?.stop();
+    setVoiceState("idle");
+  };
+
+  useEffect(() => {
+    return () => {
+      dictationRef.current?.abort();
+    };
+  }, []);
+
+  const commitSave = (nextDraft = draftRef.current, nextInterests = interestsRef.current) => {
+    const profile: UserProfile = {
+      ...nextDraft,
+      interests: parseInterests(nextInterests),
+    };
+    const problems = profileProblems(profile);
+    if (problems.name) {
+      setStepIndex(0);
+      setError(problems.name);
+      return;
+    }
+    if (problems.dob) {
+      setError(problems.dob);
+      return;
+    }
+    if (saving) return;
+    stopMic();
+    setSaving(true);
+    setError(null);
+    storeProfile(profile)
+      .then(() => {
+        onSaved();
+      })
+      .catch((reason: unknown) => {
+        setError(reason instanceof Error ? reason.message : String(reason));
+      })
+      .finally(() => setSaving(false));
+  };
+
+  const setCurrentStepValue = (val: string) => {
+    setError(null);
+    if (step.key === "interests") {
+      setInterestsRaw(val);
+    } else {
+      setDraft((prev) => ({ ...prev, [step.key]: val }));
+    }
+  };
+
+  const goNext = () => {
+    setError(null);
+    if (step.key === "name" && !draft.name.trim()) {
+      setError("Please enter or speak your name first.");
+      return;
+    }
+    if (step.key === "dob" && draft.dob.trim()) {
+      const probs = profileProblems({ ...draft, interests: parseInterests(interestsRaw) });
+      if (probs.dob) {
+        setError(probs.dob);
+        return;
+      }
+    }
+    if (isLast) {
+      commitSave(draft, interestsRaw);
+      return;
+    }
+    setStepIndex((i) => Math.min(PROFILE_STEPS.length - 1, i + 1));
+  };
+
+  const goBack = () => {
+    setError(null);
+    setStepIndex((i) => Math.max(0, i - 1));
+  };
+
+  const toggleStepMic = () => {
+    setVoiceError(null);
+    if (voiceState !== "idle") {
+      stopMic();
+      return;
+    }
+    if (!dictationRef.current) {
+      dictationRef.current = new Dictation(
+        {
+          onText: (heard) => {
+            const nav = detectSpokenStepNav(heard);
+            if (nav === "skip" || nav === "next") {
+              if (stepRef.current.key === "name" && !draftRef.current.name.trim()) {
+                setError("Please say your name first.");
+                return;
+              }
+              if (stepIndexRef.current >= PROFILE_STEPS.length - 1) {
+                commitSave(draftRef.current, interestsRef.current);
+              } else {
+                setStepIndex((i) => Math.min(PROFILE_STEPS.length - 1, i + 1));
+              }
+              return;
+            }
+            if (nav === "back") {
+              setStepIndex((i) => Math.max(0, i - 1));
+              return;
+            }
+            if (nav === "done") {
+              commitSave(draftRef.current, interestsRef.current);
+              return;
+            }
+            const cleaned = cleanSpokenProfileValue(stepRef.current.key, heard);
+            if (!cleaned) return;
+            setError(null);
+            if (stepRef.current.key === "interests") {
+              setInterestsRaw(cleaned);
+            } else {
+              const key = stepRef.current.key;
+              setDraft((prev) => ({ ...prev, [key]: cleaned }));
+            }
+          },
+          onState: (next) => setVoiceState(next),
+          onError: (msg) => {
+            setVoiceState("idle");
+            setVoiceError(msg);
+          },
+        },
+        () => languageCode(dictationLanguage()),
+      );
+    }
+    void dictationRef.current.start();
+  };
+
+  const hasName = draft.name.trim().length > 0;
+
   return (
     <section
-      aria-label="Tell the AI who you are"
-      className="mx-auto w-full max-w-xl rounded-xl border border-content/10 bg-surface/95 p-4 shadow-lg"
+      data-profile-step-card
+      data-profile-step={step.key}
+      aria-label="Quick profile setup"
+      className="mx-auto w-full max-w-2xl rounded-xl border border-content/10 bg-surface/85 px-3.5 py-2.5 backdrop-blur-md"
     >
-      <div className="mb-3 flex items-start gap-3">
-        <div className="min-w-0 flex-1">
-          <h2 className="text-[14px] font-semibold text-content">Tell the AI who you are</h2>
-          <p className="mt-1 text-[12px] leading-relaxed text-content/50">
-            Your name is all it needs, so every chat and agent can call you by it. The rest is up to you, and you can
-            change it any time in Settings › Profile.
-          </p>
+      <div className="mb-1.5 flex items-center justify-between gap-2">
+        <div className="flex min-w-0 items-center gap-2">
+          <span className="text-[11px] font-semibold uppercase tracking-wide text-accent">
+            Step {stepIndex + 1}/{PROFILE_STEPS.length} · {step.title}
+          </span>
+          <span className="truncate text-[12.5px] font-medium text-content">
+            {step.question(assistantName)}
+          </span>
         </div>
+        <div className="flex shrink-0 items-center gap-1">
+          <div className="mr-1 hidden items-center gap-1 sm:flex" aria-hidden="true">
+            {PROFILE_STEPS.map((s, idx) => (
+              <span
+                key={s.key}
+                className={`h-1.5 rounded-full transition-all ${
+                  idx === stepIndex
+                    ? "w-4 bg-accent"
+                    : idx < stepIndex
+                      ? "w-1.5 bg-accent/50"
+                      : "w-1.5 bg-content/15"
+                }`}
+              />
+            ))}
+          </div>
+          <button
+            type="button"
+            aria-label="Not now"
+            title="Not now"
+            onClick={() => {
+              stopMic();
+              onClose();
+            }}
+            className="btn btn-ghost btn-xs grid size-6 place-items-center p-0 text-content/50 hover:text-content"
+          >
+            <X className="size-3.5" />
+          </button>
+        </div>
+      </div>
+
+      <form
+        className="flex flex-wrap items-center gap-1.5"
+        onSubmit={(e) => {
+          e.preventDefault();
+          goNext();
+        }}
+      >
+        <input
+          data-profile-step-input
+          className="h-8 min-w-[180px] flex-1 rounded-lg border border-content/15 bg-content/[0.03] px-2.5 text-[13px] text-content outline-none placeholder:text-content/35 focus:border-accent/60"
+          type={step.inputType ?? "text"}
+          value={currentValue}
+          onChange={(e) => setCurrentStepValue(e.target.value)}
+          placeholder={step.placeholder}
+          autoComplete={step.autoComplete}
+          aria-label={step.title}
+          aria-required={step.required}
+        />
         <button
           type="button"
-          aria-label="Not now"
-          title="Not now"
-          onClick={onClose}
-          className="grid size-6 shrink-0 place-items-center rounded-md text-content/50 hover:bg-content/10 hover:text-content"
+          data-profile-step-mic
+          onClick={toggleStepMic}
+          aria-pressed={voiceState !== "idle"}
+          title={
+            voiceState === "idle"
+              ? `Speak your ${step.title.toLowerCase()} (say "next", "skip", or "done")`
+              : "Stop voice input"
+          }
+          className={`btn btn-ghost btn-xs inline-flex h-8 items-center gap-1 px-2 ${
+            voiceState !== "idle" ? "text-accent" : "text-content/75"
+          }`}
         >
-          <X className="size-3.5" />
+          {voiceState === "transcribing" ? (
+            <LoaderCircle className="size-3.5 animate-spin" />
+          ) : (
+            <Mic className="size-3.5" strokeWidth={2} />
+          )}
+          <span className="text-[11.5px]">
+            {voiceState === "listening"
+              ? "Listening…"
+              : voiceState === "transcribing"
+                ? "Heard…"
+                : "Speak"}
+          </span>
         </button>
-      </div>
-      <ProfileForm initial={EMPTY_PROFILE} submitLabel="Save" onSaved={onSaved} />
+
+        {stepIndex > 0 ? (
+          <button
+            type="button"
+            data-profile-step-back
+            onClick={goBack}
+            className="btn btn-ghost btn-xs inline-flex h-8 items-center gap-1 px-2 text-[11.5px]"
+          >
+            <ArrowLeft className="size-3" />
+            <span>Back</span>
+          </button>
+        ) : null}
+
+        {!step.required && !isLast ? (
+          <button
+            type="button"
+            data-profile-step-skip
+            onClick={() => setStepIndex((i) => Math.min(PROFILE_STEPS.length - 1, i + 1))}
+            className="btn btn-ghost btn-xs h-8 px-2 text-[11.5px] text-content/60"
+          >
+            Skip
+          </button>
+        ) : null}
+
+        <button
+          type="submit"
+          data-profile-step-next
+          disabled={saving}
+          className="btn btn-ghost btn-xs inline-flex h-8 items-center gap-1 px-2.5 text-[12px] font-medium text-accent"
+        >
+          {saving ? <LoaderCircle className="size-3.5 animate-spin" /> : null}
+          <span>{isLast ? "Save" : "Next"}</span>
+          {!isLast ? <ChevronRight className="size-3.5" /> : <Check className="size-3.5" />}
+        </button>
+
+        {hasName && !isLast ? (
+          <button
+            type="button"
+            data-profile-step-finish
+            disabled={saving}
+            onClick={() => commitSave(draft, interestsRaw)}
+            className="btn btn-ghost btn-xs h-8 px-2 text-[11.5px] text-content/65"
+          >
+            Finish
+          </button>
+        ) : null}
+      </form>
+
+      {error || voiceError ? (
+        <p data-profile-step-error className="mt-1 text-[11px] text-red-400">
+          {error ?? voiceError}
+        </p>
+      ) : null}
     </section>
   );
 }

@@ -5,6 +5,7 @@
 
 import { matchVoiceCommand, type VoiceCommand } from "./voiceCommands";
 import { loadPersonalPhrases } from "./personalPhrases";
+import { loadWakeIdentity, matchWakeWord } from "./wakeWord";
 
 /*
  * Where what the owner just said goes, in voice mode. The three states of the
@@ -36,6 +37,8 @@ export type RouterActions = {
   armSend: () => void;
   /** Splits a spoken "send" off the end (dictation.ts `spokenSend`). */
   spokenSend: (text: string) => { text: string; send: boolean };
+  /** True while the character is sleeping (so bare assistant name / pronunciations can wake her). */
+  isSleeping?: () => boolean;
 };
 
 export class VoiceRouter {
@@ -50,7 +53,27 @@ export class VoiceRouter {
   heard(text: string): void {
     const command = matchVoiceCommand(text, loadPersonalPhrases());
     if (command && this.actions.command(command, text)) return;
-    if (this.stopped) return;
+
+    const sleeping = this.actions.isSleeping?.() ?? false;
+    if (this.stopped || sleeping) {
+      const wake = matchWakeWord(text, {
+        ...loadWakeIdentity(),
+        mode: "sleep",
+      });
+      if (wake) {
+        if (this.stopped) this.actions.command("start", text);
+        if (sleeping) this.actions.command("wake", text);
+        if (!wake.remainder) return;
+        this.deliverSpeech(wake.remainder);
+        return;
+      }
+      if (this.stopped) return;
+    }
+
+    this.deliverSpeech(text);
+  }
+
+  private deliverSpeech(text: string): void {
     const spoken = this.actions.spokenSend(text);
     if (spoken.text) {
       if (this.chat) this.aside = this.aside ? `${this.aside} ${spoken.text}` : spoken.text;

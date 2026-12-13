@@ -5,6 +5,7 @@
 
 import type * as THREE from "three";
 import {
+  CODE_TALK_GESTURES,
   GESTURE_CLIPS,
   IDLE_STAGES,
   SILENT_GESTURES,
@@ -219,20 +220,28 @@ export const TALK_CHECK_MS = 400;
 export const TALK_GAP_MS: readonly [number, number] = [6000, 10000];
 
 /** A talking gesture at random, never `previous` again (model/gestures.ts `TALK_GESTURES`). */
-export function nextTalkGesture(previous: string, random: () => number): string {
-  const fresh = TALK_GESTURES.filter((name) => name !== previous);
+export function nextTalkGesture(
+  previous: string,
+  random: () => number,
+  source: readonly string[] = TALK_GESTURES,
+): string {
+  const fresh = source.filter((name) => name !== previous);
   return fresh[Math.min(fresh.length - 1, Math.floor(random() * fresh.length))]!;
 }
 
 /**
  * While she speaks: a talking gesture after each pause of `TALK_GAP_MS`, rotating
- * through all talking gestures before repeating while idle poses fill each gap.
+ * through all talking gestures before repeating while calm idle poses fill each gap.
+ * In coding sessions (`codeMode() === true`), uses ONLY professional `talk_*` clips
+ * and never casual `talking_*` poses.
  * Called by `mountStage` (VrmAvatar.tsx); calls `canTalk`, `gesture`, `nextTalkGesture`.
  */
 export function startTalkGestures(options: {
   canTalk: () => boolean;
   /** Plays the named clip once, silent; false when this character hasn't got it. */
   gesture: (name: string) => boolean;
+  /** When true (coding station), restricts talking gestures to professional `talk_*` clips only. */
+  codeMode?: () => boolean;
   random?: () => number;
   now?: () => number;
 }) {
@@ -253,14 +262,15 @@ export function startTalkGestures(options: {
       return;
     }
     if (at < dueAt) return;
-    let pool = TALK_GESTURES.filter((name) => name !== last && !seen.has(name));
+    const activePool = options.codeMode?.() ? CODE_TALK_GESTURES : TALK_GESTURES;
+    let pool = activePool.filter((name) => name !== last && !seen.has(name));
     if (!pool.length) {
       seen.clear();
-      pool = TALK_GESTURES.filter((name) => name !== last);
+      pool = activePool.filter((name) => name !== last);
     }
     const name = pool.length
       ? pool[Math.min(pool.length - 1, Math.floor(random() * pool.length))]!
-      : nextTalkGesture(last, random);
+      : nextTalkGesture(last, random, activePool);
     if (options.gesture(name)) {
       last = name;
       seen.add(name);

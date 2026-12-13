@@ -1,0 +1,151 @@
+// Copyright (c) 2026-2027 Incord Ai.
+// https://incord.ai
+//
+// SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
+import { useMemo, useState } from "react";
+import type { NewsCardItem, NewsSentiment } from "../model/chatCardsData";
+
+export interface NewsBoxProps {
+  items: NewsCardItem[];
+  title?: string;
+  onAskAboutNews?: (item: NewsCardItem) => void;
+}
+
+function sentimentBadge(s: NewsSentiment): { text: string; cls: string } {
+  if (s === "positive") return { text: "▲ Positive", cls: "wm-dir-pill wm-dir-up" };
+  if (s === "caution") return { text: "▼ Caution", cls: "wm-dir-pill wm-dir-down" };
+  return { text: "• Neutral", cls: "wm-dir-pill wm-dir-neutral" };
+}
+
+function sourceMonogram(source: string): string {
+  const parts = source.trim().split(/[\s/.-]+/).filter(Boolean);
+  if (parts.length === 0) return "N";
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
+}
+
+export function NewsBox({ items, title = "News & Signals", onAskAboutNews }: NewsBoxProps) {
+  const categories = useMemo(() => {
+    const uniq = Array.from(new Set(items.map((i) => i.category).filter(Boolean)));
+    return uniq.length > 1 ? ["All", ...uniq] : [];
+  }, [items]);
+
+  const [activeCategory, setActiveCategory] = useState<string>("All");
+  const [brokenImages, setBrokenImages] = useState<Record<string, boolean>>({});
+  const visible = useMemo(
+    () =>
+      activeCategory === "All"
+        ? items
+        : items.filter((item) => item.category === activeCategory),
+    [items, activeCategory],
+  );
+
+  if (items.length === 0) return null;
+
+  return (
+    <section
+      className="wm-news-box liquid-glass"
+      aria-label={title}
+      data-news-box="true"
+    >
+      <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-1.5 text-[11.5px] font-semibold uppercase tracking-[0.04em] text-content/80">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+            <path d="M4 5h12v14H6a2 2 0 0 1-2-2V5Z" />
+            <path d="M16 9h4v8a2 2 0 0 1-2 2h-2" />
+            <line x1="8" y1="9" x2="12" y2="9" />
+            <line x1="8" y1="13" x2="12" y2="13" />
+          </svg>
+          <span>{title}</span>
+          <span className="font-mono text-[10px] font-normal text-content/50">
+            {visible.length}
+          </span>
+        </div>
+
+        {categories.length > 0 ? (
+          <div className="flex flex-wrap gap-1" role="group" aria-label="Filter news category">
+            {categories.map((cat) => (
+              <button
+                key={cat}
+                type="button"
+                className={`btn btn-ghost btn-xs${activeCategory === cat ? " text-accent font-semibold bg-accent/10" : ""}`}
+                aria-pressed={activeCategory === cat}
+                onClick={() => setActiveCategory(cat)}
+              >
+                {cat}
+              </button>
+            ))}
+          </div>
+        ) : null}
+      </div>
+
+      <div className="flex flex-col gap-1.5">
+        {visible.map((item) => {
+          const badge = sentimentBadge(item.sentiment);
+          const showThumb = Boolean(item.imageUrl && !brokenImages[item.id]);
+          return (
+            <article key={item.id} className="wm-news-item" data-news-item="true">
+              {showThumb ? (
+                <img
+                  src={item.imageUrl}
+                  alt={item.title}
+                  loading="lazy"
+                  referrerPolicy="no-referrer"
+                  className="wm-news-thumb"
+                  data-news-thumb={item.id}
+                  onError={() =>
+                    setBrokenImages((prev) => (prev[item.id] ? prev : { ...prev, [item.id]: true }))
+                  }
+                />
+              ) : (
+                <div className="wm-source-badge" title={item.source}>
+                  {sourceMonogram(item.source)}
+                </div>
+              )}
+              <div className="min-w-0 flex-1">
+                <div className="mb-0.5 flex flex-wrap items-center gap-1.5 text-[10.5px] text-content/55">
+                  <span className="font-medium text-content/75">{item.source}</span>
+                  <span>·</span>
+                  <span>{item.timeLabel}</span>
+                  <span className="rounded bg-accent/15 px-1.5 py-0.5 text-[9.5px] font-semibold text-accent">
+                    {item.topic}
+                  </span>
+                  <span className={badge.cls}>{badge.text}</span>
+                </div>
+                {item.url ? (
+                  <a
+                    href={item.url}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="block text-[12.5px] font-semibold leading-snug text-content hover:underline"
+                  >
+                    {item.title}
+                  </a>
+                ) : (
+                  <div className="text-[12.5px] font-semibold leading-snug text-content">
+                    {item.title}
+                  </div>
+                )}
+                {item.why ? (
+                  <p className="mt-0.5 text-[11.5px] leading-snug text-content/60">
+                    {item.why}
+                  </p>
+                ) : null}
+              </div>
+              {onAskAboutNews ? (
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-xs shrink-0 self-center"
+                  onClick={() => onAskAboutNews(item)}
+                >
+                  Ask
+                </button>
+              ) : null}
+            </article>
+          );
+        })}
+      </div>
+    </section>
+  );
+}

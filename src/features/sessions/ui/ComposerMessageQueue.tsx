@@ -12,6 +12,7 @@ import {
   Pause,
   Pencil,
   Play,
+  Sparkles,
   Square,
   StickyNote,
   Trash2,
@@ -362,6 +363,11 @@ const FOLLOW_UP_ACTION: Record<
   FollowUpBehavior,
   { label: string; title: string; other: string }
 > = {
+  auto: {
+    label: "Smart Auto",
+    title: "Smart Auto via Haru: steers same-task corrections now, queues new tasks",
+    other: "steer immediately",
+  },
   steer: { label: "Steer", title: "Steer this turn: the agent reads it now", other: "queue it" },
   queue: { label: "Queue", title: "Queue for after this turn", other: "steer instead" },
 };
@@ -399,7 +405,13 @@ function BusyComposerAction({
         : action.title
       : label;
     const Icon =
-      followUp === "steer" ? CornerDownRight : followUp === "queue" ? ListEnd : ArrowUp;
+      followUp === "steer"
+        ? CornerDownRight
+        : followUp === "auto"
+          ? Sparkles
+          : followUp === "queue"
+            ? ListEnd
+            : ArrowUp;
     return (
       <button
         type="button"

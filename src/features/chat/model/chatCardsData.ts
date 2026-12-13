@@ -1,0 +1,753 @@
+// Copyright (c) 2026-2027 Incord Ai.
+// https://incord.ai
+//
+// SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
+import { ema, macd, rsi } from "../../browser/model/marketData";
+import type { ChatNews } from "./chatNews";
+import type { ActivityCard, LiveSystemContext, LiveSystemWeather } from "./inagentClient";
+
+export type AiDirection = "up" | "down" | "neutral";
+
+export interface AiOutlook {
+  direction: AiDirection;
+  label: string;
+  confidence: number;
+  bullPct: number;
+  neutralPct: number;
+  bearPct: number;
+  projDeltaPct: number;
+  signals: string[];
+}
+
+export interface RadarChartAsset {
+  symbol: string;
+  name: string;
+  assetClass: string;
+  price: number;
+  changePct: number;
+  rsi: number;
+  ema20: number;
+  macd: number;
+  macdSignal: number;
+  macdHist: number;
+  dayLow: number;
+  dayHigh: number;
+  w52Low: number;
+  w52High: number;
+  relVol: number;
+  closes: number[];
+  volumes: number[];
+  rsiSeries: Array<number | null>;
+  aiOutlook: AiOutlook;
+  sourceUrl?: string;
+}
+
+export type NewsSentiment = "positive" | "caution" | "neutral";
+
+export interface NewsCardItem {
+  id: string;
+  category: string;
+  source: string;
+  title: string;
+  why: string;
+  sentiment: NewsSentiment;
+  topic: string;
+  timeLabel: string;
+  url?: string;
+  imageUrl?: string;
+}
+
+export interface WeatherHourPoint {
+  label: string;
+  temp: number;
+  rain: number;
+}
+
+export interface WeatherCardData {
+  location: string;
+  localTime?: string;
+  tempC: number;
+  feelsLikeC: number;
+  condition: string;
+  humidityPct: number;
+  windKmph: number;
+  hiC: number;
+  loC: number;
+  uvIndex: number;
+  hourly: WeatherHourPoint[];
+}
+
+export type TodayChannelKey = "all" | "email" | "whatsapp" | "x" | "calendar";
+
+export interface TodayChannelCounts {
+  email: number;
+  whatsapp: number;
+  x: number;
+  calendar: number;
+  pending: {
+    email: number;
+    whatsapp: number;
+    x: number;
+    calendar: number;
+  };
+}
+
+export interface ChatVisualPayload {
+  charts?: RadarChartAsset[];
+  weather?: WeatherCardData;
+  news?: NewsCardItem[];
+}
+
+function asRecord(v: unknown): Record<string, unknown> {
+  return v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : {};
+}
+
+function asNum(v: unknown): number | null {
+  if (typeof v === "number" && Number.isFinite(v)) return v;
+  if (typeof v === "string" && v.trim() !== "") {
+    const cleaned = v.replace(/[$,%\s,]/g, "");
+    const n = Number(cleaned);
+    if (Number.isFinite(n)) return n;
+  }
+  return null;
+}
+
+function asStr(v: unknown): string {
+  return typeof v === "string" ? v.trim() : "";
+}
+
+function hashSeed(input: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < input.length; i += 1) {
+    h ^= input.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return (h >>> 0) || 1;
+}
+
+function synthesizeSeries(
+  seedKey: string,
+  targetPrice: number,
+  changePct: number,
+  dayLow: number,
+  dayHigh: number,
+  count = 48,
+): { closes: number[]; volumes: number[] } {
+  const safePrice = targetPrice > 0 ? targetPrice : 100;
+  const startPrice = safePrice / (1 + Math.max(-0.45, Math.min(0.8, changePct / 100)));
+  const span = Math.max(Math.abs(dayHigh - dayLow), safePrice * 0.025);
+  let state = hashSeed(seedKey);
+  const nextRand = () => {
+    state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+    return state / 0xffffffff;
+  };
+
+  const closes: number[] = [];
+  const volumes: number[] = [];
+  for (let i = 0; i < count; i += 1) {
+    const t = count <= 1 ? 1 : i / (count - 1);
+    const wave =
+      Math.sin(t * Math.PI * 3.1 + (state % 7)) * span * 0.24 +
+      Math.cos(t * Math.PI * 6.4) * span * 0.1 +
+      (nextRand() - 0.5) * span * 0.18;
+    const envelope = Math.sin(t * Math.PI);
+    const val = i === count - 1
+      ? safePrice
+      : Math.max(safePrice * 0.2, startPrice + (safePrice - startPrice) * t + wave * envelope);
+    closes.push(Number(val.toFixed(safePrice < 10 ? 4 : 2)));
+    const volBase = 100 + Math.abs(Math.sin(t * Math.PI * 4)) * 90 + nextRand() * 75;
+    volumes.push(Math.round(volBase * (i === count - 1 ? 1.25 : 1)));
+  }
+  return { closes, volumes };
+}
+
+export function computeAiOutlookFromSeries(
+  closes: number[],
+  overrideRsi?: number | null,
+  overrideMacdHist?: number | null,
+  overrideEma20?: number | null,
+): AiOutlook {
+  const last = closes[closes.length - 1] ?? 100;
+  const emaArr = ema(closes, Math.min(20, Math.max(2, closes.length)));
+  const emaVal = overrideEma20 ?? emaArr[emaArr.length - 1] ?? last;
+  const rsiArr = rsi(closes, 14);
+  const lastRsi = overrideRsi ?? ([...rsiArr].reverse().find((v) => v !== null) ?? 50);
+  const m = macd(closes);
+  const lastMacd = m.macd[m.macd.length - 1] ?? 0;
+  const lastSig = m.signal[m.signal.length - 1] ?? 0;
+  const lastHist = overrideMacdHist ?? (m.histogram[m.histogram.length - 1] ?? 0);
+
+  let score = 0;
+  const signals: string[] = [];
+
+  if (last > emaVal * 1.002) {
+    score += 22;
+    signals.push("Price > EMA20");
+  } else if (last < emaVal * 0.998) {
+    score -= 22;
+    signals.push("Below EMA20");
+  }
+
+  if (lastRsi >= 55 && lastRsi < 72) {
+    score += 18;
+    signals.push(`RSI ${lastRsi.toFixed(1)}`);
+  } else if (lastRsi >= 72) {
+    score += 8;
+    signals.push(`RSI ${lastRsi.toFixed(1)} Hot`);
+  } else if (lastRsi <= 45 && lastRsi > 28) {
+    score -= 18;
+    signals.push(`RSI ${lastRsi.toFixed(1)}`);
+  } else if (lastRsi <= 28) {
+    score -= 8;
+    signals.push(`RSI ${lastRsi.toFixed(1)} Low`);
+  }
+
+  if (lastMacd > lastSig && lastHist >= 0) {
+    score += 20;
+    signals.push("MACD +Cross");
+  } else if (lastMacd < lastSig && lastHist <= 0) {
+    score -= 20;
+    signals.push("MACD < Signal");
+  }
+
+  if (closes.length >= 6) {
+    const base = closes[closes.length - 6];
+    if (base > 0) {
+      const slope = (last - base) / base;
+      if (slope > 0.01) score += 10;
+      else if (slope < -0.01) score -= 10;
+    }
+  }
+
+  if (signals.length === 0) signals.push("Range Bound");
+
+  const direction: AiDirection = score >= 14 ? "up" : score <= -14 ? "down" : "neutral";
+  const label =
+    direction === "up"
+      ? "AI Thinks: Up"
+      : direction === "down"
+        ? "AI Thinks: Down"
+        : "AI Thinks: Neutral";
+  const confidence = Math.max(50, Math.min(92, Math.round(52 + Math.min(70, Math.abs(score)) * 0.55)));
+  let bullPct = 34;
+  let neutralPct = 34;
+  let bearPct = 32;
+  if (direction === "up") {
+    bullPct = confidence;
+    neutralPct = Math.max(8, Math.floor((100 - bullPct) / 2));
+    bearPct = Math.max(0, 100 - bullPct - neutralPct);
+  } else if (direction === "down") {
+    bearPct = confidence;
+    neutralPct = Math.max(8, Math.floor((100 - bearPct) / 2));
+    bullPct = Math.max(0, 100 - bearPct - neutralPct);
+  }
+  const deltaMag = Number((1.6 + (confidence - 50) * 0.09).toFixed(1));
+  const projDeltaPct = direction === "up" ? deltaMag : direction === "down" ? -deltaMag : 0.4;
+
+  return {
+    direction,
+    label,
+    confidence,
+    bullPct,
+    neutralPct,
+    bearPct,
+    projDeltaPct,
+    signals,
+  };
+}
+
+function normalizeAiOutlook(raw: unknown, fallback: AiOutlook): AiOutlook {
+  const obj = asRecord(raw);
+  const dirRaw = asStr(obj.direction).toLowerCase();
+  if (dirRaw !== "up" && dirRaw !== "down" && dirRaw !== "neutral") {
+    return fallback;
+  }
+  const direction: AiDirection = dirRaw;
+  const confidence = Math.max(50, Math.min(99, Math.round(asNum(obj.confidence) ?? fallback.confidence)));
+  const bullPct = Math.round(asNum(obj.bull_pct ?? obj.bullPct) ?? fallback.bullPct);
+  const neutralPct = Math.round(asNum(obj.neutral_pct ?? obj.neutralPct) ?? fallback.neutralPct);
+  const bearPct = Math.round(asNum(obj.bear_pct ?? obj.bearPct) ?? fallback.bearPct);
+  const projDeltaPct = asNum(obj.proj_delta_pct ?? obj.projDeltaPct) ?? fallback.projDeltaPct;
+  const signals = Array.isArray(obj.signals)
+    ? obj.signals.filter((s): s is string => typeof s === "string" && s.trim().length > 0).slice(0, 4)
+    : fallback.signals;
+  return {
+    direction,
+    label:
+      asStr(obj.label) ||
+      (direction === "up"
+        ? "AI Thinks: Up"
+        : direction === "down"
+          ? "AI Thinks: Down"
+          : "AI Thinks: Neutral"),
+    confidence,
+    bullPct,
+    neutralPct,
+    bearPct,
+    projDeltaPct,
+    signals: signals.length > 0 ? signals : fallback.signals,
+  };
+}
+
+export function hydrateChartAsset(raw: Record<string, unknown>): RadarChartAsset | null {
+  const symbol = (asStr(raw.symbol) || asStr(raw.ticker) || asStr(raw.name)).toUpperCase();
+  if (!symbol) return null;
+  const name = asStr(raw.name) || symbol;
+  const assetClass = asStr(raw.asset_class ?? raw.assetClass) || "market";
+
+  const rawCloses = Array.isArray(raw.closes)
+    ? raw.closes.map(asNum).filter((n): n is number => n !== null && n > 0)
+    : [];
+  const price =
+    asNum(raw.price ?? raw.close) ??
+    (rawCloses.length > 0 ? rawCloses[rawCloses.length - 1] : null);
+  if (price === null || price <= 0) return null;
+
+  const changePct =
+    asNum(raw.change_pct ?? raw.changePct ?? raw.change_24h_pct) ??
+    (rawCloses.length >= 2 && rawCloses[0] > 0
+      ? Number((((price - rawCloses[0]) / rawCloses[0]) * 100).toFixed(2))
+      : 0);
+
+  const dayLow = asNum(raw.day_low ?? raw.dayLow) ?? Number((price * 0.975).toFixed(2));
+  const dayHigh = asNum(raw.day_high ?? raw.dayHigh) ?? Number((price * 1.022).toFixed(2));
+  const w52Low = asNum(raw.w52_low ?? raw.fifty_two_week_low ?? raw.w52Low) ?? Number((price * 0.62).toFixed(2));
+  const w52High = asNum(raw.w52_high ?? raw.fifty_two_week_high ?? raw.w52High) ?? Number((price * 1.24).toFixed(2));
+
+  let closes = rawCloses;
+  let volumes = Array.isArray(raw.volumes)
+    ? raw.volumes.map((v) => asNum(v) ?? 0)
+    : [];
+  if (closes.length < 12) {
+    const synth = synthesizeSeries(`${symbol}:${price.toFixed(2)}`, price, changePct, dayLow, dayHigh, 48);
+    closes = synth.closes;
+    volumes = synth.volumes;
+  } else if (volumes.length !== closes.length) {
+    volumes = closes.map((_, i) => Math.round(100 + Math.abs(Math.sin(i * 0.7)) * 90));
+  }
+
+  const rsiRawArr = raw.rsi_series ?? raw.rsiSeries;
+  const rawRsiSeries: Array<number | null> = Array.isArray(rsiRawArr)
+    ? (rsiRawArr as unknown[]).map((v) => asNum(v))
+    : [];
+  const rsiSeries =
+    rawRsiSeries.length === closes.length && rawRsiSeries.some((v) => v !== null)
+      ? rawRsiSeries
+      : rsi(closes, 14);
+
+  const emaArr = ema(closes, Math.min(20, Math.max(2, closes.length)));
+  const ema20Val = asNum(raw.ema20 ?? raw.ema_20) ?? emaArr[emaArr.length - 1] ?? price;
+  const rsiVal =
+    asNum(raw.rsi ?? raw.rsi_14) ??
+    ([...rsiSeries].reverse().find((v) => v !== null) ?? 50);
+  const m = macd(closes);
+  const macdVal = asNum(raw.macd) ?? (m.macd[m.macd.length - 1] ?? 0);
+  const macdSigVal = asNum(raw.macd_signal ?? raw.macdSignal) ?? (m.signal[m.signal.length - 1] ?? 0);
+  const macdHistVal = asNum(raw.macd_hist ?? raw.macdHist) ?? (m.histogram[m.histogram.length - 1] ?? 0);
+
+  const avgVol = volumes.reduce((acc, v) => acc + v, 0) / Math.max(1, volumes.length);
+  const lastVol = volumes[volumes.length - 1] ?? avgVol;
+  const relVol = asNum(raw.rel_vol ?? raw.relVol) ?? Number((avgVol > 0 ? lastVol / avgVol : 1).toFixed(2));
+
+  const computedOutlook = computeAiOutlookFromSeries(closes, rsiVal, macdHistVal, ema20Val);
+  const aiOutlook = normalizeAiOutlook(raw.ai_outlook ?? raw.aiOutlook, computedOutlook);
+
+  return {
+    symbol,
+    name,
+    assetClass,
+    price,
+    changePct: Number(changePct.toFixed(2)),
+    rsi: Number(rsiVal.toFixed(1)),
+    ema20: Number(ema20Val.toFixed(price < 10 ? 4 : 2)),
+    macd: Number(macdVal.toFixed(3)),
+    macdSignal: Number(macdSigVal.toFixed(3)),
+    macdHist: Number(macdHistVal.toFixed(3)),
+    dayLow,
+    dayHigh,
+    w52Low,
+    w52High,
+    relVol: Math.max(0.2, Math.min(4.5, relVol)),
+    closes,
+    volumes,
+    rsiSeries,
+    aiOutlook,
+    sourceUrl: asStr(raw.source_url ?? raw.sourceUrl) || undefined,
+  };
+}
+
+const KNOWN_ASSET_NAMES: Record<string, { symbol: string; name: string; assetClass: string }> = {
+  bitcoin: { symbol: "BTC", name: "Bitcoin", assetClass: "crypto" },
+  btc: { symbol: "BTC", name: "Bitcoin", assetClass: "crypto" },
+  ethereum: { symbol: "ETH", name: "Ethereum", assetClass: "crypto" },
+  eth: { symbol: "ETH", name: "Ethereum", assetClass: "crypto" },
+  solana: { symbol: "SOL", name: "Solana", assetClass: "crypto" },
+  sol: { symbol: "SOL", name: "Solana", assetClass: "crypto" },
+  nvidia: { symbol: "NVDA", name: "NVIDIA", assetClass: "equity" },
+  nvda: { symbol: "NVDA", name: "NVIDIA", assetClass: "equity" },
+  apple: { symbol: "AAPL", name: "Apple", assetClass: "equity" },
+  aapl: { symbol: "AAPL", name: "Apple", assetClass: "equity" },
+  tesla: { symbol: "TSLA", name: "Tesla", assetClass: "equity" },
+  tsla: { symbol: "TSLA", name: "Tesla", assetClass: "equity" },
+  microsoft: { symbol: "MSFT", name: "Microsoft", assetClass: "equity" },
+  msft: { symbol: "MSFT", name: "Microsoft", assetClass: "equity" },
+  gold: { symbol: "XAU", name: "Gold", assetClass: "commodity" },
+  spy: { symbol: "SPY", name: "S&P 500 ETF", assetClass: "equity" },
+};
+
+function parseChartLineFallback(line: string): RadarChartAsset | null {
+  const clean = line.replace(/^[•\-*\s]+/, "").trim();
+  if (!clean) return null;
+
+  // Match e.g. "Bitcoin: trading at $89,420 (+3.4%) RSI(14)=64.2" or "NVDA ($142.80, +2.15%, RSI 61)"
+  const priceMatch =
+    clean.match(/\$\s*([0-9][0-9,]*(?:\.[0-9]+)?)/) ||
+    clean.match(/(?:trading at|close=|price[:\s]+)\s*([0-9][0-9,]*(?:\.[0-9]+)?)/i);
+  if (!priceMatch) return null;
+  const price = Number(priceMatch[1].replace(/,/g, ""));
+  if (!Number.isFinite(price) || price <= 0) return null;
+
+  const pctMatch = clean.match(/([+-]\s*[0-9]+(?:\.[0-9]+)?)\s*%/);
+  const rsiMatch = clean.match(/RSI(?:\(\d+\))?[\s:=]+([0-9]+(?:\.[0-9]+)?)/i);
+  const emaMatch = clean.match(/EMA(?:\(\d+\))?[\s:=]+\$?([0-9][0-9,]*(?:\.[0-9]+)?)/i);
+  const macdMatch = clean.match(/MACD[\s:=]+([+-]?[0-9]+(?:\.[0-9]+)?)/i);
+
+  const prefix = clean.split(/[:(]/)[0]?.trim() || "";
+  const lowerPrefix = prefix.toLowerCase();
+  let matched = KNOWN_ASSET_NAMES[lowerPrefix];
+  if (!matched) {
+    for (const [k, info] of Object.entries(KNOWN_ASSET_NAMES)) {
+      if (new RegExp(`\\b${k}\\b`, "i").test(clean)) {
+        matched = info;
+        break;
+      }
+    }
+  }
+  const tickerMatch = clean.match(/\(([A-Z]{2,6}(?:-USD)?)\)/);
+  const symbol = matched?.symbol ?? tickerMatch?.[1] ?? (prefix.length >= 2 && prefix.length <= 6 ? prefix.toUpperCase() : "");
+  if (!symbol) return null;
+
+  return hydrateChartAsset({
+    symbol,
+    name: matched?.name ?? (prefix || symbol),
+    asset_class: matched?.assetClass ?? "market",
+    price,
+    change_pct: pctMatch ? Number(pctMatch[1].replace(/\s+/g, "")) : 0,
+    rsi: rsiMatch ? Number(rsiMatch[1]) : undefined,
+    ema20: emaMatch ? Number(emaMatch[1].replace(/,/g, "")) : undefined,
+    macd_hist: macdMatch ? Number(macdMatch[1]) : undefined,
+  });
+}
+
+/** Extract structured market charts from an ActivityCard (prefers `card.meta.charts`, falls back to parsing radar lines). */
+export function extractRadarChartsFromCard(card: ActivityCard): RadarChartAsset[] {
+  const out: RadarChartAsset[] = [];
+  const seen = new Set<string>();
+  const meta = asRecord(card.meta);
+
+  if (Array.isArray(meta.charts)) {
+    for (const entry of meta.charts) {
+      const hydrated = hydrateChartAsset(asRecord(entry));
+      if (hydrated && !seen.has(hydrated.symbol)) {
+        seen.add(hydrated.symbol);
+        out.push(hydrated);
+      }
+    }
+  }
+  if (out.length > 0) return out;
+
+  const isRadarOrBriefing =
+    card.connector === "research" ||
+    card.kind === "trend" ||
+    card.connector.startsWith("briefing:");
+  if (!isRadarOrBriefing) return [];
+
+  const lines = `${card.title}\n${card.body}`.split(/\r?\n/);
+  for (const line of lines) {
+    const parsed = parseChartLineFallback(line);
+    if (parsed && !seen.has(parsed.symbol)) {
+      seen.add(parsed.symbol);
+      out.push(parsed);
+    }
+  }
+  return out;
+}
+
+function inferNewsSentiment(text: string): NewsSentiment {
+  const low = text.toLowerCase();
+  if (/(drop|plunge|outflow|warn|lawsuit|hack|breach|delay|bearish|crash|risk|outage)/.test(low)) {
+    return "caution";
+  }
+  if (/(surge|rally|inflow|record|breakout|growth|launch|release|upgrade|beats|gains|bullish|approved)/.test(low)) {
+    return "positive";
+  }
+  return "neutral";
+}
+
+function inferNewsCategory(topic: string, text: string): string {
+  const low = `${topic} ${text}`.toLowerCase();
+  if (/(btc|bitcoin|eth|solana|crypto|defi)/.test(low)) return "Crypto";
+  if (/(stock|market|nvda|fed|macro|etf|earnings|finance)/.test(low)) return "Markets";
+  if (/(rust|ai|llm|agent|dev|code|github|hacker news|software)/.test(low)) return "AI & Dev";
+  return "World";
+}
+
+function sanitizeImageUrl(raw: string): string | undefined {
+  const clean = raw.trim();
+  if (!/^https?:\/\//i.test(clean)) return undefined;
+  if (/\.svg(?:\?|$)/i.test(clean)) return undefined;
+  return clean;
+}
+
+/** Extract structured news items from an ActivityCard (`card.meta.news` or fallback radar bullets). */
+export function extractNewsFromCard(card: ActivityCard, chartSymbols: Set<string> = new Set()): NewsCardItem[] {
+  const meta = asRecord(card.meta);
+  if (Array.isArray(meta.news) && meta.news.length > 0) {
+    const items: NewsCardItem[] = [];
+    meta.news.forEach((raw, idx) => {
+      const rec = asRecord(raw);
+      const title = asStr(rec.title);
+      if (!title) return;
+      const why = asStr(rec.why ?? rec.summary);
+      const sentRaw = asStr(rec.sentiment).toLowerCase();
+      const sentiment: NewsSentiment =
+        sentRaw === "positive" || sentRaw === "caution" || sentRaw === "neutral"
+          ? sentRaw
+          : inferNewsSentiment(`${title} ${why}`);
+      items.push({
+        id: asStr(rec.id) || `${card.id}-n-${idx}`,
+        category: asStr(rec.category) || inferNewsCategory(asStr(rec.topic), title),
+        source: asStr(rec.source) || "Radar",
+        title,
+        why,
+        sentiment,
+        topic: asStr(rec.topic) || "Radar",
+        timeLabel: asStr(rec.time_label ?? rec.timeLabel) || "Today",
+        url: asStr(rec.url) || undefined,
+        imageUrl: sanitizeImageUrl(asStr(rec.image_url ?? rec.imageUrl ?? rec.thumbnail ?? rec.image)),
+      });
+    });
+    if (items.length > 0) return items;
+  }
+
+  if (card.connector !== "research" && card.kind !== "trend") return [];
+  const items: NewsCardItem[] = [];
+  const lines = card.body
+    .split(/\r?\n/)
+    .map((l) => l.replace(/^[•\-*\s]+/, "").trim())
+    .filter((l) => l.length >= 24);
+  lines.forEach((line, idx) => {
+    if (parseChartLineFallback(line)) return;
+    const colonIdx = line.indexOf(":");
+    const topic = colonIdx > 0 && colonIdx < 36 ? line.slice(0, colonIdx).trim() : "Radar";
+    if (chartSymbols.has(topic.toUpperCase())) return;
+    const rest = colonIdx > 0 && colonIdx < 36 ? line.slice(colonIdx + 1).trim() : line;
+    const [headlinePart, ...whyParts] = rest.split(/\s[—|]\s|\s\(/);
+    const title = (headlinePart || rest).replace(/\)$/, "").trim();
+    const why = whyParts.join(" — ").replace(/\)$/, "").trim();
+    if (!title) return;
+    items.push({
+      id: `${card.id}-line-${idx}`,
+      category: inferNewsCategory(topic, title),
+      source: topic.startsWith("r/") ? "Reddit" : "Radar",
+      title,
+      why,
+      sentiment: inferNewsSentiment(`${title} ${why}`),
+      topic,
+      timeLabel: "Today",
+      url: asStr(asRecord(card).source_url) || asStr(meta.source_url) || undefined,
+    });
+  });
+  return items.slice(0, 6);
+}
+
+/** Normalize live weather data into a rich WeatherCardData object for WeatherBox. */
+export function normalizeWeatherCardData(
+  weather: LiveSystemWeather | null | undefined,
+  fallbackLocation = "Your Location",
+): WeatherCardData | null {
+  if (!weather) return null;
+  const tempC = asNum(weather.temp_c);
+  if (tempC === null) return null;
+  const feelsLikeC = asNum(weather.feels_like_c) ?? tempC;
+  const humidityPct = Math.max(0, Math.min(100, Math.round(asNum(weather.humidity_pct) ?? 48)));
+  const windKmph = Math.max(0, Math.round(asNum(weather.wind_kmph) ?? 10));
+  const condition = weather.condition?.trim() || "Fair";
+  const location = weather.location?.trim() || fallbackLocation;
+
+  let hourly: WeatherHourPoint[] =
+    Array.isArray(weather.hourly) && weather.hourly.length >= 3
+      ? weather.hourly.slice(0, 6).map((pt, idx) => ({
+          label: idx === 0 ? "Now" : pt.label,
+          temp: Math.round(pt.temp),
+          rain: Math.max(0, Math.min(100, Math.round(pt.rain))),
+        }))
+      : [];
+
+  if (hourly.length < 3) {
+    const offsets = [0, 1, 2, 1, -1, -3];
+    const rainBase = /rain|drizzle|storm|shower/i.test(condition) ? 62 : /cloud|fog|haze/i.test(condition) ? 18 : 6;
+    const nowHour = new Date().getHours();
+    hourly = offsets.map((delta, i) => ({
+      label: i === 0 ? "Now" : `${String((nowHour + i * 3) % 24).padStart(2, "0")}:00`,
+      temp: Math.round(tempC + delta),
+      rain: Math.max(0, Math.min(95, rainBase + (i === 2 ? 10 : i === 5 ? -4 : 0))),
+    }));
+  }
+
+  const temps = hourly.map((h) => h.temp);
+  const hiC = Math.round(asNum(weather.hi_c) ?? Math.max(tempC, ...temps));
+  const loC = Math.round(asNum(weather.lo_c) ?? Math.min(tempC, ...temps));
+  const uvIndex =
+    typeof weather.uv_index === "number" && Number.isFinite(weather.uv_index)
+      ? Math.max(0, Math.min(11, Math.round(weather.uv_index)))
+      : /clear|sun/i.test(condition)
+        ? 6
+        : /cloud|partly/i.test(condition)
+          ? 4
+          : 2;
+
+  return {
+    location,
+    localTime: weather.local_time?.trim() || undefined,
+    tempC: Math.round(tempC),
+    feelsLikeC: Math.round(feelsLikeC),
+    condition,
+    humidityPct,
+    windKmph,
+    hiC,
+    loC,
+    uvIndex,
+    hourly,
+  };
+}
+
+export function classifyCardChannel(card: ActivityCard): Exclude<TodayChannelKey, "all"> | null {
+  const c = (card.connector || "").toLowerCase();
+  if (c === "gmail" || c === "email" || c === "mail" || c === "imap") return "email";
+  if (c === "whatsapp") return "whatsapp";
+  if (c === "x" || c === "twitter") return "x";
+  if (
+    card.kind === "calendar" ||
+    c === "calendar" ||
+    c === "apple_calendar" ||
+    c === "google_calendar"
+  ) {
+    return "calendar";
+  }
+  return null;
+}
+
+/** Aggregate live "So far today" counts across Email, WhatsApp, X, and Calendar. */
+export function extractTodayChannelCounts(cards: ActivityCard[]): TodayChannelCounts {
+  const counts: TodayChannelCounts = {
+    email: 0,
+    whatsapp: 0,
+    x: 0,
+    calendar: 0,
+    pending: { email: 0, whatsapp: 0, x: 0, calendar: 0 },
+  };
+
+  for (const card of cards) {
+    const ch = classifyCardChannel(card);
+    if (ch) {
+      counts[ch] += 1;
+      if (card.kind === "draft" && card.status === "pending_approval") {
+        counts.pending[ch] += 1;
+      }
+      continue;
+    }
+    if (card.connector.startsWith("briefing:")) {
+      const metaCounts = asRecord(asRecord(card.meta).counts);
+      counts.email = Math.max(counts.email, Math.round(asNum(metaCounts.email) ?? 0));
+      counts.whatsapp = Math.max(counts.whatsapp, Math.round(asNum(metaCounts.whatsapp) ?? 0));
+      counts.x = Math.max(counts.x, Math.round(asNum(metaCounts.x) ?? 0));
+      counts.calendar = Math.max(counts.calendar, Math.round(asNum(metaCounts.calendar) ?? 0));
+    }
+  }
+  return counts;
+}
+
+/** Build structured visual cards for an interactive Chat turn (weather, market charts, news). */
+export function buildChatVisualsFromTurn(args: {
+  userPrompt: string;
+  news?: ChatNews | null;
+  liveContext?: LiveSystemContext | null;
+  researchRows?: Array<Record<string, unknown>>;
+}): ChatVisualPayload | undefined {
+  const prompt = args.userPrompt.toLowerCase();
+  const payload: ChatVisualPayload = {};
+
+  const wantsWeather =
+    /\b(weather|temperature|forecast|rain|humid|climate|how hot|how cold|outside)\b/.test(prompt);
+  if (wantsWeather && args.liveContext?.weather) {
+    const w = normalizeWeatherCardData(args.liveContext.weather);
+    if (w) payload.weather = w;
+  }
+
+  if (Array.isArray(args.researchRows) && args.researchRows.length > 0) {
+    const charts: RadarChartAsset[] = [];
+    const seen = new Set<string>();
+    const news: NewsCardItem[] = [];
+
+    const bySym = new Map<string, Record<string, unknown>>();
+    for (const row of args.researchRows) {
+      const metrics = asRecord(row.metrics);
+      const sym = (asStr(metrics.symbol) || "").toUpperCase();
+      if (sym && (metrics.price !== undefined || metrics.close !== undefined || metrics.closes !== undefined)) {
+        bySym.set(sym, { ...bySym.get(sym), ...metrics, source_url: asStr(row.url) || undefined });
+      } else {
+        const title = asStr(row.title);
+        if (title) {
+          const why = asStr(row.summary);
+          news.push({
+            id: `turn-n-${news.length}`,
+            category: inferNewsCategory(asStr(row.source), title),
+            source: asStr(row.source).split("/").pop() || "Inveda",
+            title,
+            why,
+            sentiment: inferNewsSentiment(`${title} ${why}`),
+            topic: asStr(row.source).split("/").pop() || "News",
+            timeLabel: "Live",
+            url: asStr(row.url) || undefined,
+            imageUrl: sanitizeImageUrl(
+              asStr(metrics.image_url ?? metrics.imageUrl ?? metrics.thumbnail ?? metrics.image ?? row.image_url),
+            ),
+          });
+        }
+      }
+    }
+    for (const merged of bySym.values()) {
+      const hydrated = hydrateChartAsset(merged);
+      if (hydrated && !seen.has(hydrated.symbol)) {
+        seen.add(hydrated.symbol);
+        charts.push(hydrated);
+      }
+    }
+    if (charts.length > 0) payload.charts = charts;
+    if (news.length > 0) payload.news = news.slice(0, 6);
+  }
+
+  if ((!payload.news || payload.news.length === 0) && args.news && args.news.articles.length > 0) {
+    const primarySource = args.news.sources[0] || "News";
+    payload.news = args.news.articles.slice(0, 6).map((item, idx) => {
+      const whyText = item.why || item.summary || item.forYou || "";
+      return {
+        id: `chat-news-${idx}`,
+        category: item.category || inferNewsCategory(item.topic || "", item.title),
+        source: primarySource,
+        title: item.title,
+        why: whyText,
+        sentiment: inferNewsSentiment(`${item.title} ${whyText}`),
+        topic: item.topic || item.category || "Headlines",
+        timeLabel: "Live",
+        url: item.url || undefined,
+        imageUrl: sanitizeImageUrl(asStr(item.imageUrl)),
+      };
+    });
+  }
+
+  if (!payload.charts && !payload.weather && !payload.news) return undefined;
+  return payload;
+}

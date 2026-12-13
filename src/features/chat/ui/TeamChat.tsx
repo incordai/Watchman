@@ -3,7 +3,7 @@
 //
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ENGINE_API } from "../../../config/engineApi";
 import { fetchTeamMemberEmails, MEMORY_ENGINE_ORIGIN } from "../../memory/model/memoryEngine";
 import { clearError, reasonText, reportError } from "../../notifications/model/errorNotices";
@@ -97,20 +97,59 @@ export function TeamChat({
     };
   }, [loadThread, loadTeam]);
 
+  const [queued, setQueued] = useState<Array<{ id: string; text: string }>>([]);
+  const queuedRef = useRef<Array<{ id: string; text: string }>>([]);
+  const sendingRef = useRef(false);
   const blocks = useMemo(() => teamTranscript(messages, bindings?.nodeId ?? "", emails), [messages, bindings, emails]);
   const reach = bindings ? teamReach(bindings) : null;
 
+  const dispatchTeamMessage = useCallback(
+    (text: string) => {
+      sendingRef.current = true;
+      setSending(true);
+      postTeamMessage(text)
+        .then(() => {
+          clearError("team:send");
+          loadThread();
+        })
+        .catch((reason: unknown) =>
+          reportError("team:send", "Couldn't send that to the team", {
+            say: "Your message was not sent. Send it again.",
+            details: reasonText(reason),
+          }),
+        )
+        .finally(() => {
+          const [next, ...rest] = queuedRef.current;
+          if (next) {
+            queuedRef.current = rest;
+            setQueued(rest);
+            dispatchTeamMessage(next.text);
+          } else {
+            sendingRef.current = false;
+            setSending(false);
+          }
+        });
+    },
+    [loadThread],
+  );
+
   const send = (text: string) => {
-    if (!text.trim() || sending) return false;
-    setSending(true);
-    postTeamMessage(text)
-      .then(() => {
-        clearError("team:send");
-        loadThread();
-      })
-      .catch((reason: unknown) => reportError("team:send", "Couldn't send that to the team", { say: "Your message was not sent. Send it again.", details: reasonText(reason) }))
-      .finally(() => setSending(false));
+    const clean = text.trim();
+    if (!clean) return false;
+    if (sendingRef.current) {
+      const next = [...queuedRef.current, { id: `tq-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`, text: clean }];
+      queuedRef.current = next;
+      setQueued(next);
+      return true;
+    }
+    dispatchTeamMessage(clean);
     return true;
+  };
+
+  const removeQueued = (id: string) => {
+    const next = queuedRef.current.filter((item) => item.id !== id);
+    queuedRef.current = next;
+    setQueued(next);
   };
 
   return (
@@ -141,6 +180,28 @@ export function TeamChat({
         <p className="shrink-0 px-5 pb-1 text-[11.5px] leading-snug text-content/45">{REACH_NOTE[reach]}</p>
       ) : null}
       <div data-chat-composer className="mx-auto w-full max-w-4xl shrink-0 p-1.5 pt-0">
+        {queued.length > 0 ? (
+          <div
+            data-team-queued-strip="true"
+            className="mb-1.5 flex flex-col gap-1 rounded-lg border border-stroke/60 bg-content/[0.03] px-2.5 py-1.5"
+          >
+            <span className="text-[10.5px] font-semibold uppercase tracking-wide text-content/55">
+              Queued ({queued.length})
+            </span>
+            {queued.map((item) => (
+              <div key={item.id} className="flex items-center justify-between gap-2 text-[12px] text-content/85">
+                <span className="truncate">{item.text}</span>
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-xs shrink-0"
+                  onClick={() => removeQueued(item.id)}
+                >
+                  Cancel
+                </button>
+              </div>
+            ))}
+          </div>
+        ) : null}
         <Composer
           compact
           focused={false}
@@ -160,7 +221,7 @@ export function TeamChat({
           plusMenu={plusMenu}
           plusChip={plusChip}
           busy={sending}
-          allowBusySubmit={false}
+          allowBusySubmit={true}
           onFocus={() => undefined}
           onCwdChange={() => undefined}
           onModelChange={onModelChange}

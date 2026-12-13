@@ -11,6 +11,7 @@ import { STOPPED_MARK } from "../model/chatPrompt";
 import { sessionTopicId } from "../../memory/model/topicMemory";
 import { withoutReplyTopic } from "../../memory/model/memoryTopic";
 import type { ResearchProgress } from "../model/research";
+import type { LiveSystemContext } from "../model/inagentClient";
 import { pageChat, whiteboardMode } from "../../whiteboard/model/whiteboardMode";
 import { usageTotal } from "../model/chatUsage";
 import {
@@ -289,10 +290,11 @@ function finalizeChatTurn(params: {
   scope: ChatScope;
   access: ChatStoreAccess;
   clearAbort: () => void;
+  aborted?: boolean;
   setLive: (next: { id: string; text: string } | null) => void;
   setBusy: (busy: boolean) => void;
   setResearchProgress: (next: ResearchProgress | null) => void;
-  onTurnSettled?: () => void;
+  onTurnSettled?: (info?: { chatId: string; aborted: boolean }) => void;
 }) {
   params.clearAbort();
   params.setLive(null);
@@ -305,7 +307,7 @@ function finalizeChatTurn(params: {
     params.access.reportStorage(params.access.commit((s) => updateChat(s, params.chatId, () => cleaned)));
     void saveChatToMemory(cleaned, params.scope, params.access);
   }
-  params.onTurnSettled?.();
+  params.onTurnSettled?.({ chatId: params.chatId, aborted: Boolean(params.aborted) });
 }
 
 async function runChatTurnAsync(params: {
@@ -323,6 +325,7 @@ async function runChatTurnAsync(params: {
   local: boolean;
   withResearch: boolean;
   withWhiteboard: boolean;
+  liveContext?: LiveSystemContext | null;
   controller: AbortController;
   transformPrompt?: (text: string) => string;
   access: ChatStoreAccess;
@@ -330,16 +333,18 @@ async function runChatTurnAsync(params: {
   setBusy: (busy: boolean) => void;
   setResearchProgress: (next: ResearchProgress | null) => void;
   clearAbort: () => void;
-  onTurnSettled?: () => void;
+  onTurnSettled?: (info?: { chatId: string; aborted: boolean }) => void;
 }) {
-  const { chatId, userId, replyId, startedAt, text, attached, history, harness, model, modelSettings, scope, local, withResearch, withWhiteboard, controller, transformPrompt, access, setLive, setBusy, setResearchProgress, clearAbort, onTurnSettled } =
+  const { chatId, userId, replyId, startedAt, text, attached, history, harness, model, modelSettings, scope, local, withResearch, withWhiteboard, liveContext, controller, transformPrompt, access, setLive, setBusy, setResearchProgress, clearAbort, onTurnSettled } =
     params;
 
-  const setReply = (next: string) =>
+  const setReply = (next: string, visualCards?: typeof turn.visualCards) =>
     access.commit((s) =>
       updateChat(s, chatId, (c) => ({
         ...c,
-        messages: c.messages.map((m) => (m.id === replyId ? { ...m, text: next } : m)),
+        messages: c.messages.map((m) =>
+          m.id === replyId ? { ...m, text: next, ...(visualCards ? { visualCards } : {}) } : m,
+        ),
       })),
     );
 
@@ -363,12 +368,13 @@ async function runChatTurnAsync(params: {
         topic: prepared.topic,
         withResearch,
         whiteboard: withWhiteboard,
+        liveContext,
         signal: controller.signal,
       },
       hooks,
       turn,
     );
-    setReply(said);
+    setReply(said, turn.visualCards);
     clearError(access.errorKey("reply"));
     if (!finishChatSpeech()) {
       void readReplyAloud({ from: "chat", reply: said, harness, cwd: turn.cwd ?? "" }).catch(() => undefined);
@@ -392,6 +398,7 @@ async function runChatTurnAsync(params: {
       scope,
       access,
       clearAbort,
+      aborted: controller.signal.aborted,
       setLive,
       setBusy,
       setResearchProgress,
@@ -412,6 +419,7 @@ export function startChatTurn(params: {
   researchOn: boolean;
   whiteboardOn: boolean;
   newChatWhiteboard: boolean;
+  liveContext?: LiveSystemContext | null;
   transformPrompt?: (text: string) => string;
   access: ChatStoreAccess;
   abortRef: React.RefObject<AbortController | null>;
@@ -421,7 +429,7 @@ export function startChatTurn(params: {
   setBusy: (busy: boolean) => void;
   setLive: (next: { id: string; text: string } | null) => void;
   setResearchProgress: (next: ResearchProgress | null) => void;
-  onTurnSettled?: () => void;
+  onTurnSettled?: (info?: { chatId: string; aborted: boolean }) => void;
 }): boolean {
   const text = params.raw.trim();
   // Guard synchronously on `abortRef.current` as well as React state `busy` so rapid double-Enter / double-click
@@ -485,6 +493,7 @@ export function startChatTurn(params: {
     local,
     withResearch,
     withWhiteboard,
+    liveContext: params.liveContext,
     controller,
     transformPrompt: params.transformPrompt,
     access: params.access,

@@ -39,6 +39,7 @@ export type NewsItem = {
   forYou: string;
   question: string;
   answer: string;
+  imageUrl?: string;
 };
 
 /** The last refresh: when, for which interests, and what came back. */
@@ -183,7 +184,13 @@ export async function interestCategories(
   }
   const picked: string[] = [];
   let answeredAll = true;
+  let unavailableLocally = false;
   for (const interest of interests) {
+    if (unavailableLocally) {
+      const fallbackCat = firstNamed(interest.toLowerCase(), offered);
+      if (fallbackCat && !picked.includes(fallbackCat)) picked.push(fallbackCat);
+      continue;
+    }
     const prompt =
       `News categories: ${offered.join(", ")}.\n` +
       `Which one of these categories is the interest "${interest}" about? Read it for what it means, even when misspelled. ` +
@@ -192,8 +199,17 @@ export async function interestCategories(
     try {
       answer = (await ask(prompt)).toLowerCase();
     } catch (reason) {
+      const msg = String(reason);
+      if (/isn't available on this computer|needs \d+\s*gb|not offered here/i.test(msg)) {
+        // 8 GB Macs permanently cannot run Incord Mini; log once and fall back to keyword match.
+        unavailableLocally = true;
+        appLog("news.categories", `Incord Mini unavailable on this computer; using keyword matching (${msg})`);
+        const fallbackCat = firstNamed(interest.toLowerCase(), offered);
+        if (fallbackCat && !picked.includes(fallbackCat)) picked.push(fallbackCat);
+        continue;
+      }
       answeredAll = false;
-      appLog("news.categories", `Incord Mini could not match ${JSON.stringify(interest)}: ${String(reason)}`);
+      appLog("news.categories", `Incord Mini could not match ${JSON.stringify(interest)}: ${msg}`);
       continue;
     }
     const category = firstNamed(answer, offered);

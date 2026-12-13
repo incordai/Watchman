@@ -365,6 +365,72 @@ async function startLive(
   const { path } = await resolveCodexBinary();
   const account = { provider: "codex" as const, id: providerAccountId ?? "default" };
   const chatMcp = chat ? await codexChatArgs(path, cwd, account, research, studio) : { args: [], board: false };
+  try {
+    return await spawnAndInitLive({
+      path,
+      cwd,
+      account,
+      providerAccountId,
+      model,
+      effort,
+      serviceTier,
+      requestedThreadId,
+      research,
+      chat,
+      studio,
+      chatMcp,
+    });
+  } catch (error) {
+    const msg = error instanceof Error ? error.message : String(error);
+    if (chatMcp.args.length > 0 && /invalid transport in [`'"]?mcp_servers\./i.test(msg)) {
+      appLog("chat.codex_mcp_retry_plain", msg);
+      return spawnAndInitLive({
+        path,
+        cwd,
+        account,
+        providerAccountId,
+        model,
+        effort,
+        serviceTier,
+        requestedThreadId,
+        research,
+        chat,
+        studio,
+        chatMcp: { args: [], board: false },
+      });
+    }
+    throw error;
+  }
+}
+
+async function spawnAndInitLive(opts: {
+  path: string;
+  cwd: string;
+  account: { provider: "codex"; id: string };
+  providerAccountId?: string;
+  model: string;
+  effort: string;
+  serviceTier?: string;
+  requestedThreadId?: string;
+  research: boolean;
+  chat: boolean;
+  studio: boolean;
+  chatMcp: { args: string[]; board: boolean };
+}): Promise<LiveText> {
+  const {
+    path,
+    cwd,
+    account,
+    providerAccountId,
+    model,
+    effort,
+    serviceTier,
+    requestedThreadId,
+    research,
+    chat,
+    studio,
+    chatMcp,
+  } = opts;
   const sessionRef: { session: LiveText | null } = { session: null };
   const rpc = new JsonRpcClient(
     TEXT_CHILD_ID,

@@ -46,9 +46,10 @@ describe("every clip Watchman ships", () => {
   // SPEC CHANGED 2026-11-20 by the owner: his second pack adds 31 clips (50 → 81), mixed in with the older
   // ones by what each means (gestures.ts, gestureTone.ts, here). Its in-place WalkLoop is not shipped, as
   // the first pack's was not.
-  it("ships 85 clips and mixes dozens into coding", () => {
-    expect(shipped).toHaveLength(85);
-    expect(WORK_MIX_CLIPS.length).toBeGreaterThanOrEqual(30);
+  it("ships 84 clips (without floor_crosslegged) and mixes professional clips into coding", () => {
+    expect(shipped).toHaveLength(84);
+    expect(shipped).not.toContain("floor_crosslegged");
+    expect(WORK_MIX_CLIPS.length).toBeGreaterThanOrEqual(20);
     for (const clip of WORK_MIX_CLIPS) expect(shipped).toContain(clip);
   });
 
@@ -68,7 +69,6 @@ describe("every clip Watchman ships", () => {
       "garakuta_road",
       "go_wild",
       "hack",
-      "idle_breathe",
       "idle_relaxed",
       "koi_hajimemashita",
       "laptop_put_away",
@@ -120,7 +120,9 @@ describe("every clip Watchman ships", () => {
 
   it("gives every pack clip that sits or holds something its props, and a loop for each kind of work", () => {
     for (const clip of SCENE_CLIPS) expect(shipped).toContain(clip);
-    for (const clip of Object.values(WORK_LOOPS)) expect(SCENE_CLIPS.has(clip!)).toBe(true);
+    for (const clip of Object.values(WORK_LOOPS)) {
+      expect(SCENE_CLIPS.has(clip!) || clip === LISTEN_CLIP).toBe(true);
+    }
   });
 
   it("names only clips that exist", () => {
@@ -242,14 +244,16 @@ describe("the loop while a tool runs", () => {
     expect(WORK_LOOPS.editing).toBe("laptop_type_stand");
     expect(WORK_LOOPS.testing).toBe("laptop_type_stand");
     expect(WORK_LOOPS.web).toBe("phone_scroll");
-    expect(WORK_LOOPS.queued).toBe("floor_crosslegged");
+    expect(WORK_LOOPS.queued).toBe("idle_breathe");
   });
 });
 
 describe("talking-vs-pause clip gating", () => {
-  it("keeps talking clips and suppresses routine non-talking clips during a task", () => {
+  it("keeps talking clips and suppresses routine non-talking clips during a task, blocking talking_* in code mode", () => {
     expect(spokenClipAllowed("talk_explain", true)).toBe(true);
-    expect(spokenClipAllowed("talking_with_grace_pose", true)).toBe(true);
+    expect(spokenClipAllowed("talk_explain", true, true)).toBe(true);
+    expect(spokenClipAllowed("talking_with_grace_pose", true, false)).toBe(true);
+    expect(spokenClipAllowed("talking_with_grace_pose", true, true)).toBe(false);
     expect(spokenClipAllowed("laugh_big", true)).toBe(true);
     expect(spokenClipAllowed("bow", true)).toBe(true);
     // Routine narration / explanation clips must not cut off talking animations mid-task.

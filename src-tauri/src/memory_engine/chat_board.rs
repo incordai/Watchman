@@ -13,7 +13,7 @@
 //! None when Watchman ships no board, the engine has not wired it yet, or Node was not found (the engine
 //! then wrote no entry): the Chat page then has no board, as before.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use serde::Serialize;
@@ -96,24 +96,86 @@ pub struct CodexChatServers {
     board: bool,
 }
 
-/// [`CodexChatServers`] from `codex mcp list --json` (`[{name, enabled, transport: {type, command, args, env}}]`).
-pub(crate) fn codex_chat_servers(list: &Value) -> CodexChatServers {
-    codex_chat_servers_with(
+/// Names of `[mcp_servers.<name>]` tables explicitly defined in Codex's `config.toml`.
+///
+/// Codex 0.167+ bundled plugins (e.g. `computer-use@openai-bundled`) inject runtime-only
+/// MCP servers such as `cua_repl` into `codex mcp list --json` even though they have NO
+/// `[mcp_servers.<name>]` table in `config.toml`. Passing `-c mcp_servers.cua_repl.enabled=false`
+/// creates a transportless table and crashes Codex immediately (`Error: invalid transport in mcp_servers.cua_repl`).
+/// Filtering `codex mcp list --json` against the actual `[mcp_servers.<name>]` keys in `config.toml`
+/// prevents Watchman from ever emitting broken `-c` overrides for plugin-injected servers.
+pub(crate) fn codex_configured_mcp_names_from_toml(toml_text: &str) -> HashSet<String> {
+    let mut names = HashSet::new();
+    for raw_line in toml_text.lines() {
+        let line = raw_line.trim();
+        if !line.starts_with('[') || line.starts_with("[[") {
+            continue;
+        }
+        let Some(end) = line.find(']') else {
+            continue;
+        };
+        let header = line[1..end].trim();
+        let Some(rest) = header.strip_prefix("mcp_servers.") else {
+            continue;
+        };
+        // Take the first segment after `mcp_servers.` (handles `[mcp_servers.foo]` and `[mcp_servers.foo.env]`,
+        // plus quoted keys like `[mcp_servers."foo-bar"]`).
+        let first = if let Some(quoted) = rest.strip_prefix('"') {
+            quoted.split('"').next().unwrap_or("")
+        } else if let Some(quoted) = rest.strip_prefix('\'') {
+            quoted.split('\'').next().unwrap_or("")
+        } else {
+            rest.split('.').next().unwrap_or("")
+        }
+        .trim();
+        if !first.is_empty() {
+            names.insert(first.to_string());
+        }
+    }
+    names
+}
+
+pub(crate) fn codex_configured_mcp_names(codex_home: &Path) -> Option<HashSet<String>> {
+    let path = codex_home.join("config.toml");
+    let text = std::fs::read_to_string(path).ok()?;
+    Some(codex_configured_mcp_names_from_toml(&text))
+}
+
+/// [`CodexChatServers`] from `codex mcp list --json`, filtered to servers defined in `codex_home/config.toml`
+/// so plugin-injected servers (e.g. `cua_repl`) are never disabled via invalid `-c mcp_servers.<name>.enabled=false`.
+pub(crate) fn codex_chat_servers_for_home(list: &Value, codex_home: Option<&Path>) -> CodexChatServers {
+    let configured = codex_home.and_then(codex_configured_mcp_names);
+    codex_chat_servers_with_config(
         list,
         super::WHITEBOARD_SCRIPT
             .get()
             .map(String::as_str)
             .unwrap_or(""),
+        configured.as_ref(),
     )
 }
 
+#[cfg(test)]
 fn codex_chat_servers_with(list: &Value, script: &str) -> CodexChatServers {
+    codex_chat_servers_with_config(list, script, None)
+}
+
+fn codex_chat_servers_with_config(
+    list: &Value,
+    script: &str,
+    configured: Option<&HashSet<String>>,
+) -> CodexChatServers {
     let entries = list.as_array().map(Vec::as_slice).unwrap_or(&[]);
     let on = |e: &&Value| e.get("enabled").and_then(Value::as_bool).unwrap_or(true);
     let servers = entries
         .iter()
         .filter(on)
-        .filter_map(|e| e.get("name").and_then(Value::as_str).map(String::from))
+        .filter_map(|e| e.get("name").and_then(Value::as_str))
+        .filter(|name| match configured {
+            Some(set) => set.contains(*name),
+            None => true,
+        })
+        .map(String::from)
         .collect();
     let board = entries
         .iter()
@@ -403,6 +465,42 @@ mod tests {
         assert_eq!(
             serde_json::to_value(codex_chat_servers_with(&json!(null), &script)).unwrap(),
             json!({"servers": [], "board": false})
+        );
+    }
+
+    #[test]
+    fn codex_skips_plugin_injected_servers_missing_from_config_toml() {
+        let toml = r#"
+model = "gpt-6.1-sol"
+
+[mcp_servers.node_repl]
+command = "/Applications/ChatGPT.app/Contents/Resources/cua_node/bin/node_repl"
+
+[mcp_servers.node_repl.env]
+CODEX_HOME = "/Users/ravikash/.codex"
+
+[mcp_servers."trendkia"]
+url = "https://trendkia.com/mcp"
+"#;
+        let configured = codex_configured_mcp_names_from_toml(toml);
+        assert!(configured.contains("node_repl"));
+        assert!(configured.contains("trendkia"));
+        assert!(!configured.contains("cua_repl"));
+
+        let list = json!([
+            {"name": "node_repl", "enabled": true, "transport": {"type": "stdio", "command": "/bin/node_repl", "args": []}},
+            {"name": "cua_repl", "enabled": true, "transport": {"type": "stdio", "command": "/bin/cua_repl", "args": []}},
+            {"name": "trendkia", "enabled": true, "transport": {"type": "streamable_http", "url": "https://trendkia.com/mcp"}},
+        ]);
+        let found = serde_json::to_value(codex_chat_servers_with_config(
+            &list,
+            "",
+            Some(&configured),
+        ))
+        .unwrap();
+        assert_eq!(
+            found,
+            json!({"servers": ["node_repl", "trendkia"], "board": false})
         );
     }
 

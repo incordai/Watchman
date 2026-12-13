@@ -274,6 +274,14 @@ fn workspace_labels(app: &AppHandle) -> Vec<String> {
         .collect()
 }
 
+/// True when at least one workspace window exists and is minimized (e.g. after macOS `--autostart`).
+#[cfg(target_os = "macos")]
+pub fn any_minimized_workspace_window(app: &AppHandle) -> bool {
+    workspace_windows(app)
+        .iter()
+        .any(|window| window.is_minimized().unwrap_or(false))
+}
+
 /// Dock click / Cmd-click with no visible windows: bring hidden ones back.
 pub fn show_hidden_or_open_new(app: &AppHandle) -> Result<(), String> {
     let windows = workspace_windows(app);

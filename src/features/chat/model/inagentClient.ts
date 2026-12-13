@@ -122,12 +122,24 @@ export interface DraftSocialActionRequest {
   draft_text?: string;
 }
 
+export interface LiveWeatherHourPoint {
+  label: string;
+  temp: number;
+  rain: number;
+}
+
 export interface LiveSystemWeather {
+  location?: string;
+  local_time?: string;
   temp_c: string;
   feels_like_c: string;
   condition: string;
   humidity_pct: string;
   wind_kmph: string;
+  hi_c?: string;
+  lo_c?: string;
+  uv_index?: number;
+  hourly?: LiveWeatherHourPoint[];
 }
 
 export interface LiveSystemContext {
@@ -684,11 +696,30 @@ export async function fetchLiveSystemContext(
       day_of_week: asString(obj.day_of_week),
       weather: w
         ? {
+            location: asString(w.location) || undefined,
+            local_time: asString(w.local_time) || undefined,
             temp_c: asString(w.temp_c),
             feels_like_c: asString(w.feels_like_c),
             condition: asString(w.condition),
             humidity_pct: asString(w.humidity_pct),
             wind_kmph: asString(w.wind_kmph),
+            hi_c: asString(w.hi_c) || undefined,
+            lo_c: asString(w.lo_c) || undefined,
+            uv_index: asNumber(w.uv_index) ?? undefined,
+            hourly: Array.isArray(w.hourly)
+              ? w.hourly
+                  .map((pt): LiveWeatherHourPoint | null => {
+                    const r = asRecord(pt);
+                    const temp = asNumber(r.temp);
+                    if (temp === null) return null;
+                    return {
+                      label: asString(r.label) || "--",
+                      temp,
+                      rain: asNumber(r.rain) ?? 0,
+                    };
+                  })
+                  .filter((pt): pt is LiveWeatherHourPoint => pt !== null)
+              : undefined,
           }
         : null,
       research_sources: Array.isArray(obj.research_sources)

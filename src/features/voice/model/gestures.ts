@@ -203,31 +203,17 @@ export const SCENE_CLIPS: ReadonlySet<string> = new Set([
   "laptop_think_stand",
   "laptop_take_out",
   "laptop_put_away",
-  "floor_crosslegged",
   "phone_scroll",
 ]);
 
 /**
- * All relaxed, waiting, posing and sitting poses rotated in between animations
- * (`animation 1 -> idle pose 1 -> animation 2 -> idle pose 2`) so the character
- * never settles into a single repeated idle stance.
+ * Calm, professional standing idle stances rotated in gaps between animations
+ * (`idle_relaxed` / `idle_breathe` / `idle_normal`) rather than random casual poses.
  */
 export const IDLE_POSES: readonly string[] = [
-  "idle_breathe",
   "idle_relaxed",
-  "relax_pose",
-  "waiting",
-  "wating_for_reply",
-  "bored",
-  "posing",
-  "posing_cute",
-  "posing_for_attention",
-  "posing_desperate_for_attention",
-  "showing_affection",
-  "sitting_down_showing_affection",
-  "sitting_on_floor_looking_at_you",
-  "something_got_stuck_in_right_leg",
-  "stretch_yawn",
+  "idle_breathe",
+  "idle_normal",
 ];
 export const IDLE_POSE_SET: ReadonlySet<string> = new Set(IDLE_POSES);
 
@@ -289,6 +275,14 @@ export const TALK_GESTURES: readonly string[] = [
   "talking_shy_pose",
   "talking_with_grace_pose",
 ];
+
+/**
+ * Professional `talk_*` gestures ONLY (excluding casual `talking_*` poses) used when
+ * the character is speaking inside a coding session.
+ */
+export const CODE_TALK_GESTURES: readonly string[] = TALK_GESTURES.filter((name) =>
+  name.startsWith("talk_"),
+);
 
 /**
  * The laptop's two one-shots (the owner's pack): from behind her back into her hand and open, and

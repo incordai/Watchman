@@ -10,6 +10,10 @@ import {
   USER_DNA_TEMPLATE,
 } from "../../dna/model/dna";
 import {
+  DEFAULT_ASSISTANT_NAME,
+  saveWakeIdentity,
+} from "../../voice/model/wakeWord";
+import {
   dnaRequest,
   fetchDnaSnapshot,
   type AiDnaExemplar,
@@ -146,7 +150,7 @@ export interface AssistantSettings {
 
 export const DEFAULT_ASSISTANT_SETTINGS: AssistantSettings = {
   default_mode: "assistant",
-  assistant_name: "",
+  assistant_name: DEFAULT_ASSISTANT_NAME,
   assistant_gender: "neutral",
   onboarding_completed: false,
   persona_blend: {
@@ -363,10 +367,26 @@ export function normalizeAssistantSettings(raw: unknown): AssistantSettings | nu
     if (typeof val === "boolean") watchers_enabled[key] = val;
   }
 
+  const assistantName = str(obj.assistant_name, "").trim() || DEFAULT_ASSISTANT_NAME;
+  const assistantGender = str(obj.assistant_gender, DEFAULT_ASSISTANT_SETTINGS.assistant_gender ?? "neutral") || "neutral";
+  const onboardingCompleted =
+    typeof obj.onboarding_completed === "boolean"
+      ? obj.onboarding_completed
+      : DEFAULT_ASSISTANT_SETTINGS.onboarding_completed ?? false;
+  const morningBriefing = str(obj.morning_briefing_time, "").trim() || DEFAULT_ASSISTANT_SETTINGS.morning_briefing_time;
+  const nightWrap = str(obj.night_wrap_time, "").trim() || DEFAULT_ASSISTANT_SETTINGS.night_wrap_time;
+  const researchInterval =
+    typeof obj.research_interval_hours === "number" && Number.isFinite(obj.research_interval_hours)
+      ? obj.research_interval_hours
+      : DEFAULT_ASSISTANT_SETTINGS.research_interval_hours;
+
   return {
     default_mode: isChatAssistantMode(obj.default_mode)
       ? obj.default_mode
       : DEFAULT_ASSISTANT_SETTINGS.default_mode,
+    assistant_name: assistantName,
+    assistant_gender: assistantGender,
+    onboarding_completed: onboardingCompleted,
     persona_blend: {
       warmth: clampInt(blendRaw.warmth, 0, 10, DEFAULT_ASSISTANT_SETTINGS.persona_blend.warmth),
       humor: clampInt(blendRaw.humor, 0, 10, DEFAULT_ASSISTANT_SETTINGS.persona_blend.humor),
@@ -382,6 +402,11 @@ export function normalizeAssistantSettings(raw: unknown): AssistantSettings | nu
     killed_channels: [...new Set(stringArray(obj.killed_channels).map((c) => c.toLowerCase()))],
     quiet_hours_start: str(obj.quiet_hours_start, DEFAULT_ASSISTANT_SETTINGS.quiet_hours_start) || "21:00",
     quiet_hours_end: str(obj.quiet_hours_end, DEFAULT_ASSISTANT_SETTINGS.quiet_hours_end) || "07:00",
+    morning_briefing_time: morningBriefing,
+    night_wrap_time: nightWrap,
+    research_interval_hours: researchInterval,
+    websites: stringArray(obj.websites),
+    research_template_topics: stringArray(obj.research_template_topics),
     daily_nudge_cap: clampInt(obj.daily_nudge_cap, 0, 50, DEFAULT_ASSISTANT_SETTINGS.daily_nudge_cap),
     watchers_enabled,
     updated_at: str(obj.updated_at, ""),
@@ -544,7 +569,11 @@ export function fetchAssistantSettings(signal?: AbortSignal): Promise<DnaResult<
     fallbackNextStep: "Ensure Inmem is running with /v1/memory/assistant/settings enabled, or adjust controls once connected.",
     parse: (body) => {
       const obj = record(body);
-      return normalizeAssistantSettings(obj.settings);
+      const parsed = normalizeAssistantSettings(obj.settings);
+      if (parsed?.assistant_name) {
+        saveWakeIdentity(parsed.assistant_name);
+      }
+      return parsed;
     },
   });
 }
@@ -554,8 +583,11 @@ export function saveAssistantSettings(
   settings: AssistantSettings,
   signal?: AbortSignal,
 ): Promise<DnaResult<AssistantSettings>> {
+  const resolvedName = (settings.assistant_name ?? "").trim() || DEFAULT_ASSISTANT_NAME;
+  saveWakeIdentity(resolvedName);
   const payload: AssistantSettings = {
     ...settings,
+    assistant_name: resolvedName,
     persona_blend: {
       ...settings.persona_blend,
       warmth: clampInt(settings.persona_blend.warmth, 0, 10, DEFAULT_ASSISTANT_SETTINGS.persona_blend.warmth),
@@ -574,7 +606,11 @@ export function saveAssistantSettings(
     fallbackNextStep: "Ensure Inmem is running and up to date, then retry saving your assistant guard controls.",
     parse: (body) => {
       const obj = record(body);
-      return normalizeAssistantSettings(obj.settings);
+      const parsed = normalizeAssistantSettings(obj.settings);
+      if (parsed?.assistant_name) {
+        saveWakeIdentity(parsed.assistant_name);
+      }
+      return parsed;
     },
   });
 }
