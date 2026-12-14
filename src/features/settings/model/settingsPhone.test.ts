@@ -28,9 +28,7 @@ import {
 
 const DESKTOP_ONLY_SECTIONS = [
   "keybindings",
-  "plugins",
   "account",
-  "project-sites",
 ];
 
 const sectionIds = (surface: "desktop" | "phone") =>
@@ -67,9 +65,11 @@ describe("settings on the phone", () => {
         "local-models",
         "providers",
         "skills",
+        "plugins",
         "guards",
         "rules",
         "services",
+        "project-sites",
         "project-secrets",
         "connectors",
         "inbox",
@@ -130,7 +130,9 @@ describe("settings on the phone", () => {
     vi.stubGlobal("localStorage", { getItem: () => "keybindings", setItem: () => undefined });
     expect(loadSettingsSection("phone")).toBe("general");
     expect(loadSettingsSection("desktop")).toBe("keybindings");
-    expect(shownSettingsSection("plugins", "phone")).toBe("general");
+    expect(shownSettingsSection("account", "phone")).toBe("general");
+    expect(shownSettingsSection("plugins", "phone")).toBe("plugins");
+    expect(shownSettingsSection("project-sites", "phone")).toBe("project-sites");
     expect(shownSettingsSection("providers", "phone")).toBe("providers");
     expect(shownSettingsSection("appearance", "phone")).toBe("appearance");
   });

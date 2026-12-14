@@ -20,19 +20,19 @@ const WORDMARK: [&str; 6] = [
 ];
 
 const GRADIENT_CODES: [&str; 6] = [
-    "\x1b[1;38;5;51m", // bright aqua
-    "\x1b[1;38;5;45m", // cyan
-    "\x1b[1;38;5;39m", // sky blue
-    "\x1b[1;38;5;33m", // azure
-    "\x1b[1;38;5;27m", // deep blue
-    "\x1b[1;38;5;24m", // slate blue shadow
+    "\x1b[1;38;2;223;139;112m", // Watchman --color-logo clay highlight (#DF8B70)
+    "\x1b[1;38;2;217;119;87m",  // Watchman logo clay orange (#D97757)
+    "\x1b[1;38;2;217;119;87m",  // Watchman logo clay orange (#D97757)
+    "\x1b[1;38;2;204;107;75m",  // warm terracotta (#CC6B4B)
+    "\x1b[1;38;2;188;93;63m",   // burnt clay (#BC5D3F)
+    "\x1b[1;38;2;166;79;52m",   // deep clay shadow (#A64F34)
 ];
 
 const RESET: &str = "\x1b[0m";
 const DIM: &str = "\x1b[90m";
 const BOLD_WHITE: &str = "\x1b[1;97m";
-const CYAN: &str = "\x1b[36m";
-const GREEN: &str = "\x1b[32m";
+const CLAY: &str = "\x1b[38;2;217;119;87m";
+const CLAY_SOFT: &str = "\x1b[38;2;223;139;112m";
 
 /// Map the CLI subcommand to a clean human-readable startup subtitle.
 pub fn subtitle_for_command(cmd: Option<&str>) -> &'static str {
@@ -64,7 +64,7 @@ pub fn render(version: &str, subtitle: &str, detail: Option<&str>, color: bool) 
             out.push_str(&format!("  {code}{line}{RESET}\n"));
         }
         out.push_str(&format!(
-            "  {GREEN}●{RESET} {BOLD_WHITE}Watchman v{version}{RESET}  {DIM}·{RESET}  {CYAN}{subtitle}{RESET}"
+            "  {CLAY}●{RESET} {BOLD_WHITE}Watchman v{version}{RESET}  {DIM}·{RESET}  {CLAY_SOFT}{subtitle}{RESET}"
         ));
         if let Some(extra) = detail.filter(|d| !d.trim().is_empty()) {
             out.push_str(&format!("  {DIM}·{RESET}  {DIM}{extra}{RESET}"));
@@ -139,7 +139,7 @@ mod tests {
         assert!(!plain.contains("\x1b["));
 
         let colored = render("1.0.9", "Starting Task Pipeline", None, true);
-        assert!(colored.contains("\x1b[1;38;5;51m"));
+        assert!(colored.contains("\x1b[1;38;2;217;119;87m"));
         assert!(colored.contains("Starting Task Pipeline"));
     }
 

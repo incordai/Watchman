@@ -150,12 +150,12 @@ const DOT_WORDMARK: [&str; 6] = [
 ];
 
 const DOT_GRADIENT: [&str; 6] = [
-    "\x1b[1;38;5;51m",
-    "\x1b[1;38;5;45m",
-    "\x1b[1;38;5;39m",
-    "\x1b[1;38;5;33m",
-    "\x1b[1;38;5;27m",
-    "\x1b[1;38;5;24m",
+    "\x1b[1;38;2;223;139;112m", // Watchman --color-logo clay highlight (#DF8B70)
+    "\x1b[1;38;2;217;119;87m",  // Watchman logo clay orange (#D97757)
+    "\x1b[1;38;2;217;119;87m",  // Watchman logo clay orange (#D97757)
+    "\x1b[1;38;2;204;107;75m",  // warm terracotta (#CC6B4B)
+    "\x1b[1;38;2;188;93;63m",   // burnt clay (#BC5D3F)
+    "\x1b[1;38;2;166;79;52m",   // deep clay shadow (#A64F34)
 ];
 
 /// Formats the dotted Watchman terminal startup banner shown on `stderr` when
@@ -175,7 +175,7 @@ pub fn startup_banner(
             out.push_str(&format!("  {code}{line}\x1b[0m\n"));
         }
         out.push_str(&format!(
-            "  \x1b[32m●\x1b[0m \x1b[1;97mWatchman v{}\x1b[0m  \x1b[90m·\x1b[0m  \x1b[36mHeadless Server Ready\x1b[0m  \x1b[90m·  http://{listen}  ·  ws://{ws_endpoint}  ·  pid {}\x1b[0m\n",
+            "  \x1b[38;2;217;119;87m●\x1b[0m \x1b[1;97mWatchman v{}\x1b[0m  \x1b[90m·\x1b[0m  \x1b[38;2;223;139;112mHeadless Server Ready\x1b[0m  \x1b[90m·  http://{listen}  ·  ws://{ws_endpoint}  ·  pid {}\x1b[0m\n",
             info.version, info.pid
         ));
         out.push_str(&format!("\x1b[90m  {rule}\x1b[0m\n\n"));
