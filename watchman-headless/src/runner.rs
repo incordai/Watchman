@@ -648,19 +648,24 @@ pub fn run_task(opts: &RunOptions) -> Result<RunReport, String> {
         let p2_text = extract_text_from_stream(&p2_raw);
         let mut verdict = extract_audit_verdict(&p2_text);
 
-        // Escalate deterministic `insi` failures when the auditor did not already fail or explicitly pass.
+        // Deterministic `insi` failures (crashes, syntax errors, leaks, portability errors) are
+        // ground-truth programmatic failures and MUST NOT be overridden by an LLM auditor `PASS`.
         if let Some(ref insi) = insi_pre {
-            if !insi.passed
-                && !insi.findings.is_empty()
-                && verdict.verdict != "FAIL"
-                && verdict.verdict != "PASS"
-            {
-                verdict = AuditVerdict {
-                    verdict: "FAIL".into(),
-                    issues: insi.findings.clone(),
-                    source: "insi_deterministic_check".into(),
-                    parsed_cleanly: true,
-                };
+            if !insi.passed && !insi.findings.is_empty() {
+                if verdict.verdict == "FAIL" {
+                    for finding in &insi.findings {
+                        if !verdict.issues.contains(finding) {
+                            verdict.issues.push(finding.clone());
+                        }
+                    }
+                } else {
+                    verdict = AuditVerdict {
+                        verdict: "FAIL".into(),
+                        issues: insi.findings.clone(),
+                        source: "insi_deterministic_check".into(),
+                        parsed_cleanly: true,
+                    };
+                }
             }
         }
 
