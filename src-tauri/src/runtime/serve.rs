@@ -140,6 +140,79 @@ pub fn ready_line(info: &RuntimeInfo, listen: SocketAddr, ws_endpoint: &str) -> 
     })
 }
 
+const DOT_WORDMARK: [&str; 6] = [
+    "██╗    ██╗ █████╗ ████████╗ ██████╗██╗  ██╗███╗   ███╗ █████╗ ███╗   ██╗",
+    "██║    ██║██╔══██╗╚══██╔══╝██╔════╝██║  ██║████╗ ████║██╔══██╗████╗  ██║",
+    "██║ █╗ ██║███████║   ██║   ██║     ███████║██╔████╔██║███████║██╔██╗ ██║",
+    "██║███╗██║██╔══██║   ██║   ██║     ██╔══██║██║╚██╔╝██║██╔══██║██║╚██╗██║",
+    "╚███╔███╔╝██║  ██║   ██║   ╚██████╗██║  ██║██║ ╚═╝ ██║██║  ██║██║ ╚████║",
+    " ╚══╝╚══╝ ╚═╝  ╚═╝   ╚═╝    ╚═════╝╚═╝  ╚═╝╚═╝     ╚═╝╚═╝  ╚═╝╚═╝  ╚═══╝",
+];
+
+const DOT_GRADIENT: [&str; 6] = [
+    "\x1b[1;38;5;51m",
+    "\x1b[1;38;5;45m",
+    "\x1b[1;38;5;39m",
+    "\x1b[1;38;5;33m",
+    "\x1b[1;38;5;27m",
+    "\x1b[1;38;5;24m",
+];
+
+/// Formats the dotted Watchman terminal startup banner shown on `stderr` when
+/// `watchman serve` is launched in an interactive terminal (leaving `stdout` as
+/// one pure JSON line for scripts and supervisors).
+pub fn startup_banner(
+    info: &RuntimeInfo,
+    listen: SocketAddr,
+    ws_endpoint: &str,
+    color: bool,
+) -> String {
+    let rule = "┄".repeat(72);
+    let mut out = String::new();
+    if color {
+        out.push_str(&format!("\n\x1b[90m  {rule}\x1b[0m\n"));
+        for (line, code) in DOT_WORDMARK.iter().zip(DOT_GRADIENT.iter()) {
+            out.push_str(&format!("  {code}{line}\x1b[0m\n"));
+        }
+        out.push_str(&format!(
+            "  \x1b[32m●\x1b[0m \x1b[1;97mWatchman v{}\x1b[0m  \x1b[90m·\x1b[0m  \x1b[36mHeadless Server Ready\x1b[0m  \x1b[90m·  http://{listen}  ·  ws://{ws_endpoint}  ·  pid {}\x1b[0m\n",
+            info.version, info.pid
+        ));
+        out.push_str(&format!("\x1b[90m  {rule}\x1b[0m\n\n"));
+    } else {
+        out.push_str(&format!("\n  {rule}\n"));
+        for line in DOT_WORDMARK {
+            out.push_str(&format!("  {line}\n"));
+        }
+        out.push_str(&format!(
+            "  * Watchman v{}  ·  Headless Server Ready  ·  http://{listen}  ·  ws://{ws_endpoint}  ·  pid {}\n",
+            info.version, info.pid
+        ));
+        out.push_str(&format!("  {rule}\n\n"));
+    }
+    out
+}
+
+/// Emits the dotted Watchman banner and ANSI terminal title to `stderr` only
+/// when `stderr` is an interactive TTY (never breaking non-TTY supervisors).
+pub fn print_tty_banner(info: &RuntimeInfo, listen: SocketAddr, ws_endpoint: &str) {
+    use std::io::{IsTerminal, Write};
+    if std::env::var("WATCHMAN_NO_BANNER").ok().as_deref() == Some("1")
+        || !std::io::stderr().is_terminal()
+    {
+        return;
+    }
+    let color = std::env::var_os("NO_COLOR").is_none();
+    let mut err = std::io::stderr();
+    let _ = write!(
+        err,
+        "\x1b]0;Watchman v{} · Headless ({listen})\x07",
+        info.version
+    );
+    let _ = write!(err, "{}", startup_banner(info, listen, ws_endpoint, color));
+    let _ = err.flush();
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -235,5 +308,22 @@ mod tests {
         assert!(line.get("token").is_none());
         let local = ready_line(&info, DEFAULT_LISTEN.parse().unwrap(), DEFAULT_LISTEN);
         assert_eq!(local["remote"], false);
+        let banner = startup_banner(
+            &info,
+            DEFAULT_LISTEN.parse().unwrap(),
+            DEFAULT_LISTEN,
+            false,
+        );
+        assert!(banner.contains("Watchman v1.2.3"));
+        assert!(banner.contains("Headless Server Ready"));
+        assert!(banner.contains("██╗    ██╗"));
+        let widths: Vec<usize> = DOT_WORDMARK
+            .iter()
+            .map(|line| line.chars().count())
+            .collect();
+        assert!(
+            widths.iter().all(|&w| w == widths[0]),
+            "aligned rows: {widths:?}"
+        );
     }
 }

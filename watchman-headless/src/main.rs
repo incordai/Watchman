@@ -12,6 +12,7 @@
 //!   - `watchman config ...`           — forward configuration management to `inmem config`
 
 mod auth_pair;
+mod banner;
 mod connectors;
 mod heartbeat;
 mod orch;
@@ -505,6 +506,7 @@ fn cmd_uninstall(args: &[String]) -> ExitCode {
 
 fn main() -> ExitCode {
     let args: Vec<String> = env::args().skip(1).collect();
+    banner::maybe_print(&args);
     if args.is_empty() {
         print_help();
         return ExitCode::SUCCESS;

@@ -170,11 +170,13 @@ pub fn start(app: &AppHandle) -> Result<(), String> {
     });
     let (ws_endpoint, shared) = launch(&data_dir, Box::new(host), hub, ws_listen, web)?;
     if let Some(options) = serving {
-        let line = serve::ready_line(&info, options.listen, &ws_endpoint.to_string());
+        let ws_str = ws_endpoint.to_string();
+        let line = serve::ready_line(&info, options.listen, &ws_str);
         // A supervisor that closed stdout has no one to tell.
         let mut out = std::io::stdout();
         let _ = writeln!(out, "{line}");
         let _ = out.flush();
+        serve::print_tty_banner(&info, options.listen, &ws_str);
     }
     let phone = serving.is_none().then(|| {
         let app = app.clone();
