@@ -392,10 +392,7 @@ fn projects_folder_kind(
     Ok(crate::project_places::project_folder_kind(params.path))
 }
 
-fn projects_refused_place(
-    host: &dyn Host,
-    params: PathParams,
-) -> Result<Option<String>, RpcError> {
+fn projects_refused_place(host: &dyn Host, params: PathParams) -> Result<Option<String>, RpcError> {
     outside_data_dir(host, &files::expand_home(&params.path))?;
     Ok(crate::project_places::refused_project_place(params.path))
 }
@@ -420,9 +417,8 @@ fn projects_resolve_subfolder(
         start.join(folder)
     };
     outside_data_dir(host, &candidate)?;
-    let resolved =
-        crate::project_places::resolve_project_subfolder(params.start, params.folder)
-            .map_err(failed)?;
+    let resolved = crate::project_places::resolve_project_subfolder(params.start, params.folder)
+        .map_err(failed)?;
     outside_data_dir(host, &files::expand_home(&resolved))?;
     Ok(resolved)
 }
@@ -434,10 +430,7 @@ struct CreateFolderParams {
     name: String,
 }
 
-fn projects_create_folder(
-    host: &dyn Host,
-    params: CreateFolderParams,
-) -> Result<String, RpcError> {
+fn projects_create_folder(host: &dyn Host, params: CreateFolderParams) -> Result<String, RpcError> {
     let place = files::expand_home(&params.place);
     outside_data_dir(host, &place)?;
     outside_data_dir(host, &place.join(&params.name))?;
@@ -566,8 +559,7 @@ struct ServerDeleteParams {
 fn projects_server_delete(host: &dyn Host, params: ServerDeleteParams) -> Result<(), RpcError> {
     outside_data_dir(host, &files::expand_home(&params.cwd))?;
     tauri::async_runtime::block_on(crate::project_secrets::project_server_delete(
-        params.cwd,
-        params.env,
+        params.cwd, params.env,
     ))
     .map_err(failed)
 }
@@ -1201,16 +1193,28 @@ mod tests {
         let root_s = root.path().to_string_lossy().to_string();
         let outside_s = outside.to_string_lossy().to_string();
 
-        refused(call("files.write", json!({ "path": token_s, "content": "x" })));
-        refused(call("files.write", json!({ "path": new_inside, "content": "x" })));
+        refused(call(
+            "files.write",
+            json!({ "path": token_s, "content": "x" }),
+        ));
+        refused(call(
+            "files.write",
+            json!({ "path": new_inside, "content": "x" }),
+        ));
         refused(call(
             "files.create",
             json!({ "parent": data_s, "name": "evil.txt", "isDir": false }),
         ));
         refused(call("files.delete", json!({ "path": token_s })));
         refused(call("files.delete", json!({ "path": root_s })));
-        refused(call("files.rename", json!({ "path": data_s, "name": "moved" })));
-        refused(call("files.rename", json!({ "path": root_s, "name": "moved" })));
+        refused(call(
+            "files.rename",
+            json!({ "path": data_s, "name": "moved" }),
+        ));
+        refused(call(
+            "files.rename",
+            json!({ "path": root_s, "name": "moved" }),
+        ));
         refused(call(
             "files.move",
             json!({ "from": token_s, "destParent": outside_s }),
@@ -1223,18 +1227,9 @@ mod tests {
             "projects.createFolder",
             json!({ "place": data_s, "name": "proj" }),
         ));
-        refused(call(
-            "projects.folderKind",
-            json!({ "path": data_s }),
-        ));
-        refused(call(
-            "projects.refusedPlace",
-            json!({ "path": data_s }),
-        ));
-        refused(call(
-            "git.discardAll",
-            json!({ "cwd": root_s }),
-        ));
+        refused(call("projects.folderKind", json!({ "path": data_s })));
+        refused(call("projects.refusedPlace", json!({ "path": data_s })));
+        refused(call("git.discardAll", json!({ "cwd": root_s })));
         refused(call(
             "git.discardFile",
             json!({ "cwd": root_s, "relative": "app-data/runtime.json" }),

@@ -55,18 +55,20 @@ describe("a turn its holder stopped pulling", () => {
     });
     const dropped = synthesizeStream("A line nobody finished.", "af_heart");
     const first = dropped.next();
+    const second = synthesize("Second active slot.", "af_heart");
     await vi.advanceTimersByTimeAsync(0);
     sent[0]!.resolve(new Response(body, { status: 200 }));
     expect((await first).value?.length).toBe(2);
-    // The caller drops the stream here: no next(), no return().
+    // Both parallel "now" slots are occupied; the caller drops the stream here (no next(), no return()).
     const next = synthesize("The next sentence.", "af_heart");
     await vi.advanceTimersByTimeAsync(LANE_HOLD_MS - 1);
-    expect(texts()).toEqual(["A line nobody finished."]);
+    expect(texts()).toEqual(["A line nobody finished.", "Second active slot."]);
     await vi.advanceTimersByTimeAsync(1);
-    expect(texts()).toEqual(["A line nobody finished.", "The next sentence."]);
+    expect(texts()).toEqual(["A line nobody finished.", "Second active slot.", "The next sentence."]);
     expect(logged.filter((line) => line.startsWith("speech.engine_lane "))).toHaveLength(1);
     sent[1]!.resolve(wav());
-    await next;
+    sent[2]!.resolve(wav());
+    await Promise.all([second, next]);
   });
 
   it("is kept while its holder goes on pulling, however long the whole sentence takes", async () => {
@@ -83,6 +85,7 @@ describe("a turn its holder stopped pulling", () => {
     const reading = (async () => {
       for await (const samples of synthesizeStream("A long streamed line.", "af_heart")) pieces.push(samples.length);
     })();
+    const second = synthesize("Second slot.", "af_heart");
     await vi.advanceTimersByTimeAsync(0);
     sent[0]!.resolve(new Response(body, { status: 200 }));
     const after = synthesize("After it.", "af_heart");
@@ -91,33 +94,33 @@ describe("a turn its holder stopped pulling", () => {
       push(new Uint8Array([0, 0]));
       await vi.advanceTimersByTimeAsync(20_000);
     }
-    expect(texts()).toEqual(["A long streamed line."]);
+    expect(texts()).toEqual(["A long streamed line.", "Second slot."]);
     close();
     await reading;
     await vi.advanceTimersByTimeAsync(0);
     expect(pieces).toEqual([1, 1, 1]);
-    expect(texts()).toEqual(["A long streamed line.", "After it."]);
+    expect(texts()).toEqual(["A long streamed line.", "Second slot.", "After it."]);
     expect(logged).toEqual([]);
     sent[1]!.resolve(wav());
-    await after;
+    sent[2]!.resolve(wav());
+    await Promise.all([second, after]);
   });
 });
 
 describe("the engine's speech requests", () => {
-  // Fails if several sentences go to the engine at once again.
-  it("go one at a time: the next is sent only when the last has come back", async () => {
+  // Fails if more than 2 parallel "now" sentences go to the engine at once.
+  it("runs up to 2 parallel now requests and queues the third until a slot finishes", async () => {
     const first = synthesize("One.", "af_heart");
     const second = synthesize("Two.", "af_heart");
     const third = synthesize("Three.", "af_heart");
     await settle();
-    expect(texts()).toEqual(["One."]);
+    expect(texts()).toEqual(["One.", "Two."]);
     sent[0]!.resolve(wav());
     await first;
     await settle();
-    expect(texts()).toEqual(["One.", "Two."]);
+    expect(texts()).toEqual(["One.", "Two.", "Three."]);
     sent[1]!.resolve(wav());
     await second;
-    await settle();
     sent[2]!.resolve(wav());
     await third;
     expect(texts()).toEqual(["One.", "Two.", "Three."]);
@@ -167,17 +170,19 @@ describe("the engine's speech requests", () => {
     const streaming = (async () => {
       for await (const samples of synthesizeStream("A streamed line.", "af_heart")) pieces.push(samples.length);
     })();
+    const second = synthesize("Second slot.", "af_heart");
     await settle();
     sent[0]!.resolve(new Response(body, { status: 200 }));
     const after = synthesize("After it.", "af_heart");
     await settle();
     expect(pieces).toEqual([2]);
-    expect(texts()).toEqual(["A streamed line."]);
+    expect(texts()).toEqual(["A streamed line.", "Second slot."]);
     finish();
     await streaming;
     await settle();
-    expect(texts()).toEqual(["A streamed line.", "After it."]);
+    expect(texts()).toEqual(["A streamed line.", "Second slot.", "After it."]);
     sent[1]!.resolve(wav());
-    await after;
+    sent[2]!.resolve(wav());
+    await Promise.all([second, after]);
   });
 });

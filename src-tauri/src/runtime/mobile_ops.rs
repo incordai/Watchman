@@ -303,10 +303,7 @@ struct ControlEnableParams {
     replace_session_id: Option<String>,
 }
 
-fn orchestration_enable(
-    host: &dyn Host,
-    params: ControlEnableParams,
-) -> Result<String, RpcError> {
+fn orchestration_enable(host: &dyn Host, params: ControlEnableParams) -> Result<String, RpcError> {
     let app = app(host)?;
     let window = control_window(app)?;
     let state = control_host(app)?;
@@ -427,10 +424,7 @@ struct OrchRunActionParams {
     body: Value,
 }
 
-fn orchestration_run_action(
-    _: &dyn Host,
-    params: OrchRunActionParams,
-) -> Result<Value, RpcError> {
+fn orchestration_run_action(_: &dyn Host, params: OrchRunActionParams) -> Result<Value, RpcError> {
     tauri::async_runtime::block_on(crate::orch_runs::orch_run_action(
         params.run_id,
         params.body,
@@ -445,10 +439,7 @@ struct OrchRunTokenSaveParams {
     token: String,
 }
 
-fn orchestration_token_save(
-    _: &dyn Host,
-    params: OrchRunTokenSaveParams,
-) -> Result<(), RpcError> {
+fn orchestration_token_save(_: &dyn Host, params: OrchRunTokenSaveParams) -> Result<(), RpcError> {
     crate::orch_runs::orch_run_token_save(params.run_id, params.token).map_err(failed)
 }
 
@@ -640,10 +631,7 @@ struct JiraIssueCommentParams {
     body: String,
 }
 
-fn jira_issue_comment(
-    host: &dyn Host,
-    params: JiraIssueCommentParams,
-) -> Result<String, RpcError> {
+fn jira_issue_comment(host: &dyn Host, params: JiraIssueCommentParams) -> Result<String, RpcError> {
     let app = app(host)?.clone();
     tauri::async_runtime::block_on(crate::jira::jira_issue_comment(
         app,
@@ -963,10 +951,7 @@ struct AgentEmailNewParams {
     via: String,
 }
 
-fn agent_email_new(
-    host: &dyn Host,
-    params: AgentEmailNewParams,
-) -> Result<Value, RpcError> {
+fn agent_email_new(host: &dyn Host, params: AgentEmailNewParams) -> Result<Value, RpcError> {
     let app = app(host)?;
     let state = agent_email(app)?;
     tauri::async_runtime::block_on(crate::agent_email::agent_email_new(
@@ -987,10 +972,7 @@ struct AgentEmailReadParams {
     id: Option<String>,
 }
 
-fn agent_email_read(
-    host: &dyn Host,
-    params: AgentEmailReadParams,
-) -> Result<Value, RpcError> {
+fn agent_email_read(host: &dyn Host, params: AgentEmailReadParams) -> Result<Value, RpcError> {
     let app = app(host)?;
     let state = agent_email(app)?;
     tauri::async_runtime::block_on(crate::agent_email::provider::agent_email_read(
@@ -1011,10 +993,7 @@ struct AgentEmailDraftParams {
     draft: crate::agent_email::provider::DraftInput,
 }
 
-fn agent_email_draft(
-    host: &dyn Host,
-    params: AgentEmailDraftParams,
-) -> Result<Value, RpcError> {
+fn agent_email_draft(host: &dyn Host, params: AgentEmailDraftParams) -> Result<Value, RpcError> {
     let app = app(host)?;
     let state = agent_email(app)?;
     tauri::async_runtime::block_on(crate::agent_email::provider::agent_email_draft(
@@ -1034,10 +1013,7 @@ struct AgentEmailDeleteParams {
     id: String,
 }
 
-fn agent_email_delete(
-    host: &dyn Host,
-    params: AgentEmailDeleteParams,
-) -> Result<(), RpcError> {
+fn agent_email_delete(host: &dyn Host, params: AgentEmailDeleteParams) -> Result<(), RpcError> {
     let app = app(host)?;
     let state = agent_email(app)?;
     tauri::async_runtime::block_on(crate::agent_email::agent_email_delete(
@@ -1060,10 +1036,7 @@ struct AgentEmailWaitParams {
     wait: u64,
 }
 
-fn agent_email_wait(
-    host: &dyn Host,
-    params: AgentEmailWaitParams,
-) -> Result<Value, RpcError> {
+fn agent_email_wait(host: &dyn Host, params: AgentEmailWaitParams) -> Result<Value, RpcError> {
     let app = app(host)?;
     let state = agent_email(app)?;
     tauri::async_runtime::block_on(crate::agent_email::agent_email_wait(
@@ -1080,8 +1053,11 @@ fn agent_email_wait(
 fn agent_email_end(host: &dyn Host, params: SessionIdParams) -> Result<usize, RpcError> {
     let app = app(host)?;
     let state = agent_email(app)?;
-    tauri::async_runtime::block_on(crate::agent_email::agent_email_end(state, params.session_id))
-        .map_err(failed)
+    tauri::async_runtime::block_on(crate::agent_email::agent_email_end(
+        state,
+        params.session_id,
+    ))
+    .map_err(failed)
 }
 
 #[cfg(test)]

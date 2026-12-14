@@ -530,10 +530,7 @@ struct HarnessUpdateParams {
     binary_path: Option<String>,
 }
 
-fn maintenance_harness_update(
-    _: &dyn Host,
-    params: HarnessUpdateParams,
-) -> Result<(), RpcError> {
+fn maintenance_harness_update(_: &dyn Host, params: HarnessUpdateParams) -> Result<(), RpcError> {
     tauri::async_runtime::block_on(crate::harness_updates::harness_update(
         params.command,
         params.binary_provider,
@@ -698,19 +695,11 @@ struct RebaseProjectParams {
     to_cwd: String,
 }
 
-fn sessions_rebase_project(
-    host: &dyn Host,
-    params: RebaseProjectParams,
-) -> Result<(), RpcError> {
+fn sessions_rebase_project(host: &dyn Host, params: RebaseProjectParams) -> Result<(), RpcError> {
     let app = app(host)?;
     let store = session_store_state(app)?;
-    crate::session_store::session_rebase_project(
-        app.clone(),
-        store,
-        params.from_cwd,
-        params.to_cwd,
-    )
-    .map_err(failed)
+    crate::session_store::session_rebase_project(app.clone(), store, params.from_cwd, params.to_cwd)
+        .map_err(failed)
 }
 
 #[derive(Deserialize)]
