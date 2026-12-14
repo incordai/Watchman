@@ -541,7 +541,6 @@ export function WatchmanInsightsPage() {
               value={snapshot.actual_tokens.total_calls > 0 ? cachePct : 0}
               max={100}
               label={`$${snapshot.actual_costs.total_cost_usd.toFixed(4)}`}
-              sub={`${snapshot.actual_tokens.total_calls} calls · ${cachePct}% cache`}
               color={
                 snapshot.actual_tokens.total_calls === 0
                   ? CHART_COLORS.conversation
@@ -564,7 +563,6 @@ export function WatchmanInsightsPage() {
               value={savedTokens}
               max={Math.max(10_000, savedTokens)}
               label={`${savedPct}% compacted`}
-              sub={`${snapshot.sessions.compactions_completed} runs · ${snapshot.sessions.handouts_generated} handouts`}
               color={CHART_COLORS.file}
               delay={90}
             />
@@ -582,7 +580,6 @@ export function WatchmanInsightsPage() {
               value={totalControlled > 0 ? benchPct : 0}
               max={100}
               label={`${snapshot.controlled_outcomes.verified_pass} / ${totalControlled}`}
-              sub={totalControlled > 0 ? "verified pass rate" : "no A/B runs yet"}
               color={
                 totalControlled === 0
                   ? CHART_COLORS.company
@@ -607,7 +604,6 @@ export function WatchmanInsightsPage() {
               value={recallPct}
               max={100}
               label={`${snapshot.memory?.recall_hits ?? 0} / ${snapshot.memory?.recall_queries ?? 0}`}
-              sub={`${snapshot.memory?.embedder_mode ?? "auto"} · ${inmemRssMb.toFixed(0)} MB`}
               color={
                 (snapshot.memory?.recall_queries ?? 0) === 0
                   ? CHART_COLORS.project

@@ -438,7 +438,9 @@ function syncWindowTheme(preference: ThemePreference) {
  * left to settle last.
  */
 export function syncNativeGlass() {
-  const enabled = !IS_LINUX || loadBodyGlass();
+  // Apply transparency consistently to the ENTIRE app (sidebar + main pane + window material).
+  // Turning transparency OFF makes the full window solid opaque on every platform.
+  const enabled = loadBodyGlass();
   const root = document.documentElement;
   const generation = ++glassSyncGeneration;
   const setWindow = () =>

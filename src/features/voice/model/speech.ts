@@ -317,9 +317,13 @@ async function wakeAudio(context: AudioContext): Promise<void> {
   if (now !== "running") throw new AudioUnavailable(`the audio output is ${now}`, "suspended");
 }
 
+/** Maximum TTS requests kept in flight concurrently so the next sentence is ready before the current one ends without overloading the GPU. */
+export const TTS_PARALLEL_WORKERS = 2;
+
 /**
- * The engine's voice, one sentence at a time: sentence n+1 is being made while
- * sentence n plays. A sentence the engine cannot make goes to `afterEngineFailed`.
+ * The engine's voice with a 2-worker parallel prefetch pipeline: sentences n and n+1
+ * synthesize concurrently so audio flows seamlessly with zero gaps between sentences.
+ * A sentence the engine cannot make goes to `afterEngineFailed`.
  */
 async function speakWithEngine(parts: string[], mine: number, options: SpeakOptions, item: Item): Promise<void> {
   const abort = new AbortController();
@@ -332,22 +336,33 @@ async function speakWithEngine(parts: string[], mine: number, options: SpeakOpti
     if (remaining) options.onSuspend?.(remaining);
   };
   activeSuspend = options.onSuspend ? suspendHandler : null;
-  let next: Promise<ArrayBuffer> = synthesize(parts[0]!, voice, abort.signal);
+
+  const prefetched = new Map<number, Promise<ArrayBuffer>>();
+  const enqueue = (idx: number) => {
+    if (idx < parts.length && !prefetched.has(idx)) {
+      const p = synthesize(parts[idx]!, voice, abort.signal);
+      p.catch(() => undefined); // handled when awaited in order
+      prefetched.set(idx, p);
+    }
+  };
+  for (let k = 0; k < Math.min(TTS_PARALLEL_WORKERS, parts.length); k++) {
+    enqueue(k);
+  }
+
   for (let i = 0; i < parts.length; i++) {
     currentIndex = i;
+    enqueue(i + TTS_PARALLEL_WORKERS - 1);
     let wav: ArrayBuffer;
     try {
-      wav = await next;
+      wav = await prefetched.get(i)!;
     } catch (error) {
       if (activeSuspend === suspendHandler) activeSuspend = null;
       if (run !== mine) return;
       return afterEngineFailed(parts.slice(i), mine, options, error, item);
     }
+    prefetched.delete(i);
     if (run !== mine) return;
-    if (i + 1 < parts.length) {
-      next = synthesize(parts[i + 1]!, voice, abort.signal);
-      next.catch(() => undefined); // read (and handled) on the next turn of the loop
-    }
+    enqueue(i + TTS_PARALLEL_WORKERS);
     options.onPart?.(parts[i]!, i);
     try {
       await play(wav, mine);
@@ -382,12 +397,11 @@ export function placeAfter(cursor: number, now: number, duration: number): { sta
 const streamSources = new Set<AudioBufferSourceNode>();
 
 /**
- * The engine's voice STREAMED (the owner, 2026-11-10: "voice should be streaming, not stopping
- * and processing every line"): each line's pieces arrive while the next are made
- * (`synthesizeStream`) and are placed on one audio timeline back to back (`placeAfter`), across
- * lines too, so speech keeps flowing as long as the engine makes it faster than it plays. An
- * engine without the streaming route (404) gets the whole-sentence path (`speakWithEngine`); a
- * line the engine cannot make goes to `afterEngineFailed`.
+ * The engine's voice STREAMED with 2-worker parallel synthesis (`TTS_PARALLEL_WORKERS = 2`):
+ * chunk 0 streams immediately onto the AudioContext timeline for minimum first-word latency,
+ * and as soon as streaming is confirmed live, the next sentence is synthesized concurrently
+ * in a bounded 2-worker sliding window so sentences land back-to-back on `cursor` with zero
+ * audible pauses after punctuation while never flooding the GPU with unbounded requests.
  */
 async function streamWithEngine(parts: string[], mine: number, options: SpeakOptions, item: Item): Promise<void> {
   const abort = new AbortController();
@@ -419,42 +433,99 @@ async function streamWithEngine(parts: string[], mine: number, options: SpeakOpt
     if (remaining) options.onSuspend?.(remaining);
   };
   activeSuspend = options.onSuspend ? suspendHandler : null;
-  /** Where the sentence before this one starts on the timeline: the next is made only once it is playing. */
-  let lastStart: number | null = null;
-  for (let i = 0; i < parts.length; i++) {
-    let first = true;
-    // THE NEXT SENTENCE ONLY WHEN THE LAST STARTS PLAYING (the owner, 2026-11-23): made sooner, sentences piled up in the
-    // engine while it shared the GPU with a run. A sentence made after the last one starts still lands before it ends.
-    if (lastStart !== null && !(await reached(context, lastStart, mine))) {
-      if (activeSuspend === suspendHandler) activeSuspend = null;
-      if (run !== mine) return;
-      item.note(`the audio output stopped at ${context.state}`);
-      item.end("suspended");
-      setSpeaking(false);
-      return;
+
+  const scheduleSamples = (samples: Float32Array, partIndex: number, isFirstInPart: boolean): number => {
+    const buffer = context.createBuffer(1, samples.length, ENGINE_SAMPLE_RATE);
+    buffer.copyToChannel(samples, 0);
+    const source = context.createBufferSource();
+    source.buffer = buffer;
+    source.connect(analyser);
+    const at = placeAfter(cursor, context.currentTime, buffer.duration);
+    source.start(at.start);
+    cursor = at.end;
+    placed += 1;
+    streamSources.add(source);
+    playing = source;
+    source.onended = () => {
+      streamSources.delete(source);
+      if (playing === source) playing = null;
+    };
+    if (isFirstInPart) {
+      options.onPart?.(parts[partIndex]!, partIndex);
     }
-    try {
-      for await (const samples of synthesizeStream(parts[i]!, voice, abort.signal)) {
+    return at.start;
+  };
+
+  /** Collect all streamed PCM chunks for a prefetched sentence in parallel worker slot #2. */
+  const collectPart = async (partIndex: number): Promise<Float32Array[]> => {
+    const chunks: Float32Array[] = [];
+    for await (const samples of synthesizeStream(parts[partIndex]!, voice, abort.signal)) {
+      if (run !== mine || abort.signal.aborted) break;
+      chunks.push(samples);
+    }
+    return chunks;
+  };
+
+  const prefetched = new Map<number, Promise<Float32Array[]>>();
+  const startPrefetch = (idx: number) => {
+    if (idx < parts.length && !prefetched.has(idx) && run === mine && !abort.signal.aborted) {
+      const p = collectPart(idx);
+      p.catch(() => undefined); // handled when awaited in order
+      prefetched.set(idx, p);
+    }
+  };
+
+  /** Keep at most TTS_PARALLEL_WORKERS (2) sentences ahead of the playback clock so audio never gaps or floods the GPU. */
+  const partStarts: number[] = [];
+  for (let i = 0; i < parts.length; i++) {
+    // Pace prefetching beyond the 2-sentence window: once 2 sentences ahead are scheduled, wait until
+    // sentence `i - 2` has begun playing before dispatching sentence `i + 1`.
+    if (i >= TTS_PARALLEL_WORKERS && partStarts[i - TTS_PARALLEL_WORKERS] !== undefined) {
+      if (!(await reached(context, partStarts[i - TTS_PARALLEL_WORKERS]!, mine))) {
+        if (activeSuspend === suspendHandler) activeSuspend = null;
         if (run !== mine) return;
-        const buffer = context.createBuffer(1, samples.length, ENGINE_SAMPLE_RATE);
-        buffer.copyToChannel(samples, 0);
-        const source = context.createBufferSource();
-        source.buffer = buffer;
-        source.connect(analyser);
-        const at = placeAfter(cursor, context.currentTime, buffer.duration);
-        source.start(at.start);
-        cursor = at.end;
-        placed += 1;
-        streamSources.add(source);
-        playing = source;
-        source.onended = () => {
-          streamSources.delete(source);
-          if (playing === source) playing = null;
-        };
-        if (first) {
-          lastStart = at.start;
-          options.onPart?.(parts[i]!, i);
-          first = false;
+        item.note(`the audio output stopped at ${context.state}`);
+        item.end("suspended");
+        setSpeaking(false);
+        return;
+      }
+    }
+
+    let first = true;
+    try {
+      const queued = prefetched.get(i);
+      if (queued) {
+        prefetched.delete(i);
+        // Immediately kick off the next worker slot in parallel while awaiting/scheduling this one.
+        if (i + 1 < parts.length && i < TTS_PARALLEL_WORKERS - 1) {
+          startPrefetch(i + 1);
+        }
+        const chunks = await queued;
+        if (run !== mine) return;
+        for (const samples of chunks) {
+          if (run !== mine) return;
+          const startAt = scheduleSamples(samples, i, first);
+          if (first) {
+            partStarts[i] = startAt;
+            first = false;
+            // Launch next sentence in parallel as soon as this sentence is scheduled.
+            if (i + 1 < parts.length && (i + 1 < TTS_PARALLEL_WORKERS || (partStarts[i - 1] !== undefined && context.currentTime >= partStarts[i - 1]!))) {
+              startPrefetch(i + 1);
+            }
+          }
+        }
+      } else {
+        for await (const samples of synthesizeStream(parts[i]!, voice, abort.signal)) {
+          if (run !== mine) return;
+          const startAt = scheduleSamples(samples, i, first);
+          if (first) {
+            partStarts[i] = startAt;
+            first = false;
+            // First chunk succeeded (stream route is live, not 404): start sentence i+1 in parallel now!
+            if (i + 1 < parts.length) {
+              startPrefetch(i + 1);
+            }
+          }
         }
       }
       partEnds[i] = cursor;

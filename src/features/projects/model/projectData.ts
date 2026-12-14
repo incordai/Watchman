@@ -5,6 +5,7 @@
 
 import { projectKey } from "../../../shared/lib/paths";
 import { clearProjectLogo } from "./projectLogos";
+import { removeEngineProject } from "./engineProjects";
 import { clearProjectChatBackground } from "./chatBackground";
 import {
   clearProjectChatBackgroundSetting,
@@ -49,6 +50,9 @@ export async function removeProjectData(path: string): Promise<void> {
   removeProjectGroupAssignment(normalized);
   clearProjectProviders(key);
   clearProjectSidebarTab(normalized);
+  // Also retire + compress-backup + delete the project's Inmem database folder so
+  // files are unlocked and the removed project never auto-reappears from the engine.
+  await removeEngineProject(normalized).catch(() => undefined);
 }
 
 /** Move local project settings after the filesystem resolver finds a rename. */

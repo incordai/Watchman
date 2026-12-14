@@ -46,6 +46,11 @@ export interface RadarChartAsset {
 
 export type NewsSentiment = "positive" | "caution" | "neutral";
 
+export interface NewsQaItem {
+  q: string;
+  a: string;
+}
+
 export interface NewsCardItem {
   id: string;
   category: string;
@@ -55,6 +60,7 @@ export interface NewsCardItem {
   summary?: string;
   whyItHappened?: string;
   whatItMeans?: string;
+  qa?: NewsQaItem[];
   comments?: string[];
   sentiment: NewsSentiment;
   topic: string;
@@ -604,18 +610,29 @@ export function buildExecutiveSummary(
   const parts: string[] = [];
   if (charts.length > 0) {
     const lead = charts[0]!;
-    const move = `${lead.changePct >= 0 ? "+" : ""}${lead.changePct.toFixed(2)}%`;
+    const move = `${lead.changePct >= 0 ? "+" : ""}${lead.changePct.toFixed(1)}%`;
     const tone =
       lead.aiOutlook.direction === "up"
-        ? "bullish momentum"
+        ? "positive momentum"
         : lead.aiOutlook.direction === "down"
-          ? "cautious/downward bias"
-          : "range-bound action";
-    parts.push(`${lead.name} (${lead.symbol}) is ${move} with ${tone} (RSI ${lead.rsi.toFixed(0)}).`);
+          ? "softer momentum"
+          : "steady trading";
+    if (charts.length > 1) {
+      const others = charts
+        .slice(1, 4)
+        .map((c) => c.name || c.symbol)
+        .filter(Boolean)
+        .join(", ");
+      parts.push(
+        `${lead.name} is ${move} with ${tone}, alongside ${others} in your market snapshot.`,
+      );
+    } else {
+      parts.push(`${lead.name} is ${move} with ${tone}.`);
+    }
   }
   if (news.length > 0) {
     const top = news[0]!;
-    const snippet = (top.why || top.title).replace(/\s+/g, " ").trim();
+    const snippet = (top.summary || top.why || top.title).replace(/\s+/g, " ").trim();
     if (snippet) {
       parts.push(snippet.length > 150 ? `${snippet.slice(0, 147).trimEnd()}…` : snippet);
     }
@@ -656,13 +673,49 @@ export function extractDocsFromCard(card: ActivityCard): DocCardItem[] {
   return out.slice(0, 6);
 }
 
+function extractQaList(rec: Record<string, unknown>): NewsQaItem[] | undefined {
+  const out: NewsQaItem[] = [];
+  const seen = new Set<string>();
+  const pushQa = (qRaw: unknown, aRaw: unknown) => {
+    const q = asStr(qRaw);
+    const a = asStr(aRaw);
+    if (!a) return;
+    const key = `${q.toLowerCase()}|${a.toLowerCase()}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    out.push({ q: q || "Key question", a });
+  };
+  for (const key of ["qa", "faq", "faqs"]) {
+    const val = rec[key];
+    if (Array.isArray(val)) {
+      for (const entry of val) {
+        if (entry && typeof entry === "object") {
+          const obj = entry as Record<string, unknown>;
+          pushQa(obj.question ?? obj.q, obj.answer ?? obj.a ?? obj.text ?? obj.body);
+        } else if (typeof entry === "string" && entry.trim()) {
+          const m = /^Q:\s*(.+?)\s*(?:—|-|\n)\s*(?:A:\s*)?(.+)$/i.exec(entry.trim());
+          if (m) pushQa(m[1], m[2]);
+          else pushQa("FAQ", entry.trim());
+        }
+      }
+    } else if (val && typeof val === "object") {
+      const obj = val as Record<string, unknown>;
+      pushQa(obj.question ?? obj.q, obj.answer ?? obj.a);
+    }
+  }
+  if (rec.question !== undefined || rec.answer !== undefined) {
+    pushQa(rec.question, rec.answer);
+  }
+  return out.length > 0 ? out.slice(0, 6) : undefined;
+}
+
 function extractCommentsList(rec: Record<string, unknown>): string[] | undefined {
   const out: string[] = [];
   const pushText = (raw: unknown) => {
     const s = asStr(raw);
     if (s && !out.includes(s)) out.push(s);
   };
-  for (const key of ["comments", "top_comments", "faq", "faqs"]) {
+  for (const key of ["comments", "top_comments", "replies"]) {
     const val = rec[key];
     if (Array.isArray(val)) {
       for (const entry of val) {
@@ -670,21 +723,28 @@ function extractCommentsList(rec: Record<string, unknown>): string[] | undefined
           pushText(entry);
         } else if (entry && typeof entry === "object") {
           const obj = entry as Record<string, unknown>;
-          const q = asStr(obj.question ?? obj.q);
-          const a = asStr(obj.answer ?? obj.a);
-          if (q && a) pushText(`Q: ${q} — ${a}`);
-          else pushText(obj.text ?? obj.body ?? obj.comment ?? obj.content ?? obj.title);
+          const author = asStr(obj.author ?? obj.user ?? obj.handle);
+          const body = asStr(obj.text ?? obj.body ?? obj.comment ?? obj.content ?? obj.title);
+          if (body) pushText(author ? `${author}: ${body}` : body);
         }
       }
     } else if (typeof val === "string") {
       pushText(val);
     }
   }
-  const q = asStr(rec.question);
-  const a = asStr(rec.answer);
-  if (q && a) pushText(`Q: ${q} — ${a}`);
-  else if (a) pushText(a);
   return out.length > 0 ? out.slice(0, 6) : undefined;
+}
+
+function normalizeNewsCategory(rawCategory: string, source: string, topic: string, title: string): string {
+  const srcLow = source.trim().toLowerCase();
+  const catLow = rawCategory.trim().toLowerCase();
+  if (srcLow === "x" || srcLow === "twitter" || catLow === "x" || catLow === "x trends" || catLow === "twitter") {
+    return "X";
+  }
+  if (srcLow === "reddit" || topic.trim().toLowerCase().startsWith("r/") || catLow === "reddit") {
+    return "Reddit";
+  }
+  return rawCategory.trim() || inferNewsCategory(topic || source, title);
 }
 
 /** Extract structured news items from an ActivityCard (excludes SEC filings / PDFs / technical docs). */
@@ -693,7 +753,7 @@ export function extractNewsFromCard(card: ActivityCard, chartSymbols: Set<string
   const metaNewsList = [
     ...(Array.isArray(meta.news) ? meta.news : []),
     ...(Array.isArray(meta.x_trends)
-      ? meta.x_trends.map((t) => ({ ...asRecord(t), category: "X Trends", source: asStr(asRecord(t).source) || "X" }))
+      ? meta.x_trends.map((t) => ({ ...asRecord(t), category: "X", source: asStr(asRecord(t).source) || "X" }))
       : []),
   ];
   if (metaNewsList.length > 0) {
@@ -708,6 +768,7 @@ export function extractNewsFromCard(card: ActivityCard, chartSymbols: Set<string
       const summary = asStr(rec.summary) || undefined;
       const whyItHappened = asStr(rec.why_it_happened ?? rec.why) || undefined;
       const whatItMeans = asStr(rec.what_it_means_for_you ?? rec.for_you ?? rec.forYou) || undefined;
+      const qa = extractQaList(rec);
       const comments = extractCommentsList(rec);
       const why = summary || whatItMeans || whyItHappened || "";
       const sentRaw = asStr(rec.sentiment).toLowerCase();
@@ -715,19 +776,21 @@ export function extractNewsFromCard(card: ActivityCard, chartSymbols: Set<string
         sentRaw === "positive" || sentRaw === "caution" || sentRaw === "neutral"
           ? sentRaw
           : inferNewsSentiment(`${title} ${why}`);
+      const topic = asStr(rec.topic) || (source === "X" ? "X" : "Radar");
       items.push({
         id: asStr(rec.id) || `${card.id}-n-${idx}`,
-        category: asStr(rec.category) || inferNewsCategory(asStr(rec.topic) || source, title),
+        category: normalizeNewsCategory(asStr(rec.category), source, topic, title),
         source,
         title,
         why,
         summary,
         whyItHappened,
         whatItMeans,
+        qa,
         comments,
         sentiment,
-        topic: asStr(rec.topic) || (source === "X" ? "X Trends" : "Radar"),
-        timeLabel: asStr(rec.time_label ?? rec.timeLabel) || "Today",
+        topic,
+        timeLabel: asStr(rec.time_label ?? rec.timeLabel) || "",
         url,
         imageUrl: sanitizeImageUrl(asStr(rec.image_url ?? rec.imageUrl ?? rec.thumbnail ?? rec.image)),
       });
@@ -745,22 +808,23 @@ export function extractNewsFromCard(card: ActivityCard, chartSymbols: Set<string
   lines.forEach((line, idx) => {
     if (parseChartLineFallback(line)) return;
     const colonIdx = line.indexOf(":");
-    const topic = colonIdx > 0 && colonIdx < 36 ? line.slice(0, colonIdx).trim() : isXTrendCard ? "X Trends" : "Radar";
+    const topic = colonIdx > 0 && colonIdx < 36 ? line.slice(0, colonIdx).trim() : isXTrendCard ? "X" : "Radar";
     if (chartSymbols.has(topic.toUpperCase())) return;
     const rest = colonIdx > 0 && colonIdx < 36 ? line.slice(colonIdx + 1).trim() : line;
     const [headlinePart, ...whyParts] = rest.split(/\s[—|]\s|\s\(/);
     const title = (headlinePart || rest).replace(/\)$/, "").trim();
     const why = whyParts.join(" — ").replace(/\)$/, "").trim();
     if (!title) return;
+    const source = isXTrendCard ? "X" : topic.startsWith("r/") ? "Reddit" : "Radar";
     items.push({
       id: `${card.id}-line-${idx}`,
-      category: isXTrendCard ? "X Trends" : inferNewsCategory(topic, title),
-      source: isXTrendCard ? "X" : topic.startsWith("r/") ? "Reddit" : "Radar",
+      category: normalizeNewsCategory(isXTrendCard ? "X" : "", source, topic, title),
+      source,
       title,
       why,
       sentiment: inferNewsSentiment(`${title} ${why}`),
       topic,
-      timeLabel: "Today",
+      timeLabel: "",
       url: asStr(asRecord(card).source_url) || asStr(meta.source_url) || undefined,
     });
   });
@@ -951,22 +1015,25 @@ export function buildChatVisualsFromTurn(args: {
             const summary = asStr(row.summary) || undefined;
             const whyItHappened = asStr(metrics.why_it_happened ?? metrics.why) || undefined;
             const whatItMeans = asStr(metrics.what_it_means_for_you ?? metrics.for_you ?? metrics.forYou) || undefined;
+            const qa = extractQaList(metrics) ?? extractQaList(row);
             const comments = extractCommentsList(metrics) ?? extractCommentsList(row);
             const why = summary || whatItMeans || whyItHappened || "";
             const feedLabel = asStr(metrics.feed) || asStr(row.source).split("/").pop() || "Inveda";
+            const topic = asStr(metrics.article_category) || feedLabel;
             news.push({
               id: `turn-n-${news.length}`,
-              category: inferNewsCategory(asStr(row.source), title),
+              category: normalizeNewsCategory(asStr(metrics.category), feedLabel, topic, title),
               source: feedLabel,
               title,
               why,
               summary,
               whyItHappened,
               whatItMeans,
+              qa,
               comments,
               sentiment: inferNewsSentiment(`${title} ${why}`),
-              topic: asStr(metrics.article_category) || feedLabel,
-              timeLabel: "Live",
+              topic,
+              timeLabel: "",
               url,
               imageUrl: sanitizeImageUrl(
                 asStr(metrics.image_url ?? metrics.imageUrl ?? metrics.thumbnail ?? metrics.image ?? row.image_url),
@@ -994,26 +1061,27 @@ export function buildChatVisualsFromTurn(args: {
       const summary = item.summary?.trim() || undefined;
       const whyItHappened = item.why?.trim() || undefined;
       const whatItMeans = item.forYou?.trim() || undefined;
-      const qaComment =
+      const qa: NewsQaItem[] | undefined =
         item.question?.trim() && item.answer?.trim()
-          ? [`Q: ${item.question.trim()} — ${item.answer.trim()}`]
+          ? [{ q: item.question.trim(), a: item.answer.trim() }]
           : item.answer?.trim()
-            ? [item.answer.trim()]
+            ? [{ q: "Key takeaway", a: item.answer.trim() }]
             : undefined;
       const whyText = summary || whyItHappened || whatItMeans || "";
+      const topic = item.topic || item.category || "Headlines";
       return {
         id: `chat-news-${idx}`,
-        category: item.category || inferNewsCategory(item.topic || "", item.title),
+        category: normalizeNewsCategory(item.category || "", primarySource, topic, item.title),
         source: primarySource,
         title: item.title,
         why: whyText,
         summary,
         whyItHappened,
         whatItMeans,
-        comments: qaComment,
+        qa,
         sentiment: inferNewsSentiment(`${item.title} ${whyText}`),
-        topic: item.topic || item.category || "Headlines",
-        timeLabel: "Live",
+        topic,
+        timeLabel: "",
         url: item.url || undefined,
         imageUrl: sanitizeImageUrl(asStr(item.imageUrl)),
       };

@@ -23,10 +23,18 @@ import {
   Play,
   RefreshCw,
   Sparkles,
+  Square,
   Undo2,
   User,
   X,
 } from "../../../shared/ui/icons";
+import {
+  buildCardVoiceSummary,
+  playingCardAudioId,
+  registerCardAudioSummary,
+  subscribeCardAudioPlaying,
+  toggleCardAudioPlayback,
+} from "../model/cardAudio";
 import {
   decideApprovalCard,
   fetchDailyFeed,
@@ -494,6 +502,70 @@ const CARD_FOOTER = "mt-1.5 flex flex-wrap items-center gap-1.5";
 const PRIMARY_BTN = "btn btn-ghost btn-xs text-accent font-semibold active:scale-[0.97]";
 const SECONDARY_BTN = "btn btn-ghost btn-xs active:scale-[0.97]";
 
+function SoundWaveIcon() {
+  return (
+    <svg
+      width="13"
+      height="13"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
+      <path d="M15.54 8.46a5 5 0 0 1 0 7.07" />
+      <path d="M19.07 4.93a10 10 0 0 1 0 14.14" />
+    </svg>
+  );
+}
+
+function CardAudioButton({
+  cardId,
+  title,
+  summaryText,
+  tags,
+  pushRight = false,
+}: {
+  cardId: string;
+  title: string;
+  summaryText: string;
+  tags: readonly string[];
+  pushRight?: boolean;
+}) {
+  const [playingId, setPlayingId] = useState<string | null>(() => playingCardAudioId());
+
+  useEffect(() => subscribeCardAudioPlaying(setPlayingId), []);
+
+  useEffect(() => {
+    if (!summaryText.trim()) return;
+    registerCardAudioSummary(cardId, title, summaryText, tags);
+  }, [cardId, title, summaryText, tags]);
+
+  if (!summaryText.trim()) return null;
+  const isPlaying = playingId === cardId;
+
+  return (
+    <button
+      type="button"
+      data-card-play-audio={cardId}
+      aria-label={isPlaying ? `Stop voice summary for ${title}` : `Play voice summary for ${title}`}
+      aria-pressed={isPlaying}
+      title={isPlaying ? "Stop voice summary" : "Play pre-recorded voice summary"}
+      onClick={() => void toggleCardAudioPlayback(cardId, summaryText)}
+      className={`${pushRight ? "ml-auto " : ""}inline-flex items-center justify-center rounded-sm p-1 transition-colors ${
+        isPlaying
+          ? "bg-accent/15 text-accent"
+          : "text-content/50 hover:bg-content/10 hover:text-accent"
+      }`}
+    >
+      {isPlaying ? <Square className="h-3 w-3" aria-hidden="true" /> : <SoundWaveIcon />}
+    </button>
+  );
+}
+
 function ReceiptCardRow({
   card,
   nowSec,
@@ -513,6 +585,8 @@ function ReceiptCardRow({
   const remaining = undoUntil > nowSec ? undoUntil - nowSec : 0;
   const canUndo = card.status === "scheduled_undo" && remaining > 0 && Boolean(card.action_id || card.id);
   const timeText = formatCardTimestamp(card);
+  const voiceSummary = useMemo(() => buildCardVoiceSummary({ card }), [card]);
+  const audioTags = useMemo(() => [card.connector, card.kind], [card.connector, card.kind]);
 
   const statusTone =
     card.status === "undone"
@@ -547,13 +621,20 @@ function ReceiptCardRow({
               {timeText}
             </span>
           ) : null}
+          <CardAudioButton
+            cardId={card.id}
+            title={card.title}
+            summaryText={voiceSummary}
+            tags={audioTags}
+            pushRight={!timeText}
+          />
           <button
             type="button"
             data-dismiss-card={card.id}
             aria-label="Remove notification"
             title="Remove notification"
             onClick={() => onDismiss(card.id)}
-            className={`${timeText ? "" : "ml-auto "}inline-flex items-center justify-center rounded p-0.5 text-content/40 hover:bg-content/8 hover:text-content/80`}
+            className="inline-flex items-center justify-center rounded p-0.5 text-content/40 hover:bg-content/8 hover:text-content/80"
           >
             <X className="h-3.5 w-3.5" aria-hidden="true" />
           </button>
@@ -747,13 +828,24 @@ function DraftApprovalCardRow({
               <span>{timeText}</span>
             </span>
           ) : null}
+          <CardAudioButton
+            cardId={card.id}
+            title={view.subject || card.title}
+            summaryText={buildCardVoiceSummary({
+              card,
+              subject: view.subject,
+              cleanBody: draftText,
+            })}
+            tags={[card.connector, "draft"]}
+            pushRight={!timeText}
+          />
           <button
             type="button"
             data-dismiss-card={card.id}
             aria-label="Remove notification"
             title="Remove notification"
             onClick={() => onDismiss(card.id)}
-            className={`${timeText ? "" : "ml-auto "}inline-flex items-center justify-center rounded p-0.5 text-content/40 hover:bg-content/8 hover:text-content/80`}
+            className="inline-flex items-center justify-center rounded p-0.5 text-content/40 hover:bg-content/8 hover:text-content/80"
           >
             <X className="h-3.5 w-3.5" aria-hidden="true" />
           </button>
@@ -1011,6 +1103,24 @@ function WatchTrendCalendarCardRow({
   );
   const showWeather = Boolean(briefingSlot && weather);
   const isRadarCard = card.connector === "research" || card.kind === "trend";
+  const voiceSummary = useMemo(
+    () =>
+      buildCardVoiceSummary({
+        card,
+        executiveSummary,
+        subject: view.subject,
+        cleanBody: view.cleanBody,
+        calendarSlots: view.calendarSlots,
+        charts: radarCharts,
+        news: newsItems,
+        docs: docItems,
+      }),
+    [card, executiveSummary, view.subject, view.cleanBody, view.calendarSlots, radarCharts, newsItems, docItems],
+  );
+  const audioTags = useMemo(
+    () => [card.connector, card.kind, ...(briefingSlot ? ["briefing", briefingSlot] : [])],
+    [card.connector, card.kind, briefingSlot],
+  );
   const hideRawDump = isRadarCard && (radarCharts.length > 0 || newsItems.length > 0 || docItems.length > 0);
   const isLongBody = view.cleanBody.length > 220;
   const shownBody =
@@ -1044,12 +1154,19 @@ function WatchTrendCalendarCardRow({
               <span>{timeText}</span>
             </span>
           ) : null}
+          <CardAudioButton
+            cardId={card.id}
+            title={view.subject || card.title}
+            summaryText={voiceSummary}
+            tags={audioTags}
+            pushRight={!timeText}
+          />
           <button
             type="button"
             data-card-dismiss={card.id}
             aria-label={`Dismiss ${card.title}`}
             onClick={() => onDismiss(card.id)}
-            className={`${timeText ? "" : "ml-auto"} rounded-sm p-0.5 text-content/40 hover:bg-content/10 hover:text-content`}
+            className="rounded-sm p-0.5 text-content/40 hover:bg-content/10 hover:text-content"
           >
             <X className="h-3.5 w-3.5" aria-hidden="true" />
           </button>
@@ -1106,20 +1223,7 @@ function WatchTrendCalendarCardRow({
 
         {/* Location Weather & Structured News — embedded seamlessly inside this same card */}
         {showWeather && weather ? <WeatherBox weather={weather} embedded /> : null}
-        {newsItems.length > 0 ? (
-          <NewsBox
-            items={newsItems}
-            embedded
-            onAskAboutNews={
-              onAskToDraft
-                ? (item) =>
-                    onAskToDraft(
-                      `Summarize and draft a takeaway about "${item.title}" (${item.source}).`,
-                    )
-                : undefined
-            }
-          />
-        ) : null}
+        {newsItems.length > 0 ? <NewsBox items={newsItems} embedded /> : null}
         {docItems.length > 0 ? <DocsBox items={docItems} embedded /> : null}
 
         {/* Clean message body (stripped of raw From:/Subject: headers; hidden when visual charts/news replace raw dump) */}
@@ -1153,17 +1257,19 @@ function WatchTrendCalendarCardRow({
         <CardMediaStrip imageUrls={view.imageUrls} mediaBadges={view.mediaBadges} />
       </div>
 
-      <div className={CARD_FOOTER}>
-        <button
-          type="button"
-          data-card-ask-draft={card.id}
-          onClick={() => onAskToDraft?.(buildAskToDraftPrompt(card))}
-          className={`${SECONDARY_BTN} inline-flex items-center gap-1`}
-        >
-          <Sparkles className="h-3 w-3" aria-hidden="true" />
-          <span>Ask assistant to draft</span>
-        </button>
-      </div>
+      {!isRadarCard && !briefingSlot && onAskToDraft ? (
+        <div className={CARD_FOOTER}>
+          <button
+            type="button"
+            data-card-ask-draft={card.id}
+            onClick={() => onAskToDraft(buildAskToDraftPrompt(card))}
+            className={`${SECONDARY_BTN} inline-flex items-center gap-1`}
+          >
+            <Sparkles className="h-3 w-3" aria-hidden="true" />
+            <span>Ask assistant to draft</span>
+          </button>
+        </div>
+      ) : null}
     </article>
   );
 }
@@ -1312,12 +1418,71 @@ export function useAssistantActivityTimeline({
         latestBriefingBySlot.set(`${dayKey}:${slot}`, c.id);
       }
     }
-    return sorted.filter((c) => {
+    const deduped = sorted.filter((c) => {
       const slot = parseBriefingSlot(c.connector, c.title);
       if (!slot) return true;
       const dayKey = (c.timestamp ?? "").slice(0, 10) || "today";
       return latestBriefingBySlot.get(`${dayKey}:${slot}`) === c.id;
     });
+
+    // Fold standalone X / Twitter trend or watch cards into the latest unified Radar / Briefing
+    // card's `meta.x_trends` so X posts appear as the "X" tab in the same NewsBox instead of a separate box.
+    const hostIdx = (() => {
+      for (let i = deduped.length - 1; i >= 0; i -= 1) {
+        const c = deduped[i]!;
+        if (c.connector === "research" || c.connector.startsWith("briefing:")) return i;
+      }
+      return -1;
+    })();
+    if (hostIdx === -1) return deduped;
+
+    const mergedXEntries: Record<string, unknown>[] = [];
+    const absorbedIds = new Set<string>();
+    for (const c of deduped) {
+      const conn = (c.connector || "").toLowerCase();
+      const isXFeedSignal =
+        (conn === "x" || conn === "twitter") &&
+        c.kind !== "draft" &&
+        c.kind !== "receipt" &&
+        c.status !== "needs_reply";
+      if (!isXFeedSignal) continue;
+      absorbedIds.add(c.id);
+      const parsed = parseStructuredCard(c);
+      const rawMeta = c.meta && typeof c.meta === "object" ? (c.meta as Record<string, unknown>) : {};
+      const existingList = Array.isArray(rawMeta.x_trends) ? rawMeta.x_trends : [];
+      if (existingList.length > 0) {
+        for (const item of existingList) {
+          if (item && typeof item === "object") mergedXEntries.push(item as Record<string, unknown>);
+        }
+      } else {
+        mergedXEntries.push({
+          id: c.id,
+          category: "X",
+          source: "X",
+          topic: parsed.partyName || "X",
+          title: parsed.subject || c.title,
+          summary: parsed.summaryLine || parsed.cleanBody.slice(0, 220),
+          url: (c as { source_url?: string }).source_url || rawMeta.source_url,
+          image_url: parsed.imageUrls[0] ?? rawMeta.image_url,
+        });
+      }
+    }
+    if (mergedXEntries.length === 0) return deduped;
+
+    return deduped
+      .filter((c) => !absorbedIds.has(c.id))
+      .map((c) => {
+        if (c.id !== deduped[hostIdx]!.id) return c;
+        const prevMeta = c.meta && typeof c.meta === "object" ? (c.meta as Record<string, unknown>) : {};
+        const prevX = Array.isArray(prevMeta.x_trends) ? prevMeta.x_trends : [];
+        return {
+          ...c,
+          meta: {
+            ...prevMeta,
+            x_trends: [...prevX, ...mergedXEntries],
+          },
+        };
+      });
   }, [cards, dismissedIds]);
 
   const hasActiveCountdown = useMemo(
@@ -1485,13 +1650,10 @@ export function useAssistantActivityTimeline({
         ),
       });
     }
-    const hasChannelSummary =
-      todayCounts.email > 0 ||
-      todayCounts.whatsapp > 0 ||
-      todayCounts.x > 0 ||
-      todayCounts.calendar > 0 ||
-      visibleCards.some((c) => Boolean(parseBriefingSlot(c.connector, c.title)));
-    if (hasChannelSummary && visibleCards.length > 0) {
+    // Always render the compact channel status strip (Email / WhatsApp / X / Calendar with
+    // live counts including 0 badges) whenever the personal feed has any cards, so "0 emails /
+    // 0 WhatsApp" always appears as crisp brand icons rather than plain text clutter.
+    if (visibleCards.length > 0) {
       items.push({
         id: "today-channel-strip",
         timestampMs: Math.max(0, activityCardTimestampMs(visibleCards[0]!) - 2),

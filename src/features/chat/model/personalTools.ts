@@ -114,7 +114,7 @@ export const WATCHMAN_LIVE_TOOL_RULES = [
   "```",
   "- LOCAL AI KNOWLEDGE BASE (Inmem · 11,785+ cards: JokeGPT, Daily Psychology, Medical Psychology, Life Coach, ESConv, Business/Finance/Marketing): When Watchman injects AI KB jokes, psychology facts, or coaching cards in your context, USE them naturally and directly (never ignore them or invent generic advice when grounded KB cards are provided).",
   "- NEVER say 'I cannot check live weather', 'I do not have real-time market/news access', or 'I have no tools' — use `<watchman_live_personal_data>` or emit a ```watchman_tool``` block instead.",
-  "- RESPONSE QUALITY: When Watchman provides live data (weather, market quotes/RSI/MACD, TrendKia news summaries/What-Why/FAQ, or SEC/PDF/research docs), ALWAYS write a crisp, readable 2–4 sentence executive summary synthesizing ALL of those signals together in plain language. Never dump raw JSON, SEC accession IDs, or long noisy lists — the UI cards already show the visual chart, news thumbnails, and document links.",
+  "- RESPONSE QUALITY: When Watchman provides live data (weather, market quotes, TrendKia news summaries/What-Why/Q&A, or SEC/PDF/research docs), ALWAYS write a crisp, readable 2–4 sentence executive summary synthesizing ALL of those signals together in plain language in THIS single turn (never ask the user to trigger a second AI draft/summary turn). For broad finance/market requests, cover the global picture (the user's DNA-tracked assets first, plus global indices, gold/commodities, currencies, and top movers — never fixate on a single coin). Never dump raw JSON, RSI/timestamp clutter, SEC accession IDs, or long noisy lists — the UI cards already show the visual chart, tabbed news/X feed, and document links.",
 ].join("\n");
 
 export interface WatchmanActionCall {
@@ -463,10 +463,17 @@ export interface TrackedRelationshipItem {
   reply_policy?: string;
 }
 
+export interface DnaIdentityRow {
+  field_id?: string;
+  value?: string;
+  superseded_by?: string | null;
+}
+
 async function fetchDnaPersonalSlice(signal?: AbortSignal): Promise<{
   episodic: EpisodicItem[];
   interests: TrackedInterestItem[];
   relationships: TrackedRelationshipItem[];
+  identity: DnaIdentityRow[];
 }> {
   try {
     const raw = (await engineJson("/v1/memory/dna/snapshot", { signal, timeoutMs: 6_000 })) as {
@@ -474,22 +481,65 @@ async function fetchDnaPersonalSlice(signal?: AbortSignal): Promise<{
         dna_events_episodic?: unknown;
         dna_interests_holdings?: unknown;
         dna_relationships?: unknown;
+        dna_identity?: unknown;
       };
       dna_events_episodic?: unknown;
       dna_interests_holdings?: unknown;
       dna_relationships?: unknown;
+      dna_identity?: unknown;
     };
     const ep = raw?.snapshot?.dna_events_episodic ?? raw?.dna_events_episodic;
     const ints = raw?.snapshot?.dna_interests_holdings ?? raw?.dna_interests_holdings;
     const rels = raw?.snapshot?.dna_relationships ?? raw?.dna_relationships;
+    const ident = raw?.snapshot?.dna_identity ?? raw?.dna_identity;
     return {
       episodic: Array.isArray(ep) ? (ep as EpisodicItem[]) : [],
       interests: Array.isArray(ints) ? (ints as TrackedInterestItem[]) : [],
       relationships: Array.isArray(rels) ? (rels as TrackedRelationshipItem[]) : [],
+      identity: Array.isArray(ident) ? (ident as DnaIdentityRow[]) : [],
     };
   } catch {
-    return { episodic: [], interests: [], relationships: [] };
+    return { episodic: [], interests: [], relationships: [], identity: [] };
   }
+}
+
+const BROAD_FINANCE_MSG_RE =
+  /\b(?:finance|financial|markets?|market\s+(?:update|summary|overview|today|news|scenario)|global\s+markets?|macro|economy|crypto\s+market|how\s+are\s+markets?)\b/i;
+
+/** Build a DNA-guided research query when the user asks broadly about finance/markets
+ *  so Watchman pulls THEIR DNA-tracked symbols/interests + global macro (zero hardcoded assets). */
+function buildDnaAwareResearchQuery(
+  message: string,
+  interests: readonly TrackedInterestItem[],
+  identity: readonly DnaIdentityRow[],
+): string {
+  const clean = message.replace(/\s+/g, " ").trim();
+  if (!BROAD_FINANCE_MSG_RE.test(clean)) return clean;
+  const dnaTerms: string[] = [];
+  const seen = new Set<string>();
+  const pushTerm = (raw: string) => {
+    const t = raw.trim();
+    if (!t || t.length > 32) return;
+    const k = t.toLowerCase();
+    if (seen.has(k)) return;
+    seen.add(k);
+    dnaTerms.push(t);
+  };
+  for (const item of interests) {
+    if (item.symbol) pushTerm(item.symbol);
+    else if (item.name) pushTerm(item.name);
+  }
+  for (const row of identity) {
+    if (row.superseded_by) continue;
+    const fid = String(row.field_id ?? "").toLowerCase();
+    if (fid.includes("hobb") || fid.includes("interest") || fid.includes("country")) {
+      for (const part of String(row.value ?? "").split(/[,;|\n]+/)) {
+        pushTerm(part);
+      }
+    }
+  }
+  if (!dnaTerms.length) return clean;
+  return `${clean} (${dnaTerms.slice(0, 6).join(", ")} global indices gold forex)`.slice(0, 220);
 }
 
 async function fetchWatchAlerts(signal?: AbortSignal): Promise<WatchAlertItem[]> {
@@ -593,7 +643,7 @@ export async function fetchPersonalContextWithData(
       : needs.github
         ? "github"
         : "social";
-  const needDna = needs.email || needs.whatsapp || needs.calendar || needs.interests || needRel;
+  const needDna = needs.email || needs.whatsapp || needs.calendar || needs.interests || needRel || needs.research;
   const useCombinedDna = needDna && !deps.fetchEpisodic && !deps.fetchInterests && !deps.fetchRelationships;
   const combinedDnaPromise = useCombinedDna ? fetchDnaPersonalSlice(signal) : Promise.resolve(null);
 
@@ -651,7 +701,14 @@ export async function fetchPersonalContextWithData(
       ? (deps.fetchWatchAlerts ?? fetchWatchAlerts)(signal).catch(() => [] as WatchAlertItem[])
       : Promise.resolve([] as WatchAlertItem[]),
     needs.research
-      ? (deps.fetchResearch ?? fetchQuickResearch)(message, signal).catch(() => [] as ResearchRowItem[])
+      ? (async () => {
+          const dna = await combinedDnaPromise;
+          const dnaAwareQuery =
+            dna && !deps.fetchResearch
+              ? buildDnaAwareResearchQuery(message, dna.interests, dna.identity)
+              : message;
+          return (deps.fetchResearch ?? fetchQuickResearch)(dnaAwareQuery, signal).catch(() => [] as ResearchRowItem[]);
+        })()
       : Promise.resolve([] as ResearchRowItem[]),
     needResearchTemplate
       ? (deps.fetchResearchTemplate

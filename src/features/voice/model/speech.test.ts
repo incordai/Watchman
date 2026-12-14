@@ -350,21 +350,26 @@ describe("speak", () => {
 });
 
 /*
- * THE NEXT SENTENCE ONLY WHEN THE LAST STARTS PLAYING (the owner's Mac, 2026-11-23: sentences piled up in the engine while
- * an orchestration run shared the GPU, and a reply timed out after 30 s).
+ * 2-WORKER PARALLEL TTS PREFETCH (eliminates audible pauses after punctuation while capping
+ * concurrent requests to 2 so a long reply never floods the engine GPU).
  */
 describe("a reply of several sentences in the engine's voice", () => {
-  // Fails if the next sentence is asked of the engine before the one before it is heard.
-  it("asks for the next sentence only once the one before it has started playing", async () => {
+  it("prefetches sentence 2 in parallel with sentence 1 while holding sentence 3 until playback advances", async () => {
     installAudio();
     streamed.mockReset().mockImplementation(() => [new Float32Array(24_000)]);
     const said = speak("First sentence here. Second one there. Third and last.", { source: "engine" });
     await settle();
     await settle();
-    expect(streamed.mock.calls.map(([text]) => text)).toEqual(["First sentence here."]);
-    clock.now = 0.05;
-    await waitFor(() => streamed.mock.calls.length === 2);
+    // Sentences 1 & 2 are synthesized in parallel (2 workers) so there is zero pause between them,
+    // while sentence 3 waits until sentence 1 starts playing so the GPU is never flooded.
     expect(streamed.mock.calls.map(([text]) => text)).toEqual(["First sentence here.", "Second one there."]);
+    clock.now = 0.05;
+    await waitFor(() => streamed.mock.calls.length === 3);
+    expect(streamed.mock.calls.map(([text]) => text)).toEqual([
+      "First sentence here.",
+      "Second one there.",
+      "Third and last.",
+    ]);
     stopSpeaking();
     await said;
     streamed.mockReset().mockImplementation(() => null);

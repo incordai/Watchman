@@ -4,7 +4,7 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
 import { useMemo, useState } from "react";
-import type { NewsCardItem, NewsSentiment } from "../model/chatCardsData";
+import type { NewsCardItem, NewsQaItem, NewsSentiment } from "../model/chatCardsData";
 
 export interface NewsBoxProps {
   items: NewsCardItem[];
@@ -181,33 +181,42 @@ export function SiteFavicon({
   );
 }
 
-type NewsTabKey = "summary" | "why" | "means" | "comments";
+type NewsTabKey = "summary" | "means" | "why" | "qa" | "comments";
 
 interface NewsTabEntry {
   key: NewsTabKey;
   label: string;
   body?: string;
+  qa?: NewsQaItem[];
   comments?: string[];
 }
 
 function buildNewsItemTabs(item: NewsCardItem): NewsTabEntry[] {
   const isTrendKia = /trendkia/i.test(item.source) || /trendkia\.com/i.test(item.url ?? "");
   const summaryText = item.summary?.trim() || (!item.whyItHappened && !item.whatItMeans ? item.why?.trim() : "") || "";
-  const whyText = item.whyItHappened?.trim() || "";
   const meansText = item.whatItMeans?.trim() || "";
+  const whyText = item.whyItHappened?.trim() || "";
+  const qa = (item.qa ?? []).filter((entry) => entry.a.trim().length > 0);
   const comments = (item.comments ?? []).map((c) => c.trim()).filter(Boolean);
 
   const tabs: NewsTabEntry[] = [];
   if (summaryText) tabs.push({ key: "summary", label: "Summary", body: summaryText });
+  if (isTrendKia || meansText) {
+    if (meansText && meansText !== summaryText) {
+      tabs.push({ key: "means", label: "What it means", body: meansText });
+    }
+  }
   if (isTrendKia || whyText) {
-    if (whyText && whyText !== summaryText) {
+    if (whyText && whyText !== summaryText && whyText !== meansText) {
       tabs.push({ key: "why", label: "Why it happened", body: whyText });
     }
   }
-  if (isTrendKia || meansText) {
-    if (meansText && meansText !== summaryText && meansText !== whyText) {
-      tabs.push({ key: "means", label: "What it means", body: meansText });
-    }
+  if (qa.length > 0) {
+    tabs.push({
+      key: "qa",
+      label: qa.length > 1 ? `Q&A (${qa.length})` : "Q&A",
+      qa,
+    });
   }
   if (comments.length > 0) {
     tabs.push({
@@ -258,7 +267,16 @@ function NewsItemTabbedBody({ item }: { item: NewsCardItem }) {
           })}
         </div>
       ) : null}
-      {active.comments ? (
+      {active.qa ? (
+        <div className="space-y-1 text-[11px] leading-snug text-content/70" data-news-panel="qa">
+          {active.qa.map((entry, idx) => (
+            <div key={idx} className="break-words">
+              <span className="font-semibold text-content/85">Q: {entry.q}</span>
+              <div>{entry.a}</div>
+            </div>
+          ))}
+        </div>
+      ) : active.comments ? (
         <ul className="space-y-0.5 text-[11px] leading-snug text-content/65" data-news-panel="comments">
           {active.comments.map((c, idx) => (
             <li key={idx} className="break-words">
@@ -283,7 +301,7 @@ export function NewsBox({
   embeddedFirst = false,
 }: NewsBoxProps) {
   const categories = useMemo(() => {
-    const order = ["Crypto", "Markets", "AI & Dev", "World", "X Trends"];
+    const order = ["Crypto", "Markets", "AI & Dev", "Travel", "Deals", "Lifestyle", "World", "X", "Reddit"];
     const uniq = Array.from(new Set(items.map((i) => i.category).filter(Boolean)));
     uniq.sort((a, b) => {
       const ia = order.indexOf(a);
@@ -382,11 +400,17 @@ export function NewsBox({
                 <div className="mb-0.5 flex flex-wrap items-center gap-1.5 text-[10.5px] text-content/55">
                   <SiteFavicon url={item.url} source={item.source} size="xs" />
                   <span className="font-medium text-content/75">{item.source}</span>
-                  <span>·</span>
-                  <span>{item.timeLabel}</span>
-                  <span className="rounded bg-accent/15 px-1.5 py-0.5 text-[9.5px] font-semibold text-accent">
-                    {item.topic}
-                  </span>
+                  {item.timeLabel && item.timeLabel !== "Today" && item.timeLabel !== "Live" ? (
+                    <>
+                      <span>·</span>
+                      <span>{item.timeLabel}</span>
+                    </>
+                  ) : null}
+                  {item.topic && item.topic.toLowerCase() !== item.source.toLowerCase() ? (
+                    <span className="rounded bg-accent/15 px-1.5 py-0.5 text-[9.5px] font-semibold text-accent">
+                      {item.topic}
+                    </span>
+                  ) : null}
                   <span className={badge.cls}>{badge.text}</span>
                 </div>
                 {item.url ? (

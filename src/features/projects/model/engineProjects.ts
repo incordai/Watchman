@@ -208,6 +208,43 @@ function registerRemembered(folder: string): void {
 }
 onProjectRemembered(registerRemembered);
 
+/**
+ * Permanently remove a project from the local Inmem engine by folder path:
+ * retires it from the registry, releases all open DB locks, writes a max-compression
+ * `.tar.zst` backup in `<data>/backups/removed-projects/`, and deletes its data folder
+ * so it is never locked on disk and never auto-reappears in the sidebar.
+ */
+export async function removeEngineProject(folder: string): Promise<void> {
+  const normalized = normalizeProjectPath(folder);
+  registeredThisRun.delete(normalized);
+  cacheEngineFolders(
+    loadCachedEngineFolders().filter((cached) => !sameProjectPath(cached, normalized)),
+  );
+  try {
+    await engineJson(ENGINE_API.registry.removeProject, { json: { path: normalized } });
+    return;
+  } catch {
+    // Fallback for older inmem builds without /registry/projects/remove:
+    // drop the matching project via generation-checked POST /v1/memory/settings/projects.
+  }
+  try {
+    const raw = record(await engineJson(ENGINE_API.settings.projects));
+    const generation = typeof raw.generation === "string" ? raw.generation : "";
+    const projects = list(record(raw.settings).projects);
+    const filtered = projects.filter((entry) => {
+      const folders = list(record(entry).folders).filter((f): f is string => typeof f === "string");
+      return !folders.some((f) => sameProjectPath(f, normalized));
+    });
+    if (generation && filtered.length < projects.length) {
+      await engineJson(ENGINE_API.settings.projects, {
+        json: { projects: filtered, generation },
+      });
+    }
+  } catch {
+    // Engine offline — local Watchman state is already cleaned.
+  }
+}
+
 /** The engine's project folders, kept for the next start. */
 export async function fetchEngineProjectFolders(): Promise<string[]> {
   const body = record(await engineJson(ENGINE_API.settings.projects));

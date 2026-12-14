@@ -184,11 +184,11 @@ function AppearanceTranslucencyGroup({ appearance }: { appearance: AppearanceSet
       </Row>
       <Row
         id="main-pane-glass"
-        label="Main pane glass"
-        description="Extend the translucent treatment to the main pane behind sessions and editors."
+        label="Window transparency"
+        description="Apply translucent liquid-glass transparency across the entire app, including the sidebar and main pane."
       >
         <Toggle
-          label="Main pane glass"
+          label="Window transparency"
           on={appearance.bodyGlass}
           onChange={appearance.onBodyGlass}
         />

@@ -82,6 +82,7 @@ import {
   syncChatDetectedRelationshipAndMedia,
 } from "./personalTools";
 import { buildChatVisualsFromTurn, type ChatVisualPayload } from "./chatCardsData";
+import { findMatchingCardAudio, isPlayCardSummaryRequest, toggleCardAudioPlayback } from "./cardAudio";
 import type { LiveSystemContext } from "./inagentClient";
 import type { ExplainMeta } from "../../explain/model/explainTool";
 
@@ -494,6 +495,46 @@ async function buildReplyPromptInput(params: {
   };
 }
 
+const REPEAT_LAST_REPLY_RE =
+  /^(?:please\s+|can\s+you\s+|could\s+you\s+)?(?:rep(?:eat|ert|at|lay)(?:\s+(?:that|it|this|again|last|the\s+last(?:\s+(?:reply|message|chat|answer))?))*|pard[eo]n(?:\s+me)?|come\s+again|say\s+(?:that\s+|it\s+)?again|tell\s+(?:me\s+)?(?:that\s+|it\s+)?agai?n|re-?r(?:ead|ede)(?:\s+(?:that|it|again|last))?|read\s+(?:that\s+|it\s+|the\s+last\s+(?:reply|message|chat)\s+)?again|what\s+did\s+you\s+(?:just\s+)?say|one\s+more\s+time|again)(?:\s+please)?[?!.\s]*$/i;
+
+const lastAssistantReplyByChat = new Map<string, string>();
+
+/** True when the user asks to replay/re-read the last assistant reply (0 tokens, zero LLM calls). */
+export function isRepeatLastReplyRequest(raw: string): boolean {
+  const clean = raw.replace(/\s+/g, " ").trim();
+  if (!clean || clean.length > 56) return false;
+  return REPEAT_LAST_REPLY_RE.test(clean);
+}
+
+/** Find the most recent non-empty assistant reply from chat history or in-memory cache. */
+export function findLastAssistantReply(history: readonly ChatMessage[], chatId?: string): string | null {
+  for (let i = history.length - 1; i >= 0; i -= 1) {
+    const m = history[i]!;
+    if (m.role !== "assistant") continue;
+    const text = m.text.replace(STOPPED_MARK, "").trim();
+    if (text) return text;
+  }
+  if (chatId) {
+    const cached = lastAssistantReplyByChat.get(chatId)?.trim();
+    if (cached) return cached;
+  }
+  return null;
+}
+
+/** Remember the latest assistant reply for instant zero-token replay on repeat/pardon commands. */
+function rememberAssistantReply(chatId: string | undefined, text: string): string {
+  const clean = text.trim();
+  if (chatId && clean) {
+    lastAssistantReplyByChat.set(chatId, clean);
+    if (lastAssistantReplyByChat.size > 40) {
+      const oldest = lastAssistantReplyByChat.keys().next().value;
+      if (oldest !== undefined) lastAssistantReplyByChat.delete(oldest);
+    }
+  }
+  return text;
+}
+
 /**
  * The reply to `req`: Research first when asked for, then one call of the
  * picked model, and when that call asks to search the web (`webTool.ts`), the
@@ -506,6 +547,35 @@ export async function produceReply(req: ReplyRequest, hooks: ReplyHooks, turn: R
   const local = harness === "local";
   if (!req.asked.trim()) throw new Error("None of the files could be read, and the message had no words.");
 
+  // Zero-token instant replay when the user says "repeat", "pardon", "say again", "tell again", "read again".
+  if (isRepeatLastReplyRequest(req.text || req.asked)) {
+    const lastReply = findLastAssistantReply(req.history, req.chatId);
+    if (lastReply) {
+      turn.streamed = lastReply;
+      turn.parts.push({
+        label: "Replayed last reply · Instant (0 tokens)",
+        note: "From conversation memory",
+      });
+      hooks.onText(lastReply);
+      return lastReply;
+    }
+  }
+
+  // Zero-token instant playback when the user asks to play/read a card's pre-recorded voice summary.
+  if (isPlayCardSummaryRequest(req.text || req.asked)) {
+    const match = findMatchingCardAudio(req.text || req.asked);
+    if (match) {
+      turn.streamed = match.spokenText;
+      turn.parts.push({
+        label: "Played pre-recorded card summary · Instant (0 tokens)",
+        note: match.title,
+      });
+      hooks.onText(match.spokenText);
+      void toggleCardAudioPlayback(match.cardId, match.spokenText);
+      return match.spokenText;
+    }
+  }
+
   const { earlyReply, sources, news } = await resolveNewsAndLocalEarlyExit(req, hooks, local);
   if (earlyReply !== null) {
     turn.visualCards = buildChatVisualsFromTurn({
@@ -513,7 +583,7 @@ export async function produceReply(req: ReplyRequest, hooks: ReplyHooks, turn: R
       news,
       liveContext: req.liveContext,
     });
-    return earlyReply;
+    return rememberAssistantReply(req.chatId, earlyReply);
   }
 
   const answerer = findModel(model)?.name ?? model;
@@ -720,11 +790,11 @@ export async function produceReply(req: ReplyRequest, hooks: ReplyHooks, turn: R
     if (wb.calls.length || wm.calls.length || !allowSelfCorrect) {
       hooks.onText(out);
     }
-    return out;
+    return rememberAssistantReply(req.chatId, out);
   };
 
   const said = await ask(outboundPrompt, webTool);
-  if (local) return cleanOrRetryLocalReply(said, req, ask, plainFor);
+  if (local) return rememberAssistantReply(req.chatId, await cleanOrRetryLocalReply(said, req, ask, plainFor));
 
   // 1. Universal pure-HTTP live Chat tool calls (weather, global Yahoo/Inveda markets, news, web, calendar, inbox, coding).
   const liveTools = extractWatchmanLiveToolCalls(said);

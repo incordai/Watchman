@@ -580,8 +580,10 @@ html.theme-light .sidebar-glass {
   background: var(--color-background-base);
 }
 
-/* After the light rule above, which it overrides at the same specificity. */
-html.has-native-glass .sidebar-glass {
+/* After the light rule above, which it overrides at the same specificity.
+   Applies only when full-window transparency (`glass-body`) is enabled so turning
+   transparency off makes both the sidebar and main pane consistently opaque. */
+html.has-native-glass.glass-body .sidebar-glass {
   background: hsl(
     var(--theme-hue) var(--theme-saturation) var(--background-lightness) /
       var(--glass-surface-opacity)
@@ -1692,9 +1694,9 @@ html.is-web-client:not(.glass-body) .body-glass {
    the window's glass. After the two rules above so their `background`
    shorthand doesn't reset the sheen. The web client draws the same light on
    the same panes (the desktop is the reference, at --glass-composite). */
-html.has-native-glass .sidebar-glass,
+html.has-native-glass.glass-body .sidebar-glass,
 html.has-native-glass.glass-body .body-glass,
-html.is-web-client:not(.is-phone) .sidebar-glass,
+html.is-web-client.glass-body:not(.is-phone) .sidebar-glass,
 html.is-web-client.glass-body .body-glass {
   background-image: linear-gradient(
     to bottom,

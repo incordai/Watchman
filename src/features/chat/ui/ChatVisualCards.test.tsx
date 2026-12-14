@@ -22,6 +22,14 @@ import { RadarChartBox } from "./RadarChartBox";
 import { TodayChannelStrip } from "./TodayChannelStrip";
 import { WeatherBox } from "./WeatherBox";
 import { cleanReadableSocialBody, isCardReadableForUi, parseStructuredCard } from "./AssistantActivityCards";
+import { formatMessageForHistory } from "../model/chatPrompt";
+import { findLastAssistantReply, isRepeatLastReplyRequest } from "../model/chatReply";
+import {
+  clearCardAudioRegistryForTests,
+  findMatchingCardAudio,
+  isPlayCardSummaryRequest,
+  registerCardAudioSummary,
+} from "../model/cardAudio";
 import {
   detectPersonalToolNeeds,
   extractRequestedWeatherLocation,
@@ -519,7 +527,8 @@ describe("Chat visual cards & data hydration", () => {
               summary: "Short summary text.",
               whyItHappened: "NIST finalized PQC standards.",
               whatItMeans: "Exchanges are upgrading wallets.",
-              comments: ["Q: Is BTC affected? — Exchanges are preparing migrations."],
+              qa: [{ q: "Is BTC affected?", a: "Exchanges are preparing migrations." }],
+              comments: ["Community welcomes faster hardware wallet timelines."],
               sentiment: "positive",
               topic: "Crypto",
               timeLabel: "Live",
@@ -545,14 +554,9 @@ describe("Chat visual cards & data hydration", () => {
 
     const tkBlock = host.querySelector('[data-news-tabs="tk-1"]')!;
     const tkTabs = Array.from(tkBlock.querySelectorAll('[role="tab"]')).map((el) => el.getAttribute("data-news-tab"));
-    expect(tkTabs).toEqual(["summary", "why", "means", "comments"]);
+    expect(tkTabs).toEqual(["summary", "means", "why", "qa", "comments"]);
     expect(tkBlock.textContent).toContain("Short summary text.");
     expect(tkBlock.textContent).not.toContain("NIST finalized PQC standards.");
-
-    await act(async () => {
-      (tkBlock.querySelector('[data-news-tab="why"]') as HTMLButtonElement).click();
-    });
-    expect(tkBlock.textContent).toContain("NIST finalized PQC standards.");
 
     await act(async () => {
       (tkBlock.querySelector('[data-news-tab="means"]') as HTMLButtonElement).click();
@@ -560,9 +564,20 @@ describe("Chat visual cards & data hydration", () => {
     expect(tkBlock.textContent).toContain("Exchanges are upgrading wallets.");
 
     await act(async () => {
-      (tkBlock.querySelector('[data-news-tab="comments"]') as HTMLButtonElement).click();
+      (tkBlock.querySelector('[data-news-tab="why"]') as HTMLButtonElement).click();
+    });
+    expect(tkBlock.textContent).toContain("NIST finalized PQC standards.");
+
+    await act(async () => {
+      (tkBlock.querySelector('[data-news-tab="qa"]') as HTMLButtonElement).click();
     });
     expect(tkBlock.textContent).toContain("Is BTC affected?");
+    expect(tkBlock.textContent).toContain("Exchanges are preparing migrations.");
+
+    await act(async () => {
+      (tkBlock.querySelector('[data-news-tab="comments"]') as HTMLButtonElement).click();
+    });
+    expect(tkBlock.textContent).toContain("Community welcomes faster hardware wallet timelines.");
 
     const tcBlock = host.querySelector('[data-news-tabs="tc-1"]')!;
     const tcTabs = Array.from(tcBlock.querySelectorAll('[role="tab"]')).map((el) => el.getAttribute("data-news-tab"));
@@ -574,5 +589,63 @@ describe("Chat visual cards & data hydration", () => {
       (tcBlock.querySelector('[data-news-tab="comments"]') as HTMLButtonElement).click();
     });
     expect(tcBlock.textContent).toContain("HN readers note strong enterprise traction.");
+  });
+
+  it("retains visual card context in conversation history and detects zero-cost repeat requests", () => {
+    const formatted = formatMessageForHistory({
+      id: "m1",
+      role: "assistant",
+      text: "Here is your market overview.",
+      at: 1,
+      visualCards: {
+        charts: [makeAsset("BTC-USD", "Bitcoin", 91000, 2.5, 60)],
+        news: [
+          {
+            id: "n1",
+            category: "Markets",
+            source: "TrendKia",
+            title: "Global indices edge higher",
+            why: "Broad gains across Asia and Europe.",
+            sentiment: "positive",
+            topic: "Markets",
+            timeLabel: "",
+          },
+        ],
+      },
+    });
+    expect(formatted).toContain("Here is your market overview.");
+    expect(formatted).toContain("Shown on screen");
+    expect(formatted).toContain("BTC-USD");
+    expect(formatted).toContain("Global indices edge higher");
+
+    expect(isRepeatLastReplyRequest("repeat")).toBe(true);
+    expect(isRepeatLastReplyRequest("pardon")).toBe(true);
+    expect(isRepeatLastReplyRequest("tell again")).toBe(true);
+    expect(isRepeatLastReplyRequest("say that again please")).toBe(true);
+    expect(isRepeatLastReplyRequest("repert again")).toBe(true);
+    expect(isRepeatLastReplyRequest("read again")).toBe(true);
+    expect(isRepeatLastReplyRequest("repeat this benchmark with 5 tasks and push")).toBe(false);
+
+    const last = findLastAssistantReply([
+      { id: "u1", role: "user", text: "Hi", at: 1 },
+      { id: "a1", role: "assistant", text: "First reply.", at: 2 },
+      { id: "u2", role: "user", text: "What about gold?", at: 3 },
+      { id: "a2", role: "assistant", text: "Gold is steady today.", at: 4 },
+    ]);
+    expect(last).toBe("Gold is steady today.");
+
+    clearCardAudioRegistryForTests();
+    registerCardAudioSummary(
+      "radar-1",
+      "Markets & Global Radar",
+      "Global markets are steady and your tracked travel deals have fresh discounts.",
+      ["research", "trend"],
+      { preRecord: false },
+    );
+    expect(isPlayCardSummaryRequest("play summary")).toBe(true);
+    expect(isPlayCardSummaryRequest("play that card")).toBe(true);
+    expect(isPlayCardSummaryRequest("read the market summary")).toBe(true);
+    expect(isPlayCardSummaryRequest("play the briefing audio")).toBe(true);
+    expect(findMatchingCardAudio("play market summary")?.cardId).toBe("radar-1");
   });
 });

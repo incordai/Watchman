@@ -307,6 +307,14 @@ describe("glass in the light theme", () => {
     expect(surfaceAlpha(".sidebar-glass", "light", false)).toBe(1);
     expect(surfaceAlpha(".body-glass", "light", false)).toBe(1);
     expect(surfaceAlpha("html", "light", false)).toBe(1);
+    // Turning off full-window transparency (`glass-body` removed) must make BOTH sidebar and body opaque.
+    const html = document.documentElement;
+    html.className = "has-native-glass theme-light";
+    const body = document.createElement("body");
+    body.innerHTML = `<div id="root"><div class="sidebar-glass"></div><div class="body-glass"></div></div>`;
+    html.replaceChild(body, document.body);
+    expect(alpha(background(".sidebar-glass"))).toBe(1);
+    expect(alpha(background(".body-glass"))).toBe(1);
   });
 
   it("gives popovers the same glass in light as in dark (the owner, 2026-10-25)", () => {

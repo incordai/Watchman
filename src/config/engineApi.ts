@@ -46,6 +46,8 @@ export const ENGINE_API = {
      *        400 when the folder is missing, relative, the engine's own, or already a root.
      */
     projects: "/v1/memory/registry/projects",
+    /** POST ← { id?, path?, cwd? }: retires project, releases DB locks, saves compressed backup, removes data folder. */
+    removeProject: "/v1/memory/registry/projects/remove",
     /** → { binding: { project_id, project_name, checkout_root, … } }, or 404 not_in_project. */
     resolve: (cwd: string) => `/v1/memory/registry/resolve?cwd=${enc(cwd)}`,
   },

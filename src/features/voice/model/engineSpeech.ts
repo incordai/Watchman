@@ -61,9 +61,32 @@ export type EngineLane = "now" | "ahead";
  * and the stream stops if it is ever pulled again. While the holder waits on the engine instead, the engine's own limits
  * apply (`fetchEngine`'s, `readWithin`'s).
  */
-let laneBusy = false;
+const MAX_NOW_CONCURRENCY = 2;
+let laneActive = 0;
 let laneGeneration = 0;
 const laneWaiting: { lane: EngineLane; start: () => void }[] = [];
+
+function canStartLane(lane: EngineLane): boolean {
+  if (lane === "now") return laneActive < MAX_NOW_CONCURRENCY;
+  return laneActive === 0;
+}
+
+function drainLaneQueue() {
+  while (laneWaiting.length > 0) {
+    const nowIdx = laneWaiting.findIndex((entry) => entry.lane === "now");
+    if (nowIdx >= 0 && canStartLane("now")) {
+      const [entry] = laneWaiting.splice(nowIdx, 1);
+      entry?.start();
+      continue;
+    }
+    if (canStartLane("ahead")) {
+      const [entry] = laneWaiting.splice(0, 1);
+      entry?.start();
+      continue;
+    }
+    break;
+  }
+}
 
 /** How long a turn's holder may sit on a piece without asking for the next one before the turn is let go. */
 export const LANE_HOLD_MS = SPEAK_TIMEOUT_MS;
@@ -86,10 +109,8 @@ function takeTurn(lane: EngineLane): Promise<Turn> {
       // A turn from before a reset (tests) frees nothing of the lane after it.
       if (released || generation !== laneGeneration) return;
       released = true;
-      laneBusy = false;
-      const next = laneWaiting.findIndex((entry) => entry.lane === "now");
-      const [entry] = laneWaiting.splice(next >= 0 ? next : 0, 1);
-      entry?.start();
+      laneActive = Math.max(0, laneActive - 1);
+      drainLaneQueue();
     };
     const turn: Turn = {
       release,
@@ -107,11 +128,11 @@ function takeTurn(lane: EngineLane): Promise<Turn> {
       },
     };
     const start = () => {
-      laneBusy = true;
+      laneActive += 1;
       resolve(turn);
     };
-    if (laneBusy) laneWaiting.push({ lane, start });
-    else start();
+    if (canStartLane(lane)) start();
+    else laneWaiting.push({ lane, start });
   });
 }
 
@@ -137,7 +158,7 @@ async function readWithin(
 /** Tests only (the project's `reset…ForTests` seam): the lane empty again, and no turn from before it frees anything. */
 export function resetEngineLaneForTests() {
   laneGeneration += 1;
-  laneBusy = false;
+  laneActive = 0;
   laneWaiting.length = 0;
 }
 

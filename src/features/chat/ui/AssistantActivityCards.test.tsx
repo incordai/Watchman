@@ -161,6 +161,12 @@ describe("AssistantActivityCards", () => {
     expect(host.querySelector('[data-connector-icon="github"]')).not.toBeNull();
     expect(host.querySelector('[data-connector-icon="google_calendar"]')).not.toBeNull();
 
+    // Every card exposes a Sound icon to play its pre-recorded voice summary with 0 LLM tokens.
+    expect(host.querySelector('[data-card-play-audio="rcpt-1"]')).not.toBeNull();
+    expect(host.querySelector('[data-card-play-audio="draft-1"]')).not.toBeNull();
+    expect(host.querySelector('[data-card-play-audio="trend-1"]')).not.toBeNull();
+    expect(host.querySelector('[data-card-play-audio="cal-1"]')).not.toBeNull();
+
     // Receipt card shows countdown + Undo, and clicking Undo updates status to undone
     const undoBtn = host.querySelector<HTMLButtonElement>('[data-card-undo="rcpt-1"]')!;
     expect(undoBtn.textContent).toContain("Undo (45s)");
@@ -207,9 +213,11 @@ describe("AssistantActivityCards", () => {
     });
     expect(host.querySelector('[data-activity-card="draft-2"]')?.getAttribute("data-activity-status")).toBe("rejected");
 
-    // Trend card: 1-tap "Ask assistant to draft" + Dismiss
-    act(() => host.querySelector<HTMLButtonElement>('[data-card-ask-draft="trend-1"]')!.click());
-    expect(onAskToDraft).toHaveBeenCalledWith(expect.stringContaining("Rust async traits RFC landed"));
+    // Trend/Radar cards do NOT render redundant "Ask assistant to draft" (single-turn summary);
+    // actionable calendar/inbox cards still offer draft CTA, and Dismiss still removes trend cards.
+    expect(host.querySelector('[data-card-ask-draft="trend-1"]')).toBeNull();
+    act(() => host.querySelector<HTMLButtonElement>('[data-card-ask-draft="cal-1"]')!.click());
+    expect(onAskToDraft).toHaveBeenCalledWith(expect.stringContaining("Design sync at 4:00 PM"));
     act(() => host.querySelector<HTMLButtonElement>('[data-card-dismiss="trend-1"]')!.click());
     expect(host.querySelector('[data-activity-card="trend-1"]')).toBeNull();
 
@@ -223,6 +231,60 @@ describe("AssistantActivityCards", () => {
       body: { connector: "whatsapp", contact_key: "rahul", accept: true },
     });
     expect(host.querySelector('[data-earned-autonomy="ea-rahul"]')).toBeNull();
+  });
+
+  it("renders TodayChannelStrip with 0 icon badges even when only a radar card exists and folds X trend cards into the unified X tab", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        json({
+          date: "2026-12-14",
+          cards: [
+            {
+              id: "radar-only",
+              kind: "trend",
+              connector: "research",
+              status: "open",
+              title: "Markets & Global Radar",
+              summary: "Global market snapshot",
+              body: "",
+              meta: {
+                news: [
+                  {
+                    id: "tk-radar-1",
+                    source: "TrendKia",
+                    category: "Markets",
+                    title: "Global stocks firm",
+                    summary: "Major indices traded steady.",
+                  },
+                ],
+              },
+            },
+            {
+              id: "x-signal-1",
+              kind: "trend",
+              connector: "x",
+              status: "open",
+              title: "AI agents trending on X",
+              summary: "Developers discussing local memory.",
+              body: "Developers discussing local memory.",
+            },
+          ],
+          earned_autonomy: [],
+        }),
+      ),
+    );
+
+    act(() => root.render(createElement(AssistantActivityCards, { date: "2026-12-14" })));
+    await settle();
+
+    // Compact icon strip renders with 0 badges for Email, WhatsApp, X, Calendar (not mixed into plain text)
+    expect(host.querySelector('[data-today-channel-strip="true"]')).not.toBeNull();
+    expect(host.querySelector('[data-today-channel="email"]')?.textContent).toContain("0");
+    expect(host.querySelector('[data-today-channel="whatsapp"]')?.textContent).toContain("0");
+    // Standalone X trend card is folded into the unified NewsBox under the "X" tab
+    expect(host.querySelector('[data-activity-card="x-signal-1"]')).toBeNull();
+    expect(host.querySelector('[data-activity-card="radar-only"]')?.textContent).toContain("X");
   });
 
   it("renders nothing when Inagent is offline or returns an empty daily feed", async () => {

@@ -61,6 +61,7 @@ function preamble(agentTools: boolean, newsSource: boolean, watchmanTools: boole
   return (
     "You are a helpful, knowledgeable assistant in the Watchman chat window. " +
     "Answer the user's latest message directly and conversationally. " +
+    "Always treat follow-up questions as a natural human continuation of what you just said and showed on screen (including any charts, news/X cards, weather, or documents from the prior turn) — never reset context or act as if you forgot the previous message. " +
     "Never run git commands (such as git commit, git push, or git init) or modify repository files during a normal chat unless the user explicitly asks you to. " +
     "On multi-turn or long tasks, inspect one file, item, or source at a time (never bulk-reading many files at once) and save key findings incrementally to the scratchpad or memory as you go. " +
     toolClause +
@@ -79,14 +80,54 @@ const MARKDOWN_FORMAT = "Use Markdown where it helps (lists, code blocks).";
 export const REPLY_TOPIC_FORMAT =
   "Open every reply with one line `Topic: <the subject, in a few words>`: the same name as before when you continue a subject, a new short name when the subject changed. Memory files the conversation by it.";
 
+/** Compact text summary of visual cards attached to an assistant turn so follow-ups keep full context. */
+export function summarizeVisualCardsForHistory(m: ChatMessage): string {
+  const v = m.visualCards;
+  if (!v) return "";
+  const bits: string[] = [];
+  if (v.charts?.length) {
+    const ch = v.charts
+      .slice(0, 6)
+      .map((c) => `${c.symbol} ${c.price}${c.currency ? ` ${c.currency}` : ""} (${c.changePct >= 0 ? "+" : ""}${c.changePct.toFixed(1)}%)`)
+      .join(", ");
+    bits.push(`Charts: ${ch}`);
+  }
+  if (v.weather) {
+    bits.push(`Weather: ${v.weather.location} ${v.weather.tempC}°C ${v.weather.condition}`);
+  }
+  if (v.news?.length) {
+    const titles = v.news
+      .slice(0, 4)
+      .map((n) => `[${n.source}] ${n.title}`)
+      .join("; ");
+    bits.push(`News/X: ${titles}`);
+  }
+  if (v.docs?.length) {
+    const docs = v.docs
+      .slice(0, 3)
+      .map((d) => `${d.docType}: ${d.title}`)
+      .join("; ");
+    bits.push(`Docs: ${docs}`);
+  }
+  return bits.length ? `[Shown on screen — ${bits.join(" | ")}]` : "";
+}
+
+/** Format a history message with both its text and any visual cards shown to the user. */
+export function formatMessageForHistory(m: ChatMessage): string {
+  const text = (m.role === "assistant" ? m.text.replace(STOPPED_MARK, "") : modelText(m)).trim();
+  const visual = m.role === "assistant" ? summarizeVisualCardsForHistory(m) : "";
+  if (text && visual) return `${text}\n${visual}`;
+  return text || visual;
+}
+
 /** The latest turns that fit in `budget` characters, oldest first. */
 export function recentHistory(messages: ChatMessage[], budget = HISTORY_CHARS): ChatMessage[] {
   const kept: ChatMessage[] = [];
   let used = 0;
   for (let i = messages.length - 1; i >= 0; i--) {
     const m = messages[i]!;
-    if (!m.text.trim() && !m.files?.length) continue;
-    used += modelText(m).length + 16;
+    if (!m.text.trim() && !m.files?.length && !m.visualCards) continue;
+    used += formatMessageForHistory(m).length + 16;
     if (used > budget && kept.length) break;
     kept.unshift(m);
   }
@@ -163,7 +204,7 @@ export function plainChatTurns(history: ChatMessage[], message: string, given: L
   const turns = recentHistory(history, context.budget ?? LOCAL_HISTORY_CHARS)
     .map((m) => ({
       role: m.role,
-      content: (m.role === "assistant" ? m.text.replace(STOPPED_MARK, "") : modelText(m)).trim(),
+      content: formatMessageForHistory(m),
     }))
     .filter((t) => t.content);
   const exchanges: { ask: string; reply: string }[] = [];
@@ -548,7 +589,7 @@ export function buildChatPrompt(opts: {
   if (history.length) {
     parts.push(
       "The conversation so far:\n" +
-        history.map((m) => `${m.role === "user" ? "User" : "Assistant"}: ${modelText(m).trim()}`).join("\n\n"),
+        history.map((m) => `${m.role === "user" ? "User" : "Assistant"}: ${formatMessageForHistory(m)}`).join("\n\n"),
     );
   }
   if (opts.findings?.trim()) {
