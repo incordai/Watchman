@@ -747,6 +747,35 @@ function normalizeNewsCategory(rawCategory: string, source: string, topic: strin
   return rawCategory.trim() || inferNewsCategory(topic || source, title);
 }
 
+function canonicalNewsUrl(raw: string | undefined): string {
+  if (!raw) return "";
+  const low = raw.trim().toLowerCase();
+  return low.split("#")[0]!.split("?")[0]!.replace(/\/+$/, "");
+}
+
+function normalizedNewsTitle(raw: string): string {
+  return raw
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim();
+}
+
+export function dedupeNewsItems(items: readonly NewsCardItem[]): NewsCardItem[] {
+  const out: NewsCardItem[] = [];
+  const seenUrls = new Set<string>();
+  const seenTitles = new Set<string>();
+  for (const item of items) {
+    const canonUrl = canonicalNewsUrl(item.url);
+    const normTitle = normalizedNewsTitle(item.title);
+    if (canonUrl && seenUrls.has(canonUrl)) continue;
+    if (normTitle.length >= 10 && seenTitles.has(normTitle)) continue;
+    if (canonUrl) seenUrls.add(canonUrl);
+    if (normTitle.length >= 10) seenTitles.add(normTitle);
+    out.push(item);
+  }
+  return out;
+}
+
 /** Extract structured news items from an ActivityCard (excludes SEC filings / PDFs / technical docs). */
 export function extractNewsFromCard(card: ActivityCard, chartSymbols: Set<string> = new Set()): NewsCardItem[] {
   const meta = asRecord(card.meta);
@@ -795,7 +824,7 @@ export function extractNewsFromCard(card: ActivityCard, chartSymbols: Set<string
         imageUrl: sanitizeImageUrl(asStr(rec.image_url ?? rec.imageUrl ?? rec.thumbnail ?? rec.image)),
       });
     });
-    if (items.length > 0) return items;
+    if (items.length > 0) return dedupeNewsItems(items);
   }
 
   if (card.connector !== "research" && card.kind !== "trend") return [];
@@ -828,7 +857,7 @@ export function extractNewsFromCard(card: ActivityCard, chartSymbols: Set<string
       url: asStr(asRecord(card).source_url) || asStr(meta.source_url) || undefined,
     });
   });
-  return items.slice(0, 6);
+  return dedupeNewsItems(items).slice(0, 6);
 }
 
 /** Normalize live weather data into a rich WeatherCardData object for WeatherBox. */
@@ -1051,7 +1080,8 @@ export function buildChatVisualsFromTurn(args: {
       }
     }
     if (charts.length > 0) payload.charts = charts;
-    if (news.length > 0) payload.news = news.slice(0, 6);
+    const dedupedNews = dedupeNewsItems(news);
+    if (dedupedNews.length > 0) payload.news = dedupedNews.slice(0, 8);
     if (docs.length > 0) payload.docs = docs.slice(0, 6);
   }
 

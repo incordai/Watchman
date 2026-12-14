@@ -43,6 +43,7 @@ import {
   type ActivityCard,
   type EarnedAutonomySuggestion,
   type LiveSystemContext,
+  type LiveSystemWeather,
 } from "../model/inagentClient";
 import {
   buildExecutiveSummary,
@@ -505,12 +506,12 @@ const SECONDARY_BTN = "btn btn-ghost btn-xs active:scale-[0.97]";
 function SoundWaveIcon() {
   return (
     <svg
-      width="13"
-      height="13"
+      width="16"
+      height="16"
       viewBox="0 0 24 24"
       fill="none"
       stroke="currentColor"
-      strokeWidth="2"
+      strokeWidth="2.2"
       strokeLinecap="round"
       strokeLinejoin="round"
       aria-hidden="true"
@@ -553,15 +554,16 @@ function CardAudioButton({
       data-card-play-audio={cardId}
       aria-label={isPlaying ? `Stop voice summary for ${title}` : `Play voice summary for ${title}`}
       aria-pressed={isPlaying}
-      title={isPlaying ? "Stop voice summary" : "Play pre-recorded voice summary"}
+      title={isPlaying ? "Stop voice summary" : "Play recorded voice summary"}
       onClick={() => void toggleCardAudioPlayback(cardId, summaryText)}
-      className={`${pushRight ? "ml-auto " : ""}inline-flex items-center justify-center rounded-sm p-1 transition-colors ${
+      className={`${pushRight ? "ml-auto " : ""}inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-semibold normal-case tracking-normal transition-colors ${
         isPlaying
-          ? "bg-accent/15 text-accent"
-          : "text-content/50 hover:bg-content/10 hover:text-accent"
+          ? "border-accent bg-accent/20 text-accent"
+          : "border-accent/40 bg-accent/10 text-accent hover:bg-accent/20"
       }`}
     >
-      {isPlaying ? <Square className="h-3 w-3" aria-hidden="true" /> : <SoundWaveIcon />}
+      {isPlaying ? <Square className="h-3.5 w-3.5 shrink-0" aria-hidden="true" /> : <SoundWaveIcon />}
+      <span>{isPlaying ? "Stop" : "Listen"}</span>
     </button>
   );
 }
@@ -1097,11 +1099,37 @@ function WatchTrendCalendarCardRow({
     [card, chartSymbolSet],
   );
   const docItems = useMemo(() => extractDocsFromCard(card), [card]);
+  const cardMeta = (card.meta && typeof card.meta === "object" ? card.meta : {}) as Record<string, unknown>;
+  const metaExecutiveSummary =
+    typeof cardMeta.executive_summary === "string" && cardMeta.executive_summary.trim()
+      ? cardMeta.executive_summary.trim()
+      : null;
+  const metaHealthTip =
+    typeof cardMeta.health_tip === "string" && cardMeta.health_tip.trim()
+      ? cardMeta.health_tip.trim()
+      : null;
+  const metaLifeTip =
+    typeof cardMeta.life_tip === "string" && cardMeta.life_tip.trim()
+      ? cardMeta.life_tip.trim()
+      : null;
+  const cardWeather = useMemo(() => {
+    if (weather) return weather;
+    const rawW = cardMeta.weather;
+    if (rawW && typeof rawW === "object") {
+      return normalizeWeatherCardData(rawW as LiveSystemWeather);
+    }
+    return null;
+  }, [weather, cardMeta.weather]);
   const executiveSummary = useMemo(
-    () => view.summaryLine || (radarCharts.length > 0 || newsItems.length > 0 || docItems.length > 0 ? buildExecutiveSummary(radarCharts, newsItems, docItems) : null),
-    [view.summaryLine, radarCharts, newsItems, docItems],
+    () =>
+      metaExecutiveSummary ||
+      view.summaryLine ||
+      (radarCharts.length > 0 || newsItems.length > 0 || docItems.length > 0
+        ? buildExecutiveSummary(radarCharts, newsItems, docItems)
+        : null),
+    [metaExecutiveSummary, view.summaryLine, radarCharts, newsItems, docItems],
   );
-  const showWeather = Boolean(briefingSlot && weather);
+  const showWeather = Boolean((briefingSlot || card.connector === "research") && cardWeather);
   const isRadarCard = card.connector === "research" || card.kind === "trend";
   const voiceSummary = useMemo(
     () =>
@@ -1121,7 +1149,11 @@ function WatchTrendCalendarCardRow({
     () => [card.connector, card.kind, ...(briefingSlot ? ["briefing", briefingSlot] : [])],
     [card.connector, card.kind, briefingSlot],
   );
-  const hideRawDump = isRadarCard && (radarCharts.length > 0 || newsItems.length > 0 || docItems.length > 0);
+  const hideRawDump = Boolean(
+    briefingSlot ||
+      (isRadarCard &&
+        (radarCharts.length > 0 || newsItems.length > 0 || docItems.length > 0 || Boolean(executiveSummary))),
+  );
   const isLongBody = view.cleanBody.length > 220;
   const shownBody =
     hideRawDump
@@ -1129,6 +1161,8 @@ function WatchTrendCalendarCardRow({
       : isLongBody && !expanded
         ? `${view.cleanBody.slice(0, 220).trimEnd()}…`
         : view.cleanBody;
+  const showKindBadge = !briefingSlot && !isRadarCard;
+  const showCardSubjectHeader = !briefingSlot && (!isRadarCard || Boolean(view.partyLabel));
 
   return (
     <article
@@ -1140,7 +1174,9 @@ function WatchTrendCalendarCardRow({
       <div className={CARD_BODY}>
         <div className="flex items-center gap-2 text-[10.5px] font-semibold uppercase tracking-wide">
           <ConnectorLogo connector={card.connector} />
-          <span className="rounded bg-content/[0.06] px-1.5 py-0.5 text-content/70">{kindLabel}</span>
+          {showKindBadge ? (
+            <span className="rounded bg-content/[0.06] px-1.5 py-0.5 text-content/70">{kindLabel}</span>
+          ) : null}
           {card.status === "needs_reply" ? (
             <span className="text-accent">Needs reply</span>
           ) : null}
@@ -1180,8 +1216,8 @@ function WatchTrendCalendarCardRow({
             sparkOverride={card.summary}
             compact
           />
-        ) : (
-          /* Clean structured From + Subject header on top (skipped on briefing cards where GreetingDotArt is the header) */
+        ) : showCardSubjectHeader ? (
+          /* Clean structured From + Subject header on top (skipped on briefing & radar cards to avoid duplicate titles) */
           <div className="min-w-0 space-y-1 border-b border-stroke/50 pb-2">
             {view.partyLabel ? (
               <div data-card-sender={card.id} className="flex min-w-0 flex-wrap items-center gap-1.5 text-[11px] text-content/70">
@@ -1197,7 +1233,7 @@ function WatchTrendCalendarCardRow({
               {view.subject}
             </h3>
           </div>
-        )}
+        ) : null}
 
         {/* Dedicated Calendar free slots strip when present */}
         {view.calendarSlots ? (
@@ -1213,16 +1249,33 @@ function WatchTrendCalendarCardRow({
           </div>
         ) : null}
 
-        {/* Concise AI summary synthesizing charts, news, and docs */}
+        {/* Concise AI summary synthesizing weather, markets, news, and DNA tips */}
         {executiveSummary ? (
           <p className="break-words text-[12px] leading-relaxed text-content/85">{executiveSummary}</p>
+        ) : null}
+
+        {metaHealthTip || metaLifeTip ? (
+          <div className="flex flex-col gap-1 rounded-sm border border-stroke/60 bg-content/[0.03] px-2.5 py-1.5 text-[11px] leading-snug text-content/80">
+            {metaHealthTip ? (
+              <div>
+                <span className="font-semibold text-accent">Health &amp; Routine: </span>
+                <span>{metaHealthTip}</span>
+              </div>
+            ) : null}
+            {metaLifeTip ? (
+              <div>
+                <span className="font-semibold text-accent">For You: </span>
+                <span>{metaLifeTip}</span>
+              </div>
+            ) : null}
+          </div>
         ) : null}
 
         {/* High-end graphical Market Radar Charts + AI Up/Down Outlook (embedded in same single card box) */}
         {radarCharts.length > 0 ? <RadarChartBox assets={radarCharts} embedded /> : null}
 
         {/* Location Weather & Structured News — embedded seamlessly inside this same card */}
-        {showWeather && weather ? <WeatherBox weather={weather} embedded /> : null}
+        {showWeather && cardWeather ? <WeatherBox weather={cardWeather} embedded /> : null}
         {newsItems.length > 0 ? <NewsBox items={newsItems} embedded /> : null}
         {docItems.length > 0 ? <DocsBox items={docItems} embedded /> : null}
 

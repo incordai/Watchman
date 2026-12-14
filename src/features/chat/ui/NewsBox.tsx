@@ -337,36 +337,40 @@ export function NewsBox({
       data-news-box="true"
       data-embedded={embedded ? "true" : "false"}
     >
-      <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-1.5 text-[11.5px] font-semibold uppercase tracking-[0.04em] text-content/80">
-          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
-            <path d="M4 5h12v14H6a2 2 0 0 1-2-2V5Z" />
-            <path d="M16 9h4v8a2 2 0 0 1-2 2h-2" />
-            <line x1="8" y1="9" x2="12" y2="9" />
-            <line x1="8" y1="13" x2="12" y2="13" />
-          </svg>
-          <span>{title}</span>
-          <span className="font-mono text-[10px] font-normal text-content/50">
-            {visible.length}
-          </span>
-        </div>
+      {!embedded || categories.length > 0 ? (
+        <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+          {!embedded ? (
+            <div className="flex items-center gap-1.5 text-[11.5px] font-semibold uppercase tracking-[0.04em] text-content/80">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+                <path d="M4 5h12v14H6a2 2 0 0 1-2-2V5Z" />
+                <path d="M16 9h4v8a2 2 0 0 1-2 2h-2" />
+                <line x1="8" y1="9" x2="12" y2="9" />
+                <line x1="8" y1="13" x2="12" y2="13" />
+              </svg>
+              <span>{title}</span>
+              <span className="font-mono text-[10px] font-normal text-content/50">
+                {visible.length}
+              </span>
+            </div>
+          ) : null}
 
-        {categories.length > 0 ? (
-          <div className="flex flex-wrap gap-1" role="group" aria-label="Filter news category">
-            {categories.map((cat) => (
-              <button
-                key={cat}
-                type="button"
-                className={`btn btn-ghost btn-xs${activeCategory === cat ? " text-accent font-semibold bg-accent/10" : ""}`}
-                aria-pressed={activeCategory === cat}
-                onClick={() => setActiveCategory(cat)}
-              >
-                {cat}
-              </button>
-            ))}
-          </div>
-        ) : null}
-      </div>
+          {categories.length > 0 ? (
+            <div className="flex flex-wrap gap-1" role="group" aria-label="Filter news category">
+              {categories.map((cat) => (
+                <button
+                  key={cat}
+                  type="button"
+                  className={`btn btn-ghost btn-xs${activeCategory === cat ? " text-accent font-semibold bg-accent/10" : ""}`}
+                  aria-pressed={activeCategory === cat}
+                  onClick={() => setActiveCategory(cat)}
+                >
+                  {cat}
+                </button>
+              ))}
+            </div>
+          ) : null}
+        </div>
+      ) : null}
 
       <div className="flex flex-col gap-1.5">
         {visible.map((item) => {

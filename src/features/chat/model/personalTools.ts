@@ -553,13 +553,61 @@ async function fetchWatchAlerts(signal?: AbortSignal): Promise<WatchAlertItem[]>
   }
 }
 
-async function fetchQuickResearch(query: string, signal?: AbortSignal): Promise<ResearchRowItem[]> {
+async function fetchQuickResearch(
+  query: string,
+  signal?: AbortSignal,
+  dnaSymbols: readonly string[] = [],
+): Promise<ResearchRowItem[]> {
   const cleanQuery = query.replace(/\s+/g, " ").trim().slice(0, 220);
   if (!cleanQuery) return [];
   // 1. Prefer embedded Inveda one-call context bundle (markets, crypto, EDGAR, macro, news, dev_docs)
   //    which automatically falls back to local Inbrowse web reader when structured feeds are sparse —
   //    saving paid AI provider web-search tokens completely.
+  //    When the user asks broadly about markets/finance AND has explicit DNA asset symbols (e.g. BTC),
+  //    fetch THEIR DNA asset(s) AND broad global macro in parallel so `category: "auto"` never forces
+  //    Crypto-only OR Macro-only!
   try {
+    const isBroadFinance = BROAD_FINANCE_MSG_RE.test(cleanQuery);
+    const primaryDnaSym = dnaSymbols.find((s) => /^[A-Za-z0-9^.=_-]{2,14}$/.test(s.trim()));
+    if (isBroadFinance && primaryDnaSym) {
+      const symUpper = primaryDnaSym.trim().toUpperCase();
+      const isCrypto = ["BTC", "ETH", "SOL", "BNB", "XRP", "DOGE"].includes(symUpper) || symUpper.endsWith("-USD");
+      const yahooSym = isCrypto && !symUpper.endsWith("-USD") ? `${symUpper}-USD` : symUpper;
+      const [assetRes, macroRes] = await Promise.allSettled([
+        engineJson("/v1/memory/research/context", {
+          json: {
+            category: isCrypto ? "crypto" : "equity",
+            query: yahooSym,
+            symbol: yahooSym,
+            window: "24h",
+            limit: 4,
+            budget_ms: 6_000,
+          },
+          signal,
+          timeoutMs: 10_000,
+        }) as Promise<{ rows?: unknown; items?: unknown }>,
+        engineJson("/v1/memory/research/context", {
+          json: {
+            category: "macro",
+            query: "S&P 500 gold oil global markets indices forex",
+            window: "24h",
+            limit: 6,
+            budget_ms: 6_000,
+          },
+          signal,
+          timeoutMs: 10_000,
+        }) as Promise<{ rows?: unknown; items?: unknown }>,
+      ]);
+      const combined: ResearchRowItem[] = [];
+      for (const r of [assetRes, macroRes]) {
+        if (r.status === "fulfilled") {
+          const list = r.value?.rows ?? r.value?.items;
+          if (Array.isArray(list)) combined.push(...(list as ResearchRowItem[]));
+        }
+      }
+      if (combined.length > 0) return combined;
+    }
+
     const ctxRaw = (await engineJson("/v1/memory/research/context", {
       json: {
         category: "auto",
@@ -707,7 +755,14 @@ export async function fetchPersonalContextWithData(
             dna && !deps.fetchResearch
               ? buildDnaAwareResearchQuery(message, dna.interests, dna.identity)
               : message;
-          return (deps.fetchResearch ?? fetchQuickResearch)(dnaAwareQuery, signal).catch(() => [] as ResearchRowItem[]);
+          const dnaSymbols = dna
+            ? dna.interests.map((it) => it.symbol?.trim() || "").filter(Boolean)
+            : [];
+          return (
+            deps.fetchResearch
+              ? deps.fetchResearch(dnaAwareQuery, signal)
+              : fetchQuickResearch(dnaAwareQuery, signal, dnaSymbols)
+          ).catch(() => [] as ResearchRowItem[]);
         })()
       : Promise.resolve([] as ResearchRowItem[]),
     needResearchTemplate
