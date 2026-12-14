@@ -184,7 +184,11 @@ fn the_launch_agent_and_the_unit_carry_the_same_environment() {
         assert!(unit.contains(&line), "unit misses {k}: {unit}");
     }
     assert!(plist.contains("<key>KeepAlive</key><true/>"));
+    assert!(plist.contains("<key>PATH</key><string>"));
+    assert!(plist.contains("/.cargo/bin:"));
+    assert!(plist.contains("/opt/homebrew/bin:"));
     assert!(plist.contains(&format!("<string>{}</string>", cfg.supervisor.macos_label)));
+    assert!(unit.contains("Environment=\"PATH="));
     assert!(unit.contains("Restart=always"));
     assert!(unit.contains(&format!("RestartSec={}", cfg.supervisor.linux_restart_secs)));
     assert!(unit.contains(&format!("ExecStart=\"{}\" \"serve\"", engine.display())));

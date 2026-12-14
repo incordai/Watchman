@@ -167,6 +167,37 @@ pub fn utf16le_with_bom(text: &str) -> Vec<u8> {
     bytes
 }
 
+fn unix_service_path(cfg: &EngineConfig) -> String {
+    let mut entries: Vec<String> = Vec::new();
+    // Derive user home from `cfg.console_log` (`~/.incord/engine-service.log`) or `HOME` so
+    // background checks (`cargo`, `insi`, `node`, `npm`, `python3`, `gh`) work under launchd/systemd.
+    let home = cfg
+        .console_log
+        .parent()
+        .and_then(|p| p.parent())
+        .map(|p| p.to_path_buf())
+        .or_else(|| std::env::var_os("HOME").map(std::path::PathBuf::from));
+    if let Some(h) = home {
+        let hs = h.display().to_string();
+        if !hs.is_empty() && hs != "/" {
+            entries.push(format!("{hs}/.cargo/bin"));
+            entries.push(format!("{hs}/.local/bin"));
+        }
+    }
+    for dir in [
+        "/opt/homebrew/bin",
+        "/opt/homebrew/sbin",
+        "/usr/local/bin",
+        "/usr/bin",
+        "/bin",
+        "/usr/sbin",
+        "/sbin",
+    ] {
+        entries.push(dir.to_string());
+    }
+    entries.join(":")
+}
+
 /// The LaunchAgent: started at log-in and kept alive, its output in the log.
 pub fn macos_plist(cfg: &EngineConfig, engine: &Path) -> String {
     let esc = |s: &str| xml_escape(s);
@@ -177,11 +208,15 @@ pub fn macos_plist(cfg: &EngineConfig, engine: &Path) -> String {
     for a in &cfg.commands.serve {
         args.push_str(&format!("    <string>{}</string>\n", esc(a)));
     }
-    let env: String = cfg
+    let mut env: String = cfg
         .env
         .iter()
         .map(|(k, v)| format!("    <key>{}</key><string>{}</string>\n", esc(k), esc(v)))
         .collect();
+    if !cfg.env.iter().any(|(k, _)| k == "PATH") {
+        let path_val = unix_service_path(cfg);
+        env.push_str(&format!("    <key>PATH</key><string>{}</string>\n", esc(&path_val)));
+    }
     let log = esc(&cfg.console_log.display().to_string());
     format!(
         r#"<?xml version="1.0" encoding="UTF-8"?>
@@ -212,11 +247,15 @@ pub fn linux_unit(cfg: &EngineConfig, engine: &Path) -> String {
         .map(|a| quote(&a))
         .collect::<Vec<_>>()
         .join(" ");
-    let env: String = cfg
+    let mut env: String = cfg
         .env
         .iter()
         .map(|(k, v)| format!("Environment={}\n", quote(&format!("{k}={v}"))))
         .collect();
+    if !cfg.env.iter().any(|(k, _)| k == "PATH") {
+        let path_val = unix_service_path(cfg);
+        env.push_str(&format!("Environment={}\n", quote(&format!("PATH={path_val}"))));
+    }
     format!(
         "[Unit]\nDescription=Incord memory engine\nAfter=network-online.target\n\n\
          [Service]\nType=simple\nExecStart={exec}\n{env}Restart=always\nRestartSec={}\n\n\
@@ -252,6 +291,20 @@ fn run(program: &str, args: &[&str]) -> Result<(), String> {
         args.join(" "),
         out.status
     ))
+}
+
+#[cfg(target_os = "macos")]
+fn launchd_is_healthy(label: &str) -> bool {
+    let mut cmd = std::process::Command::new("launchctl");
+    cmd.args(["print", label]);
+    let Ok(out) = cmd.output() else {
+        return false;
+    };
+    if !out.status.success() {
+        return false;
+    }
+    let text = String::from_utf8_lossy(&out.stdout);
+    !text.contains("spawn failed") && !text.contains("needs LWCR update")
 }
 
 /// Whether the definition on disk is the one wanted, byte for byte: then the OS
@@ -413,9 +466,7 @@ pub fn register(cfg: &EngineConfig, engine: &Path) -> Result<(), String> {
         // its stores were repaired as "not closed cleanly" and its models loaded a
         // second time (2026-11-05: starts at 12:35:02 and 12:35:12).
         let on_disk = std::fs::read_to_string(&s.macos_plist).ok();
-        if service_is_current(on_disk.as_deref(), &wanted)
-            && run("launchctl", &["print", &label]).is_ok()
-        {
+        if service_is_current(on_disk.as_deref(), &wanted) && launchd_is_healthy(&label) {
             return Ok(());
         }
         write(&s.macos_plist, wanted.as_bytes())?;
