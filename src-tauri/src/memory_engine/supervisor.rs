@@ -215,7 +215,10 @@ pub fn macos_plist(cfg: &EngineConfig, engine: &Path) -> String {
         .collect();
     if !cfg.env.iter().any(|(k, _)| k == "PATH") {
         let path_val = unix_service_path(cfg);
-        env.push_str(&format!("    <key>PATH</key><string>{}</string>\n", esc(&path_val)));
+        env.push_str(&format!(
+            "    <key>PATH</key><string>{}</string>\n",
+            esc(&path_val)
+        ));
     }
     let log = esc(&cfg.console_log.display().to_string());
     format!(
@@ -254,7 +257,10 @@ pub fn linux_unit(cfg: &EngineConfig, engine: &Path) -> String {
         .collect();
     if !cfg.env.iter().any(|(k, _)| k == "PATH") {
         let path_val = unix_service_path(cfg);
-        env.push_str(&format!("Environment={}\n", quote(&format!("PATH={path_val}"))));
+        env.push_str(&format!(
+            "Environment={}\n",
+            quote(&format!("PATH={path_val}"))
+        ));
     }
     format!(
         "[Unit]\nDescription=Incord memory engine\nAfter=network-online.target\n\n\
