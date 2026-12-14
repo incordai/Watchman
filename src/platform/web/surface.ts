@@ -56,7 +56,7 @@ export const PHONE_ENTRIES = {
   "footer:memory": { phone: true, reason: "The memory engine, reached through the desktop." },
   "footer:notes": { phone: true, reason: "notes.* are carried." },
   "footer:network": { phone: true, reason: "The memory engine, reached through the desktop." },
-  "footer:search": { phone: false, reason: "Project search runs on the computer (search_project, not carried)." },
+  "footer:search": { phone: true, reason: "Project search is carried via files.search / files.cancelSearch." },
   "footer:settings": { phone: true, reason: "Shows only the settings that work there (settings.ts)." },
   "footer:alerts": { phone: true, reason: "The phone's own notification tray." },
   "footer:workers": {
@@ -75,21 +75,21 @@ export const PHONE_ENTRIES = {
   "picker:open_browser": { phone: false, reason: "Opens a browser window on the computer." },
   "picker:new_agent_terminal": { phone: false, reason: "An agent in a terminal tab is refused by the bridge." },
   // The Explorer's file menu (`features/files/ui/FileTree.tsx`).
-  "files:new-file": { phone: false, reason: "Writes on the computer (create_path, not carried)." },
-  "files:new-folder": { phone: false, reason: "Writes on the computer (create_path, not carried)." },
-  "files:cut": { phone: false, reason: "Moves files on the computer (move_path, not carried)." },
-  "files:copy": { phone: false, reason: "Copies files on the computer's clipboard (copy_file_to_clipboard, not carried)." },
-  "files:paste": { phone: false, reason: "Writes on the computer (copy_path / move_path, not carried)." },
-  "files:duplicate": { phone: false, reason: "Writes on the computer (copy_path, not carried)." },
+  "files:new-file": { phone: true, reason: "Carried via files.create (data-dir guarded)." },
+  "files:new-folder": { phone: true, reason: "Carried via files.create (data-dir guarded)." },
+  "files:cut": { phone: true, reason: "Carried via files.move (data-dir guarded)." },
+  "files:copy": { phone: true, reason: "Carried via files.copy (data-dir guarded)." },
+  "files:paste": { phone: true, reason: "Carried via files.copy / files.move (data-dir guarded)." },
+  "files:duplicate": { phone: true, reason: "Carried via files.copy (data-dir guarded)." },
   "files:copy-path": { phone: true, reason: "The phone's own clipboard." },
   "files:copy-relative-path": { phone: true, reason: "The phone's own clipboard." },
-  "files:rename": { phone: false, reason: "Writes on the computer (rename_path, not carried)." },
-  "files:delete": { phone: false, reason: "Writes on the computer (delete_path, not carried)." },
+  "files:rename": { phone: true, reason: "Carried via files.rename (data-dir guarded)." },
+  "files:delete": { phone: true, reason: "Carried via files.delete (data-dir guarded)." },
   "files:open-terminal": { phone: false, reason: "A terminal belongs on the computer." },
   "files:reveal": { phone: false, reason: "Opens the computer's file manager (reveal_path, not carried)." },
-  "files:find-in-project": { phone: false, reason: "Project search runs on the computer (search_project, not carried)." },
+  "files:find-in-project": { phone: true, reason: "Carried via files.search / files.cancelSearch." },
   // A file's editor (`features/files/ui/FileEditor.tsx`).
-  "files:edit": { phone: false, reason: "Saving writes on the computer (write_text_file, not carried): read-only there." },
+  "files:edit": { phone: true, reason: "Carried via files.write (data-dir guarded)." },
   // A file tab's and a file link's menus (`workspace/ui/SurfaceTabs.tsx`, `sessions/ui/AgentMarkdown.tsx`).
   "file-menu:open-default": { phone: false, reason: "Opens an app on the computer (open_path_with_default_app, not carried)." },
   "file-menu:reveal": { phone: false, reason: "Opens the computer's file manager (reveal_path, not carried)." },
@@ -113,8 +113,8 @@ export const PHONE_ENTRIES = {
   // Changes (`source-control/ui/GitChangesPanel.tsx`): the commit box, stage,
   // unstage, discard, pull, sync, publish and PR.
   "changes:git-writes": {
-    phone: false,
-    reason: "git_commit / git_stage_* / git_discard_* / git_push / git_pull / git_sync / git_pr_create are not carried.",
+    phone: true,
+    reason: "Carried via git.stage* / git.unstage* / git.commit / git.push / git.pull / git.sync / git.discard* / git.prCreate.",
   },
 } as const satisfies Record<string, Entry>;
 

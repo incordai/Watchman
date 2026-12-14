@@ -157,14 +157,35 @@ it("refuses a command it can't carry, and says so", async () => {
   const { internals } = createBridge({ connect: () => socket, token: "t", onUnsupported });
   await flush();
   socket.open();
-  await expect(internals.invoke("git_commit", {})).rejects.toMatch(
-    /"git_commit" isn't available in the web client yet/,
+  await expect(internals.invoke("reveal_path", {})).rejects.toMatch(
+    /"reveal_path" isn't available in the web client yet/,
   );
   await expect(
     internals.invoke("pty_spawn", { id: "a", cwd: "/", cols: 80, rows: 24, agent: "aider" }),
   ).rejects.toMatch(/agent in a terminal tab/);
-  expect(onUnsupported.mock.calls).toEqual([["git_commit"], ["pty_spawn"]]);
+  expect(onUnsupported.mock.calls).toEqual([["reveal_path"], ["pty_spawn"]]);
   expect(socket.sent).toEqual([], "nothing was sent for either");
+});
+
+it("carries newly bridged mobile parity commands (git_commit, mcp_source_latest, inmetric_snapshot, control_enable)", async () => {
+  const socket = fakeSocket();
+  const onUnsupported = vi.fn();
+  const { internals } = createBridge({ connect: () => socket, token: "t", onUnsupported });
+  await flush();
+  socket.open();
+  void internals.invoke("git_commit", { cwd: "/repo", message: "fix", amend: false });
+  void internals.invoke("mcp_source_latest", { url: "https://trendkia.com/mcp", limit: 5 });
+  void internals.invoke("inmetric_snapshot");
+  void internals.invoke("control_enable", { sessionId: "s1", cwd: "/repo" });
+  await flush();
+  const methods = socket.sent.map((frame) => (frame as { method?: string }).method);
+  expect(methods).toEqual([
+    "git.commit",
+    "mcp.sourceLatest",
+    "inmetric.snapshot",
+    "orchestration.enable",
+  ]);
+  expect(onUnsupported).not.toHaveBeenCalled();
 });
 
 it("answers a desktop window's own chrome itself, sending and reporting nothing", async () => {

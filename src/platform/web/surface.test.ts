@@ -26,23 +26,16 @@ import { WorkspaceTitleActions } from "../../app/shell/TitleBarControls";
 
 const HIDDEN_ON_PHONE: PhoneEntryId[] = [
   "footer:terminal",
-  "footer:search",
   "workspace:browser",
   "workspace:agent-terminal",
   "workspace:new-terminal",
   "picker:open_browser",
   "picker:new_agent_terminal",
-  "files:new-file",
-  "files:rename",
-  "files:delete",
   "files:open-terminal",
   "files:reveal",
-  "files:find-in-project",
-  "files:edit",
   "file-menu:open-default",
   "project:reveal",
   "project:external-editor",
-  "changes:git-writes",
 ];
 
 afterEach(() => resetWebMode());
@@ -59,7 +52,18 @@ describe("entry points on the phone", () => {
       expect(worksHere(id, "phone"), id).toBe(false);
       expect(worksHere(id, "desktop"), id).toBe(true);
     }
-    for (const id of ["footer:sessions", "footer:chat", "footer:explorer", "footer:changes", "footer:settings", "composer:upload-file"] as const) {
+    for (const id of [
+      "footer:sessions",
+      "footer:chat",
+      "footer:explorer",
+      "footer:changes",
+      "footer:search",
+      "footer:settings",
+      "composer:upload-file",
+      "files:new-file",
+      "files:edit",
+      "changes:git-writes",
+    ] as const) {
       expect(worksHere(id, "phone"), id).toBe(true);
     }
     for (const id of Object.keys(PHONE_ENTRIES) as PhoneEntryId[]) {
@@ -88,8 +92,12 @@ describe("entry points on the phone", () => {
       { kind: "item", id: "reveal" },
     ];
     expect(itemsThatWorkHere("files", menu, "phone").map((item) => item.id ?? "sep")).toEqual([
+      "new-file",
+      "sep",
       "copy-path",
       "copy-relative-path",
+      "sep",
+      "rename",
     ]);
     expect(itemsThatWorkHere("files", menu, "desktop")).toEqual(menu);
   });
@@ -148,14 +156,14 @@ describe("rendered entry points", () => {
   };
   const labels = () => [...container.querySelectorAll(".phone-orbit-label")].map((label) => label.textContent);
 
-  it("leaves Terminal and Search out of the phone's footer menus", () => {
+  it("leaves Terminal out of the phone's footer menus while showing Search", () => {
     markWebClient();
     act(() => root.render(footer()));
     openTab("MORE");
     const items = labels();
     expect(items).not.toContain("Terminal");
-    expect(items).not.toContain("Search");
-    expect(items).toEqual(expect.arrayContaining(["Inbox", "Automations", "Workers", "Explorer", "Changes"]));
+    expect(items).toContain("Search");
+    expect(items).toEqual(expect.arrayContaining(["Inbox", "Automations", "Workers", "Explorer", "Changes", "Search"]));
   });
 
   // Workers is an entry of More/Station, not a tab of its own: the footer stays

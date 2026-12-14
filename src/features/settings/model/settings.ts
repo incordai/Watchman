@@ -270,8 +270,8 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
       "Install, update and remove Claude Code plugins from Anthropic's official marketplace.",
     keywords:
       "plugin claude code marketplace official install uninstall enable disable update extension",
-    // Installs into the computer's Claude Code (claude_plugins_*, not carried).
-    phone: false,
+    // Bridged through `plugins.*` (`runtime/mobile_extras.rs`).
+    phone: true,
   },
   {
     id: "guards",
@@ -326,8 +326,8 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
       "Run a project's website from Watchman, open it by a link named after the project, and open it on your phone over the same Wi-Fi.",
     keywords:
       "project sites site website link run start dev server localhost phone wifi wi-fi qr code lan network preview",
-    // The sites run on this computer, in its terminals; a phone only sees the link.
-    phone: false,
+    // Bridged through `projectSites.*` (`runtime/mobile_extras.rs`).
+    phone: true,
   },
   {
     id: "project-secrets",
@@ -414,7 +414,6 @@ export const PHONE_HIDDEN_SETTINGS: Readonly<Record<string, string>> = {
   update: "Updates install on the computer; the phone always runs the computer's version.",
   notifications:
     "Native notifications (notification_permission, not carried); the phone's own are turned on in its setup.",
-  autosave: "Files are not written from the phone (no file-write route).",
   "quick-composer": "A global shortcut on the computer's keyboard.",
   autostart: "Starts Watchman with the computer (autostart_*, not carried).",
   "close-to-tray": "The desktop window's close button.",
@@ -428,7 +427,6 @@ export const PHONE_HIDDEN_SETTINGS: Readonly<Record<string, string>> = {
   "chat-background": "The image is saved on the computer (save_chat_background, not carried).",
   "collapsed-project-rail": "The phone opens the rail as a drawer; it never collapses to icons.",
   // Chat
-  "format-on-save": "Files are not written from the phone (no file-write route).",
   "open-links": "The phone has no Watchman Browser; its links open in the phone's own browser.",
   "browser-auto-snapshot": "The phone has no Watchman Browser tab to take a snapshot of.",
 };

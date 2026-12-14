@@ -24,7 +24,10 @@ pub mod link_devices;
 pub mod link_local;
 mod link_phones;
 mod methods;
+mod mobile_extras;
+mod mobile_ops;
 pub mod mobile_settings;
+mod mobile_workspace;
 pub mod phone_access;
 pub mod rpc;
 pub mod serve;
@@ -108,6 +111,9 @@ fn all_methods() -> Vec<rpc::Method> {
     all.extend(chats::all());
     all.extend(browser_tab::all());
     all.extend(mobile_settings::all());
+    all.extend(mobile_extras::all());
+    all.extend(mobile_workspace::all());
+    all.extend(mobile_ops::all());
     all
 }
 
