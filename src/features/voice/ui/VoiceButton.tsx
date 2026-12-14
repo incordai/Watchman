@@ -376,7 +376,7 @@ function createVoiceDictation(deps: DictationFlowDeps): Dictation {
         else deps.armSend();
         deps.updateOwnerTalking();
       },
-      deaf: effectPlaying,
+      deaf: () => effectPlaying() || (deps.voiceTalking.current && !deps.autoRef.current),
       commandWords: () => deps.voiceModeRef.current && deps.autoRef.current,
     },
     () => languageCode(dictationLanguage()),
@@ -428,6 +428,7 @@ function handleSpeakingFinished(deps: DictationFlowDeps) {
   deps.pausedForSpeech.current = false;
   deps.voiceTalking.current = false;
   deps.voiceDoneAt.current = Date.now();
+  deps.dictationRef.current?.setCommandsOnly(Boolean(deps.routerRef.current?.stopped || deps.asleepRef.current));
   deps.showSendHold();
   if (!deps.autoRef.current) {
     if (deps.sendWhenDone.current) {
@@ -466,6 +467,7 @@ function useSpeakingHoldSubscription(deps: DictationFlowDeps) {
         deps.pausedForSpeech.current = true;
         deps.showSendHold();
         if (isWebClient()) deps.dictationRef.current?.abort();
+        else deps.dictationRef.current?.setCommandsOnly(true);
         deps.updateOwnerTalking();
       } else if (deps.pausedForSpeech.current || deps.voiceTalking.current) {
         resume = window.setTimeout(() => {

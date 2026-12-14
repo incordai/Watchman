@@ -7,6 +7,7 @@ import { DEFAULTS, PhraseSegmenter, isNonSpeech, toPcm16, type Phrase } from "./
 import { transcribePhrase, VoiceError } from "./voiceEngine";
 import { COMMAND_PROMPT, commandKeepWords, matchVoiceCommand } from "./voiceCommands";
 import { loadPersonalPhrases } from "./personalPhrases";
+import { loadWakeIdentity, matchWakeWord } from "./wakeWord";
 import { isFillerOnly } from "./voiceEcho";
 import { isWebClient } from "../../../platform/web/mode";
 import { appLog } from "../../../shared/appLog";
@@ -304,7 +305,9 @@ export class Dictation {
         const text = (await this.transcribe(pcm, this.language(), COMMAND_PROMPT, this.cwd(), keep)).trim();
         if (this.failed || era !== this.era) return;
         this.events.onHeard?.(text, ms);
-        if (matchVoiceCommand(text, loadPersonalPhrases())) this.events.onText(text);
+        const wakeId = loadWakeIdentity();
+        const isWake = Boolean(matchWakeWord(text, { name: wakeId.name, pronunciations: wakeId.pronunciations, mode: "sleep" }));
+        if (matchVoiceCommand(text, loadPersonalPhrases()) || isWake) this.events.onText(text);
         else if (!this.events.onHeard) logCommandMiss(text, ms, phrase.speechMs);
       } catch (reason) {
         this.fail(reason instanceof VoiceError ? reason.message : `Voice failed: ${String(reason)}`);
@@ -325,8 +328,13 @@ export class Dictation {
       try {
         if (this.failed || era !== this.era) return;
         let text = (await this.transcribe(pcm, this.language(), SEND_PROMPT, this.cwd(), this.keepWords())).trim();
-        // A command is whole as heard: it needs no second hearing to be sure of.
-        if (this.events.commandWords?.() && matchVoiceCommand(text, loadPersonalPhrases())) {
+        // A command or wake phrase ("Hey Uma" / "Hi Uma") is whole as heard: never run a duplicate
+        // second STT pass (`hearInContext`) or drop it as lone-word noise.
+        const wakeId = loadWakeIdentity();
+        const isWake = Boolean(
+          matchWakeWord(text, { name: wakeId.name, pronunciations: wakeId.pronunciations, mode: "standby" }),
+        );
+        if (this.events.commandWords?.() && (matchVoiceCommand(text, loadPersonalPhrases()) || isWake)) {
           if (!this.failed && era === this.era) this.events.onText(text);
           return;
         }

@@ -18,8 +18,8 @@ import { likeness, normalisePhrase } from "./voiceCommands";
 import { appLog } from "../../../shared/appLog";
 
 export const DEFAULT_ASSISTANT_NAME = "Uma";
-export const DEFAULT_WAKE_PRONUNCIATIONS = ["uma", "ooma", "oooma"] as const;
-export const MAX_WAKE_PRONUNCIATIONS = 6;
+export const DEFAULT_WAKE_PRONUNCIATIONS = ["uma", "ooma", "oooma", "oma", "yuma", "youma", "umar"] as const;
+export const MAX_WAKE_PRONUNCIATIONS = 8;
 
 const NAME_KEY = "watchman.voice.assistantName";
 const PRONUNCIATIONS_KEY = "watchman.voice.pronunciations";
@@ -459,6 +459,8 @@ export class WakeWordListener {
         // Release standby mic BEFORE Hands-Free opens its own capture to avoid double-mic contention.
         this.stop();
         this.opts.onWake(match);
+      } else {
+        appLog("voice.wake_miss", `heard=${JSON.stringify(text.slice(0, 60))}`);
       }
     } catch (reason) {
       const err = reason instanceof Error ? reason : new Error(String(reason));

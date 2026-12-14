@@ -52,6 +52,10 @@ export interface NewsCardItem {
   source: string;
   title: string;
   why: string;
+  summary?: string;
+  whyItHappened?: string;
+  whatItMeans?: string;
+  comments?: string[];
   sentiment: NewsSentiment;
   topic: string;
   timeLabel: string;
@@ -652,6 +656,37 @@ export function extractDocsFromCard(card: ActivityCard): DocCardItem[] {
   return out.slice(0, 6);
 }
 
+function extractCommentsList(rec: Record<string, unknown>): string[] | undefined {
+  const out: string[] = [];
+  const pushText = (raw: unknown) => {
+    const s = asStr(raw);
+    if (s && !out.includes(s)) out.push(s);
+  };
+  for (const key of ["comments", "top_comments", "faq", "faqs"]) {
+    const val = rec[key];
+    if (Array.isArray(val)) {
+      for (const entry of val) {
+        if (typeof entry === "string") {
+          pushText(entry);
+        } else if (entry && typeof entry === "object") {
+          const obj = entry as Record<string, unknown>;
+          const q = asStr(obj.question ?? obj.q);
+          const a = asStr(obj.answer ?? obj.a);
+          if (q && a) pushText(`Q: ${q} — ${a}`);
+          else pushText(obj.text ?? obj.body ?? obj.comment ?? obj.content ?? obj.title);
+        }
+      }
+    } else if (typeof val === "string") {
+      pushText(val);
+    }
+  }
+  const q = asStr(rec.question);
+  const a = asStr(rec.answer);
+  if (q && a) pushText(`Q: ${q} — ${a}`);
+  else if (a) pushText(a);
+  return out.length > 0 ? out.slice(0, 6) : undefined;
+}
+
 /** Extract structured news items from an ActivityCard (excludes SEC filings / PDFs / technical docs). */
 export function extractNewsFromCard(card: ActivityCard, chartSymbols: Set<string> = new Set()): NewsCardItem[] {
   const meta = asRecord(card.meta);
@@ -670,7 +705,11 @@ export function extractNewsFromCard(card: ActivityCard, chartSymbols: Set<string
       const source = asStr(rec.source) || "Radar";
       const url = asStr(rec.url) || undefined;
       if (classifyResearchDoc(source, title, url)) return;
-      const why = asStr(rec.what_it_means_for_you ?? rec.why_it_happened ?? rec.why ?? rec.summary);
+      const summary = asStr(rec.summary) || undefined;
+      const whyItHappened = asStr(rec.why_it_happened ?? rec.why) || undefined;
+      const whatItMeans = asStr(rec.what_it_means_for_you ?? rec.for_you ?? rec.forYou) || undefined;
+      const comments = extractCommentsList(rec);
+      const why = summary || whatItMeans || whyItHappened || "";
       const sentRaw = asStr(rec.sentiment).toLowerCase();
       const sentiment: NewsSentiment =
         sentRaw === "positive" || sentRaw === "caution" || sentRaw === "neutral"
@@ -682,6 +721,10 @@ export function extractNewsFromCard(card: ActivityCard, chartSymbols: Set<string
         source,
         title,
         why,
+        summary,
+        whyItHappened,
+        whatItMeans,
+        comments,
         sentiment,
         topic: asStr(rec.topic) || (source === "X" ? "X Trends" : "Radar"),
         timeLabel: asStr(rec.time_label ?? rec.timeLabel) || "Today",
@@ -905,10 +948,11 @@ export function buildChatVisualsFromTurn(args: {
               url,
             });
           } else {
-            const why =
-              asStr(metrics.what_it_means_for_you) ||
-              asStr(metrics.why_it_happened) ||
-              asStr(row.summary);
+            const summary = asStr(row.summary) || undefined;
+            const whyItHappened = asStr(metrics.why_it_happened ?? metrics.why) || undefined;
+            const whatItMeans = asStr(metrics.what_it_means_for_you ?? metrics.for_you ?? metrics.forYou) || undefined;
+            const comments = extractCommentsList(metrics) ?? extractCommentsList(row);
+            const why = summary || whatItMeans || whyItHappened || "";
             const feedLabel = asStr(metrics.feed) || asStr(row.source).split("/").pop() || "Inveda";
             news.push({
               id: `turn-n-${news.length}`,
@@ -916,6 +960,10 @@ export function buildChatVisualsFromTurn(args: {
               source: feedLabel,
               title,
               why,
+              summary,
+              whyItHappened,
+              whatItMeans,
+              comments,
               sentiment: inferNewsSentiment(`${title} ${why}`),
               topic: asStr(metrics.article_category) || feedLabel,
               timeLabel: "Live",
@@ -943,13 +991,26 @@ export function buildChatVisualsFromTurn(args: {
   if ((!payload.news || payload.news.length === 0) && args.news && args.news.articles.length > 0) {
     const primarySource = args.news.sources[0] || "News";
     payload.news = args.news.articles.slice(0, 6).map((item, idx) => {
-      const whyText = item.why || item.summary || item.forYou || "";
+      const summary = item.summary?.trim() || undefined;
+      const whyItHappened = item.why?.trim() || undefined;
+      const whatItMeans = item.forYou?.trim() || undefined;
+      const qaComment =
+        item.question?.trim() && item.answer?.trim()
+          ? [`Q: ${item.question.trim()} — ${item.answer.trim()}`]
+          : item.answer?.trim()
+            ? [item.answer.trim()]
+            : undefined;
+      const whyText = summary || whyItHappened || whatItMeans || "";
       return {
         id: `chat-news-${idx}`,
         category: item.category || inferNewsCategory(item.topic || "", item.title),
         source: primarySource,
         title: item.title,
         why: whyText,
+        summary,
+        whyItHappened,
+        whatItMeans,
+        comments: qaComment,
         sentiment: inferNewsSentiment(`${item.title} ${whyText}`),
         topic: item.topic || item.category || "Headlines",
         timeLabel: "Live",

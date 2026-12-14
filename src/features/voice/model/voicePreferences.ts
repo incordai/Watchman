@@ -72,7 +72,7 @@ export interface VoicePreferences {
   clipSounds: boolean;
   /** Stream live mid-task explanations while the agent builds and tests in hands-free mode. On by default. */
   liveWorkNarration: boolean;
-  /** Local standby wake-word listener ("Hey Uma" / "Hi Uma" / "OK Uma") turns Hands-Free ON. Off by default. */
+  /** Local standby wake-word listener ("Hey Uma" / "Hi Uma" / "OK Uma") turns Hands-Free ON. On by default. */
   wakeWordEnabled: boolean;
 }
 
@@ -113,7 +113,7 @@ export function loadVoicePreferences(): VoicePreferences {
     notifySpeechVoice: read(NOTIFY_SPEECH_VOICE_KEY) ?? "",
     clipSounds: read(CLIP_SOUNDS_KEY) !== "false",
     liveWorkNarration: read(LIVE_WORK_NARRATION_KEY) !== "false",
-    wakeWordEnabled: read(WAKE_WORD_KEY) === "true",
+    wakeWordEnabled: read(WAKE_WORD_KEY) !== "false",
   };
 }
 

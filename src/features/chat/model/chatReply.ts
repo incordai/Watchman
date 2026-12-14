@@ -398,13 +398,22 @@ async function buildReplyPromptInput(params: {
     .filter((s) => s.trim().length > 0)
     .join(" ")
     .slice(0, 360);
-  const [requestBlock, indexedDnaRes, personalContextData] = await Promise.all([
+  const isPersonalChat = Boolean(req.scope.chatWindow || (req.scope.save && "userChat" in req.scope.save));
+  const [requestBlock, indexedDnaRes, coreDnaRes, personalContextData] = await Promise.all([
     chatRequestBlock(req.text || req.asked, req.scope.save),
-    req.scope.chatWindow && dnaLookupQuery.trim()
+    isPersonalChat && dnaLookupQuery.trim()
       ? queryScopedDna({
           grantee: "personal_assistant.assistant",
           session_id: req.chatId || "watchman-chat",
           query: dnaLookupQuery,
+          limit: 6,
+        }).catch(() => null)
+      : Promise.resolve(null),
+    isPersonalChat
+      ? queryScopedDna({
+          grantee: "personal_assistant.assistant",
+          session_id: req.chatId || "watchman-chat",
+          query: "name profile interests holdings projects work location",
           limit: 6,
         }).catch(() => null)
       : Promise.resolve(null),
@@ -423,23 +432,33 @@ async function buildReplyPromptInput(params: {
   const researchRows = personalContextData.researchRows;
   const liveWeather = personalContextData.liveWeather;
   const indexedDnaLines: string[] = [];
-  const rawDnaResults = indexedDnaRes?.ok ? (indexedDnaRes.data as { results?: unknown }).results : null;
-  if (Array.isArray(rawDnaResults)) {
-    for (const item of rawDnaResults.slice(0, 6)) {
-      if (!item || typeof item !== "object") continue;
-      const rec = item as { table?: string; id?: string; data?: Record<string, unknown> };
-      const d = rec.data ?? {};
-      const signal =
-        (typeof d.distilled_signal === "string" && d.distilled_signal) ||
-        (typeof d.value === "string" && `${rec.id ?? ""}: ${d.value}`) ||
-        (typeof d.display_name === "string" && `${d.display_name} (${String(d.relation ?? "contact")})`) ||
-        (typeof d.name === "string" && `${d.name} (${String(d.status ?? "")})`) ||
-        "";
-      if (!signal) continue;
-      const rx = typeof d.user_reaction === "string" && d.user_reaction ? ` [past user reaction: ${d.user_reaction}]` : "";
-      const note = typeof d.reaction_note === "string" && d.reaction_note ? ` — ${d.reaction_note}` : "";
-      indexedDnaLines.push(`- [${rec.table ?? "dna"}] ${signal.slice(0, 220)}${rx}${note}`);
-    }
+  const seenDnaKeys = new Set<string>();
+  const combinedDnaItems = [
+    ...(coreDnaRes?.ok && Array.isArray((coreDnaRes.data as { results?: unknown }).results)
+      ? ((coreDnaRes.data as { results: unknown[] }).results)
+      : []),
+    ...(indexedDnaRes?.ok && Array.isArray((indexedDnaRes.data as { results?: unknown }).results)
+      ? ((indexedDnaRes.data as { results: unknown[] }).results)
+      : []),
+  ];
+  for (const item of combinedDnaItems) {
+    if (indexedDnaLines.length >= 10) break;
+    if (!item || typeof item !== "object") continue;
+    const rec = item as { table?: string; id?: string; data?: Record<string, unknown> };
+    const key = `${rec.table ?? "dna"}:${rec.id ?? ""}`;
+    if (rec.id && seenDnaKeys.has(key)) continue;
+    if (rec.id) seenDnaKeys.add(key);
+    const d = rec.data ?? {};
+    const signal =
+      (typeof d.distilled_signal === "string" && d.distilled_signal) ||
+      (typeof d.value === "string" && `${rec.id ?? ""}: ${d.value}`) ||
+      (typeof d.display_name === "string" && `${d.display_name} (${String(d.relation ?? "contact")})`) ||
+      (typeof d.name === "string" && `${d.name} (${String(d.status ?? "")})`) ||
+      "";
+    if (!signal) continue;
+    const rx = typeof d.user_reaction === "string" && d.user_reaction ? ` [past user reaction: ${d.user_reaction}]` : "";
+    const note = typeof d.reaction_note === "string" && d.reaction_note ? ` — ${d.reaction_note}` : "";
+    indexedDnaLines.push(`- [${rec.table ?? "dna"}] ${signal.slice(0, 220)}${rx}${note}`);
   }
   const instructionsWithIndexedDna = indexedDnaLines.length
     ? [

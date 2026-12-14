@@ -17,7 +17,7 @@ import {
 } from "../model/chatCardsData";
 import type { ActivityCard } from "../model/inagentClient";
 import { DocsBox } from "./DocsBox";
-import { NewsBox } from "./NewsBox";
+import { NewsBox, siteFaviconUrls } from "./NewsBox";
 import { RadarChartBox } from "./RadarChartBox";
 import { TodayChannelStrip } from "./TodayChannelStrip";
 import { WeatherBox } from "./WeatherBox";
@@ -493,5 +493,86 @@ describe("Chat visual cards & data hydration", () => {
     expect(parsed.imageUrls).toEqual(["https://pbs.twimg.com/media/Gb12345?format=jpg&name=large"]);
     expect(parsed.cleanBody).toBe("Post-quantum roadmap update is live for all validators");
     expect(cleanReadableSocialBody(realXCard.body, "x")).toBe("Post-quantum roadmap update is live for all validators");
+  });
+
+  it("renders separate tabs for TrendKia (Summary/Why/What it means/Comments) and other sources (Summary/Comments), plus TechCrunch/TNW favicon fallbacks", async () => {
+    const tcUrls = siteFaviconUrls("https://techcrunch.com/2026/12/13/ai-chip-launch/", "TechCrunch");
+    expect(tcUrls[0]).toBe("https://techcrunch.com/favicon.ico");
+    expect(tcUrls).toContain("https://www.google.com/s2/favicons?domain=techcrunch.com&sz=64");
+    expect(tcUrls).toContain("https://icons.duckduckgo.com/ip3/techcrunch.com.ico");
+
+    const tnwUrls = siteFaviconUrls(undefined, "The Next Web");
+    expect(tnwUrls[0]).toBe("https://thenextweb.com/favicon.ico");
+    expect(tnwUrls).toContain("https://www.google.com/s2/favicons?domain=thenextweb.com&sz=64");
+
+    await act(async () => {
+      root.render(
+        createElement(NewsBox, {
+          embedded: true,
+          items: [
+            {
+              id: "tk-1",
+              category: "AI & Dev",
+              source: "TrendKia",
+              title: "Post-quantum crypto rollout",
+              why: "Short summary text.",
+              summary: "Short summary text.",
+              whyItHappened: "NIST finalized PQC standards.",
+              whatItMeans: "Exchanges are upgrading wallets.",
+              comments: ["Q: Is BTC affected? — Exchanges are preparing migrations."],
+              sentiment: "positive",
+              topic: "Crypto",
+              timeLabel: "Live",
+              url: "https://trendkia.com/en/crypto/pqc-1",
+            },
+            {
+              id: "tc-1",
+              category: "AI & Dev",
+              source: "TechCrunch",
+              title: "Startup raises $50M",
+              why: "Venture round summary.",
+              summary: "Venture round summary.",
+              comments: ["HN readers note strong enterprise traction."],
+              sentiment: "neutral",
+              topic: "TechCrunch",
+              timeLabel: "Live",
+              url: "https://techcrunch.com/2026/12/13/startup-50m/",
+            },
+          ],
+        }),
+      );
+    });
+
+    const tkBlock = host.querySelector('[data-news-tabs="tk-1"]')!;
+    const tkTabs = Array.from(tkBlock.querySelectorAll('[role="tab"]')).map((el) => el.getAttribute("data-news-tab"));
+    expect(tkTabs).toEqual(["summary", "why", "means", "comments"]);
+    expect(tkBlock.textContent).toContain("Short summary text.");
+    expect(tkBlock.textContent).not.toContain("NIST finalized PQC standards.");
+
+    await act(async () => {
+      (tkBlock.querySelector('[data-news-tab="why"]') as HTMLButtonElement).click();
+    });
+    expect(tkBlock.textContent).toContain("NIST finalized PQC standards.");
+
+    await act(async () => {
+      (tkBlock.querySelector('[data-news-tab="means"]') as HTMLButtonElement).click();
+    });
+    expect(tkBlock.textContent).toContain("Exchanges are upgrading wallets.");
+
+    await act(async () => {
+      (tkBlock.querySelector('[data-news-tab="comments"]') as HTMLButtonElement).click();
+    });
+    expect(tkBlock.textContent).toContain("Is BTC affected?");
+
+    const tcBlock = host.querySelector('[data-news-tabs="tc-1"]')!;
+    const tcTabs = Array.from(tcBlock.querySelectorAll('[role="tab"]')).map((el) => el.getAttribute("data-news-tab"));
+    expect(tcTabs).toEqual(["summary", "comments"]);
+    expect(tcBlock.textContent).toContain("Venture round summary.");
+    expect(tcBlock.textContent).not.toContain("HN readers note");
+
+    await act(async () => {
+      (tcBlock.querySelector('[data-news-tab="comments"]') as HTMLButtonElement).click();
+    });
+    expect(tcBlock.textContent).toContain("HN readers note strong enterprise traction.");
   });
 });
