@@ -116,6 +116,15 @@ export function forgetBuiltinSetup(kind: BuiltinSetupKind, project: string) {
   store(loadBuiltinSetups().filter((s) => setupKey(s) !== setupKey({ kind, project })));
 }
 
+/** Drop every project-scoped built-in setup (proxy, auditor) tied to a removed project folder. */
+export function forgetProjectBuiltinSetups(project: string) {
+  store(
+    loadBuiltinSetups().filter(
+      (s) => s.kind === "jobs" || !s.project || !sameProject(s.project, project),
+    ),
+  );
+}
+
 export function findBuiltinSetup(kind: BuiltinSetupKind, project: string) {
   return loadBuiltinSetups().find((s) => setupKey(s) === setupKey({ kind, project })) ?? null;
 }

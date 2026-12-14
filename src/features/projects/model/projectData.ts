@@ -27,6 +27,7 @@ import {
   clearProjectSidebarTab,
   rebaseProjectSidebarTab,
 } from "../../settings/model/projectSidebarTab";
+import { forgetProjectBuiltinSetups } from "../../automations/model/builtinSetups";
 
 /** Saved chats filed under this project, so the confirm prompt can count them. */
 export async function projectSessionCount(path: string): Promise<number> {
@@ -50,9 +51,12 @@ export async function removeProjectData(path: string): Promise<void> {
   removeProjectGroupAssignment(normalized);
   clearProjectProviders(key);
   clearProjectSidebarTab(normalized);
-  // Also retire + compress-backup + delete the project's Inmem database folder so
-  // files are unlocked and the removed project never auto-reappears from the engine.
+  forgetProjectBuiltinSetups(normalized);
+  // Also retire + compress-backup + delete the project's Inmem database folder (and its
+  // Proxy / Auditor / Insi automations) so files are unlocked and nothing lingers in Automations.
   await removeEngineProject(normalized).catch(() => undefined);
+  // Trigger one more Automations refresh after the engine finishes stripping Proxy/Auditor/Insi.
+  forgetProjectBuiltinSetups(normalized);
 }
 
 /** Move local project settings after the filesystem resolver finds a rename. */
