@@ -189,6 +189,11 @@ const THIRD_PARTY: Group[] = [
     ],
     hosts: ["github.com"],
   },
+  {
+    why: "fallback favicon services for news sites (TechCrunch, The Next Web, etc.) whose /favicon.ico returns 404 or Cloudflare challenge",
+    files: ["src/features/chat/ui/NewsBox.tsx"],
+    hosts: ["www.google.com", "icons.duckduckgo.com"],
+  },
 ];
 
 const isReserved = (host: string): boolean =>
