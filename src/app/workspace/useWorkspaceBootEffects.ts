@@ -34,6 +34,7 @@ import {
   fetchEngineProjectFolders,
   loadCachedEngineFolders,
   mergeEngineProjects,
+  subscribeEngineProjectRemoved,
   subscribeEngineProjects,
 } from "../../features/projects/model/engineProjects";
 import {
@@ -102,6 +103,15 @@ function useEngineAndArchivedProjectSubscriptions() {
             setEngineFolders,
             "A new project may not show in the sidebar until you restart Watchman.",
           ),
+        ),
+      ),
+    [],
+  );
+  useEffect(
+    () =>
+      subscribeEngineProjectRemoved((removed) =>
+        setEngineFolders((prev) =>
+          prev.filter((folder) => !sameProjectPath(folder, removed)),
         ),
       ),
     [],
@@ -187,6 +197,19 @@ export function useWorkspaceProjectLists(opts: {
     if (!isWebClient()) return;
     void loadDesktopFolders();
   }, [loadDesktopFolders]);
+
+  useEffect(
+    () =>
+      subscribeEngineProjectRemoved((removed) => {
+        desktopFoldersRef.current = desktopFoldersRef.current.filter(
+          (folder) => !sameProjectPath(folder, removed),
+        );
+        setDesktopFolders((prev) =>
+          prev.filter((folder) => !sameProjectPath(folder, removed)),
+        );
+      }),
+    [],
+  );
 
   useDesktopStartupAndFallbackEffects(opts);
 

@@ -197,6 +197,12 @@ pub fn set_window_glass_enabled(window: Window, enabled: bool, background: Rgb) 
             crate::macos::enable_glass(&window);
         } else {
             crate::macos::disable_glass(&window, background.r, background.g, background.b);
+            let _ = window.set_background_color(Some(Color(
+                background.r,
+                background.g,
+                background.b,
+                255,
+            )));
         }
     }
     #[cfg(target_os = "windows")]

@@ -75,7 +75,6 @@ import {
   saveUiScale,
   subscribeUiScale,
 } from "../model/uiScale";
-import { IS_LINUX } from "../../../platform/tauri/platform";
 import {
   COLLAPSED_PROJECT_RAIL_MODE_DEFAULT,
   loadCollapsedProjectRailMode,
@@ -130,7 +129,7 @@ function useAppearanceThemeAndGlassState() {
     applyBodyGlass(next);
     saveBodyGlass(next);
     setBodyGlass(next);
-    if (IS_LINUX) syncNativeGlass();
+    syncNativeGlass();
   }, []);
   const onShowExcludedFiles = useCallback((next: boolean) => {
     saveShowExcludedFiles(next);

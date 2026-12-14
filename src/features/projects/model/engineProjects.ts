@@ -189,6 +189,17 @@ export async function registerEngineProject(folder: string): Promise<EngineRegis
 
 /** Folders registered with the engine this run, so opening a project again sends nothing. */
 const registeredThisRun = new Set<string>();
+/** Folders actively being removed so concurrent polls never resurrect them. */
+const removedThisRun = new Set<string>();
+/** Listeners notified immediately when a project is removed so React sidebar lists drop it at once. */
+const removedListeners = new Set<(folder: string) => void>();
+
+export function subscribeEngineProjectRemoved(listener: (folder: string) => void): () => void {
+  removedListeners.add(listener);
+  return () => {
+    removedListeners.delete(listener);
+  };
+}
 
 /**
  * EVERY PROJECT ADDED IN WATCHMAN IS THE ENGINE'S TOO (the Mac, 2026-11-20: table-pool was added in Watchman, the
@@ -199,6 +210,7 @@ const registeredThisRun = new Set<string>();
  */
 function registerRemembered(folder: string): void {
   const key = normalizeProjectPath(folder);
+  removedThisRun.delete(key);
   if (registeredThisRun.has(key) || !looksLikeProject(folder)) return;
   registeredThisRun.add(key);
   registerEngineProject(folder).catch((error: unknown) => {
@@ -217,9 +229,17 @@ onProjectRemembered(registerRemembered);
 export async function removeEngineProject(folder: string): Promise<void> {
   const normalized = normalizeProjectPath(folder);
   registeredThisRun.delete(normalized);
+  removedThisRun.add(normalized);
   cacheEngineFolders(
     loadCachedEngineFolders().filter((cached) => !sameProjectPath(cached, normalized)),
   );
+  for (const listener of removedListeners) {
+    try {
+      listener(normalized);
+    } catch {
+      // Ignore subscriber errors so engine cleanup always runs.
+    }
+  }
   try {
     await engineJson(ENGINE_API.registry.removeProject, { json: { path: normalized } });
     return;
@@ -252,7 +272,9 @@ export async function fetchEngineProjectFolders(): Promise<string[]> {
     const p = record(raw);
     return { folders: list(p.folders).filter((f): f is string => typeof f === "string") };
   });
-  const folders = engineProjectFolders(projects);
+  const folders = engineProjectFolders(projects).filter(
+    (folder) => ![...removedThisRun].some((removed) => sameProjectPath(folder, removed)),
+  );
   cacheEngineFolders(folders);
   // A project this machine lists that the engine does not know (added before Watchman registered what it adds) is
   // registered now, so the engine adds it to the auditor and the proxy too (the listener above).

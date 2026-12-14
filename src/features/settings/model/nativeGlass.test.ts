@@ -232,4 +232,26 @@ describe("native glass", () => {
     syncNativeGlass();
     await vi.waitFor(() => expect(hasGlass()).toBe(true));
   });
+
+  it("toggles native window glass OFF and back ON on macOS/Windows (non-Linux)", async () => {
+    platform.isLinux = false;
+    localStorage.setItem(BODY_GLASS_KEY, "0");
+    syncNativeGlass();
+    expect(hasGlass()).toBe(false);
+    await vi.waitFor(() =>
+      expect(invoke).toHaveBeenCalledWith("set_window_glass_enabled", {
+        enabled: false,
+        background: { r: 23, g: 23, b: 23 },
+      }),
+    );
+
+    invoke.mockClear();
+    localStorage.setItem(BODY_GLASS_KEY, "1");
+    syncNativeGlass();
+    await vi.waitFor(() => expect(hasGlass()).toBe(true));
+    expect(invoke).toHaveBeenCalledWith(
+      "set_window_glass_enabled",
+      expect.objectContaining({ enabled: true }),
+    );
+  });
 });

@@ -55,6 +55,8 @@ import {
   withoutSubtree,
 } from "../model/fileTree";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
+import { ask, message } from "@tauri-apps/plugin-dialog";
+import { isWebClient } from "../../../platform/web/mode";
 import { dragPointToClient } from "../../../shared/lib/dragPoint";
 import {
   basename,
@@ -549,13 +551,31 @@ export const FileTree = memo(function FileTree({
     if (path === cwd) return;
     const isDir = isDirAt(cwd, path);
     const label = basename(path);
-    const ok = window.confirm(
-      isDir
-        ? `Delete folder “${label}” and everything inside it?`
-        : `Delete “${label}”?`,
-    );
+    const prompt = isDir
+      ? `Delete folder “${label}” and everything inside it?`
+      : `Delete “${label}”?`;
+    // Native sheet on desktop: WKWebView on macOS swallows `window.confirm` and returns false.
+    const ok = isWebClient()
+      ? window.confirm(prompt)
+      : await ask(prompt, {
+          title: isDir ? "Delete Folder" : "Delete File",
+          kind: "warning",
+          okLabel: "Delete",
+          cancelLabel: "Cancel",
+        });
     if (!ok) return;
-    await deletePath(path);
+    try {
+      await deletePath(path);
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : String(error);
+      if (!isWebClient()) {
+        await message(`Couldn't delete “${label}”: ${detail}`, {
+          title: "Delete Failed",
+          kind: "error",
+        }).catch(() => undefined);
+      }
+      throw error;
+    }
     await refreshTouched([parentPath(path)], isDir ? [path] : []);
     setSelectedPath((prev) => {
       if (!prev || prev === path || prev.startsWith(`${path}/`)) {

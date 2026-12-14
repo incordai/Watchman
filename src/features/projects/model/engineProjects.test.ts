@@ -12,8 +12,11 @@ import {
   ENGINE_PROJECT_EVENT,
   engineKnowsFolder,
   engineProjectFolders,
+  fetchEngineProjectFolders,
   mergeEngineProjects,
   registerEngineProject,
+  removeEngineProject,
+  subscribeEngineProjectRemoved,
   subscribeEngineProjects,
 } from "./engineProjects";
 
@@ -125,5 +128,28 @@ describe("asking the engine about a folder", () => {
     expect(String(url)).toMatch(/\/v1\/memory\/registry\/projects$/);
     expect(init.method).toBe("POST");
     expect(JSON.parse(String(init.body))).toEqual({ folder: "D:/repo" });
+  });
+
+  it("notifies sidebar subscribers immediately when a project is removed and filters concurrent polls", async () => {
+    fetchMock
+      .mockReset()
+      .mockResolvedValueOnce(json({ ok: true, removed: true }))
+      .mockResolvedValueOnce(
+        json({
+          settings: {
+            projects: [
+              { folders: ["D:/Projects/removed-repo"] },
+              { folders: ["D:/Projects/kept-repo"] },
+            ],
+          },
+        }),
+      );
+    const removed: string[] = [];
+    const stop = subscribeEngineProjectRemoved((folder) => removed.push(folder));
+    await removeEngineProject("D:\\Projects\\removed-repo");
+    stop();
+    expect(removed).toEqual(["D:/Projects/removed-repo"]);
+    const folders = await fetchEngineProjectFolders();
+    expect(folders).toEqual(["D:/Projects/kept-repo"]);
   });
 });
