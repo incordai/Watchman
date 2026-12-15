@@ -17,6 +17,8 @@ import {
   Square,
   X,
 } from "../../../shared/ui/icons";
+import { isWebClient } from "../../../platform/web/mode";
+import { openPermissionSettings, requestPermission, type PermissionKind } from "../../permissions/model/permissions";
 import { MEMORY_ENGINE_ORIGIN } from "../../memory/model/memoryEngine";
 import {
   buildWatchmanLiveEmbedUrl,
@@ -213,6 +215,7 @@ export function WatchmanLiveStage({
   const [relayView, setRelayView] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
   const [mediaError, setMediaError] = useState<string | null>(null);
+  const [blockedPermission, setBlockedPermission] = useState<PermissionKind | null>(null);
 
   const [recState, setRecState] = useState<RecorderState>("idle");
   const [recElapsedMs, setRecElapsedMs] = useState(0);
@@ -536,6 +539,7 @@ export function WatchmanLiveStage({
 
   const toggleMic = async () => {
     setMediaError(null);
+    setBlockedPermission(null);
     if (micOn) {
       micStreamRef.current?.getTracks().forEach((t) => t.stop());
       micStreamRef.current = null;
@@ -561,12 +565,20 @@ export function WatchmanLiveStage({
       recorderRef.current?.addAudioStream("local-mic", localLabel, stream);
       setMicOn(true);
     } catch (err) {
-      setMediaError(err instanceof Error ? err.message : "Microphone permission denied");
+      const msg = err instanceof Error ? err.message : "Microphone permission denied";
+      if (!isWebClient() && /not\s*allowed|denied|permission/i.test(msg)) {
+        void requestPermission("microphone").catch(() => undefined);
+        setBlockedPermission("microphone");
+        setMediaError("Microphone not allowed — grant access in Settings, then retry.");
+      } else {
+        setMediaError(msg);
+      }
     }
   };
 
   const toggleCamera = async () => {
     setMediaError(null);
+    setBlockedPermission(null);
     if (camOn) {
       camStreamRef.current?.getTracks().forEach((t) => t.stop());
       camStreamRef.current = null;
@@ -587,7 +599,14 @@ export function WatchmanLiveStage({
       camVideoRef.current = video;
       setCamOn(true);
     } catch (err) {
-      setMediaError(err instanceof Error ? err.message : "Camera permission denied");
+      const msg = err instanceof Error ? err.message : "Camera permission denied";
+      if (!isWebClient() && /not\s*allowed|denied|permission/i.test(msg)) {
+        void requestPermission("camera").catch(() => undefined);
+        setBlockedPermission("camera");
+        setMediaError("Camera not allowed — grant access in Privacy › Camera, then retry.");
+      } else {
+        setMediaError(msg);
+      }
     }
   };
 
@@ -838,13 +857,22 @@ export function WatchmanLiveStage({
           {/* Center: Decode / Media status */}
           {(decodeStatus || mediaError) ? (
             <div
-              className={`pointer-events-auto max-w-[40%] truncate rounded-lg border px-2.5 py-1 text-[11px] backdrop-blur-md ${
+              className={`pointer-events-auto flex max-w-[46%] items-center gap-2 rounded-lg border px-2.5 py-1 text-[11px] backdrop-blur-md ${
                 mediaError
                   ? "border-red-500/30 bg-red-950/75 text-red-200"
                   : "border-orange-400/30 bg-black/75 text-orange-200"
               }`}
             >
-              {mediaError || decodeStatus}
+              <span className="truncate">{mediaError || decodeStatus}</span>
+              {mediaError && blockedPermission ? (
+                <button
+                  type="button"
+                  onClick={() => void openPermissionSettings(blockedPermission).catch(() => undefined)}
+                  className="shrink-0 rounded border border-red-300/35 bg-red-500/20 px-1.5 py-0.5 text-[10.5px] font-medium text-red-100 hover:bg-red-500/35"
+                >
+                  Open Settings
+                </button>
+              ) : null}
             </div>
           ) : null}
 

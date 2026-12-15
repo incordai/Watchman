@@ -5,6 +5,7 @@
 
 import type { ReactNode } from "react";
 import {
+  Camera,
   Check,
   Clock,
   FolderOpen,
@@ -37,6 +38,7 @@ import {
 
 const ICONS: Record<PermissionKind, ReactNode> = {
   microphone: <Mic className="size-4" />,
+  camera: <Camera className="size-4" />,
   accessibility: <Keyboard className="size-4" />,
   screen_recording: <Monitor className="size-4" />,
   automation: <Terminal className="size-4" />,

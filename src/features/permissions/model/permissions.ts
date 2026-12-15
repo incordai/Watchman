@@ -24,6 +24,7 @@ export type PermissionKind =
   | "accessibility"
   | "screen_recording"
   | "microphone"
+  | "camera"
   | "automation"
   | "calendar"
   | "contacts"
@@ -84,6 +85,10 @@ export const PERMISSION_COPY: Record<PermissionKind, { title: string; why: strin
   microphone: {
     title: "Microphone",
     why: "Needed for voice chat and dictation so the OS does not prompt you mid-conversation.",
+  },
+  camera: {
+    title: "Camera",
+    why: "Lets you turn on video during Team Live and Uma Live calls.",
   },
   accessibility: {
     title: "Accessibility",

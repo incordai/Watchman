@@ -5,7 +5,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ENGINE_API } from "../../../config/engineApi";
-import { Camera, Check, Share } from "../../../shared/ui/icons";
+import { Check, Link2, Video } from "../../../shared/ui/icons";
 import { teamLiveShareUrl } from "../../live/model/liveLinks";
 import type { DecodedMeetingReport } from "../../live/model/umaMeetingDecoder";
 import { WatchmanLiveStage } from "../../live/ui/WatchmanLiveStage";
@@ -192,40 +192,40 @@ export function TeamChat({
     setQueued(next);
   };
 
+  const teamLiveActions = (
+    <>
+      <button
+        type="button"
+        data-team-live-share="true"
+        onMouseDown={(e) => e.preventDefault()}
+        onClick={() => void copyTeamLiveLink()}
+        aria-label={copiedLink ? "Team live link copied" : "Copy team live share link"}
+        title={copiedLink ? "Copied team live link!" : `Copy team live link (${teamLiveShareUrl(activeTeamId)})`}
+        className={`relative grid size-7 shrink-0 place-items-center rounded-md transition-colors ${
+          copiedLink ? "text-emerald-400" : "text-content hover:bg-content/10"
+        }`}
+      >
+        {copiedLink ? <Check className="size-[17px]" strokeWidth={2} /> : <Link2 className="size-[18px]" strokeWidth={2} />}
+      </button>
+      <button
+        type="button"
+        data-team-live-toggle="true"
+        onMouseDown={(e) => e.preventDefault()}
+        onClick={() => setLiveOpen((v) => !v)}
+        aria-label={liveOpen ? "Close team live video" : "Open team live video"}
+        aria-pressed={liveOpen}
+        title={liveOpen ? "Close team live video" : "Start team live video call"}
+        className={`relative grid size-7 shrink-0 place-items-center rounded-md transition-colors ${
+          liveOpen ? "text-accent" : "text-content hover:bg-content/10"
+        }`}
+      >
+        <Video className="size-[18px]" strokeWidth={2} />
+      </button>
+    </>
+  );
+
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-      <div className="flex shrink-0 items-center justify-between gap-2 border-b border-stroke/40 px-4 py-2">
-        <div className="flex min-w-0 items-center gap-2 text-[12px] text-content/75">
-          <span className="truncate font-medium text-content">
-            {activeBinding?.project || "Team Live Room"}
-          </span>
-          <span className="truncate font-mono text-[11px] text-content/45">{activeTeamId}</span>
-        </div>
-        <div className="flex shrink-0 items-center gap-1.5">
-          <button
-            type="button"
-            onClick={() => void copyTeamLiveLink()}
-            className="flex items-center gap-1.5 rounded-lg border border-stroke/60 px-2.5 py-1 text-[11.5px] font-medium text-content/75 transition hover:bg-content/[0.06] hover:text-content"
-            title={`Copy team live join link (${teamLiveShareUrl(activeTeamId)})`}
-          >
-            {copiedLink ? <Check className="h-3.5 w-3.5 text-emerald-500" /> : <Share className="h-3.5 w-3.5" />}
-            <span>{copiedLink ? "Link copied" : "Share Link"}</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setLiveOpen((v) => !v)}
-            data-team-live-toggle="true"
-            className={`flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11.5px] font-medium transition ${
-              liveOpen
-                ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-400"
-                : "border-stroke/60 text-content/85 hover:bg-content/[0.06]"
-            }`}
-          >
-            <Camera className="h-3.5 w-3.5" />
-            <span>{liveOpen ? "Hide Live" : "Live Video"}</span>
-          </button>
-        </div>
-      </div>
       {liveOpen ? (
         <div className="shrink-0 px-3 pt-2">
           <WatchmanLiveStage
@@ -308,6 +308,7 @@ export function TeamChat({
           inputAriaLabel="Message your team"
           plusMenu={plusMenu}
           plusChip={plusChip}
+          actionsBeforeVoice={teamLiveActions}
           busy={sending}
           allowBusySubmit={true}
           onFocus={() => undefined}

@@ -64,6 +64,7 @@ pub enum Kind {
     Accessibility,
     ScreenRecording,
     Microphone,
+    Camera,
     Automation,
     Calendar,
     Contacts,
@@ -80,6 +81,7 @@ impl Kind {
             Kind::Accessibility => "accessibility",
             Kind::ScreenRecording => "screen_recording",
             Kind::Microphone => "microphone",
+            Kind::Camera => "camera",
             Kind::Automation => "automation",
             Kind::Calendar => "calendar",
             Kind::Contacts => "contacts",
@@ -164,6 +166,9 @@ pub(crate) fn settings_url(kind: Kind, mac: bool) -> Option<&'static str> {
         (true, Kind::Microphone) => {
             Some("x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone")
         }
+        (true, Kind::Camera) => {
+            Some("x-apple.systempreferences:com.apple.preference.security?Privacy_Camera")
+        }
         (true, Kind::Automation) => {
             Some("x-apple.systempreferences:com.apple.preference.security?Privacy_Automation")
         }
@@ -184,6 +189,7 @@ pub(crate) fn settings_url(kind: Kind, mac: bool) -> Option<&'static str> {
         }
         (true, Kind::Weather) => None,
         (false, Kind::Microphone) => Some("ms-settings:privacy-microphone"),
+        (false, Kind::Camera) => Some("ms-settings:privacy-webcam"),
         (false, Kind::Calendar) => Some("ms-settings:privacy-calendar"),
         (false, Kind::Contacts) => Some("ms-settings:privacy-contacts"),
         (false, Kind::Photos) => Some("ms-settings:privacy-pictures"),
@@ -488,6 +494,7 @@ mod tests {
             (Kind::Accessibility, "Privacy_Accessibility"),
             (Kind::ScreenRecording, "Privacy_ScreenCapture"),
             (Kind::Microphone, "Privacy_Microphone"),
+            (Kind::Camera, "Privacy_Camera"),
             (Kind::Automation, "Privacy_Automation"),
             (Kind::Calendar, "Privacy_Calendars"),
             (Kind::Contacts, "Privacy_Contacts"),
@@ -510,6 +517,10 @@ mod tests {
         assert_eq!(
             settings_url(Kind::Microphone, false),
             Some("ms-settings:privacy-microphone")
+        );
+        assert_eq!(
+            settings_url(Kind::Camera, false),
+            Some("ms-settings:privacy-webcam")
         );
         assert_eq!(
             settings_url(Kind::Calendar, false),
@@ -593,6 +604,7 @@ mod tests {
     fn on_windows_only_the_microphone_can_be_blocked() {
         let kinds = platform::kinds();
         assert!(kinds.contains(&Kind::Microphone));
+        assert!(kinds.contains(&Kind::Camera));
         assert!(kinds.contains(&Kind::Calendar));
         assert!(kinds.contains(&Kind::Contacts));
         assert!(kinds.contains(&Kind::Photos));

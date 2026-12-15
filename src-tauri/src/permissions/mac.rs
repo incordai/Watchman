@@ -120,8 +120,9 @@ const APPLE_CALENDAR: &str = "com.apple.iCal";
 /// `typeApplicationBundleID` ('bund') and `typeWildCard` ('****').
 const TYPE_BUNDLE_ID: u32 = u32::from_be_bytes(*b"bund");
 const TYPE_WILDCARD: u32 = u32::from_be_bytes(*b"****");
-/// `AVMediaTypeAudio`'s value.
+/// `AVMediaTypeAudio`'s and `AVMediaTypeVideo`'s FourCC values.
 const MEDIA_AUDIO: &str = "soun";
+const MEDIA_VIDEO: &str = "vide";
 /// How long a read of Automation may take before the row shows unknown. A
 /// busy or frozen System Events can stall the system's answer for good.
 const AUTOMATION_READ_WAIT: Duration = Duration::from_millis(1500);
@@ -134,6 +135,7 @@ pub(super) fn kinds() -> &'static [Kind] {
     &[
         Kind::Documents,
         Kind::Microphone,
+        Kind::Camera,
         Kind::Photos,
         Kind::Calendar,
         Kind::Contacts,
@@ -159,6 +161,7 @@ pub(super) fn probe(kind: Kind, dir: &Path) -> (State, Option<&'static str>) {
             yes_no_state(granted, prompted::was(dir, kind))
         }
         Kind::Microphone => av_state(microphone_status()),
+        Kind::Camera => av_state(camera_status()),
         Kind::Automation => read_automation_for(SYSTEM_EVENTS),
         Kind::Calendar => read_automation_for(APPLE_CALENDAR),
         Kind::Contacts => contacts_state(dir),
@@ -191,6 +194,7 @@ pub(super) fn prompt(kind: Kind, dir: &Path) -> Result<(), String> {
             unsafe { CGRequestScreenCaptureAccess() };
         }
         Kind::Microphone => ask_microphone(),
+        Kind::Camera => ask_camera(),
         Kind::Automation => {
             if ask_automation_for(SYSTEM_EVENTS) == State::Denied {
                 // Refused before, so the system showed nothing: the page is
@@ -262,26 +266,22 @@ fn ask_accessibility() {
     }
 }
 
-/// `AVCaptureDevice`, looked up by name so the framework's link is the only
-/// thing it needs, and the audio media type's name.
-fn audio_device() -> Option<(&'static AnyClass, Retained<NSString>)> {
+fn media_device(media_type: &str) -> Option<(&'static AnyClass, Retained<NSString>)> {
     let class = AnyClass::get(c"AVCaptureDevice")?;
-    Some((class, NSString::from_str(MEDIA_AUDIO)))
+    Some((class, NSString::from_str(media_type)))
 }
 
-fn microphone_status() -> isize {
-    let Some((class, audio)) = audio_device() else {
+fn av_media_status(media_type: &str) -> isize {
+    let Some((class, media)) = media_device(media_type) else {
         return -1;
     };
     // SAFETY: `authorizationStatusForMediaType:` is a class method taking an
     // NSString and returning an NSInteger.
-    unsafe { msg_send![class, authorizationStatusForMediaType: &*audio] }
+    unsafe { msg_send![class, authorizationStatusForMediaType: &*media] }
 }
 
-/// The microphone's ask. Returns at once: the answer comes later through the
-/// status, which the window polls, so nothing here waits on the person.
-fn ask_microphone() {
-    let Some((class, audio)) = audio_device() else {
+fn ask_av_media(media_type: &str) {
+    let Some((class, media)) = media_device(media_type) else {
         return;
     };
     let done = RcBlock::new(|_granted: Bool| {});
@@ -289,8 +289,27 @@ fn ask_microphone() {
     // NSString and a block of one BOOL; the system copies the block, so
     // dropping ours after the call is fine.
     unsafe {
-        let _: () = msg_send![class, requestAccessForMediaType: &*audio, completionHandler: &*done];
+        let _: () = msg_send![class, requestAccessForMediaType: &*media, completionHandler: &*done];
     }
+}
+
+fn microphone_status() -> isize {
+    av_media_status(MEDIA_AUDIO)
+}
+
+fn camera_status() -> isize {
+    av_media_status(MEDIA_VIDEO)
+}
+
+/// The microphone's ask. Returns at once: the answer comes later through the
+/// status, which the window polls, so nothing here waits on the person.
+fn ask_microphone() {
+    ask_av_media(MEDIA_AUDIO);
+}
+
+/// The camera's ask (`AVCaptureDevice.requestAccessForMediaType("vide")`).
+fn ask_camera() {
+    ask_av_media(MEDIA_VIDEO);
 }
 
 /// Trigger macOS's native CoreLocation permission prompt so Watchman is registered in

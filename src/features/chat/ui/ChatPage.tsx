@@ -47,7 +47,7 @@ import {
 import { ADD_TO_CHAT_EVENT, acknowledgeQuoteRequest, type AddToChatRequest, type QuoteRequest } from "../../sessions/model/quoteDraft";
 import { ProxyChat } from "../../automations/ui/builtin/ConsoleChat";
 import { TeamChat } from "./TeamChat";
-import { Camera } from "../../../shared/ui/icons";
+import { Video } from "../../../shared/ui/icons";
 import { umaLiveRoomId } from "../../live/model/liveLinks";
 import type { DecodedMeetingReport } from "../../live/model/umaMeetingDecoder";
 import { WatchmanLiveStage } from "../../live/ui/WatchmanLiveStage";
@@ -1406,28 +1406,22 @@ function ChatMainSection(props: {
     );
     window.setTimeout(() => setUmaDecodedNotice(null), 6000);
   }, []);
-  const umaToolbarControls = ctl.scope.chatWindow ? (
-    <>
-      {assistantDock.toolbarIcons}
-      <button
-        type="button"
-        data-uma-live-toggle="true"
-        onClick={() => setUmaLiveOpen((v) => !v)}
-        aria-label={umaLiveOpen ? "Close Uma live video" : "Open Uma live video"}
-        title={umaLiveOpen ? "Close Uma live spatial stage" : "Open Uma live spatial stage (blob + video + record)"}
-        className={`flex h-7 items-center gap-1 rounded-lg px-2 text-[11.5px] font-medium transition ${
-          umaLiveOpen
-            ? "bg-accent/20 text-accent"
-            : "text-content/65 hover:bg-content/[0.06] hover:text-content"
-        }`}
-      >
-        <Camera className="h-3.5 w-3.5" />
-        <span>Live</span>
-      </button>
-    </>
-  ) : (
-    assistantDock.toolbarIcons
-  );
+  const umaLiveAction = ctl.scope.chatWindow ? (
+    <button
+      type="button"
+      data-uma-live-toggle="true"
+      onMouseDown={(e) => e.preventDefault()}
+      onClick={() => setUmaLiveOpen((v) => !v)}
+      aria-label={umaLiveOpen ? "Close Uma live video" : "Open Uma live video"}
+      aria-pressed={umaLiveOpen}
+      title={umaLiveOpen ? "Close Uma live video" : "Start Uma live video call"}
+      className={`relative grid size-7 shrink-0 place-items-center rounded-md transition-colors ${
+        umaLiveOpen ? "text-accent" : "text-content hover:bg-content/10"
+      }`}
+    >
+      <Video className="size-[18px]" strokeWidth={2} />
+    </button>
+  ) : null;
   return (
     <section
       className={`min-h-0 min-w-0 flex-1 flex-col overflow-hidden ${(ctl.scope.chatWindow && ctl.tabCtl.target) || ctl.browsing ? "hidden" : "flex"}`}
@@ -1506,7 +1500,8 @@ function ChatMainSection(props: {
         ctl={ctl}
         plusMenu={props.plusMenu}
         plusChip={props.plusChip}
-        toolbarAfterPlus={umaToolbarControls}
+        toolbarAfterPlus={assistantDock.toolbarIcons}
+        actionsBeforeVoice={umaLiveAction}
         composerTop={props.composerTop}
         renderComposer={props.renderComposer}
         onDraftChange={props.onDraftChange}
@@ -1525,6 +1520,7 @@ function ChatMainComposer(props: {
   plusMenu: (close: () => void) => ReactNode;
   plusChip: ReactNode;
   toolbarAfterPlus?: ReactNode;
+  actionsBeforeVoice?: ReactNode;
   composerTop: ChatPageProps["composerTop"];
   renderComposer: ChatPageProps["renderComposer"];
   onDraftChange: ChatPageProps["onDraftChange"];
@@ -1651,6 +1647,7 @@ function ChatMainComposer(props: {
             plusLabel={ctl.scope.chatWindow ? "Choose who to talk to" : undefined}
             plusChip={ctl.scope.chatWindow ? props.plusChip : undefined}
             toolbarAfterPlus={props.toolbarAfterPlus}
+            actionsBeforeVoice={props.actionsBeforeVoice}
           />
         </>
       )}

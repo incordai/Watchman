@@ -77,6 +77,8 @@ export type ComposerProps = {
   plusChip?: ReactNode;
   /** Optional compact icon buttons rendered right after the upload / `+` button inside the input toolbar. */
   toolbarAfterPlus?: ReactNode;
+  /** Optional compact icon buttons rendered right beside the Mic / Voice button inside the input toolbar. */
+  actionsBeforeVoice?: ReactNode;
   context?: ContextUsage;
   cache?: ComposerCacheInfo | null;
   compactSupported?: boolean;

@@ -460,6 +460,7 @@ type ComposerModelAndSendToolbarProps = {
   insertDictation: (text: string) => void;
   submitCurrent: (spoken?: boolean, alternate?: boolean) => void;
   onVoiceAside?: (text: string) => boolean;
+  actionsBeforeVoice?: ReactNode;
   onStop?: () => void;
   workingAgents?: () => readonly WorkingAgent[];
   onStopAgents?: (ids: readonly string[]) => void;
@@ -507,6 +508,7 @@ export function ComposerModelAndSendToolbar(props: ComposerModelAndSendToolbarPr
         </button>
       ) : null}
       <div className="flex shrink-0 items-center gap-1">
+        {props.actionsBeforeVoice}
         <VoiceButton
           sessionId={props.sessionId}
           voiceScope={props.voiceScope}

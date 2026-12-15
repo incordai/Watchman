@@ -874,6 +874,8 @@ fn dev_bundle_plist(app_name: &str) -> Vec<u8> {
 	<true/>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Watchman listens only while you hold the microphone on, to type what you say into the chat.</string>
+	<key>NSCameraUsageDescription</key>
+	<string>Watchman uses your camera only when you turn on video in Team Live or Uma Live calls.</string>
 </dict>
 </plist>
 "#
@@ -955,6 +957,7 @@ mod tests {
     fn dev_bundle_plist_names_why_it_asks_for_the_microphone_and_automation() {
         let plist = String::from_utf8(dev_bundle_plist("Watchman")).unwrap();
         assert!(plist.contains("<key>NSMicrophoneUsageDescription</key>"));
+        assert!(plist.contains("<key>NSCameraUsageDescription</key>"));
         assert!(plist.contains("<key>NSAppleEventsUsageDescription</key>"));
     }
 

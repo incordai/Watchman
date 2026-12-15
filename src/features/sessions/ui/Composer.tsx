@@ -394,6 +394,7 @@ function ComposerActionBar({ p, c, refocus }: { p: ComposerProps; c: ComposerIns
           c.submit(c.ref.current?.value ?? "", spoken, alternate)
         }
         onVoiceAside={p.onVoiceAside} onStop={p.onStop}
+        actionsBeforeVoice={p.actionsBeforeVoice}
         workingAgents={p.workingAgents} onStopAgents={p.onStopAgents}
       />
     </div>

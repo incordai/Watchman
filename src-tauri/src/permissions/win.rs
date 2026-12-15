@@ -33,6 +33,8 @@ use super::{consent_state, granted_store, Kind, State};
 
 const CONSENT: &str =
     r"Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\microphone";
+const CAMERA_CONSENT: &str =
+    r"Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\webcam";
 const CALENDAR_CONSENT: &str =
     r"Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\appointments";
 const CONTACTS_CONSENT: &str =
@@ -48,6 +50,7 @@ pub(super) fn kinds() -> &'static [Kind] {
     &[
         Kind::Documents,
         Kind::Microphone,
+        Kind::Camera,
         Kind::Photos,
         Kind::Calendar,
         Kind::Contacts,
@@ -61,6 +64,7 @@ pub(super) fn kinds() -> &'static [Kind] {
 pub(super) fn probe(kind: Kind, dir: &Path) -> (State, Option<&'static str>) {
     match kind {
         Kind::Microphone => (read_consent(CONSENT), None),
+        Kind::Camera => (read_consent(CAMERA_CONSENT), None),
         Kind::Calendar => (read_consent(CALENDAR_CONSENT), None),
         Kind::Contacts => (read_consent(CONTACTS_CONSENT), None),
         Kind::Photos => (read_consent(PHOTOS_CONSENT), None),
