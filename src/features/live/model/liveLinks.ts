@@ -77,6 +77,19 @@ export function umaLiveShareUrl(roomId: string, origin = getWatchmanLiveOrigin()
   return `${origin.replace(/\/+$/, "")}/uma/${encodeURIComponent(slug)}`;
 }
 
+/**
+ * Resolves the exact canonical MoQ room name shared by Watchman Desktop and
+ * `https://live.incord.ai` (`uma-<slug>` for `/uma/<slug>`, `team-<slug>` for `/team/<slug>`).
+ */
+export function resolveMoqRoomName(mode: WatchmanLiveMode, roomId: string): string {
+  if (mode === "uma") {
+    const slug = sanitizeLiveRoomSlug(roomId.replace(/^uma-/i, ""), "meeting");
+    return `uma-${slug}`;
+  }
+  const slug = sanitizeLiveRoomSlug(roomId, "local");
+  return `team-${slug}`;
+}
+
 /** Builds an embeddable Watchman Live URL (auto-join + local inmem origin for Uma decode). */
 export function buildWatchmanLiveEmbedUrl(params: {
   mode: WatchmanLiveMode;

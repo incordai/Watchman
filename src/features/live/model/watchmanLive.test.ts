@@ -7,9 +7,11 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   buildWatchmanLiveEmbedUrl,
   parseLiveShareUrl,
+  resolveMoqRoomName,
   teamLiveRoomId,
   teamLiveShareUrl,
   umaLiveRoomId,
+  umaLiveShareUrl,
 } from "./liveLinks";
 import { buildRecordingFilename, formatRecordingDuration } from "./meetingRecorder";
 import {
@@ -59,6 +61,18 @@ describe("Watchman Live room & share links", () => {
       "https://live.incord.ai/uma/chat_123?autojoin=1&embed=1&inmem=http%3A%2F%2F127.0.0.1%3A18789",
     );
     expect(parseLiveShareUrl(embed)).toEqual({ mode: "uma", roomSlug: "chat_123" });
+  });
+
+  it("matches live.incord.ai canonical MoQ room names for Uma and Team links", () => {
+    const share = umaLiveShareUrl("uma-wchat-9cf84724-9701-487c-a946-f951f01e53a3", "https://live.incord.ai");
+    expect(share).toBe("https://live.incord.ai/uma/wchat-9cf84724-9701-487c-a946-f951f01e53a3");
+    expect(resolveMoqRoomName("uma", "uma-wchat-9cf84724-9701-487c-a946-f951f01e53a3")).toBe(
+      "uma-wchat-9cf84724-9701-487c-a946-f951f01e53a3",
+    );
+    expect(resolveMoqRoomName("uma", "wchat-9cf84724-9701-487c-a946-f951f01e53a3")).toBe(
+      "uma-wchat-9cf84724-9701-487c-a946-f951f01e53a3",
+    );
+    expect(resolveMoqRoomName("team", "alpha-squad")).toBe("team-alpha-squad");
   });
 });
 

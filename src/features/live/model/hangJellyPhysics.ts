@@ -241,7 +241,7 @@ export function traceDeformedRoundedRect(
  */
 export function drawDeformedMedia(
   ctx: CanvasRenderingContext2D,
-  source: HTMLVideoElement | HTMLImageElement,
+  source: HTMLVideoElement | HTMLImageElement | HTMLCanvasElement,
   srcW: number,
   srcH: number,
   width: number,
@@ -283,7 +283,7 @@ export function drawDeformedMedia(
 
 function drawTexturedTriangle(
   ctx: CanvasRenderingContext2D,
-  source: HTMLVideoElement | HTMLImageElement,
+  source: HTMLVideoElement | HTMLImageElement | HTMLCanvasElement,
   a: { x: number; y: number; sx: number; sy: number },
   b: { x: number; y: number; sx: number; sy: number },
   c: { x: number; y: number; sx: number; sy: number },

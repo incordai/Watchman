@@ -56,6 +56,11 @@ import {
 import { stopSpeaking } from "../../voice/model/speech";
 import { LiveMoqAudioEngine } from "../model/liveMoqAudio";
 import {
+  LiveMoqRoomClient,
+  type LiveMoqConnectionState,
+  type LiveMoqRemotePeer,
+} from "../model/liveMoqRoomClient";
+import {
   enableUmaPublicMeeting,
   getLatestUmaStageBubble,
   getUmaMeetingNoteSavedStatus,
@@ -83,8 +88,9 @@ import { decodeAndIngestMeetingForUma, type DecodedMeetingReport } from "../mode
 export interface LiveParticipantTile {
   id: string;
   label: string;
-  kind: "local" | "screen" | "uma" | "peer";
+  kind: "local" | "screen" | "uma" | "peer" | "remote";
   accent: string;
+  remoteId?: string;
 }
 
 interface TilePhysics {
@@ -92,6 +98,7 @@ interface TilePhysics {
   label: string;
   kind: LiveParticipantTile["kind"];
   accent: string;
+  remoteId?: string;
   x: number;
   y: number;
   vx: number;
@@ -349,6 +356,7 @@ export function WatchmanLiveStage({
     return () => {
       if (localBubbleTimerRef.current !== null) window.clearTimeout(localBubbleTimerRef.current);
       if (umaBubbleTimerRef.current !== null) window.clearTimeout(umaBubbleTimerRef.current);
+      if (remoteBubbleTimerRef.current !== null) window.clearTimeout(remoteBubbleTimerRef.current);
     };
   }, []);
 
@@ -357,6 +365,7 @@ export function WatchmanLiveStage({
     const msg = liveChatDraft.trim();
     if (!msg) return;
     setLiveChatDraft("");
+    moqRoomRef.current?.sendChat(msg);
     const entry = recordUmaLiveStageChat(localLabel, msg, "local");
     if (entry) {
       setLocalLiveBubble({ id: entry.id, text: entry.text });
@@ -367,6 +376,16 @@ export function WatchmanLiveStage({
       }, 9000);
     }
   };
+
+  const [moqState, setMoqState] = useState<LiveMoqConnectionState>("connecting");
+  const [remotePeers, setRemotePeers] = useState<LiveMoqRemotePeer[]>([]);
+  const [remoteLiveBubble, setRemoteLiveBubble] = useState<{ id: string; sender: string; text: string } | null>(null);
+  const remoteBubbleTimerRef = useRef<number | null>(null);
+  const moqRoomRef = useRef<LiveMoqRoomClient | null>(null);
+  const remotePeersMapRef = useRef<Map<string, LiveMoqRemotePeer>>(new Map());
+  const umaBroadcastCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const desktopPublishCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const desktopPublishTrackRef = useRef<MediaStreamTrack | null>(null);
 
   const micStreamRef = useRef<MediaStream | null>(null);
   const recMicStreamRef = useRef<MediaStream | null>(null);
@@ -492,7 +511,38 @@ export function WatchmanLiveStage({
       },
     );
 
-    if (mode === "team") {
+    // Real connected MoQ remote guests (from live.incord.ai web, phone, or other Watchman Desktop peers).
+    remotePeers.forEach((peer, idx) => {
+      const key = `remote:${peer.id}`;
+      const existingTile = existing.get(key);
+      const isScreen = peer.kind === "screen";
+      const rw = isScreen ? Math.max(210, Math.min(280, Math.round(stageW * 0.36))) : 212;
+      const rh = Math.round(rw * (isScreen ? 0.62 : 0.75));
+      const col = idx % 2;
+      const row = Math.floor(idx / 2);
+      next.push(
+        existingTile
+          ? { ...existingTile, label: peer.name, accent: peer.accent, remoteId: peer.id }
+          : {
+              id: key,
+              label: peer.name,
+              kind: "remote",
+              accent: peer.accent,
+              remoteId: peer.id,
+              x: Math.max(20, Math.min(stageW - rw - 20, Math.round(stageW * 0.48 - rw * 0.5 + col * (rw + 18)))),
+              y: Math.max(44, Math.min(stageH - rh - 64, 48 + row * (rh + 18))),
+              vx: 0,
+              vy: 0,
+              w: rw,
+              h: rh,
+              scale: 1,
+              volume: 0,
+              deform: createJellyDeform(),
+            },
+      );
+    });
+
+    if (mode === "team" && remotePeers.length === 0) {
       const peerAccents = ["#60a5fa", "#c084fc", "#f59e0b", "#f472b6"];
       teammates.slice(0, 6).forEach((member, idx) => {
         const key = `peer:${member.id}`;
@@ -519,7 +569,7 @@ export function WatchmanLiveStage({
     }
 
     tilesRef.current = next;
-  }, [mode, localLabel, screenOn, desktopScreenOn, desktopSourceId, desktopSources, teammates]);
+  }, [mode, localLabel, screenOn, desktopScreenOn, desktopSourceId, desktopSources, teammates, remotePeers]);
 
   // Live Desktop Open Window / Screen preview poller via Watchman's own native capture backend
   // (zero incu spawn, zero duplicate macOS Dock icon, captures occluded windows directly by CGWindowID).
@@ -717,7 +767,161 @@ export function WatchmanLiveStage({
   useEffect(() => {
     if (mode !== "uma") return;
     liveAudioRef.current?.setMuted(!effectiveMicOn);
+    moqRoomRef.current?.setMicMuted(!effectiveMicOn);
   }, [mode, effectiveMicOn]);
+
+  // Connect Watchman Desktop Live Stage directly to live.incord.ai MoQ room so Host and
+  // web/desktop/phone guests see & hear each other in real time (with ONE Host-owned Uma).
+  useEffect(() => {
+    let umaStream: MediaStream | null = null;
+    const client = new LiveMoqRoomClient({
+      mode,
+      roomId,
+      displayName: localLabel,
+      publishUma: mode === "uma",
+      onStateChange: (state, err) => {
+        setMoqState(state);
+        if (state === "connected") {
+          appLog("live.moq", `connected room=${client.roomName}`);
+        } else if (state === "error" && err) {
+          appLog("live.moq", `error room=${client.roomName} err=${err}`);
+        }
+      },
+      onRemotePeersChange: (peers) => {
+        remotePeersMapRef.current = new Map(peers.map((p) => [p.id, p]));
+        setRemotePeers(peers);
+      },
+      onRemoteChat: ({ peerId, sender, text }) => {
+        const entry = recordUmaLiveStageChat(sender, text, "peer");
+        setRemoteLiveBubble({ id: entry?.id ?? `${peerId}-${Date.now()}`, sender, text });
+        if (remoteBubbleTimerRef.current !== null) window.clearTimeout(remoteBubbleTimerRef.current);
+        remoteBubbleTimerRef.current = window.setTimeout(() => {
+          setRemoteLiveBubble(null);
+          remoteBubbleTimerRef.current = null;
+        }, 9000);
+      },
+      onRemoteAudioNode: (peerId, name, node) => {
+        if (node) {
+          liveAudioRef.current?.attachRemoteMoqAudioNode(peerId, node);
+          recorderRef.current?.addAudioNode(`remote:${peerId}`, name, node);
+        } else {
+          liveAudioRef.current?.detachRemoteMoqAudioNode(peerId);
+          recorderRef.current?.removeAudioSource(`remote:${peerId}`);
+        }
+      },
+    });
+    moqRoomRef.current = client;
+    client.start();
+
+    // In Uma mode, stream the Host's ONE real reactive Uma blob canvas to web guests.
+    if (mode === "uma" && typeof document !== "undefined") {
+      try {
+        const umaCanvas = document.createElement("canvas");
+        umaCanvas.width = 240;
+        umaCanvas.height = 240;
+        const uctx = umaCanvas.getContext("2d");
+        if (uctx) {
+          uctx.fillStyle = "#08090c";
+          uctx.fillRect(0, 0, 240, 240);
+          drawUmaBlobTile({
+            ctx: uctx,
+            x: 12,
+            y: 12,
+            width: 216,
+            height: 216,
+            timeSec: 0,
+            audioLevel: 0.14,
+            state: umaStateRef.current,
+          });
+        }
+        umaBroadcastCanvasRef.current = umaCanvas;
+        if (typeof umaCanvas.captureStream === "function") {
+          umaStream = umaCanvas.captureStream(12);
+          const umaTrack = umaStream.getVideoTracks()[0] ?? null;
+          client.setUmaVideoTrack(umaTrack);
+        }
+      } catch {
+        umaBroadcastCanvasRef.current = null;
+      }
+    }
+
+    return () => {
+      umaStream?.getTracks().forEach((t) => t.stop());
+      umaBroadcastCanvasRef.current = null;
+      if (desktopPublishTrackRef.current) {
+        desktopPublishTrackRef.current.stop();
+        desktopPublishTrackRef.current = null;
+      }
+      desktopPublishCanvasRef.current = null;
+      remotePeersMapRef.current.clear();
+      setRemotePeers([]);
+      client.close();
+      if (moqRoomRef.current === client) moqRoomRef.current = null;
+    };
+  }, [mode, roomId]);
+
+  // Keep Host display name, camera, mic, and screen tracks synchronized with the live MoQ room.
+  useEffect(() => {
+    const client = moqRoomRef.current;
+    if (!client) return;
+    client.setDisplayName(localLabel);
+    client.setCameraTrack(camOn ? (camStreamRef.current?.getVideoTracks()[0] ?? null) : null);
+
+    const syncMic = () => {
+      const micTrack = (liveAudioRef.current?.mediaStream ?? micStreamRef.current)?.getAudioTracks()[0] ?? null;
+      client.setMicTrack(micTrack, !effectiveMicOn);
+    };
+    syncMic();
+    // Uma Live's LiveMoqAudioEngine starts async — re-check briefly so the mic track attaches as soon as ready.
+    const micPoll = window.setInterval(() => {
+      const micTrack = (liveAudioRef.current?.mediaStream ?? micStreamRef.current)?.getAudioTracks()[0] ?? null;
+      if (micTrack) {
+        client.setMicTrack(micTrack, !effectiveMicOn);
+        window.clearInterval(micPoll);
+      }
+    }, 500);
+    const micPollStop = window.setTimeout(() => window.clearInterval(micPoll), 10_000);
+
+    if (screenOn && screenStreamRef.current) {
+      if (desktopPublishTrackRef.current) {
+        desktopPublishTrackRef.current.stop();
+        desktopPublishTrackRef.current = null;
+      }
+      desktopPublishCanvasRef.current = null;
+      client.setScreenTrack(screenStreamRef.current.getVideoTracks()[0] ?? null);
+    } else if (desktopScreenOn && typeof document !== "undefined") {
+      let canvas = desktopPublishCanvasRef.current;
+      if (!canvas) {
+        canvas = document.createElement("canvas");
+        canvas.width = 960;
+        canvas.height = 540;
+        desktopPublishCanvasRef.current = canvas;
+      }
+      if (!desktopPublishTrackRef.current && typeof canvas.captureStream === "function") {
+        const track = canvas.captureStream(10).getVideoTracks()[0] ?? null;
+        desktopPublishTrackRef.current = track;
+      }
+      client.setScreenTrack(desktopPublishTrackRef.current);
+    } else {
+      client.setScreenTrack(null);
+      if (desktopPublishTrackRef.current) {
+        desktopPublishTrackRef.current.stop();
+        desktopPublishTrackRef.current = null;
+      }
+      desktopPublishCanvasRef.current = null;
+    }
+
+    return () => {
+      window.clearInterval(micPoll);
+      window.clearTimeout(micPollStop);
+    };
+  }, [camOn, effectiveMicOn, screenOn, desktopScreenOn, localLabel, mode, moqState]);
+
+  // Mirror Uma's live reply bubbles onto Uma's MoQ chat track so web guests see them too.
+  useEffect(() => {
+    if (mode !== "uma" || !umaVisibleBubble?.text) return;
+    moqRoomRef.current?.sendUmaChat(umaVisibleBubble.text);
+  }, [mode, umaVisibleBubble?.id]);
 
   // Spatial canvas animation loop (60fps jelly physics + audio ripples + Uma blob).
   useEffect(() => {
@@ -743,11 +947,55 @@ export function WatchmanLiveStage({
 
     let raf = 0;
     const started = performance.now();
+    let lastUmaPaint = 0;
+    let lastDesktopPaint = 0;
 
     const frame = (now: number) => {
       const timeSec = (now - started) / 1000;
       const w = container.clientWidth || 720;
       const h = container.clientHeight || 360;
+
+      // Paint Host's offscreen Uma broadcast canvas (~12fps) so web guests see Host's ONE real Uma.
+      const umaCanvas = umaBroadcastCanvasRef.current;
+      if (umaCanvas && now - lastUmaPaint >= 80) {
+        lastUmaPaint = now;
+        const uctx = umaCanvas.getContext("2d");
+        if (uctx) {
+          uctx.fillStyle = "#08090c";
+          uctx.fillRect(0, 0, umaCanvas.width, umaCanvas.height);
+          drawUmaBlobTile({
+            ctx: uctx,
+            x: 12,
+            y: 12,
+            width: umaCanvas.width - 24,
+            height: umaCanvas.height - 24,
+            timeSec,
+            audioLevel:
+              umaStateRef.current === "speaking"
+                ? Math.max(0.35, umaLevelRef.current)
+                : umaStateRef.current === "listening"
+                  ? 0.24
+                  : 0.12,
+            state: umaStateRef.current,
+          });
+        }
+      }
+
+      // Paint Host's native macOS window capture onto offscreen MoQ screen canvas (~10fps).
+      const dCanvas = desktopPublishCanvasRef.current;
+      const dImg = desktopImageRef.current;
+      if (dCanvas && dImg && dImg.complete && dImg.naturalWidth > 0 && now - lastDesktopPaint >= 100) {
+        lastDesktopPaint = now;
+        const dctx = dCanvas.getContext("2d");
+        if (dctx) {
+          dctx.fillStyle = "#040406";
+          dctx.fillRect(0, 0, dCanvas.width, dCanvas.height);
+          const scale = Math.min(dCanvas.width / dImg.naturalWidth, dCanvas.height / dImg.naturalHeight);
+          const dw = dImg.naturalWidth * scale;
+          const dh = dImg.naturalHeight * scale;
+          dctx.drawImage(dImg, (dCanvas.width - dw) * 0.5, (dCanvas.height - dh) * 0.5, dw, dh);
+        }
+      }
 
       // Read live local mic level from Live's MoQ/hang.live audio decoder bus (or Team mic analyser).
       let localMicLevel = mode === "uma" ? Math.max(readUmaLiveMicLevel(), liveAudioRef.current?.readLevel() ?? 0) : 0;
@@ -777,6 +1025,9 @@ export function WatchmanLiveStage({
 
         if (tile.kind === "local") {
           tile.volume = tile.volume * 0.72 + localMicLevel * 0.28;
+        } else if (tile.kind === "remote" && tile.remoteId) {
+          const remoteLevel = remotePeersMapRef.current.get(tile.remoteId)?.getAudioLevel() ?? 0;
+          tile.volume = tile.volume * 0.72 + remoteLevel * 0.28;
         } else if (tile.kind === "uma") {
           const target =
             umaStateRef.current === "speaking"
@@ -919,6 +1170,34 @@ export function WatchmanLiveStage({
           } else {
             ctx.drawImage(desktopImageRef.current, 0, 0, tw, th);
           }
+        } else if (tile.kind === "remote" && tile.remoteId) {
+          const remotePeer = remotePeersMapRef.current.get(tile.remoteId);
+          const remoteCanvas = remotePeer?.getVideoCanvas();
+          if (remoteCanvas) {
+            if (jelly) {
+              drawDeformedMedia(
+                ctx,
+                remoteCanvas,
+                remoteCanvas.width,
+                remoteCanvas.height,
+                tw,
+                th,
+                tile.deform,
+                false,
+              );
+            } else {
+              const fw = remoteCanvas.width;
+              const fh = remoteCanvas.height;
+              const coverScale = Math.max(tw / fw, th / fh);
+              const sw = tw / coverScale;
+              const sh = th / coverScale;
+              const sx = (fw - sw) * 0.5;
+              const sy = (fh - sh) * 0.5;
+              ctx.drawImage(remoteCanvas, sx, sy, sw, sh, 0, 0, tw, th);
+            }
+          } else {
+            drawAvatarTile(ctx, 0, 0, tw, th, tile.label, tile.accent, "Connected · live");
+          }
         } else {
           drawAvatarTile(
             ctx,
@@ -933,7 +1212,7 @@ export function WatchmanLiveStage({
         }
 
         // Bottom-left crisp name badge for video tiles.
-        if (tile.kind === "screen" || (tile.kind === "local" && camOnRef.current)) {
+        if (tile.kind === "screen" || tile.kind === "remote" || (tile.kind === "local" && camOnRef.current)) {
           ctx.fillStyle = "rgba(0, 0, 0, 0.58)";
           ctx.beginPath();
           ctx.roundRect(10, th - 30, Math.min(tw - 20, tile.label.length * 7.5 + 18), 22, 6);
@@ -1380,7 +1659,22 @@ export function WatchmanLiveStage({
     >
       {/* Top-left subtle room identity badge + editable meeting title + Live Open Window selector */}
       <div className="pointer-events-auto absolute top-3 left-3 z-20 flex max-w-[78%] flex-wrap items-center gap-2 rounded-lg border border-white/10 bg-black/65 px-2.5 py-1.5 text-[11.5px] backdrop-blur-md">
-        <span className="h-2 w-2 shrink-0 rounded-full bg-emerald-400" />
+        <span
+          className={`h-2 w-2 shrink-0 rounded-full ${
+            moqState === "connected"
+              ? "bg-emerald-400"
+              : moqState === "error"
+                ? "bg-amber-400"
+                : "animate-pulse bg-sky-400"
+          }`}
+          title={
+            moqState === "connected"
+              ? `Live on ${shareUrl}`
+              : moqState === "error"
+                ? "Reconnecting to live room…"
+                : "Connecting to live room…"
+          }
+        />
         {mode === "uma" && (umaPublicMeeting || umaMeetingMode !== "talk") ? (
           <input
             type="text"
@@ -1395,6 +1689,14 @@ export function WatchmanLiveStage({
             {title || (mode === "team" ? `Team · ${roomId}` : "Uma Live")}
           </span>
         )}
+        {remotePeers.length > 0 ? (
+          <span
+            data-live-remote-count="true"
+            className="rounded bg-emerald-500/20 px-1.5 py-0.5 text-[10px] font-medium text-emerald-300"
+          >
+            {remotePeers.length + 1} in room
+          </span>
+        ) : null}
         {mode === "uma" && umaPublicMeeting ? (
           <span className="rounded bg-sky-500/20 px-1.5 py-0.5 text-[10px] font-medium text-sky-300">
             Public Meeting
@@ -1659,12 +1961,21 @@ export function WatchmanLiveStage({
       ) : null}
 
       {/* Ephemeral hang.live-style floating chat bubbles (stay ONLY inside Live, readable by Uma) */}
-      {(localLiveBubble || liveChatDraft.trim() || umaVisibleBubble) ? (
+      {(localLiveBubble || liveChatDraft.trim() || umaVisibleBubble || remoteLiveBubble) ? (
         <div
           data-live-ephemeral-bubbles="true"
           className="pointer-events-none absolute inset-x-4 bottom-14 z-20 flex items-end justify-between gap-3"
         >
-          <div className="flex max-w-[46%] justify-start">
+          <div className="flex max-w-[46%] flex-col items-start gap-1.5">
+            {remoteLiveBubble ? (
+              <div
+                key={remoteLiveBubble.id}
+                className="rounded-lg border border-sky-300/25 bg-black/65 px-3 py-1.5 text-[12px] text-white/95 shadow-lg backdrop-blur-md transition-all duration-200"
+              >
+                <span className="mr-1.5 text-[10.5px] font-semibold text-sky-300">{remoteLiveBubble.sender}</span>
+                <span>{remoteLiveBubble.text}</span>
+              </div>
+            ) : null}
             {umaVisibleBubble ? (
               <div
                 key={umaVisibleBubble.id}

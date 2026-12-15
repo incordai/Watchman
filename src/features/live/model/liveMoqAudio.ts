@@ -119,6 +119,11 @@ export class LiveMoqAudioEngine {
     return this.mixRoot;
   }
 
+  /** Underlying live microphone MediaStream (so MoQ room publishing reuses it without reopening the mic). */
+  get mediaStream(): MediaStream | null {
+    return this.micStream;
+  }
+
   get audioContext(): AudioContext | null {
     return this.ctx;
   }

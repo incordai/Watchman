@@ -41,6 +41,12 @@ export default defineConfig(async ({ mode }) => {
       },
     },
     clearScreen: false,
+    optimizeDeps: {
+      exclude: ["@moq/libav"],
+    },
+    worker: {
+      format: "es",
+    },
     build: {
       rollupOptions: {
         // The quick composer panel, the game window (`src-tauri/src/game_window.rs`) and
