@@ -852,6 +852,10 @@ function useChatPageController(params: {
             effectiveAttached = [...attached, ...liveAttachments];
           }
           const hasCam = snap.frames.some((f) => f.name.includes("camera"));
+          appLog(
+            "live.vision",
+            `harness=${harness} seesImages=${seesImages} frames=${snap.frames.length} cam=${hasCam} names=${snap.frames.map((f) => f.name).join(",") || "none"}`,
+          );
           const lines: string[] = [
             "UMA LIVE CAMERA & SCREEN VISION IS ACTIVE RIGHT NOW (zero recording needed — you can see live):",
             hasCam

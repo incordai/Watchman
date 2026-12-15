@@ -18,6 +18,7 @@ import {
   X,
 } from "../../../shared/ui/icons";
 import { isWebClient } from "../../../platform/web/mode";
+import { appLog } from "../../../shared/appLog";
 import {
   callIncuTool,
   captureLiveDesktopFrame,
@@ -96,10 +97,29 @@ export interface WatchmanLiveStageProps {
   onClose: () => void;
 }
 
-const DEFAULT_TILE_W = 248;
-const DEFAULT_TILE_H = 186;
-const UMA_TILE_SIZE = 228;
+const DEFAULT_TILE_W = 264;
+const UMA_TILE_SIZE = 216;
 const DESKTOP_CAPTURE_POLL_MS = 1200;
+
+async function attachStreamToVideoElement(video: HTMLVideoElement, stream: MediaStream): Promise<void> {
+  video.srcObject = stream;
+  video.muted = true;
+  video.playsInline = true;
+  if (video.readyState < 1 || video.videoWidth === 0) {
+    await new Promise<void>((resolve) => {
+      const done = () => {
+        video.removeEventListener("loadedmetadata", done);
+        video.removeEventListener("canplay", done);
+        window.clearTimeout(timer);
+        resolve();
+      };
+      const timer = window.setTimeout(done, 1500);
+      video.addEventListener("loadedmetadata", done, { once: true });
+      video.addEventListener("canplay", done, { once: true });
+    });
+  }
+  await video.play().catch(() => undefined);
+}
 
 function snapshotVideoElementJpeg(video: HTMLVideoElement | null, maxEdge: number): string | null {
   if (!video || video.readyState < 2 || !video.videoWidth || !video.videoHeight) return null;
@@ -267,7 +287,7 @@ export function WatchmanLiveStage({
         : umaState;
   const [camOn, setCamOn] = useState(false);
   const [screenOn, setScreenOn] = useState(false);
-  const [desktopScreenOn, setDesktopScreenOn] = useState(() => mode === "uma" && !isWebClient());
+  const [desktopScreenOn, setDesktopScreenOn] = useState(false);
   const [desktopWindows, setDesktopWindows] = useState<LiveDesktopWindow[]>([]);
   const [desktopWindowId, setDesktopWindowId] = useState<string>("");
   const [expanded, setExpanded] = useState(false);
@@ -319,6 +339,7 @@ export function WatchmanLiveStage({
     const stageW = containerRef.current?.clientWidth || 720;
     const stageH = containerRef.current?.clientHeight || 380;
 
+    const showingScreen = screenOn || desktopScreenOn;
     if (mode === "uma") {
       next.push(
         existing.get("uma") ?? {
@@ -326,8 +347,8 @@ export function WatchmanLiveStage({
           label: "Uma",
           kind: "uma",
           accent: "#e0734a",
-          x: Math.max(24, stageW * 0.28 - UMA_TILE_SIZE * 0.5),
-          y: Math.max(24, stageH * 0.46 - UMA_TILE_SIZE * 0.5),
+          x: showingScreen ? 18 : Math.max(24, Math.round(stageW * 0.28 - UMA_TILE_SIZE * 0.5)),
+          y: Math.max(44, stageH * 0.5 - UMA_TILE_SIZE * 0.5),
           vx: 0,
           vy: 0,
           w: UMA_TILE_SIZE,
@@ -338,24 +359,6 @@ export function WatchmanLiveStage({
       );
     }
 
-    next.push(
-      existing.get("local") ?? {
-        id: "local",
-        label: localLabel,
-        kind: "local",
-        accent: "#34d399",
-        x: Math.max(24, stageW * (mode === "uma" ? 0.68 : 0.35) - DEFAULT_TILE_W * 0.5),
-        y: Math.max(24, stageH * 0.46 - DEFAULT_TILE_H * 0.5),
-        vx: 0,
-        vy: 0,
-        w: DEFAULT_TILE_W,
-        h: DEFAULT_TILE_H,
-        scale: 1,
-        volume: 0,
-      },
-    );
-
-    const showingScreen = screenOn || desktopScreenOn;
     const selectedWin = desktopWindows.find((w) => w.id === desktopWindowId);
     const screenTileLabel = selectedWin
       ? formatDesktopWindowLabel(selectedWin)
@@ -363,8 +366,14 @@ export function WatchmanLiveStage({
         ? "Live Screen"
         : "Shared screen";
 
+    // Draw Screen BEFORE Camera so the user's Live Camera ("You") is NEVER covered or hidden by the screen tile!
     if (showingScreen) {
       const prev = existing.get("screen");
+      const screenW = Math.max(180, Math.min(264, Math.round(stageW * 0.34)));
+      const screenH = Math.round(screenW * 0.62);
+      const centerX = mode === "uma"
+        ? Math.max(UMA_TILE_SIZE + 16, Math.round((stageW - screenW) * 0.46))
+        : Math.max(24, Math.round(stageW * 0.5 - screenW * 0.5));
       next.push(
         prev
           ? { ...prev, label: screenTileLabel }
@@ -373,17 +382,43 @@ export function WatchmanLiveStage({
               label: screenTileLabel,
               kind: "screen",
               accent: "#38bdf8",
-              x: Math.max(24, stageW * 0.5 - 170),
-              y: Math.max(44, stageH * 0.15),
+              x: centerX,
+              y: Math.max(46, Math.round(stageH * 0.5 - screenH * 0.5)),
               vx: 0,
               vy: 0,
-              w: 340,
-              h: 214,
+              w: screenW,
+              h: screenH,
               scale: 1,
               volume: 0,
             },
       );
     }
+
+    // Live Camera ("You") is ALWAYS drawn LAST (on top) on the right side with zero overlap!
+    const camW = Math.max(204, Math.min(DEFAULT_TILE_W, Math.round(stageW * (showingScreen ? 0.33 : 0.38))));
+    const camH = Math.round(camW * 0.75);
+    const camX =
+      mode === "uma"
+        ? showingScreen
+          ? stageW - camW - 18
+          : Math.round(stageW * 0.68 - camW * 0.5)
+        : Math.round(stageW * 0.35 - camW * 0.5);
+    next.push(
+      existing.get("local") ?? {
+        id: "local",
+        label: localLabel,
+        kind: "local",
+        accent: "#34d399",
+        x: Math.max(24, camX),
+        y: Math.max(46, Math.round(stageH * 0.5 - camH * 0.5)),
+        vx: 0,
+        vy: 0,
+        w: camW,
+        h: camH,
+        scale: 1,
+        volume: 0,
+      },
+    );
 
     if (mode === "team") {
       const peerAccents = ["#60a5fa", "#c084fc", "#f59e0b", "#f472b6"];
@@ -461,6 +496,7 @@ export function WatchmanLiveStage({
   }, [desktopScreenOn, desktopWindowId]);
 
   // Auto-turn on Camera ("me") by default when entering Uma Live so Uma sees the user immediately!
+  // Uses the DOM-mounted `<video ref={camVideoRef}>` element so macOS WKWebView always decodes live frames.
   const autoCamStartedRef = useRef(false);
   useEffect(() => {
     if (mode !== "uma" || autoCamStartedRef.current) return;
@@ -476,20 +512,29 @@ export function WatchmanLiveStage({
           stream.getTracks().forEach((t) => t.stop());
           return;
         }
-        const video = document.createElement("video");
-        video.srcObject = stream;
-        video.muted = true;
-        video.playsInline = true;
-        await video.play();
+        const video = camVideoRef.current ?? document.createElement("video");
+        camVideoRef.current = video;
+        await attachStreamToVideoElement(video, stream);
         if (cancelled) {
+          video.srcObject = null;
           stream.getTracks().forEach((t) => t.stop());
           return;
         }
         camStreamRef.current = stream;
-        camVideoRef.current = video;
         setCamOn(true);
-      } catch {
-        // Fail-soft if camera isn't granted yet; user can tap Camera button to prompt/open settings.
+        appLog("live.camera", `auto_started w=${video.videoWidth} h=${video.videoHeight} ready=${video.readyState}`);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        appLog("live.camera", `auto_start_failed error=${msg}`);
+        if (!cancelled) {
+          if (!isWebClient() && /not\s*allowed|denied|permission/i.test(msg)) {
+            void requestPermission("camera").catch(() => undefined);
+            setBlockedPermission("camera");
+            setMediaError("Camera not allowed — grant access in Privacy › Camera, then tap Camera.");
+          } else {
+            setMediaError(`Camera unavailable: ${msg}`);
+          }
+        }
       }
     })();
     return () => {
@@ -711,13 +756,27 @@ export function WatchmanLiveStage({
         drawRoundedPath(ctx, 0, 0, tw, th, radius);
         ctx.clip();
 
-        if (tile.kind === "local" && camVideoRef.current && camVideoRef.current.readyState >= 2) {
+        if (
+          tile.kind === "local" &&
+          camOnRef.current &&
+          camVideoRef.current &&
+          camVideoRef.current.srcObject &&
+          camVideoRef.current.readyState >= 2 &&
+          camVideoRef.current.videoWidth > 0
+        ) {
           ctx.save();
           ctx.translate(tw, 0);
           ctx.scale(-1, 1);
           ctx.drawImage(camVideoRef.current, 0, 0, tw, th);
           ctx.restore();
-        } else if (tile.kind === "screen" && screenVideoRef.current && screenVideoRef.current.readyState >= 2) {
+        } else if (
+          tile.kind === "screen" &&
+          screenOnRef.current &&
+          screenVideoRef.current &&
+          screenVideoRef.current.srcObject &&
+          screenVideoRef.current.readyState >= 2 &&
+          screenVideoRef.current.videoWidth > 0
+        ) {
           ctx.drawImage(screenVideoRef.current, 0, 0, tw, th);
         } else if (tile.kind === "screen" && desktopImageRef.current && desktopImageRef.current.complete && desktopImageRef.current.naturalWidth > 0) {
           ctx.drawImage(desktopImageRef.current, 0, 0, tw, th);
@@ -735,7 +794,7 @@ export function WatchmanLiveStage({
         }
 
         // Bottom-left crisp name badge for video tiles.
-        if (tile.kind === "screen" || (tile.kind === "local" && camOn)) {
+        if (tile.kind === "screen" || (tile.kind === "local" && camOnRef.current)) {
           ctx.fillStyle = "rgba(0, 0, 0, 0.58)";
           ctx.beginPath();
           ctx.roundRect(10, th - 30, Math.min(tw - 20, tile.label.length * 7.5 + 18), 22, 6);
@@ -759,7 +818,7 @@ export function WatchmanLiveStage({
       cancelAnimationFrame(raf);
       observer?.disconnect();
     };
-  }, [camOn]);
+  }, []);
 
   // Zoom-style safety: auto-flush & save any active recording on window close / page unload!
   useEffect(() => {
@@ -877,24 +936,23 @@ export function WatchmanLiveStage({
     if (camOn) {
       camStreamRef.current?.getTracks().forEach((t) => t.stop());
       camStreamRef.current = null;
-      camVideoRef.current = null;
+      if (camVideoRef.current) camVideoRef.current.srcObject = null;
       setCamOn(false);
       return;
     }
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
-        video: { width: { ideal: 640 }, height: { ideal: 480 }, facingMode: "user" },
+        video: { width: { ideal: 960 }, height: { ideal: 720 }, facingMode: "user" },
       });
-      const video = document.createElement("video");
-      video.srcObject = stream;
-      video.muted = true;
-      video.playsInline = true;
-      await video.play();
-      camStreamRef.current = stream;
+      const video = camVideoRef.current ?? document.createElement("video");
       camVideoRef.current = video;
+      await attachStreamToVideoElement(video, stream);
+      camStreamRef.current = stream;
       setCamOn(true);
+      appLog("live.camera", `manual_started w=${video.videoWidth} h=${video.videoHeight} ready=${video.readyState}`);
     } catch (err) {
       const msg = err instanceof Error ? err.message : "Camera permission denied";
+      appLog("live.camera", `manual_failed error=${msg}`);
       if (!isWebClient() && /not\s*allowed|denied|permission/i.test(msg)) {
         void requestPermission("camera").catch(() => undefined);
         setBlockedPermission("camera");
@@ -914,25 +972,22 @@ export function WatchmanLiveStage({
     if (screenOn) {
       screenStreamRef.current?.getTracks().forEach((t) => t.stop());
       screenStreamRef.current = null;
-      screenVideoRef.current = null;
+      if (screenVideoRef.current) screenVideoRef.current.srcObject = null;
       recorderRef.current?.removeAudioSource("screen-audio");
       setScreenOn(false);
       return;
     }
     try {
       const stream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: true });
-      const video = document.createElement("video");
-      video.srcObject = stream;
-      video.muted = true;
-      video.playsInline = true;
-      await video.play();
+      const video = screenVideoRef.current ?? document.createElement("video");
+      screenVideoRef.current = video;
+      await attachStreamToVideoElement(video, stream);
       stream.getVideoTracks()[0]?.addEventListener("ended", () => {
         screenStreamRef.current = null;
-        screenVideoRef.current = null;
+        if (screenVideoRef.current) screenVideoRef.current.srcObject = null;
         setScreenOn(false);
       });
       screenStreamRef.current = stream;
-      screenVideoRef.current = video;
       recorderRef.current?.addAudioStream("screen-audio", "Screen audio", stream);
       setScreenOn(true);
     } catch (err) {
@@ -1148,6 +1203,24 @@ export function WatchmanLiveStage({
           <X className="h-3.5 w-3.5" />
         </button>
       </div>
+
+      {/* DOM-mounted hidden media sinks so macOS WKWebView/Safari always decodes live camera & screen frames */}
+      <video
+        ref={camVideoRef}
+        autoPlay
+        muted
+        playsInline
+        aria-hidden="true"
+        className="pointer-events-none fixed right-0 bottom-0 h-[2px] w-[2px] opacity-[0.01]"
+      />
+      <video
+        ref={screenVideoRef}
+        autoPlay
+        muted
+        playsInline
+        aria-hidden="true"
+        className="pointer-events-none fixed right-0 bottom-0 h-[2px] w-[2px] opacity-[0.01]"
+      />
 
       {/* Spatial Canvas */}
       <canvas

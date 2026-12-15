@@ -3,7 +3,10 @@
 //
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
+import { invoke, isTauri } from "@tauri-apps/api/core";
 import type { AgentModel } from "../../../../features/sessions/model/models";
+import type { Attachment } from "../../../../features/sessions/model/session";
+import { appLog } from "../../../../shared/appLog";
 import { abortTextPromptRace } from "../../core/abortTextPrompt";
 import {
   execChild,
@@ -35,14 +38,92 @@ const MODEL_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 let nextId = 0;
 const running = new Set<string>();
 
-export function agyTextArgs(model?: string, modelSettings?: Record<string, string>): string[] {
+export function agyTextArgs(
+  model?: string,
+  modelSettings?: Record<string, string>,
+  addDirs: readonly string[] = [],
+): string[] {
   const id = agyModelArg(model, modelSettings);
+  const dirArgs: string[] = [];
+  for (const dir of addDirs) {
+    const clean = dir.trim();
+    if (clean && !clean.startsWith("-")) {
+      dirArgs.push("--add-dir", clean);
+    }
+  }
   return [
     "--input-format=stream-json",
     "--output-format=stream-json",
     "--disable-slash-commands",
+    ...dirArgs,
     ...(id ? ["--model", id] : []),
   ];
+}
+
+function parentDirOf(filePath: string): string {
+  const idx = Math.max(filePath.lastIndexOf("/"), filePath.lastIndexOf("\\"));
+  return idx > 0 ? filePath.slice(0, idx) : "";
+}
+
+function extForMime(mimeType: string): string {
+  if (/png/i.test(mimeType)) return "png";
+  if (/webp/i.test(mimeType)) return "webp";
+  return "jpg";
+}
+
+function safeVisionFilename(rawName: string, mimeType: string, idx: number): string {
+  const base = rawName
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9._-]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 64);
+  const ext = extForMime(mimeType);
+  const stem = base.replace(/\.(?:jpe?g|png|webp)$/i, "") || `live-frame-${idx}`;
+  return `${stem}-${Date.now()}-${idx}.${ext}`;
+}
+
+async function prepareAgyVisionFiles(
+  images: readonly Attachment[] | undefined,
+): Promise<{ addDirs: string[]; promptPrefix: string }> {
+  if (!images || images.length === 0) return { addDirs: [], promptPrefix: "" };
+  const resolved: Array<{ path: string; name: string }> = [];
+  const dirs = new Set<string>();
+
+  for (let i = 0; i < images.length; i++) {
+    const img = images[i]!;
+    let filePath = img.path?.trim() || "";
+    if (!filePath && img.data && isTauri()) {
+      try {
+        const filename = safeVisionFilename(img.name, img.mimeType, i);
+        filePath = await invoke<string>("live_vision_save_frame", {
+          filename,
+          dataBase64: img.data,
+        });
+      } catch {
+        // Ignore single frame write error; continue with remaining frames.
+      }
+    }
+    if (filePath) {
+      resolved.push({ path: filePath, name: img.name });
+      const dir = parentDirOf(filePath);
+      if (dir) dirs.add(dir);
+    }
+  }
+
+  if (resolved.length === 0) return { addDirs: [], promptPrefix: "" };
+  appLog(
+    "chat.antigravity.vision",
+    `frames=${resolved.length} names=${resolved.map((r) => r.name).join(",")}`,
+  );
+  const promptPrefix = [
+    "ATTACHED LIVE / IMAGE FILES — MUST CALL `read_file` ON EVERY PATH BELOW FIRST BEFORE ANSWERING SO YOU CAN VISUALLY SEE THEM:",
+    ...resolved.map((r, idx) => `${idx + 1}. ${r.path} (${r.name})`),
+    "Describe what you ACTUALLY see in those image(s) directly — never say you cannot see the camera or image.",
+    "",
+  ].join("\n");
+
+  return { addDirs: [...dirs], promptPrefix };
 }
 
 /**
@@ -229,6 +310,7 @@ export async function runAntigravityTextPrompt(input: TextPromptInput): Promise<
     );
   });
   try {
+    const vision = await prepareAgyVisionFiles(input.attachments);
     // Every reply runs in agy's own home (or the isolated profile when an
     // account is chosen), where its sign-in is (the owner on the Mac, 2026-11-17:
     // a home of its own lost agy's login). A Chat page reply still reaches only
@@ -237,13 +319,13 @@ export async function runAntigravityTextPrompt(input: TextPromptInput): Promise<
     await spawnChild(
       childId,
       path,
-      agyTextArgs(input.model, input.modelSettings),
+      agyTextArgs(input.model, input.modelSettings, vision.addDirs),
       input.cwd,
       { provider: "antigravity", id: input.providerAccountId ?? "default" },
       "agy",
       {},
     );
-    await writeChild(childId, agyUserLine(input.prompt));
+    await writeChild(childId, agyUserLine(vision.promptPrefix ? `${vision.promptPrefix}\n${input.prompt}` : input.prompt));
     const text = await Promise.race([finished, timeout, ...(abort.promise ? [abort.promise] : [])]);
     if (!text) throw new Error("Antigravity returned an empty reply.");
     return text;

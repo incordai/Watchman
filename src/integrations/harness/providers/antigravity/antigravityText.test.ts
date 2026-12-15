@@ -40,6 +40,15 @@ describe("agy one-shot chat", () => {
       "--output-format=stream-json",
       "--disable-slash-commands",
     ]);
+    expect(agyTextArgs("gemini-4-hydrogen", {}, ["/tmp/watchman-live-vision", "--bad-flag"])).toEqual([
+      "--input-format=stream-json",
+      "--output-format=stream-json",
+      "--disable-slash-commands",
+      "--add-dir",
+      "/tmp/watchman-live-vision",
+      "--model",
+      "gemini-4-hydrogen",
+    ]);
   });
 
   it("sends the prompt as one stdin line, newlines and all", () => {

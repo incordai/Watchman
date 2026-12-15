@@ -58,9 +58,13 @@ describe("files added to a chat message", () => {
     expect(claude.images.map((f) => f.name)).toEqual(["shot.png"]);
     expect(claude.refused).toEqual([]);
 
+    const agy = await readChatFiles([image], "antigravity", "Antigravity", readText);
+    expect(agy.images.map((f) => f.name)).toEqual(["shot.png"]);
+    expect(agy.refused).toEqual([]);
+
     const local = await readChatFiles([image], "local", "Incord Mini", readText);
     expect(local.images).toEqual([]);
-    expect(local.refused).toEqual([{ name: "shot.png", why: "Incord Mini can't see images; Claude and Codex can" }]);
+    expect(local.refused).toEqual([{ name: "shot.png", why: "Incord Mini can't see images; Claude, Codex, and Antigravity can" }]);
   });
 
   it("refuses, with the reason, a file it can't read and a folder", async () => {

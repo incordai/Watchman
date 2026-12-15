@@ -20,6 +20,7 @@ use std::path::{Component, Path, PathBuf};
 use base64::Engine as _;
 
 const FOLDER_NAME: &str = "Watchman Live";
+const VISION_TEMP_FOLDER: &str = "watchman-live-vision";
 
 fn home_dir() -> Result<PathBuf, String> {
     std::env::var_os("HOME")
@@ -91,6 +92,54 @@ fn ensure_path_inside_recordings_dir(dir: &Path, candidate: &Path) -> Result<Pat
         .ok_or_else(|| "Invalid recording filename.".to_string())?;
     let clean = sanitize_recording_filename(file_name)?;
     Ok(canonical_dir.join(clean))
+}
+
+pub(crate) fn sanitize_vision_filename(raw: &str) -> Result<String, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.len() > 140 {
+        return Err("Vision frame filename must be 1–140 characters.".to_string());
+    }
+    let path = Path::new(trimmed);
+    let mut comps = path.components();
+    let Some(Component::Normal(name)) = comps.next() else {
+        return Err("Vision frame filename must not contain directory traversal.".to_string());
+    };
+    if comps.next().is_some() {
+        return Err("Vision frame filename must be a plain filename without slashes.".to_string());
+    }
+    let clean = name.to_string_lossy();
+    let lower = clean.to_ascii_lowercase();
+    if !(lower.ends_with(".jpg")
+        || lower.ends_with(".jpeg")
+        || lower.ends_with(".png")
+        || lower.ends_with(".webp"))
+    {
+        return Err("Vision frame filename must end with .jpg, .jpeg, .png, or .webp.".to_string());
+    }
+    if !clean
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+    {
+        return Err("Vision frame filename contains unsupported characters.".to_string());
+    }
+    Ok(clean.into_owned())
+}
+
+#[tauri::command]
+pub(crate) fn live_vision_save_frame(
+    filename: String,
+    data_base64: String,
+) -> Result<String, String> {
+    let dir = std::env::temp_dir().join(VISION_TEMP_FOLDER);
+    fs::create_dir_all(&dir)
+        .map_err(|e| format!("Failed to create live vision frame folder: {e}"))?;
+    let clean = sanitize_vision_filename(&filename)?;
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(data_base64.trim())
+        .map_err(|e| format!("Invalid base64 vision frame: {e}"))?;
+    let full = dir.join(clean);
+    fs::write(&full, &bytes).map_err(|e| format!("Failed to write live vision frame: {e}"))?;
+    Ok(full.to_string_lossy().into_owned())
 }
 
 #[tauri::command]
@@ -185,5 +234,25 @@ mod tests {
         assert!(ensure_path_inside_recordings_dir(&live_dir, &outside).is_err());
 
         let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn sanitizes_vision_frame_filenames_and_saves_frame() {
+        assert_eq!(
+            sanitize_vision_filename("live-camera-me.jpg").unwrap(),
+            "live-camera-me.jpg"
+        );
+        assert!(sanitize_vision_filename("../secret.jpg").is_err());
+        assert!(sanitize_vision_filename("frame.exe").is_err());
+
+        let saved = live_vision_save_frame(
+            format!("test-frame-{}.jpg", std::process::id()),
+            base64::engine::general_purpose::STANDARD.encode(b"\xff\xd8\xff\xd9"),
+        )
+        .unwrap();
+        let path = PathBuf::from(&saved);
+        assert!(path.exists());
+        assert_eq!(fs::read(&path).unwrap(), b"\xff\xd8\xff\xd9");
+        let _ = fs::remove_file(&path);
     }
 }

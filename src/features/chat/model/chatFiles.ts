@@ -28,8 +28,8 @@ export const LOCAL_FILES_CHARS = 4_000;
 /** A file on a chat message: the attachment as shown, and the text read from it. */
 export type ChatFile = Attachment & { text?: string };
 
-/** The chat models that are sent images (as image blocks: claudeProtocol.ts, codexProtocol.ts). */
-const SEES_IMAGES: ReadonlySet<ChatHarness> = new Set(["claude", "codex"]);
+/** The chat models that are sent images (Claude/Codex inline blocks, Antigravity via read_file + --add-dir). */
+const SEES_IMAGES: ReadonlySet<ChatHarness> = new Set(["claude", "codex", "antigravity"]);
 
 export const chatSeesImages = (harness: ChatHarness): boolean => SEES_IMAGES.has(harness);
 
@@ -90,7 +90,7 @@ export async function readChatFiles(
       }
     } else if (isVisionImage(file.mimeType)) {
       if (!chatSeesImages(harness)) {
-        out.refused.push({ name: file.name, why: `${harnessName} can't see images; Claude and Codex can` });
+        out.refused.push({ name: file.name, why: `${harnessName} can't see images; Claude, Codex, and Antigravity can` });
       } else if (!file.data) {
         out.refused.push({ name: file.name, why: "the image couldn't be read" });
       } else {
