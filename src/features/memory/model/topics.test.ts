@@ -48,6 +48,17 @@ describe("what the Topics page lists", () => {
   it("names a space by its id when it has no name", () => {
     expect(parseRegistrySpaces({ spaces: [{ id: "x" }] })).toEqual([{ id: "x", name: "x", lastActivityMs: 0 }]);
   });
+
+  it("hides Watchman's internal chat-workspace scratch folder from code projects", () => {
+    const rows = parseRegistryProjects({
+      projects: [
+        { id: "chat-workspace-6g8se8", name: "chat-workspace", retired: false, last_activity_ms: 99 },
+        { id: "inveda-8sxwp9", name: "inveda", retired: false, last_activity_ms: 50 },
+        { id: "old-1", name: "old", retired: true, last_activity_ms: 10 },
+      ],
+    });
+    expect(rows.map((r) => r.id)).toEqual(["inveda-8sxwp9"]);
+  });
 });
 
 describe("a project's topics", () => {

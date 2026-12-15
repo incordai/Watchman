@@ -83,7 +83,6 @@ export function Gauge({
   value,
   max,
   label,
-  sub,
   color,
   size = 108,
   delay = 0,
@@ -92,7 +91,6 @@ export function Gauge({
   value: number;
   max: number;
   label: string;
-  sub?: string;
   color: string;
   size?: number;
   /** Stagger between dials so the panel powers on in a cascade. */
@@ -210,21 +208,14 @@ export function Gauge({
           })}
         </svg>
         <div className="absolute inset-0 grid place-items-center text-center">
-          <div>
-            <div
-              className="text-[22px] font-bold leading-none tabular-nums text-content"
-              style={{
-                textShadow: hover ? `0 0 14px ${color}` : "none",
-                transition: "text-shadow 220ms ease-out",
-              }}
-            >
-              {format(p * max)}
-            </div>
-            {sub ? (
-              <div className="mt-1 text-[9.5px] tracking-[0.04em] text-content/45">
-                {sub}
-              </div>
-            ) : null}
+          <div
+            className="text-[22px] font-bold leading-none tabular-nums text-content"
+            style={{
+              textShadow: hover ? `0 0 14px ${color}` : "none",
+              transition: "text-shadow 220ms ease-out",
+            }}
+          >
+            {format(p * max)}
           </div>
         </div>
       </div>

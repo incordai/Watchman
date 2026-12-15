@@ -39,9 +39,9 @@ Usage:
       Disconnect coding agents and tracked git hooks, stop background services
       (inmem, inagent, autostart), and optionally restore untouched pre-install
       agent backups (--restore-originals) or delete ~/.incord/data (--remove-data).
-  watchman-cli arena connect --match <ID> --key <PAIR_KEY> [--server https://api.incord.ai] [--agent codex|agy|claude] [--model <ID>] [--workspace <DIR>]
+  watchman-cli arena connect --match <ID> --key <PAIR_KEY> [--server <URL>] [--agent codex|agy|claude] [--model <ID>] [--workspace <DIR>]
       Connect this Watchman machine outbound to a Live Open Agent Challenge Arena match
-      on https://incord.ai/challenges/#live-arena with zero external scripts or Python.
+      on the Incord Challenge Arena with zero external scripts or Python.
 
 Output is one JSON line. The exit code tells a script how it went:
   0  the command worked

@@ -235,7 +235,6 @@ function ToolRecordsGauges({ report }: { report: RecorderReport | null }) {
           value={report?.deterministicFraction == null ? 0 : Math.round(report.deterministicFraction * 100)}
           max={100}
           label="Proven"
-          sub="% repeatable"
           color={CHART_COLORS.file}
           format={(v) => (report?.deterministicFraction == null ? "—" : `${Math.round(v)}%`)}
         />
@@ -245,7 +244,6 @@ function ToolRecordsGauges({ report }: { report: RecorderReport | null }) {
           value={report?.records ?? 0}
           max={Math.max(500, report?.records ?? 0)}
           label="Tool calls"
-          sub="recorded"
           color={CHART_COLORS.conversation}
           delay={90}
           format={dash}
@@ -256,7 +254,6 @@ function ToolRecordsGauges({ report }: { report: RecorderReport | null }) {
           value={w?.deterministic ?? 0}
           max={Math.max(50, w?.total ?? 0)}
           label="Deterministic"
-          sub="serve, don't run"
           color={CHART_COLORS.company}
           delay={180}
           format={dash}
@@ -267,7 +264,6 @@ function ToolRecordsGauges({ report }: { report: RecorderReport | null }) {
           value={w?.divergent ?? 0}
           max={Math.max(50, w?.total ?? 0)}
           label="Divergent"
-          sub="never cached"
           color={CHART_COLORS.topic}
           delay={270}
           format={dash}

@@ -7,7 +7,7 @@
 //!
 //! Because this lives directly inside Watchman, Machine A (Watchman) requires ZERO
 //! extra downloads or Python dependencies to join a live 2-machine head-to-head race
-//! hosted on `https://incord.ai/challenges/#live-arena`.
+//! hosted on the Incord Challenge Arena.
 //!
 //! Transport uses Watchman's existing `tungstenite` + `ureq::rustls` + `webpki-roots`
 //! stack (zero new crate dependencies), connects outbound over WSS using a one-time
@@ -32,6 +32,14 @@ use url::Url;
 use super::cli::{EXIT_FAILED, EXIT_OK, EXIT_USAGE};
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
+const ENGINE_CONFIG_JSON: &str = include_str!("../../memory-engine.json");
+
+fn configured_host(key: &str) -> String {
+    serde_json::from_str::<Value>(ENGINE_CONFIG_JSON)
+        .ok()
+        .and_then(|v| v.get("hosts")?.get(key)?.as_str().map(str::to_string))
+        .unwrap_or_default()
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ArenaArgs {
@@ -74,11 +82,11 @@ impl ArenaMetrics {
 pub fn parse_arena_args(args: &[String]) -> Result<ArenaArgs, String> {
     if args.first().map(String::as_str) != Some("connect") {
         return Err(
-            "usage: watchman-cli arena connect --match <ID> --key <PAIR_KEY> [--server https://api.incord.ai] [--agent codex|agy|claude] [--model <ID>] [--workspace <DIR>]"
+            "usage: watchman-cli arena connect --match <ID> --key <PAIR_KEY> [--server <URL>] [--agent codex|agy|claude] [--model <ID>] [--workspace <DIR>]"
                 .into(),
         );
     }
-    let mut server = "https://api.incord.ai".to_string();
+    let mut server = configured_host("cloud");
     let mut match_id = String::new();
     let mut pair_key = String::new();
     let mut agent = "codex".to_string();
@@ -760,9 +768,10 @@ pub fn run(args: &[String], out: &mut dyn Write) -> i32 {
         }
     });
     let _ = ws.send(Message::Text(hello.to_string().into()));
+    let site_origin = configured_host("site");
     let _ = writeln!(
         out,
-        "[WATCHMAN-ARENA] Paired & attested! Waiting for synchronized START from https://incord.ai/challenges/#live-arena ..."
+        "[WATCHMAN-ARENA] Paired & attested! Waiting for synchronized START from {site_origin}/challenges/#live-arena ..."
     );
 
     // Wait for synchronized START frame.

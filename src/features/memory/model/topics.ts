@@ -87,11 +87,14 @@ export const ITEMS_PER_STORE = 5;
 const str = (value: unknown) => (typeof value === "string" ? value : "");
 const num = (value: unknown) => (typeof value === "number" && Number.isFinite(value) ? value : 0);
 
+const isInternalChatWorkspace = (id: string, name: string) =>
+  name.toLowerCase() === "chat-workspace" || id.toLowerCase().startsWith("chat-workspace-");
+
 /** The live projects, most recently active first (`GET /v1/memory/registry/projects`). */
 export function parseRegistryProjects(body: unknown): RegistryProject[] {
   return list(record(body).projects)
     .map(record)
-    .filter((p) => str(p.id) && p.retired !== true)
+    .filter((p) => str(p.id) && p.retired !== true && !isInternalChatWorkspace(str(p.id), str(p.name)))
     .map((p) => ({ id: str(p.id), name: str(p.name) || str(p.id), lastActivityMs: num(p.last_activity_ms) }))
     .sort((a, b) => b.lastActivityMs - a.lastActivityMs);
 }

@@ -26,6 +26,14 @@ describe("tool records", () => {
       { task: "proj-memory", name: "Memory", records: 28440, lastCapturedMs: 5, isProject: true, folders: ["proj-memory"] },
     ]);
     expect(parseProjects({ tasks: [{ task: "D:/x", records: 1 }] })[0]).toMatchObject({ task: "D:/x", name: "D:/x" });
+    expect(
+      parseProjects({
+        projects: [
+          { task: "chat-workspace-6g8se8", name: "chat-workspace", records: 5, last_captured_ms: 9, is_project: true, folders: [] },
+          { task: "inveda-8sxwp9", name: "inveda", records: 3, last_captured_ms: 8, is_project: true, folders: [] },
+        ],
+      }).map((p) => p.task),
+    ).toEqual(["inveda-8sxwp9"]);
   });
 
   it("reads the report's proof figures", () => {

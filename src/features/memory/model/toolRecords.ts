@@ -46,7 +46,12 @@ export function parseProjects(body: unknown): RecordedProject[] {
         folders: list(p.folders).filter((f): f is string => typeof f === "string"),
       };
     })
-    .filter((p) => p.task !== "");
+    .filter(
+      (p) =>
+        p.task !== "" &&
+        p.name.toLowerCase() !== "chat-workspace" &&
+        !p.task.toLowerCase().startsWith("chat-workspace-"),
+    );
 }
 
 export interface RecorderReport {
