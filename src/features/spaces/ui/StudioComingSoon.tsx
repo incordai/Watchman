@@ -76,7 +76,7 @@ export function StudioComingSoon({
           <span
             key={`${w.text}-${idx}`}
             data-falling-word
-            className={`design-falling-word rounded-full border px-2.5 py-0.5 font-mono text-[11px] tracking-wide ${
+            className={`design-falling-word rounded-md border px-2.5 py-0.5 font-mono text-[11px] tracking-wide ${
               w.accent
                 ? "border-accent/35 bg-accent/10 text-accent"
                 : "border-content/10 bg-content/[0.04] text-content/55"
@@ -113,7 +113,7 @@ export function StudioComingSoon({
           <X className="size-3.5" />
         </button>
 
-        <div className="mb-2.5 inline-flex items-center gap-1.5 rounded-full border border-accent/30 bg-accent/10 px-3 py-1 text-[11px] font-medium tracking-wider text-accent uppercase">
+        <div className="mb-2.5 inline-flex items-center gap-1.5 rounded-md border border-accent/30 bg-accent/10 px-3 py-1 text-[11px] font-medium tracking-wider text-accent uppercase">
           <Sparkles className="size-3.5" />
           <span>{badge}</span>
         </div>

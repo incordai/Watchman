@@ -8,6 +8,7 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AgentsStudioView } from "./AgentsStudioView";
+import { CompaniesPage } from "./CompaniesPage";
 import { CompanyStudioView } from "./CompanyStudioView";
 import { SpacesView } from "./SpacesView";
 
@@ -110,5 +111,17 @@ describe("CompanyStudioView", () => {
       ),
     );
     expect(host.querySelector("[data-app-company-studio]")).not.toBeNull();
+  });
+});
+
+describe("CompaniesPage (Settings)", () => {
+  it("shows Coming Soon and does not allow creating a company in Settings", () => {
+    act(() => root.render(createElement(CompaniesPage, {})));
+    expect(host.querySelector("[data-settings-companies-coming-soon]")).not.toBeNull();
+    expect(host.textContent).toContain("Coming Soon");
+    expect(host.querySelector("form")).toBeNull();
+    expect(host.querySelector("input")).toBeNull();
+    expect(host.textContent).not.toContain("New company");
+    expect(host.textContent).not.toContain("Create company");
   });
 });

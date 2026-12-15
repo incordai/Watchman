@@ -15,9 +15,7 @@ import {
   MessageSquare,
   Plus,
   Settings,
-  Sparkles,
   User,
-  Zap,
 } from "../../../shared/ui/icons";
 import { WorkBlob, type BlobColours, type WorkState } from "../../voice/ui/blob/WorkBlob";
 import { StudioComingSoon } from "./StudioComingSoon";
@@ -225,7 +223,7 @@ export function CompanyStudioView({
       data-app-company-studio
       className="flex min-h-0 min-w-0 flex-1 flex-col text-content"
     >
-      {/* Top Window Header (matches DesignView) */}
+      {/* Top Window Header (single source of page title + company settings) */}
       <div
         className="flex h-10 shrink-0 select-none items-center border-b border-stroke"
         data-tauri-drag-region="deep"
@@ -243,21 +241,34 @@ export function CompanyStudioView({
             <span className="truncate">{activeDept ? activeDept.name : "Executive Boardroom"}</span>
           </span>
         </div>
+        <button
+          type="button"
+          aria-label="Company settings"
+          title="Company settings (Coming Soon)"
+          onClick={() =>
+            triggerComingSoon(
+              "Company Settings",
+              "Set global spending limits, approval rules, and shared connectors across every department — coming soon.",
+            )
+          }
+          className="mr-1.5 grid size-7 shrink-0 place-items-center rounded-md text-content/55 transition-colors hover:bg-content/10 hover:text-content"
+        >
+          <Settings className="size-3.5" strokeWidth={1.75} />
+        </button>
         {titleActions ? <WorkspaceTitleActions {...titleActions} /> : null}
         {IS_MAC ? null : <WindowControls />}
       </div>
 
       <div className="relative flex min-h-0 min-w-0 flex-1">
-        {/* Left Studio Sidebar */}
+        {/* Left Sidebar */}
         <aside
           aria-label="Company departments"
-          className="flex w-[248px] shrink-0 flex-col border-r border-stroke bg-content/[0.02] p-2.5"
+          className="flex w-[240px] shrink-0 flex-col border-r border-stroke bg-content/[0.02] p-2.5"
         >
-          {/* Top Tabs */}
           <div
             role="tablist"
             aria-label="Company views"
-            className="grid grid-cols-3 gap-0.5 rounded-lg border border-content/10 bg-content/4 p-0.5"
+            className="grid grid-cols-3 gap-0.5 rounded-lg bg-content/[0.05] p-0.5"
           >
             {(
               [
@@ -276,7 +287,7 @@ export function CompanyStudioView({
                   onClick={() => setActiveTab(tab.id)}
                   className={`inline-flex h-7 items-center justify-center rounded-md px-1.5 text-[12px] font-medium transition-colors ${
                     selected
-                      ? "bg-selection text-content shadow-xs"
+                      ? "bg-selection text-content"
                       : "text-content/55 hover:bg-content/5 hover:text-content"
                   }`}
                 >
@@ -295,17 +306,13 @@ export function CompanyStudioView({
                 "Spin up a dedicated company workspace with shared boardroom memory, finance/marketing/HR bots, and role permissions — coming soon.",
               )
             }
-            className="mt-2.5 inline-flex h-8 w-full items-center justify-center gap-1.5 rounded-lg border border-accent/35 bg-accent/12 px-3 text-[12px] font-semibold text-accent transition-colors hover:bg-accent/20"
+            className="mt-2.5 inline-flex h-8 w-full items-center justify-center gap-1.5 rounded-lg bg-accent/15 px-3 text-[12px] font-semibold text-accent transition-colors hover:bg-accent/25"
           >
             <Plus className="size-3.5" strokeWidth={2} />
             <span>New Company</span>
           </button>
 
-          {/* Shared Boardroom Channel */}
           <div className="mt-3">
-            <div className="px-2 pb-1 text-[10.5px] font-semibold tracking-wider text-content/45 uppercase">
-              Shared Space
-            </div>
             <button
               type="button"
               onClick={() => {
@@ -319,14 +326,13 @@ export function CompanyStudioView({
               }`}
             >
               <MessageSquare className="size-3.5 shrink-0 text-accent" strokeWidth={1.75} />
-              <span className="min-w-0 flex-1 truncate">All-Hands Boardroom</span>
-              <span className="rounded-full bg-accent/15 px-1.5 py-0.5 text-[10px] font-semibold text-accent">
-                5 bots
+              <span className="min-w-0 flex-1 truncate">Boardroom</span>
+              <span className="rounded-md bg-accent/15 px-1.5 py-0.5 text-[10px] font-semibold text-accent">
+                5
               </span>
             </button>
           </div>
 
-          {/* Departments List with Color Blobs & Settings gear */}
           <div className="mt-3 flex-1 overflow-y-auto">
             <div className="flex items-center justify-between px-2 pb-1">
               <span className="text-[10.5px] font-semibold tracking-wider text-content/45 uppercase">
@@ -366,11 +372,8 @@ export function CompanyStudioView({
                     >
                       <span
                         aria-hidden="true"
-                        className="size-2.5 shrink-0 rounded-full"
-                        style={{
-                          background: dept.dotColor,
-                          boxShadow: `0 0 8px rgba(${dept.colours.ac}, 0.65)`,
-                        }}
+                        className="size-2 shrink-0 rounded-[3px]"
+                        style={{ background: dept.dotColor }}
                       />
                       <span className="min-w-0 flex-1 truncate text-[12.5px]">{dept.name}</span>
                       <span className="truncate text-[10px] text-content/45">{dept.kpiValue}</span>
@@ -394,65 +397,41 @@ export function CompanyStudioView({
               })}
             </ul>
           </div>
-
-          <div className="mt-2 rounded-xl border border-content/10 bg-content/[0.03] p-2.5 text-[11px] leading-relaxed text-content/60">
-            <div className="flex items-center gap-1.5 font-semibold text-content/85">
-              <Sparkles className="size-3.5 text-accent" />
-              <span>Shared Boardroom Brain</span>
-            </div>
-            <p className="mt-1">
-              Every department bot sees the same boardroom thread so Finance, Marketing, HR &amp; Ops stay aligned automatically.
-            </p>
-          </div>
         </aside>
 
-        {/* Main Company Stage */}
+        {/* Main Stage — Base -> ONE Card Level Only (Zero box-in-box, blobs strictly on top, no duplicate page title) */}
         <main className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-          <div className="flex-1 overflow-y-auto px-6 py-5">
-            <div className="mx-auto max-w-6xl space-y-5">
-              {/* Connected Department Blobs Roster Strip */}
-              <section
+          <div className="flex-1 overflow-y-auto p-5">
+            <div className="mx-auto max-w-6xl space-y-4">
+              {/* Row 1: 5 Department Cards directly on page base (blob strictly on top, never covering heading) */}
+              <div
                 aria-label="Department bots"
-                className="rounded-2xl border border-content/10 bg-content/[0.03] p-4"
+                className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5"
               >
-                <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-                  <div>
-                    <div className="inline-flex items-center gap-1.5 rounded-full border border-accent/30 bg-accent/10 px-2.5 py-0.5 text-[10px] font-semibold tracking-wider text-accent uppercase">
-                      <Sparkles className="size-3" />
-                      <span>AI Company HQ · Preview</span>
-                    </div>
-                    <h1 className="mt-1 text-[18px] font-semibold tracking-tight text-content">
-                      Connected Departments &amp; Shared Boardroom
-                    </h1>
-                  </div>
-                  <button
-                    type="button"
+                {DEPARTMENTS.map((dept) => (
+                  <div
+                    key={dept.id}
+                    data-company-dept-blob={dept.id}
                     onClick={() =>
                       triggerComingSoon(
-                        "Company Settings",
-                        "Set global spending limits, approval rules, and shared connectors across every department — coming soon.",
+                        `${dept.name} (${dept.leadBot})`,
+                        `${dept.mission} Interactive department workspaces are coming soon.`,
                       )
                     }
-                    className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-content/15 bg-content/[0.04] px-3 text-[12px] font-medium text-content/80 hover:bg-content/10"
+                    className="group relative flex cursor-pointer flex-col overflow-hidden rounded-xl border border-content/10 bg-content/[0.03] p-3 text-center transition-colors hover:border-accent/40 hover:bg-content/[0.05]"
                   >
-                    <Settings className="size-3.5" />
-                    <span>Company Controls</span>
-                  </button>
-                </div>
-
-                <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
-                  {DEPARTMENTS.map((dept) => (
-                    <div
-                      key={dept.id}
-                      data-company-dept-blob={dept.id}
-                      onClick={() =>
-                        triggerComingSoon(
-                          `${dept.name} (${dept.leadBot})`,
-                          `${dept.mission} Interactive department workspaces are coming soon.`,
-                        )
-                      }
-                      className="group relative flex cursor-pointer flex-col items-center rounded-xl border border-content/10 bg-content/[0.03] p-3 text-center transition-all hover:border-accent/40 hover:bg-content/[0.06]"
-                    >
+                    {/* Dedicated clipped blob zone strictly at top */}
+                    <div className="relative flex h-[76px] w-full items-center justify-center overflow-hidden">
+                      <WorkBlob
+                        state={dept.workState}
+                        status={dept.leadBot}
+                        size={54}
+                        readout={false}
+                        steady
+                        calm
+                        colours={dept.colours}
+                        clip
+                      />
                       <button
                         type="button"
                         aria-label={`${dept.leadBot} settings`}
@@ -464,62 +443,49 @@ export function CompanyStudioView({
                             `Configure permissions, connectors, and daily schedules for ${dept.leadBot} — coming soon.`,
                           );
                         }}
-                        className="absolute top-2 right-2 grid size-6 place-items-center rounded-md text-content/45 hover:bg-content/10 hover:text-content"
+                        className="absolute top-0 right-0 grid size-6 place-items-center rounded-md text-content/45 hover:bg-content/10 hover:text-content"
                       >
                         <Settings className="size-3" />
                       </button>
-                      <WorkBlob
-                        state={dept.workState}
-                        status={dept.leadBot}
-                        size={56}
-                        readout={false}
-                        steady
-                        calm
-                        colours={dept.colours}
-                        clip={false}
-                      />
-                      <div className="mt-1.5 text-[12.5px] font-semibold text-content">{dept.name}</div>
-                      <div className="text-[10.5px] text-content/50">{dept.leadBot}</div>
-                      <span
-                        className="mt-1.5 rounded-full px-2 py-0.5 text-[10px] font-medium"
-                        style={{
-                          background: `rgba(${dept.colours.ac}, 0.14)`,
-                          color: dept.colours.c1,
-                        }}
-                      >
-                        {dept.badge}
-                      </span>
                     </div>
-                  ))}
-                </div>
-              </section>
 
-              {/* Main 2-Column Interactive Preview: Shared Group Boardroom + Live Department Widgets */}
+                    <div className="mt-1.5 text-[12.5px] font-semibold text-content">{dept.name}</div>
+                    <div className="text-[10.5px] text-content/50">{dept.leadBot}</div>
+                    <span
+                      className="mx-auto mt-2 rounded-md px-2 py-0.5 text-[10px] font-medium"
+                      style={{
+                        background: `rgba(${dept.colours.ac}, 0.14)`,
+                        color: dept.colours.c1,
+                      }}
+                    >
+                      {dept.badge}
+                    </span>
+                  </div>
+                ))}
+              </div>
+
+              {/* Row 2: Shared Boardroom Group Chat + Daily Department Widgets (Flat 1-card depth, clean dividers) */}
               <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
-                {/* Left / Main: Shared Boardroom Group Chat */}
+                {/* Shared Boardroom Group Chat */}
                 <section
                   aria-label="Shared Boardroom Group Chat"
                   data-company-boardroom
-                  className="flex flex-col rounded-2xl border border-content/10 bg-content/[0.03] lg:col-span-7"
+                  className="flex flex-col rounded-xl border border-content/10 bg-content/[0.03] lg:col-span-7"
                 >
                   <div className="flex items-center justify-between border-b border-content/10 px-4 py-3">
                     <div className="flex items-center gap-2">
                       <MessageSquare className="size-4 text-accent" />
-                      <div>
-                        <h2 className="text-[13.5px] font-semibold text-content">
-                          Shared Boardroom Group Chat
-                        </h2>
-                        <p className="text-[11px] text-content/50">
-                          All 5 department agents talk here together — every bot sees every decision in real time.
-                        </p>
-                      </div>
+                      <h2 className="text-[13.5px] font-semibold text-content">
+                        Boardroom Group Chat
+                      </h2>
                     </div>
-                    <span className="rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-semibold text-emerald-400">
-                      Live Sync Preview
+                    <span className="rounded-md bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-400">
+                      5 Bots Synced
                     </span>
                   </div>
 
-                  <div className="flex flex-1 flex-col gap-3 p-4">
+                  {/* Flat divided messages — no nested bordered boxes inside the card */}
+                  <div className="flex-1 divide-y divide-content/10 px-4">
                     {BOARDROOM_FEED.map((msg) => {
                       const dept = deptById(msg.deptId);
                       return (
@@ -531,21 +497,18 @@ export function CompanyStudioView({
                               "Live multi-agent group chat where you can jump in, @mention any department, and approve actions in one tap — coming soon.",
                             )
                           }
-                          className="cursor-pointer rounded-xl border border-content/10 bg-content/[0.03] p-3 transition-colors hover:border-content/20 hover:bg-content/[0.05]"
+                          className="cursor-pointer py-3 transition-colors hover:text-content"
                         >
                           <div className="flex items-center justify-between gap-2 text-[11px]">
                             <div className="flex items-center gap-2">
                               <span
-                                className="size-2.5 rounded-full"
-                                style={{
-                                  background: dept.dotColor,
-                                  boxShadow: `0 0 6px rgba(${dept.colours.ac}, 0.7)`,
-                                }}
+                                className="size-2 rounded-[3px]"
+                                style={{ background: dept.dotColor }}
                               />
                               <span className="font-semibold text-content">{msg.sender}</span>
                               <span className="text-content/45">· {msg.deptName}</span>
                               <span
-                                className="rounded px-1.5 py-0.5 text-[9.5px] font-medium"
+                                className="rounded-md px-1.5 py-0.5 text-[9.5px] font-medium"
                                 style={{
                                   background: `rgba(${dept.colours.ac}, 0.14)`,
                                   color: dept.colours.c1,
@@ -556,12 +519,15 @@ export function CompanyStudioView({
                             </div>
                             <span className="font-mono text-[10px] text-content/40">{msg.time}</span>
                           </div>
-                          <p className="mt-1.5 text-[12px] leading-relaxed text-content/80">{msg.text}</p>
+                          <p className="mt-1.5 text-[12px] leading-relaxed text-content/80">
+                            {msg.text}
+                          </p>
                         </div>
                       );
                     })}
                   </div>
 
+                  {/* Clean inline composer row (no nested bordered box) */}
                   <form
                     onSubmit={(e) => {
                       e.preventDefault();
@@ -570,39 +536,37 @@ export function CompanyStudioView({
                         "Drop a directive to @All, @Finance, @Marketing, or @HR and watch every department coordinate live — coming soon.",
                       );
                     }}
-                    className="border-t border-content/10 p-3"
+                    className="flex items-center gap-2 border-t border-content/10 px-4 py-2.5"
                   >
-                    <div className="flex items-center gap-2 rounded-xl border border-content/15 bg-content/[0.04] px-3 py-1.5">
-                      <input
-                        type="text"
-                        value={boardDraft}
-                        onChange={(e) => setBoardDraft(e.target.value)}
-                        placeholder="Message the Boardroom (@All, @Finance, @Marketing, @HR)…"
-                        aria-label="Message the Boardroom"
-                        className="min-w-0 flex-1 bg-transparent text-[12px] text-content outline-none placeholder:text-content/40"
-                      />
-                      <button
-                        type="submit"
-                        className="inline-flex h-7 items-center gap-1 rounded-lg bg-accent px-2.5 text-[11.5px] font-semibold text-white hover:opacity-90"
-                      >
-                        <CornerDownRight className="size-3" />
-                        <span>Send</span>
-                      </button>
-                    </div>
+                    <input
+                      type="text"
+                      value={boardDraft}
+                      onChange={(e) => setBoardDraft(e.target.value)}
+                      placeholder="Message the Boardroom (@All, @Finance, @Marketing, @HR)…"
+                      aria-label="Message the Boardroom"
+                      className="min-w-0 flex-1 bg-transparent text-[12px] text-content outline-none placeholder:text-content/40"
+                    />
+                    <button
+                      type="submit"
+                      className="inline-flex h-7 items-center gap-1 rounded-md bg-accent px-2.5 text-[11.5px] font-semibold text-white hover:opacity-90"
+                    >
+                      <CornerDownRight className="size-3" />
+                      <span>Send</span>
+                    </button>
                   </form>
                 </section>
 
-                {/* Right Column: Engaging Daily Department Preview Widgets */}
+                {/* Right Column: Flat Single-Box Daily Department Cards */}
                 <div className="flex flex-col gap-4 lg:col-span-5">
-                  {/* 1. Finance Daily Report Card */}
+                  {/* 1. Finance Daily Report */}
                   <section
                     aria-label="Daily Financial Report"
                     data-company-finance-widget
-                    className="rounded-2xl border border-content/10 bg-content/[0.03] p-4"
+                    className="rounded-xl border border-content/10 bg-content/[0.03] p-4"
                   >
                     <div className="flex items-center justify-between gap-2">
                       <div className="flex items-center gap-2">
-                        <span className="size-2.5 rounded-full bg-emerald-500" />
+                        <span className="size-2 rounded-[3px] bg-emerald-500" />
                         <h3 className="text-[13px] font-semibold text-content">
                           Finance · Daily Report
                         </h3>
@@ -621,20 +585,20 @@ export function CompanyStudioView({
                       </button>
                     </div>
 
-                    <div className="mt-3 grid grid-cols-3 gap-2">
-                      <div className="rounded-lg border border-content/10 bg-content/[0.03] p-2">
+                    <div className="mt-3 grid grid-cols-3 divide-x divide-content/10">
+                      <div className="pr-2">
                         <div className="text-[10px] text-content/50">Revenue</div>
                         <div className="mt-0.5 font-mono text-[13.5px] font-semibold text-content">
                           $18,450
                         </div>
                       </div>
-                      <div className="rounded-lg border border-content/10 bg-content/[0.03] p-2">
+                      <div className="px-2.5">
                         <div className="text-[10px] text-content/50">Spend</div>
                         <div className="mt-0.5 font-mono text-[13.5px] font-semibold text-content/80">
                           $3,630
                         </div>
                       </div>
-                      <div className="rounded-lg border border-emerald-500/25 bg-emerald-500/[0.08] p-2">
+                      <div className="pl-2.5">
                         <div className="text-[10px] text-emerald-400">Net Today</div>
                         <div className="mt-0.5 font-mono text-[13.5px] font-semibold text-emerald-400">
                           +$14,820
@@ -642,21 +606,20 @@ export function CompanyStudioView({
                       </div>
                     </div>
 
-                    {/* Mini 7-day cashflow spark bars */}
-                    <div className="mt-3 flex h-11 items-end gap-1.5 px-1" aria-hidden="true">
+                    <div className="mt-3 flex h-10 items-end gap-1.5" aria-hidden="true">
                       {[42, 55, 48, 66, 74, 82, 95].map((h, i) => (
                         <div
                           key={i}
-                          className="flex-1 rounded-t-sm"
+                          className="flex-1 rounded-t-[3px]"
                           style={{
                             height: `${h}%`,
-                            background: i === 6 ? "#10B981" : "rgba(16, 185, 129, 0.32)",
+                            background: i === 6 ? "#10B981" : "rgba(16, 185, 129, 0.3)",
                           }}
                         />
                       ))}
                     </div>
-                    <div className="mt-2 flex items-center justify-between text-[10.5px] text-content/50">
-                      <span>Runway: 18.4 months · 2 invoices awaiting approval</span>
+                    <div className="mt-2.5 flex items-center justify-between border-t border-content/10 pt-2 text-[10.5px] text-content/50">
+                      <span>Runway: 18.4 mo · 2 invoices pending</span>
                       <button
                         type="button"
                         onClick={() =>
@@ -672,25 +635,25 @@ export function CompanyStudioView({
                     </div>
                   </section>
 
-                  {/* 2. Marketing Ready-to-Post Content Queue */}
+                  {/* 2. Marketing Content Queue */}
                   <section
                     aria-label="Marketing Content Queue"
                     data-company-marketing-widget
-                    className="rounded-2xl border border-content/10 bg-content/[0.03] p-4"
+                    className="rounded-xl border border-content/10 bg-content/[0.03] p-4"
                   >
                     <div className="flex items-center justify-between gap-2">
                       <div className="flex items-center gap-2">
-                        <span className="size-2.5 rounded-full bg-accent" />
+                        <span className="size-2 rounded-[3px] bg-accent" />
                         <h3 className="text-[13px] font-semibold text-content">
                           Marketing · Ready to Post
                         </h3>
                       </div>
-                      <span className="rounded-full bg-accent/15 px-2 py-0.5 text-[10px] font-semibold text-accent">
+                      <span className="rounded-md bg-accent/15 px-2 py-0.5 text-[10px] font-semibold text-accent">
                         3 Drafts
                       </span>
                     </div>
 
-                    <div className="mt-2.5 space-y-2">
+                    <div className="mt-2 divide-y divide-content/10">
                       {MARKETING_POSTS.map((post) => (
                         <div
                           key={post.id}
@@ -700,12 +663,12 @@ export function CompanyStudioView({
                               `One-click approve & schedule "${post.title}" across your connected socials — coming soon.`,
                             )
                           }
-                          className="cursor-pointer rounded-xl border border-content/10 bg-content/[0.03] p-2.5 transition-colors hover:border-accent/35 hover:bg-content/[0.06]"
+                          className="cursor-pointer py-2.5 first:pt-1 last:pb-0"
                         >
                           <div className="flex items-center justify-between gap-2 text-[10px]">
                             <span className="font-semibold text-accent">{post.channel}</span>
                             <span className="text-content/45">{post.time}</span>
-                            <span className="rounded bg-content/10 px-1.5 py-0.5 font-mono text-content/75">
+                            <span className="rounded-md bg-content/10 px-1.5 py-0.5 font-mono text-content/75">
                               {post.score}
                             </span>
                           </div>
@@ -718,15 +681,15 @@ export function CompanyStudioView({
                     </div>
                   </section>
 
-                  {/* 3. HR & Talent Pipeline Widget */}
+                  {/* 3. HR & Hiring Pulse */}
                   <section
                     aria-label="HR and Hiring Pipeline"
                     data-company-hr-widget
-                    className="rounded-2xl border border-content/10 bg-content/[0.03] p-4"
+                    className="rounded-xl border border-content/10 bg-content/[0.03] p-4"
                   >
                     <div className="flex items-center justify-between gap-2">
                       <div className="flex items-center gap-2">
-                        <span className="size-2.5 rounded-full bg-violet-500" />
+                        <span className="size-2 rounded-[3px] bg-violet-500" />
                         <h3 className="text-[13px] font-semibold text-content">
                           HR · Hiring &amp; Team Pulse
                         </h3>
@@ -744,17 +707,17 @@ export function CompanyStudioView({
                         Shortlist →
                       </button>
                     </div>
-                    <div className="mt-2.5 space-y-2 text-[11.5px]">
-                      <div className="flex items-center justify-between rounded-lg border border-content/10 bg-content/[0.03] px-2.5 py-2">
+                    <div className="mt-2 divide-y divide-content/10 text-[11.5px]">
+                      <div className="flex items-center justify-between py-2">
                         <div className="flex items-center gap-2">
                           <User className="size-3.5 text-violet-400" />
                           <span className="font-medium text-content">Senior Rust Engineer</span>
                         </div>
-                        <span className="rounded-full bg-violet-500/15 px-2 py-0.5 text-[10px] font-semibold text-violet-300">
+                        <span className="rounded-md bg-violet-500/15 px-2 py-0.5 text-[10px] font-semibold text-violet-300">
                           4 / 14 Top Match
                         </span>
                       </div>
-                      <div className="flex items-center justify-between rounded-lg border border-content/10 bg-content/[0.03] px-2.5 py-2">
+                      <div className="flex items-center justify-between py-2">
                         <div className="flex items-center gap-2">
                           <Check className="size-3.5 text-emerald-400" />
                           <span className="font-medium text-content">Onboarding &amp; Team Pulse</span>
@@ -762,19 +725,6 @@ export function CompanyStudioView({
                         <span className="text-[10.5px] text-emerald-400">92% Healthy</span>
                       </div>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        triggerComingSoon(
-                          "Schedule Interviews",
-                          "People Bot automatically coordinates candidate slots against your real calendar — coming soon.",
-                        )
-                      }
-                      className="mt-3 inline-flex h-7 w-full items-center justify-center gap-1.5 rounded-lg border border-content/15 bg-content/[0.04] text-[11.5px] font-medium text-content/85 hover:bg-content/10"
-                    >
-                      <Zap className="size-3 text-accent" />
-                      <span>Review 4 Shortlisted Candidates</span>
-                    </button>
                   </section>
                 </div>
               </div>
