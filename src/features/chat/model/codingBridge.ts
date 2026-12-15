@@ -76,6 +76,67 @@ export interface CodingSessionRead {
   turns: CodingSessionTurn[];
 }
 
+export interface OperatorProjectInfo {
+  cwd: string;
+  name: string;
+}
+
+export interface OperatorModelListing {
+  harness: string;
+  available: boolean;
+  defaultModel: string;
+  models: Array<{ id: string; name: string }>;
+}
+
+export interface OperatorNoteSummary {
+  id: string;
+  title: string;
+  preview: string;
+  tags: string[];
+  sourceCwd?: string;
+  updatedAt?: number;
+}
+
+export interface OperatorNoteDetail {
+  id: string;
+  title: string;
+  body: string;
+  tags: string[];
+  sourceCwd?: string;
+  updatedAt?: number;
+}
+
+export interface OperatorStartSessionArgs {
+  cwd: string;
+  prompt: string;
+  harness?: string;
+  model?: string;
+  draft?: boolean;
+  reveal?: boolean;
+  workspaceMode?: "current" | "worktree";
+  worktreeCwd?: string;
+  worktreeBase?: string;
+}
+
+export interface OperatorStartSessionResult {
+  ok: boolean;
+  sessionId?: string;
+  mode?: "started" | "drafted";
+  detail: string;
+}
+
+export interface OperatorWorktreeInfo {
+  path: string;
+  branch?: string;
+  isMain?: boolean;
+}
+
+export interface OperatorFolderInfo {
+  id: string;
+  name: string;
+  sessionIds: string[];
+}
+
 export interface CodingBridgeHost {
   listSessions(): CodingSessionSummary[];
   readSession(id: string, limit?: number): Promise<CodingSessionRead | null>;
@@ -87,6 +148,33 @@ export interface CodingBridgeHost {
     id: string,
     prompt: string,
   ): Promise<{ ok: boolean; detail: string }>;
+  // Default Watchman Operator capabilities for Uma (multi-project, 0 MCP):
+  listProjects?(): OperatorProjectInfo[];
+  listModels?(): OperatorModelListing[];
+  startSession?(args: OperatorStartSessionArgs): Promise<OperatorStartSessionResult>;
+  listWorktrees?(cwd: string): Promise<OperatorWorktreeInfo[]>;
+  createWorktree?(
+    cwd: string,
+    branch: string,
+    base?: string,
+    existing?: boolean,
+  ): Promise<{ ok: boolean; path?: string; branch?: string; detail: string }>;
+  listFolders?(cwd: string): OperatorFolderInfo[];
+  moveSessionToFolder?(args: {
+    cwd: string;
+    sessionId: string;
+    folderId?: string;
+    newFolderName?: string;
+  }): { ok: boolean; folderId?: string; folderName?: string; detail: string };
+  listNotes?(): Promise<OperatorNoteSummary[]>;
+  readNote?(id: string): Promise<OperatorNoteDetail | null>;
+  saveNote?(args: {
+    id?: string;
+    title?: string;
+    body?: string;
+    tags?: string[];
+    sourceCwd?: string;
+  }): Promise<{ ok: boolean; id?: string; title?: string; detail: string }>;
 }
 
 export interface LiveCodingSnapshot {
@@ -524,4 +612,266 @@ export async function buildLiveCodingSnapshot(
       : "Live Coding Stations & Shared Station RAM Memory: No active coding stations or terminal agents are running right now.";
 
   return { text, sessions, ramStates, liveAgents };
+}
+
+function isInternalChatWorkspacePath(p: string): boolean {
+  const norm = p.trim().replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
+  return norm.endsWith("/chat-workspace") || norm === "chat-workspace";
+}
+
+/**
+ * Resolve a target project folder for Uma's default Operator tools across all
+ * Watchman projects (open sessions, recent projects, and Inmem registry).
+ */
+export async function resolveOperatorProjectCwd(
+  projectOrCwd?: string,
+  signal?: AbortSignal,
+): Promise<{ cwd: string; name: string } | null> {
+  const want = (projectOrCwd ?? "").trim();
+  const wantLower = want.toLowerCase();
+  const candidates: OperatorProjectInfo[] = [];
+  const seen = new Set<string>();
+  const add = (cwd: string, name?: string) => {
+    const clean = cwd.trim();
+    if (!clean || isInternalChatWorkspacePath(clean)) return;
+    const key = clean.replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
+    if (!key || seen.has(key)) return;
+    seen.add(key);
+    candidates.push({ cwd: clean, name: (name ?? "").trim() || projectNameFromCwd(clean) });
+  };
+
+  const host = activeBridgeHost;
+  if (host) {
+    for (const s of host.listSessions()) add(s.cwd, s.project);
+    if (host.listProjects) {
+      for (const p of host.listProjects()) add(p.cwd, p.name);
+    }
+  }
+
+  // Also consult Inmem's live project registry if we still haven't matched.
+  if (candidates.length === 0 || (want && !candidates.some((c) => c.name.toLowerCase() === wantLower || c.cwd.toLowerCase() === wantLower))) {
+    try {
+      const reg = (await engineJson("/v1/memory/registry/projects", {
+        method: "GET",
+        signal,
+        timeoutMs: 1_500,
+      })) as { projects?: Array<{ name?: string; retired?: boolean; roots?: string[] }> } | null;
+      for (const p of reg?.projects ?? []) {
+        if (p.retired) continue;
+        const root = Array.isArray(p.roots) ? p.roots[0] : "";
+        if (root) add(root, p.name);
+      }
+    } catch {
+      // Offline engine: rely on open sessions + recents.
+    }
+  }
+
+  if (want) {
+    const exact = candidates.find(
+      (c) =>
+        c.cwd.replace(/\\/g, "/").toLowerCase() === wantLower.replace(/\\/g, "/") ||
+        c.name.toLowerCase() === wantLower,
+    );
+    if (exact) return exact;
+    const partial = candidates.find(
+      (c) =>
+        c.name.toLowerCase().includes(wantLower) ||
+        c.cwd.replace(/\\/g, "/").toLowerCase().includes(wantLower.replace(/\\/g, "/")),
+    );
+    if (partial) return partial;
+    // Allow explicit absolute paths when passed directly by the owner.
+    if (/^(?:\/|[a-zA-Z]:[\\/])/.test(want) && !isInternalChatWorkspacePath(want)) {
+      return { cwd: want, name: projectNameFromCwd(want) };
+    }
+    return null;
+  }
+
+  return candidates[0] ?? null;
+}
+
+/** Operator tool: start (or draft) a brand-new coding session in any Watchman project from Uma. */
+export async function startCodingSessionFromUma(args: {
+  project?: string;
+  cwd?: string;
+  prompt: string;
+  harness?: string;
+  model?: string;
+  draft?: boolean;
+  reveal?: boolean;
+  workspaceMode?: "current" | "worktree";
+  worktreeCwd?: string;
+  worktreeBase?: string;
+  fromName?: string;
+  signal?: AbortSignal;
+}): Promise<OperatorStartSessionResult> {
+  const prompt = args.prompt.trim();
+  if (!prompt) {
+    return { ok: false, detail: "sessions_start requires a non-empty prompt." };
+  }
+  const host = activeBridgeHost;
+  if (!host?.startSession) {
+    return { ok: false, detail: "Watchman session launcher is unavailable right now." };
+  }
+  const resolved = await resolveOperatorProjectCwd(args.cwd || args.project, args.signal);
+  if (!resolved) {
+    return {
+      ok: false,
+      detail: `Could not find a Watchman project matching "${args.cwd || args.project || "(default)"}".`,
+    };
+  }
+  const sender = (args.fromName || loadWakeIdentity().name || "Uma").trim();
+  const destructive = isDestructiveCodingInstruction(prompt);
+  const draft = args.draft === true || destructive;
+  const taggedPrompt = `[From ${sender}]: ${prompt}`;
+  return host.startSession({
+    cwd: resolved.cwd,
+    prompt: taggedPrompt,
+    harness: args.harness,
+    model: args.model,
+    draft,
+    reveal: args.reveal ?? true,
+    workspaceMode: args.workspaceMode ?? "current",
+    worktreeCwd: args.worktreeCwd,
+    worktreeBase: args.worktreeBase,
+  });
+}
+
+/** Operator tool: list installed providers/harnesses and available models in Watchman. */
+export function listModelsForUma(): OperatorModelListing[] {
+  return activeBridgeHost?.listModels ? activeBridgeHost.listModels() : [];
+}
+
+/** Operator tool: list Watchman Notes (optionally filtered by search query). */
+export async function listNotesForUma(limit = 25, query = ""): Promise<OperatorNoteSummary[]> {
+  if (!activeBridgeHost?.listNotes) return [];
+  const all = await activeBridgeHost.listNotes();
+  const q = query.trim().toLowerCase();
+  const filtered = q
+    ? all.filter(
+        (n) =>
+          n.title.toLowerCase().includes(q) ||
+          n.preview.toLowerCase().includes(q) ||
+          n.tags.some((t) => t.toLowerCase().includes(q)),
+      )
+    : all;
+  return filtered.slice(0, Math.max(1, Math.min(limit, 50)));
+}
+
+/** Operator tool: read a Watchman Note by ID or matching title. */
+export async function readNoteForUma(idOrTitle: string): Promise<OperatorNoteDetail | null> {
+  const host = activeBridgeHost;
+  if (!host?.readNote) return null;
+  const needle = idOrTitle.trim();
+  if (!needle) return null;
+  const direct = await host.readNote(needle);
+  if (direct) return direct;
+  if (host.listNotes) {
+    const all = await host.listNotes();
+    const low = needle.toLowerCase();
+    const match = all.find((n) => n.title.toLowerCase() === low || n.title.toLowerCase().includes(low));
+    if (match) return host.readNote(match.id);
+  }
+  return null;
+}
+
+/** Operator tool: create or update a Watchman Note. */
+export async function writeNoteForUma(args: {
+  id?: string;
+  title?: string;
+  body?: string;
+  tags?: string[];
+  project?: string;
+  signal?: AbortSignal;
+}): Promise<{ ok: boolean; id?: string; title?: string; detail: string }> {
+  const host = activeBridgeHost;
+  if (!host?.saveNote) {
+    return { ok: false, detail: "Watchman Notes host is unavailable right now." };
+  }
+  const project = args.project?.trim()
+    ? await resolveOperatorProjectCwd(args.project, args.signal)
+    : null;
+  return host.saveNote({
+    id: args.id?.trim() || undefined,
+    title: args.title?.trim() || undefined,
+    body: args.body,
+    tags: args.tags,
+    sourceCwd: project?.cwd,
+  });
+}
+
+/** Operator tool: list git worktrees for a Watchman project. */
+export async function listWorktreesForUma(
+  projectOrCwd?: string,
+  signal?: AbortSignal,
+): Promise<{ cwd: string; name: string; worktrees: OperatorWorktreeInfo[] } | null> {
+  const host = activeBridgeHost;
+  if (!host?.listWorktrees) return null;
+  const resolved = await resolveOperatorProjectCwd(projectOrCwd, signal);
+  if (!resolved) return null;
+  const worktrees = await host.listWorktrees(resolved.cwd);
+  return { cwd: resolved.cwd, name: resolved.name, worktrees };
+}
+
+/** Operator tool: create a git worktree in a Watchman project. */
+export async function createWorktreeForUma(args: {
+  project?: string;
+  cwd?: string;
+  branch: string;
+  base?: string;
+  existing?: boolean;
+  signal?: AbortSignal;
+}): Promise<{ ok: boolean; path?: string; branch?: string; detail: string }> {
+  const host = activeBridgeHost;
+  if (!host?.createWorktree) {
+    return { ok: false, detail: "Watchman Worktrees host is unavailable right now." };
+  }
+  const branch = args.branch.trim();
+  if (!branch) return { ok: false, detail: "worktrees_create requires branch." };
+  const resolved = await resolveOperatorProjectCwd(args.cwd || args.project, args.signal);
+  if (!resolved) {
+    return { ok: false, detail: `Could not find project "${args.cwd || args.project || "(default)"}".` };
+  }
+  return host.createWorktree(resolved.cwd, branch, args.base?.trim() || "HEAD", args.existing === true);
+}
+
+/** Operator tool: list session folders in a Watchman project. */
+export async function listFoldersForUma(
+  projectOrCwd?: string,
+  signal?: AbortSignal,
+): Promise<{ cwd: string; name: string; folders: OperatorFolderInfo[] } | null> {
+  const host = activeBridgeHost;
+  if (!host?.listFolders) return null;
+  const resolved = await resolveOperatorProjectCwd(projectOrCwd, signal);
+  if (!resolved) return null;
+  return { cwd: resolved.cwd, name: resolved.name, folders: host.listFolders(resolved.cwd) };
+}
+
+/** Operator tool: move a coding session into an existing or new Watchman folder. */
+export async function moveSessionFolderForUma(args: {
+  project?: string;
+  cwd?: string;
+  sessionId: string;
+  folderId?: string;
+  newFolderName?: string;
+  signal?: AbortSignal;
+}): Promise<{ ok: boolean; folderId?: string; folderName?: string; detail: string }> {
+  const host = activeBridgeHost;
+  if (!host?.moveSessionToFolder) {
+    return { ok: false, detail: "Watchman Session Folders host is unavailable right now." };
+  }
+  const sessionId = args.sessionId.trim();
+  if (!sessionId) return { ok: false, detail: "folders_move requires session_id." };
+  const sessionMatch = host.listSessions().find((s) => s.id === sessionId);
+  const resolved = sessionMatch
+    ? { cwd: sessionMatch.cwd, name: sessionMatch.project }
+    : await resolveOperatorProjectCwd(args.cwd || args.project, args.signal);
+  if (!resolved) {
+    return { ok: false, detail: `Could not resolve project for session "${sessionId}".` };
+  }
+  return host.moveSessionToFolder({
+    cwd: resolved.cwd,
+    sessionId,
+    folderId: args.folderId?.trim() || undefined,
+    newFolderName: args.newFolderName?.trim() || undefined,
+  });
 }

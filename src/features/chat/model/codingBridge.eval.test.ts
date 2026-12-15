@@ -15,7 +15,9 @@ import {
 import {
   detectPersonalToolNeeds,
   extractWatchmanActionCalls,
+  extractWatchmanLiveToolCalls,
   runWatchmanActionCalls,
+  runWatchmanLiveToolCalls,
 } from "./personalTools";
 
 const json = (body: unknown, status = 200) =>
@@ -256,6 +258,129 @@ describe("Uma Coding Bridge + Shared Station RAM Memory (eval)", () => {
     expect(sendSpy).toHaveBeenCalledWith(
       "sess-watchman",
       "[From Uma]: Add dark mode border polish",
+    );
+  });
+
+  it("exposes full Watchman Operator read tools to Uma by default (models, notes, worktrees, folders, session turns)", async () => {
+    registerCodingBridgeHost({
+      listSessions: () => [makeSession()],
+      readSession: async (id) => ({
+        id,
+        title: "Chat Cards & Wake Word",
+        cwd: "D:/Projects/watchman",
+        project: "watchman",
+        busy: false,
+        turns: [{ role: "user", text: "Fix meters" }, { role: "assistant", text: "Done" }],
+      }),
+      sendToSession: async () => ({ ok: true, detail: "sent" }),
+      draftToSession: async () => ({ ok: true, detail: "drafted" }),
+      listProjects: () => [{ cwd: "D:/Projects/watchman", name: "watchman" }],
+      listModels: () => [
+        { harness: "codex", available: true, defaultModel: "codex:gpt-6.3-sol", models: [{ id: "codex:gpt-6.3-sol", name: "GPT-6.3 Sol" }] },
+      ],
+      listNotes: async () => [
+        { id: "note-1", title: "Release Plan", preview: "Ship Mac build tonight", tags: ["release"] },
+      ],
+      readNote: async (id) =>
+        id === "note-1"
+          ? { id: "note-1", title: "Release Plan", body: "Ship Mac build tonight with Operator tools.", tags: ["release"] }
+          : null,
+      listWorktrees: async () => [{ path: "D:/Projects/watchman", branch: "main", isMain: true }],
+      listFolders: () => [{ id: "f-1", name: "Sprint", sessionIds: ["sess-watchman"] }],
+    });
+
+    const toolBlock = [
+      "```watchman_tool",
+      '{"tool":"models_list"}',
+      '{"tool":"notes_list","query":"Release"}',
+      '{"tool":"notes_read","title":"Release Plan"}',
+      '{"tool":"worktrees_list","project":"watchman"}',
+      "```",
+    ].join("\n");
+    const { calls } = extractWatchmanLiveToolCalls(toolBlock);
+    expect(calls.map((c) => c.tool)).toEqual(["models_list", "notes_list", "notes_read", "worktrees_list"]);
+
+    const res = await runWatchmanLiveToolCalls(calls);
+    expect(res.failed).toEqual([]);
+    expect(res.toolResultsBlock).toContain("codex:gpt-6.3-sol");
+    expect(res.toolResultsBlock).toContain("Release Plan");
+    expect(res.toolResultsBlock).toContain("Ship Mac build tonight with Operator tools.");
+    expect(res.toolResultsBlock).toContain("main → D:/Projects/watchman [main]");
+
+    const secondBlock = [
+      "```watchman_tool",
+      '{"tool":"folders_list","project":"watchman"}',
+      '{"tool":"coding_read_session","session_id":"sess-watchman"}',
+      "```",
+    ].join("\n");
+    const res2 = await runWatchmanLiveToolCalls(extractWatchmanLiveToolCalls(secondBlock).calls);
+    expect(res2.failed).toEqual([]);
+    expect(res2.toolResultsBlock).toContain("Sprint");
+    expect(res2.toolResultsBlock).toContain("Fix meters");
+  });
+
+  it("executes Uma Operator write actions (sessions_start with destructive draft guard, notes_write, worktrees_create, folders_move)", async () => {
+    const startSpy = vi.fn(async (args) => ({
+      ok: true,
+      sessionId: "uma-1",
+      mode: args.draft ? ("drafted" as const) : ("started" as const),
+      detail: "ok",
+    }));
+    const saveNoteSpy = vi.fn(async (args) => ({ ok: true, id: "note-9", title: args.title || "Note", detail: "saved" }));
+    const createWtSpy = vi.fn(async () => ({ ok: true, path: "D:/Projects/watchman-wt", branch: "feat/uma", detail: "created" }));
+    const moveFolderSpy = vi.fn(() => ({ ok: true, folderId: "f-2", folderName: "Research", detail: "moved" }));
+
+    registerCodingBridgeHost({
+      listSessions: () => [makeSession()],
+      readSession: async () => null,
+      sendToSession: async () => ({ ok: true, detail: "sent" }),
+      draftToSession: async () => ({ ok: true, detail: "drafted" }),
+      listProjects: () => [{ cwd: "D:/Projects/watchman", name: "watchman" }],
+      startSession: startSpy,
+      saveNote: saveNoteSpy,
+      createWorktree: createWtSpy,
+      moveSessionToFolder: moveFolderSpy,
+    });
+
+    const actionBlock = [
+      "Done!",
+      "```watchman",
+      '{"tool":"sessions_start","args":{"project":"watchman","prompt":"Audit chat accessibility","harness":"codex"}}',
+      '{"tool":"sessions_start","args":{"project":"watchman","prompt":"Run git push --force to main"}}',
+      '{"tool":"notes_write","args":{"title":"Uma Plan","body":"Ship v1.1","tags":["launch"],"project":"watchman"}}',
+      '{"tool":"worktrees_create","args":{"project":"watchman","branch":"feat/uma","base":"HEAD"}}',
+      '{"tool":"folders_move","args":{"project":"watchman","session_id":"sess-watchman","new_folder_name":"Research"}}',
+      "```",
+    ].join("\n");
+
+    const { calls, cleanText } = extractWatchmanActionCalls(actionBlock);
+    expect(cleanText).toBe("Done!");
+    expect(calls).toHaveLength(5);
+
+    const res = await runWatchmanActionCalls(calls);
+    expect(res.failed).toEqual([]);
+    expect(res.executed).toEqual([
+      "watchman.sessions_start",
+      "watchman.sessions_start",
+      "watchman.notes_write",
+      "watchman.worktrees_create",
+      "watchman.folders_move",
+    ]);
+    // Safe task launches live; destructive task is automatically downgraded to draft!
+    expect(startSpy).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({ cwd: "D:/Projects/watchman", draft: false, harness: "codex" }),
+    );
+    expect(startSpy).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({ cwd: "D:/Projects/watchman", draft: true }),
+    );
+    expect(saveNoteSpy).toHaveBeenCalledWith(
+      expect.objectContaining({ title: "Uma Plan", body: "Ship v1.1", sourceCwd: "D:/Projects/watchman" }),
+    );
+    expect(createWtSpy).toHaveBeenCalledWith("D:/Projects/watchman", "feat/uma", "HEAD", false);
+    expect(moveFolderSpy).toHaveBeenCalledWith(
+      expect.objectContaining({ cwd: "D:/Projects/watchman", sessionId: "sess-watchman", newFolderName: "Research" }),
     );
   });
 });

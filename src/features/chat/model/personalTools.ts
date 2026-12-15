@@ -51,8 +51,17 @@ import {
 import { rankRelationshipsForContext, sanitizeResearchText } from "./assistantModes";
 import {
   buildLiveCodingSnapshot,
+  createWorktreeForUma,
   dispatchCodingMessageFromUma,
   getCodingBridgeHost,
+  listFoldersForUma,
+  listModelsForUma,
+  listNotesForUma,
+  listWorktreesForUma,
+  moveSessionFolderForUma,
+  readNoteForUma,
+  startCodingSessionFromUma,
+  writeNoteForUma,
 } from "./codingBridge";
 import { fetchAiKbJoke, queryAiKb } from "../../dna/model/dnaEngine";
 import { appLog } from "../../../shared/appLog";
@@ -82,6 +91,12 @@ export interface WatchmanLiveToolCall {
     | "check_calendar"
     | "check_inbox"
     | "coding_status"
+    | "coding_read_session"
+    | "models_list"
+    | "notes_list"
+    | "notes_read"
+    | "worktrees_list"
+    | "folders_list"
     | "get_joke"
     | "query_ai_kb";
   args: Record<string, unknown>;
@@ -96,10 +111,10 @@ export interface WatchmanLiveToolRunResult {
 }
 
 export const WATCHMAN_LIVE_TOOL_RULES = [
-  "LIVE CHAT TOOLS (zero-token local HTTP — available for EVERY question in this chat):",
-  "You have real-time tools for weather (user's location or any city), global market quotes/charts via Yahoo Finance/Inveda (crypto, Indian NSE/BSE `.NS`/`.BO`/Nifty/Sensex, US, UK, Japan, Hong Kong, Europe shares, forex, commodities), live news, web search, calendar, inbox, and coding stations.",
+  "LIVE CHAT & WATCHMAN OPERATOR TOOLS (zero-token local HTTP — ON BY DEFAULT for Uma on EVERY turn):",
+  "You have default Watchman Operator access across ALL projects (Notes, Coding Sessions, Models, Git Worktrees, Session Folders) PLUS real-time personal tools (weather, global market quotes/charts via Yahoo Finance/Inveda, live news, web search, calendar, inbox, and AI KB).",
   "- If `<watchman_live_personal_data>` below ALREADY contains the live weather, market quote, calendar, or inbox data needed to answer, answer directly from it right now — do NOT call another tool.",
-  "- If you STILL need live data that is NOT already injected below (e.g. weather in another city, a stock/crypto/Indian share quote, live news, web search, calendar, or inbox), reply ONLY with one ```watchman_tool``` JSON-lines block (Watchman runs it locally and returns the live data to you in the next turn so you can answer accurately):",
+  "- If you need live data or Watchman Operator reads (notes, models, session history, worktrees, folders, weather in another city, stock/crypto quotes, live news, web search, calendar, or inbox), reply ONLY with one ```watchman_tool``` JSON-lines block (Watchman runs it locally and returns the exact data on the next turn):",
   "```watchman_tool",
   '{"tool":"get_weather","location":"Delhi"}',
   '{"tool":"market_quote","query":"Reliance Industries NSE","symbol":"RELIANCE.NS","category":"equity"}',
@@ -109,11 +124,17 @@ export const WATCHMAN_LIVE_TOOL_RULES = [
   '{"tool":"check_calendar","days":7}',
   '{"tool":"check_inbox","channel":"all"}',
   '{"tool":"coding_status"}',
+  '{"tool":"coding_read_session","session_id":"<id>","limit":6}',
+  '{"tool":"models_list"}',
+  '{"tool":"notes_list","limit":20,"query":""}',
+  '{"tool":"notes_read","id":"<note-id-or-title>"}',
+  '{"tool":"worktrees_list","project":"watchman"}',
+  '{"tool":"folders_list","project":"watchman"}',
   '{"tool":"get_joke"}',
   '{"tool":"query_ai_kb","query":"procrastination habit psychology","topic":"daily_psychology"}',
   "```",
   "- LOCAL AI KNOWLEDGE BASE (Inmem · 11,785+ cards: JokeGPT, Daily Psychology, Medical Psychology, Life Coach, ESConv, Business/Finance/Marketing): When Watchman injects AI KB jokes, psychology facts, or coaching cards in your context, USE them naturally and directly (never ignore them or invent generic advice when grounded KB cards are provided).",
-  "- NEVER say 'I cannot check live weather', 'I do not have real-time market/news access', or 'I have no tools' — use `<watchman_live_personal_data>` or emit a ```watchman_tool``` block instead.",
+  "- NEVER say 'I cannot check live weather', 'I do not have real-time market/news access', 'I cannot read/write Watchman Notes', or 'I cannot start coding sessions' — you have Watchman Operator access by default; use `<watchman_live_personal_data>`, ```watchman_tool```, or ```watchman``` action blocks instead.",
   "- RESPONSE QUALITY: When Watchman provides live data (weather, market quotes, TrendKia news summaries/What-Why/Q&A, or SEC/PDF/research docs), ALWAYS write a crisp, readable 2–4 sentence executive summary synthesizing ALL of those signals together in plain language in THIS single turn (never ask the user to trigger a second AI draft/summary turn). For broad finance/market requests, cover the global picture (the user's DNA-tracked assets first, plus global indices, gold/commodities, currencies, and top movers — never fixate on a single coin). Never dump raw JSON, RSI/timestamp clutter, SEC accession IDs, or long noisy lists — the UI cards already show the visual chart, tabbed news/X feed, and document links.",
 ].join("\n");
 
@@ -131,7 +152,11 @@ export interface WatchmanActionCall {
     | "coding_status"
     | "coding_read_session"
     | "coding_send"
-    | "coding_draft";
+    | "coding_draft"
+    | "sessions_start"
+    | "notes_write"
+    | "worktrees_create"
+    | "folders_move";
   args: Record<string, unknown>;
 }
 
@@ -1195,7 +1220,7 @@ export async function fetchPersonalContextWithData(
 
   sections.push(
     [
-      "If the user asks to sync their inbox/calendar, draft or send a reply/social post, clean up emails, create a calendar event, save/remove a tracked interest, update a contact's relationship/media-sharing rule, or coordinate a coding agent (send/draft a task to an open coding station via Smart Auto queue/steer), include ONE fenced ```watchman``` JSON-lines block (executed via Watchman's fast local HTTP API and stripped before display). For `draft_reply`, ALWAYS write the exact finished, ready-to-send message inside `draft_text` (zero extra tokens — NEVER put a prompt instruction inside `draft_text`!):",
+      "If the user asks to sync their inbox/calendar, draft or send a reply/social post, clean up emails, create a calendar event, save/remove a tracked interest, update a contact's relationship/media-sharing rule, or perform Watchman Operator actions (start/send/draft coding sessions, create/update Notes, create git worktrees, organize session folders), include ONE fenced ```watchman``` JSON-lines block (executed via Watchman's fast local HTTP API and stripped before display). For `draft_reply`, ALWAYS write the exact finished, ready-to-send message inside `draft_text` (zero extra tokens — NEVER put a prompt instruction inside `draft_text`!):",
       "```watchman",
       '{"tool":"sync_inbox","args":{}}',
       '{"tool":"draft_reply","args":{"platform":"whatsapp","contact_name":"Marjorie","target":"Marjorie","is_reply":true,"draft_text":"<exact finished ready-to-send message>"}}',
@@ -1207,6 +1232,10 @@ export async function fetchPersonalContextWithData(
       '{"tool":"save_dna_field","args":{"field_id":"food.food_likes","group":"food","value":"Spicy Indian food"}}',
       '{"tool":"coding_send","args":{"project":"watchman","prompt":"<clear coding instruction routed via Smart Auto queue/steer>"}}',
       '{"tool":"coding_draft","args":{"project":"watchman","prompt":"<draft prompt placed in coding composer for review>"}}',
+      '{"tool":"sessions_start","args":{"project":"watchman","prompt":"<task to launch in a new coding session>","harness":"codex","reveal":true}}',
+      '{"tool":"notes_write","args":{"title":"Sprint Plan","body":"Markdown note body","tags":["work"]}}',
+      '{"tool":"worktrees_create","args":{"project":"watchman","branch":"feat/my-branch","base":"HEAD"}}',
+      '{"tool":"folders_move","args":{"project":"watchman","session_id":"<id>","new_folder_name":"Research"}}',
       "```",
     ].join("\n"),
   );
@@ -1236,6 +1265,12 @@ const ALLOWED_LIVE_TOOLS = new Set<WatchmanLiveToolCall["tool"]>([
   "check_calendar",
   "check_inbox",
   "coding_status",
+  "coding_read_session",
+  "models_list",
+  "notes_list",
+  "notes_read",
+  "worktrees_list",
+  "folders_list",
   "get_joke",
   "query_ai_kb",
 ]);
@@ -1411,6 +1446,80 @@ export async function runWatchmanLiveToolCalls(
       } else if (call.tool === "coding_status") {
         const snap = await buildLiveCodingSnapshot(opts.signal);
         blocks.push(snap?.text || "Active Coding Stations: none currently open.");
+      } else if (call.tool === "coding_read_session") {
+        const host = getCodingBridgeHost();
+        const sid = String(call.args.session_id ?? call.args.sessionId ?? call.args.target ?? "").trim();
+        if (!host || !sid) throw new Error("coding_read_session requires an open coding session id");
+        const read = await host.readSession(sid, typeof call.args.limit === "number" ? call.args.limit : 6);
+        if (!read) {
+          blocks.push(`Coding Session "${sid}": not found.`);
+        } else {
+          const turnLines = read.turns.map((t) => `- ${t.role}: ${t.text}`);
+          blocks.push(
+            `Coding Session ${read.project} ("${read.title}", id=${read.id}, ${read.busy ? "BUSY" : "IDLE"}):\n${turnLines.join("\n") || "- (no turns yet)"}`,
+          );
+        }
+      } else if (call.tool === "models_list") {
+        const list = listModelsForUma();
+        const lines = list.map((h) => {
+          const ids = h.models.slice(0, 6).map((m) => m.id).join(", ");
+          return `- ${h.harness} (${h.available ? "available" : "unavailable"}, default=${h.defaultModel || "auto"}): ${ids || "none"}`;
+        });
+        blocks.push(
+          lines.length > 0
+            ? `Available Watchman Providers & Models:\n${lines.join("\n")}`
+            : "Available Watchman Providers & Models: none reported.",
+        );
+      } else if (call.tool === "notes_list") {
+        const limit = typeof call.args.limit === "number" ? call.args.limit : 20;
+        const query = typeof call.args.query === "string" ? call.args.query : "";
+        const notes = await listNotesForUma(limit, query);
+        const lines = notes.map((n) => {
+          const tags = n.tags.length ? ` [${n.tags.join(", ")}]` : "";
+          const prev = n.preview ? ` — ${n.preview.replace(/\s+/g, " ").slice(0, 140)}` : "";
+          return `- (${n.id}) ${n.title}${tags}${prev}`;
+        });
+        blocks.push(
+          lines.length > 0
+            ? `Watchman Notes (${notes.length}):\n${lines.join("\n")}`
+            : "Watchman Notes: 0 matching notes.",
+        );
+      } else if (call.tool === "notes_read") {
+        const idOrTitle = String(call.args.id ?? call.args.title ?? call.args.query ?? "").trim();
+        if (!idOrTitle) throw new Error("notes_read requires id or title");
+        const note = await readNoteForUma(idOrTitle);
+        if (!note) {
+          blocks.push(`Watchman Note "${idOrTitle}": not found.`);
+        } else {
+          const tags = note.tags.length ? ` | tags: ${note.tags.join(", ")}` : "";
+          blocks.push(`Watchman Note (${note.id}) — ${note.title}${tags}\n${note.body.slice(0, 4000)}`);
+        }
+      } else if (call.tool === "worktrees_list") {
+        const proj = typeof call.args.cwd === "string" ? call.args.cwd : typeof call.args.project === "string" ? call.args.project : undefined;
+        const res = await listWorktreesForUma(proj, opts.signal);
+        if (!res) {
+          blocks.push("Worktrees: project not found or worktree host unavailable.");
+        } else {
+          const lines = res.worktrees.map((w) => `- ${w.branch || "(detached)"} → ${w.path}${w.isMain ? " [main]" : ""}`);
+          blocks.push(
+            lines.length > 0
+              ? `Git Worktrees for ${res.name} (${res.cwd}):\n${lines.join("\n")}`
+              : `Git Worktrees for ${res.name}: none.`,
+          );
+        }
+      } else if (call.tool === "folders_list") {
+        const proj = typeof call.args.cwd === "string" ? call.args.cwd : typeof call.args.project === "string" ? call.args.project : undefined;
+        const res = await listFoldersForUma(proj, opts.signal);
+        if (!res) {
+          blocks.push("Session Folders: project not found or folders host unavailable.");
+        } else {
+          const lines = res.folders.map((f) => `- (${f.id}) ${f.name} · ${f.sessionIds.length} session(s)`);
+          blocks.push(
+            lines.length > 0
+              ? `Session Folders for ${res.name}:\n${lines.join("\n")}`
+              : `Session Folders for ${res.name}: none yet.`,
+          );
+        }
       } else if (call.tool === "get_joke") {
         const seed = typeof call.args.seed === "string" ? call.args.seed : String(Date.now());
         const res = await fetchAiKbJoke(seed, opts.signal);
@@ -1473,6 +1582,10 @@ const ALLOWED_ACTIONS = new Set<WatchmanActionCall["tool"]>([
   "coding_read_session",
   "coding_send",
   "coding_draft",
+  "sessions_start",
+  "notes_write",
+  "worktrees_create",
+  "folders_move",
 ]);
 
 function parseActionObj(raw: unknown): WatchmanActionCall | null {
@@ -1646,6 +1759,80 @@ export async function runWatchmanActionCalls(
           project: typeof call.args.project === "string" ? call.args.project : undefined,
           prompt,
           forceDraft: call.tool === "coding_draft",
+          signal: opts.signal,
+        });
+        if (!res.ok) throw new Error(res.detail);
+      } else if (call.tool === "sessions_start") {
+        const prompt = String(call.args.prompt ?? call.args.text ?? "").trim();
+        const res = await startCodingSessionFromUma({
+          project: typeof call.args.project === "string" ? call.args.project : undefined,
+          cwd: typeof call.args.cwd === "string" ? call.args.cwd : undefined,
+          prompt,
+          harness: typeof call.args.harness === "string" ? call.args.harness : undefined,
+          model: typeof call.args.model === "string" ? call.args.model : undefined,
+          draft: call.args.draft === true,
+          reveal: typeof call.args.reveal === "boolean" ? call.args.reveal : true,
+          workspaceMode:
+            call.args.workspace_mode === "worktree" || call.args.workspaceMode === "worktree"
+              ? "worktree"
+              : "current",
+          worktreeCwd:
+            typeof call.args.worktree_cwd === "string"
+              ? call.args.worktree_cwd
+              : typeof call.args.worktreeCwd === "string"
+                ? call.args.worktreeCwd
+                : undefined,
+          worktreeBase:
+            typeof call.args.worktree_base === "string"
+              ? call.args.worktree_base
+              : typeof call.args.worktreeBase === "string"
+                ? call.args.worktreeBase
+                : undefined,
+          signal: opts.signal,
+        });
+        if (!res.ok) throw new Error(res.detail);
+      } else if (call.tool === "notes_write") {
+        const tags = Array.isArray(call.args.tags)
+          ? call.args.tags.map((t) => String(t ?? "").trim()).filter(Boolean)
+          : undefined;
+        const res = await writeNoteForUma({
+          id: typeof call.args.id === "string" ? call.args.id : undefined,
+          title: typeof call.args.title === "string" ? call.args.title : undefined,
+          body: typeof call.args.body === "string" ? call.args.body : undefined,
+          tags,
+          project: typeof call.args.project === "string" ? call.args.project : undefined,
+          signal: opts.signal,
+        });
+        if (!res.ok) throw new Error(res.detail);
+      } else if (call.tool === "worktrees_create") {
+        const branch = String(call.args.branch ?? "").trim();
+        const res = await createWorktreeForUma({
+          project: typeof call.args.project === "string" ? call.args.project : undefined,
+          cwd: typeof call.args.cwd === "string" ? call.args.cwd : undefined,
+          branch,
+          base: typeof call.args.base === "string" ? call.args.base : undefined,
+          existing: call.args.existing === true,
+          signal: opts.signal,
+        });
+        if (!res.ok) throw new Error(res.detail);
+      } else if (call.tool === "folders_move") {
+        const sessionId = String(call.args.session_id ?? call.args.sessionId ?? "").trim();
+        const res = await moveSessionFolderForUma({
+          project: typeof call.args.project === "string" ? call.args.project : undefined,
+          cwd: typeof call.args.cwd === "string" ? call.args.cwd : undefined,
+          sessionId,
+          folderId:
+            typeof call.args.folder_id === "string"
+              ? call.args.folder_id
+              : typeof call.args.folderId === "string"
+                ? call.args.folderId
+                : undefined,
+          newFolderName:
+            typeof call.args.new_folder_name === "string"
+              ? call.args.new_folder_name
+              : typeof call.args.newFolderName === "string"
+                ? call.args.newFolderName
+                : undefined,
           signal: opts.signal,
         });
         if (!res.ok) throw new Error(res.detail);
