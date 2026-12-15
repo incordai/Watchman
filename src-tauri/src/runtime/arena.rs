@@ -249,6 +249,76 @@ fn detect_watchman_components() -> Vec<String> {
     out
 }
 
+pub fn discover_cli_models(agent: &str) -> Vec<String> {
+    let mut models = Vec::new();
+    let mut push_unique = |slug: &str| {
+        let s = slug.trim();
+        if !s.is_empty() && !models.iter().any(|x: &String| x == s) {
+            models.push(s.to_string());
+        }
+    };
+    let norm = agent.trim().to_ascii_lowercase();
+    if norm == "agy" || norm == "antigravity" {
+        if let Ok(out) = Command::new("agy").arg("models").output() {
+            let txt = String::from_utf8_lossy(&out.stdout);
+            for raw in txt.lines() {
+                let ln = raw.trim();
+                if ln.is_empty() || ln.to_ascii_lowercase().starts_with("fetching") {
+                    continue;
+                }
+                if let Some(slug) = ln.split('\t').next().and_then(|s| s.split_whitespace().next()) {
+                    if slug.len() >= 3 && slug.chars().all(|c| c.is_ascii_alphanumeric() || "-_.:/".contains(c)) {
+                        push_unique(slug);
+                    }
+                }
+            }
+        }
+        models.truncate(25);
+        return models;
+    }
+
+    let Some(home) = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")) else {
+        return models;
+    };
+    let home = PathBuf::from(home);
+    if norm == "claude" || norm == "claude-code" {
+        if let Ok(txt) = std::fs::read_to_string(home.join(".claude").join("settings.json")) {
+            if let Ok(v) = serde_json::from_str::<Value>(&txt) {
+                if let Some(m) = v.get("model").and_then(Value::as_str) {
+                    push_unique(m);
+                }
+            }
+        }
+        return models;
+    }
+
+    // Default: Codex live models_cache.json
+    if let Ok(txt) = std::fs::read_to_string(home.join(".codex").join("models_cache.json")) {
+        if let Ok(v) = serde_json::from_str::<Value>(&txt) {
+            if let Some(arr) = v.get("models").and_then(Value::as_array) {
+                let mut ranked: Vec<(i64, String)> = arr
+                    .iter()
+                    .filter_map(|m| {
+                        let vis = m.get("visibility").and_then(Value::as_str).unwrap_or("list");
+                        if vis != "list" && !vis.is_empty() {
+                            return None;
+                        }
+                        let slug = m.get("slug").and_then(Value::as_str)?;
+                        let prio = m.get("priority").and_then(Value::as_i64).unwrap_or(999);
+                        Some((prio, slug.to_string()))
+                    })
+                    .collect();
+                ranked.sort_by_key(|(p, _)| *p);
+                for (_, slug) in ranked {
+                    push_unique(&slug);
+                }
+            }
+        }
+    }
+    models.truncate(25);
+    models
+}
+
 pub fn estimate_cost_usd(model: &str, inp: u64, cached: u64, out: u64) -> f64 {
     let m = model.to_ascii_lowercase();
     let (in_r, c_r, out_r) = if m.contains("claude-opus") {
@@ -673,6 +743,7 @@ pub fn run(args: &[String], out: &mut dyn Write) -> i32 {
     let hostname = std::env::var("COMPUTERNAME")
         .or_else(|_| std::env::var("HOSTNAME"))
         .unwrap_or_else(|_| "watchman-host".into());
+    let live_models = discover_cli_models(&parsed.agent);
     let hello = json!({
         "t": "hello",
         "attestation": {
@@ -681,10 +752,11 @@ pub fn run(args: &[String], out: &mut dyn Write) -> i32 {
             "arch": std::env::consts::ARCH,
             "cli_name": "watchman-cli",
             "cli_version": env!("CARGO_PKG_VERSION"),
-            "model_id": parsed.model.clone().unwrap_or_default(),
+            "model_id": parsed.model.clone().or_else(|| live_models.first().cloned()).unwrap_or_default(),
             "clean_native_verified": false,
             "clean_checks": [],
             "watchman_components": detect_watchman_components(),
+            "available_models": live_models,
         }
     });
     let _ = ws.send(Message::Text(hello.to_string().into()));
