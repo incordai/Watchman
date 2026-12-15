@@ -458,14 +458,31 @@ export function startCryptoPaymentWatcher(onUpdate?: (state: CryptoState) => voi
   let stopped = false;
   let running = false;
 
+  let timer = 0;
+  const schedule = (ms: number) => {
+    if (stopped) return;
+    window.clearTimeout(timer);
+    timer = window.setTimeout(() => void tick(), ms);
+  };
+
   const tick = async () => {
     if (stopped || running) return;
+    if (typeof document !== "undefined" && document.hidden) {
+      schedule(60_000);
+      return;
+    }
     running = true;
+    let nextDelay = 60_000;
     try {
       const state = await fetchCryptoState();
       if (!state || stopped) return;
       onUpdate?.(state);
-      if (!state.auto_push_to_mobile || !state.walletconnect_project_id.trim()) return;
+      const active =
+        state.auto_push_to_mobile &&
+        Boolean(state.walletconnect_project_id.trim()) &&
+        state.wallets.length > 0;
+      if (!active) return;
+      nextDelay = 15_000;
 
       for (const req of state.requests) {
         if (req.status !== "pending_wallet_approval" || autoPushedIds.has(req.id)) continue;
@@ -481,13 +498,13 @@ export function startCryptoPaymentWatcher(onUpdate?: (state: CryptoState) => voi
       }
     } finally {
       running = false;
+      schedule(nextDelay);
     }
   };
 
-  const timer = window.setInterval(() => void tick(), 8000);
   void tick();
   return () => {
     stopped = true;
-    window.clearInterval(timer);
+    window.clearTimeout(timer);
   };
 }

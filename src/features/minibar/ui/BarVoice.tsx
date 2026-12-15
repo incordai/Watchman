@@ -106,21 +106,47 @@ export function BarVoiceBlob({ voice }: { voice: BarVoiceState }) {
     );
     const still = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
     let frame = 0;
+    let wasFlat = false;
+    let lastPaint = 0;
     const draw = (now: number) => {
-      const heights = waveHeights(level.current, now / 1000, still);
-      bars.current.forEach((bar, i) => {
-        if (!bar) return;
-        const height = heights[i % WAVE_BARS]!;
-        bar.style.height = `${height}px`;
-        // A flat bar is no voice: unseen, so silence leaves no row of dots beside the figure.
-        bar.style.opacity = height > WAVE_MIN ? "0.9" : "0";
-      });
+      if (document.hidden) {
+        frame = 0;
+        return;
+      }
+      if (now - lastPaint >= 33) {
+        lastPaint = now;
+        const curLevel = level.current;
+        if (curLevel < QUIET) {
+          if (!wasFlat) {
+            wasFlat = true;
+            bars.current.forEach((bar) => {
+              if (!bar) return;
+              bar.style.height = `${WAVE_MIN}px`;
+              bar.style.opacity = "0";
+            });
+          }
+        } else {
+          wasFlat = false;
+          const heights = waveHeights(curLevel, now / 1000, still);
+          bars.current.forEach((bar, i) => {
+            if (!bar) return;
+            const height = heights[i % WAVE_BARS]!;
+            bar.style.height = `${height}px`;
+            bar.style.opacity = height > WAVE_MIN ? "0.9" : "0";
+          });
+        }
+      }
       frame = requestAnimationFrame(draw);
     };
+    const onVis = () => {
+      if (!document.hidden && !frame) frame = requestAnimationFrame(draw);
+    };
+    document.addEventListener("visibilitychange", onVis);
     frame = requestAnimationFrame(draw);
     return () => {
       live = false;
       stop?.();
+      document.removeEventListener("visibilitychange", onVis);
       cancelAnimationFrame(frame);
     };
   }, []);

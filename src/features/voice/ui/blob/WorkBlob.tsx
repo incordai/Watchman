@@ -146,30 +146,49 @@ export function WorkBlob({
       last = performance.now();
     };
 
+    let lastPaint = 0;
+    let paintedX = Number.NaN;
+    let paintedY = Number.NaN;
     const loop = (t: number) => {
-      const base = opts.current.calm ? AIM.idle : AIM[live.current];
-      const c = opts.current.track ? { ...base, track: true, bx: 0, by: 0 } : base;
-      let ux = nx;
-      let uy = ny;
-      if (!c.track) {
-        ux = 0;
-        uy = 0;
-      } else if (t - last > 2400) {
-        // Nobody has moved for a while: drift on its own rather than staring.
-        const p = t / 1600;
-        ux = Math.sin(p) * 0.5;
-        uy = Math.cos(p * 0.63) * 0.4;
+      if (document.hidden) {
+        frame = 0;
+        return;
       }
-      ex += (ux * c.ax + c.bx - ex) * c.ease;
-      ey += (uy * c.ay + c.by - ey) * c.ease;
-      f.style.transform = `translate(calc(-50% + ${ex.toFixed(2)}px), ${ey.toFixed(2)}px)`;
+      if (t - lastPaint >= 45) {
+        lastPaint = t;
+        const base = opts.current.calm ? AIM.idle : AIM[live.current];
+        const c = opts.current.track ? { ...base, track: true, bx: 0, by: 0 } : base;
+        let ux = nx;
+        let uy = ny;
+        if (!c.track) {
+          ux = 0;
+          uy = 0;
+        } else if (t - last > 2400) {
+          // Nobody has moved for a while: drift gently on its own rather than staring.
+          const p = t / 1600;
+          ux = Math.sin(p) * 0.5;
+          uy = Math.cos(p * 0.63) * 0.4;
+        }
+        ex += (ux * c.ax + c.bx - ex) * c.ease;
+        ey += (uy * c.ay + c.by - ey) * c.ease;
+        if (Math.abs(ex - paintedX) >= 0.15 || Math.abs(ey - paintedY) >= 0.15) {
+          paintedX = ex;
+          paintedY = ey;
+          f.style.transform = `translate3d(calc(-50% + ${ex.toFixed(1)}px), ${ey.toFixed(1)}px, 0)`;
+        }
+      }
       frame = requestAnimationFrame(loop);
     };
+    const onVis = () => {
+      if (!document.hidden && !frame) frame = requestAnimationFrame(loop);
+    };
 
-    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointermove", onMove, { passive: true });
+    document.addEventListener("visibilitychange", onVis);
     frame = requestAnimationFrame(loop);
     return () => {
       window.removeEventListener("pointermove", onMove);
+      document.removeEventListener("visibilitychange", onVis);
       cancelAnimationFrame(frame);
     };
   }, [calm, track]);

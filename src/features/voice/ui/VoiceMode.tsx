@@ -216,16 +216,37 @@ function useBlobSwellAndWalk(
   live.current = { speaking, muted, micLevel, vroid };
   useEffect(() => {
     let shown = 0;
+    let lastScale = "";
+    let lastPaint = 0;
     let frame = 0;
-    const loop = () => {
-      const now = live.current;
-      const level = now.vroid ? 0 : now.speaking ? speechLevel() : now.muted ? 0 : now.micLevel();
-      shown += (level - shown) * LEVEL_EASE;
-      if (swell.current) swell.current.style.transform = `scale(${(1 + shown * LEVEL_GROWTH).toFixed(3)})`;
+    const loop = (t: number) => {
+      if (document.hidden) {
+        frame = 0;
+        return;
+      }
+      if (t - lastPaint >= 33) {
+        lastPaint = t;
+        const now = live.current;
+        const level = now.vroid ? 0 : now.speaking ? speechLevel() : now.muted ? 0 : now.micLevel();
+        shown += (level - shown) * LEVEL_EASE;
+        if (shown < 0.002 && level === 0) shown = 0;
+        const nextScale = `scale(${(1 + shown * LEVEL_GROWTH).toFixed(3)})`;
+        if (swell.current && nextScale !== lastScale) {
+          lastScale = nextScale;
+          swell.current.style.transform = nextScale;
+        }
+      }
       frame = requestAnimationFrame(loop);
     };
+    const onVis = () => {
+      if (!document.hidden && !frame) frame = requestAnimationFrame(loop);
+    };
+    document.addEventListener("visibilitychange", onVis);
     frame = requestAnimationFrame(loop);
-    return () => cancelAnimationFrame(frame);
+    return () => {
+      document.removeEventListener("visibilitychange", onVis);
+      cancelAnimationFrame(frame);
+    };
   }, []);
 
   const [gone, setGone] = useState(asleep);
