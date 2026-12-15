@@ -24,12 +24,81 @@ pub(crate) struct LiveScreenSource {
     pub app: String,
     /// Window title or display resolution label.
     pub title: String,
+    pub x: i32,
+    pub y: i32,
     pub width: u32,
     pub height: u32,
     /// Whether the window is currently visible on the active desktop/space.
     pub on_screen: bool,
     /// Optional `data:image/jpeg;base64,...` live preview thumbnail for the picker.
     pub thumbnail_data_url: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct WindowGeometryResult {
+    pub ok: bool,
+    pub detail: String,
+    pub app: String,
+    pub x: i32,
+    pub y: i32,
+    pub width: u32,
+    pub height: u32,
+}
+
+/// Computes pixel `(x, y, width, height)` for standard spatial window tiling presets.
+pub(crate) fn compute_tile_rect(
+    action: &str,
+    screen_w: u32,
+    screen_h: u32,
+    menu_bar_h: i32,
+) -> Option<(i32, i32, u32, u32)> {
+    let sw = screen_w.max(640);
+    let sh = screen_h.max(480);
+    let top = menu_bar_h.max(0);
+    let usable_h = sh.saturating_sub(top as u32).max(320);
+    let half_w = sw / 2;
+    let half_h = usable_h / 2;
+    match action.trim().to_ascii_lowercase().as_str() {
+        "tile_left" | "left" | "left_half" => Some((0, top, half_w, usable_h)),
+        "tile_right" | "right" | "right_half" => Some((half_w as i32, top, sw - half_w, usable_h)),
+        "tile_top" | "top" | "top_half" => Some((0, top, sw, half_h)),
+        "tile_bottom" | "bottom" | "bottom_half" => {
+            Some((0, top + half_h as i32, sw, usable_h - half_h))
+        }
+        "tile_top_left" | "top_left" => Some((0, top, half_w, half_h)),
+        "tile_top_right" | "top_right" => Some((half_w as i32, top, sw - half_w, half_h)),
+        "tile_bottom_left" | "bottom_left" => {
+            Some((0, top + half_h as i32, half_w, usable_h - half_h))
+        }
+        "tile_bottom_right" | "bottom_right" => Some((
+            half_w as i32,
+            top + half_h as i32,
+            sw - half_w,
+            usable_h - half_h,
+        )),
+        "maximize" | "full" | "fullscreen" => Some((0, top, sw, usable_h)),
+        "center" => {
+            let cw = ((sw as f64) * 0.72).round() as u32;
+            let ch = ((usable_h as f64) * 0.78).round() as u32;
+            let cx = ((sw.saturating_sub(cw)) / 2) as i32;
+            let cy = top + ((usable_h.saturating_sub(ch)) / 2) as i32;
+            Some((cx, cy, cw, ch))
+        }
+        _ => None,
+    }
+}
+
+/// Validates an OS app name passed to window-geometry actions (rejects control chars / injection).
+pub(crate) fn sanitize_window_app_name(raw: &str) -> Result<String, String> {
+    let cleaned = raw.trim();
+    if cleaned.is_empty() || cleaned.len() > 80 {
+        return Err("App name must be 1..80 characters.".to_string());
+    }
+    if cleaned.chars().any(|c| c.is_control() || matches!(c, '"' | '\'' | '`' | '$' | ';' | '\\')) {
+        return Err(format!("Unsupported characters in app name: {cleaned}"));
+    }
+    Ok(cleaned.to_string())
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -271,19 +340,26 @@ mod platform {
         }
     }
 
-    fn dict_bounds_size(dict: CFTypeRef) -> Option<(u32, u32)> {
+    fn dict_bounds_rect(dict: CFTypeRef) -> Option<(i32, i32, u32, u32)> {
         let cf_key = cf_string("kCGWindowBounds")?;
         unsafe {
             let bounds = CFDictionaryGetValue(dict, cf_key.0);
             if bounds.is_null() || CFGetTypeID(bounds) != CFDictionaryGetTypeID() {
                 return None;
             }
+            let x = dict_f64(bounds, "X").unwrap_or(0.0);
+            let y = dict_f64(bounds, "Y").unwrap_or(0.0);
             let w = dict_f64(bounds, "Width").unwrap_or(0.0);
             let h = dict_f64(bounds, "Height").unwrap_or(0.0);
             if w <= 0.0 || h <= 0.0 {
                 return None;
             }
-            Some((w.round() as u32, h.round() as u32))
+            Some((
+                x.round() as i32,
+                y.round() as i32,
+                w.round() as u32,
+                h.round() as u32,
+            ))
         }
     }
 
@@ -322,6 +398,8 @@ mod platform {
                     } else {
                         "Full display".to_string()
                     },
+                    x: 0,
+                    y: 0,
                     width,
                     height,
                     on_screen: true,
@@ -377,7 +455,7 @@ mod platform {
                 if is_excluded_live_app(&owner, pid, self_pid) {
                     continue;
                 }
-                let Some((width, height)) = dict_bounds_size(dict) else {
+                let Some((x, y, width, height)) = dict_bounds_rect(dict) else {
                     continue;
                 };
                 if width < 140 || height < 100 {
@@ -395,6 +473,8 @@ mod platform {
                     kind: "window".to_string(),
                     app: owner.clone(),
                     title: if title.is_empty() { owner } else { title },
+                    x,
+                    y,
                     width,
                     height,
                     on_screen,
@@ -513,11 +593,144 @@ mod platform {
 
         sources
     }
+
+    pub(super) fn window_geometry_action(
+        action: &str,
+        app: &str,
+        behind_app: Option<&str>,
+        x: Option<i32>,
+        y: Option<i32>,
+        width: Option<u32>,
+        height: Option<u32>,
+    ) -> Result<super::WindowGeometryResult, String> {
+        let app_clean = super::sanitize_window_app_name(app)?;
+        let behind_clean = match behind_app {
+            Some(b) if !b.trim().is_empty() => Some(super::sanitize_window_app_name(b)?),
+            _ => None,
+        };
+        let main_id = unsafe { CGMainDisplayID() };
+        let screen_w = (unsafe { CGDisplayPixelsWide(main_id) } as u32).max(1280);
+        let screen_h = (unsafe { CGDisplayPixelsHigh(main_id) } as u32).max(720);
+
+        let act_lower = action.trim().to_ascii_lowercase();
+        let rect = if let Some(preset) = super::compute_tile_rect(&act_lower, screen_w, screen_h, 28)
+        {
+            Some(preset)
+        } else if act_lower == "move" || act_lower == "resize" {
+            let rx = x.unwrap_or(40);
+            let ry = y.unwrap_or(40);
+            let rw = width.unwrap_or(screen_w / 2).clamp(240, screen_w);
+            let rh = height.unwrap_or(screen_h.saturating_sub(60)).clamp(180, screen_h);
+            Some((rx, ry, rw, rh))
+        } else {
+            None
+        };
+
+        let script = r#"
+on run argv
+  set targetApp to item 1 of argv
+  set modeStr to item 2 of argv
+  set rx to (item 3 of argv) as integer
+  set ry to (item 4 of argv) as integer
+  set rw to (item 5 of argv) as integer
+  set rh to (item 6 of argv) as integer
+  set behindApp to item 7 of argv
+  tell application "System Events"
+    set matchedProc to missing value
+    repeat with p in (every application process whose background only is false)
+      set pName to name of p
+      if (pName is targetApp) or (pName contains targetApp) then
+        set matchedProc to p
+        exit repeat
+      end if
+    end repeat
+    if matchedProc is missing value then
+      error "Window not found for " & targetApp
+    end if
+    set frontmost of matchedProc to true
+    if (count of windows of matchedProc) is 0 then
+      error "No open window for " & targetApp
+    end if
+    set w to window 1 of matchedProc
+    if modeStr is "rect" then
+      set position of w to {rx, ry}
+      set size of w to {rw, rh}
+    end if
+    if behindApp is not "" then
+      repeat with b in (every application process whose background only is false)
+        set bName to name of b
+        if (bName is behindApp) or (bName contains behindApp) then
+          set frontmost of b to true
+          exit repeat
+        end if
+      end repeat
+    end if
+    set finalPos to position of w
+    set finalSize to size of w
+    return (item 1 of finalPos as text) & "," & (item 2 of finalPos as text) & "," & (item 1 of finalSize as text) & "," & (item 2 of finalSize as text)
+  end tell
+end run
+"#;
+
+        let (mode_arg, rx, ry, rw, rh) = match rect {
+            Some((rx, ry, rw, rh)) => ("rect", rx, ry, rw, rh),
+            None => ("order", 0, 0, 0, 0),
+        };
+        let out = Command::new("/usr/bin/osascript")
+            .arg("-e")
+            .arg(script)
+            .arg("--")
+            .arg(&app_clean)
+            .arg(mode_arg)
+            .arg(rx.to_string())
+            .arg(ry.to_string())
+            .arg(rw.to_string())
+            .arg(rh.to_string())
+            .arg(behind_clean.as_deref().unwrap_or(""))
+            .output()
+            .map_err(|e| format!("Failed to invoke osascript: {e}"))?;
+
+        if !out.status.success() {
+            let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
+            return Err(if err.is_empty() {
+                format!("Could not arrange window for {app_clean}.")
+            } else {
+                err
+            });
+        }
+
+        let stdout = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        let nums: Vec<i32> = stdout
+            .split(',')
+            .filter_map(|s| s.trim().parse::<i32>().ok())
+            .collect();
+        let (fx, fy, fw, fh) = if nums.len() == 4 {
+            (nums[0], nums[1], nums[2].max(0) as u32, nums[3].max(0) as u32)
+        } else {
+            (rx, ry, rw, rh)
+        };
+        let detail = if let Some(b) = behind_clean {
+            format!("Positioned {app_clean} ({fx},{fy} {fw}×{fh}) behind {b}.")
+        } else if mode_arg == "rect" {
+            format!("Positioned {app_clean} to ({fx},{fy} {fw}×{fh}).")
+        } else {
+            format!("Brought {app_clean} to front.")
+        };
+        Ok(super::WindowGeometryResult {
+            ok: true,
+            detail,
+            app: app_clean,
+            x: fx,
+            y: fy,
+            width: fw,
+            height: fh,
+        })
+    }
 }
 
 #[cfg(not(target_os = "macos"))]
 mod platform {
-    use super::{LiveScreenFrame, LiveScreenSource, ScreenTarget};
+    use super::{LiveScreenFrame, LiveScreenSource, ScreenTarget, WindowGeometryResult};
 
     pub(super) fn list_sources(_include_thumbnails: bool) -> Vec<LiveScreenSource> {
         Vec::new()
@@ -532,6 +745,134 @@ mod platform {
                 .to_string(),
         )
     }
+
+    pub(super) fn window_geometry_action(
+        action: &str,
+        app: &str,
+        behind_app: Option<&str>,
+        x: Option<i32>,
+        y: Option<i32>,
+        width: Option<u32>,
+        height: Option<u32>,
+    ) -> Result<WindowGeometryResult, String> {
+        let app_clean = super::sanitize_window_app_name(app)?;
+        let behind_clean = match behind_app {
+            Some(b) if !b.trim().is_empty() => Some(super::sanitize_window_app_name(b)?),
+            _ => None,
+        };
+        #[cfg(target_os = "windows")]
+        {
+            use std::process::Command;
+            let act_lower = action.trim().to_ascii_lowercase();
+            let rect = super::compute_tile_rect(&act_lower, 1920, 1040, 0).or_else(|| {
+                if act_lower == "move" || act_lower == "resize" {
+                    Some((
+                        x.unwrap_or(40),
+                        y.unwrap_or(40),
+                        width.unwrap_or(960).clamp(240, 3840),
+                        height.unwrap_or(720).clamp(180, 2160),
+                    ))
+                } else {
+                    None
+                }
+            });
+            let (has_rect, rx, ry, rw, rh) = match rect {
+                Some((rx, ry, rw, rh)) => (1, rx, ry, rw, rh),
+                None => (0, 0, 0, 0, 0),
+            };
+            let ps = r#"
+$appName = $env:WM_WIN_APP
+$hasRect = [int]$env:WM_WIN_HAS_RECT
+$rx = [int]$env:WM_WIN_X
+$ry = [int]$env:WM_WIN_Y
+$rw = [int]$env:WM_WIN_W
+$rh = [int]$env:WM_WIN_H
+$behindName = $env:WM_WIN_BEHIND
+Add-Type @"
+using System;
+using System.Runtime.InteropServices;
+public class WinGeo {
+  [DllImport("user32.dll")] public static extern bool MoveWindow(IntPtr hWnd, int X, int Y, int nWidth, int nHeight, bool bRepaint);
+  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
+  [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+}
+"@
+$proc = Get-Process | Where-Object { $_.MainWindowHandle -ne 0 -and ($_.ProcessName -like "*$appName*" -or $_.MainWindowTitle -like "*$appName*") } | Select-Object -First 1
+if (-not $proc) { throw "Window not found for $appName" }
+[WinGeo]::ShowWindow($proc.MainWindowHandle, 9) | Out-Null
+if ($hasRect -eq 1) {
+  [WinGeo]::MoveWindow($proc.MainWindowHandle, $rx, $ry, $rw, $rh, $true) | Out-Null
+}
+[WinGeo]::SetForegroundWindow($proc.MainWindowHandle) | Out-Null
+if ($behindName) {
+  $bproc = Get-Process | Where-Object { $_.MainWindowHandle -ne 0 -and ($_.ProcessName -like "*$behindName*" -or $_.MainWindowTitle -like "*$behindName*") } | Select-Object -First 1
+  if ($bproc) { [WinGeo]::SetForegroundWindow($bproc.MainWindowHandle) | Out-Null }
+}
+Write-Output "OK"
+"#;
+            let out = Command::new("powershell")
+                .args(["-NoProfile", "-NonInteractive", "-Command", ps])
+                .env("WM_WIN_APP", &app_clean)
+                .env("WM_WIN_HAS_RECT", has_rect.to_string())
+                .env("WM_WIN_X", rx.to_string())
+                .env("WM_WIN_Y", ry.to_string())
+                .env("WM_WIN_W", rw.to_string())
+                .env("WM_WIN_H", rh.to_string())
+                .env("WM_WIN_BEHIND", behind_clean.as_deref().unwrap_or(""))
+                .output()
+                .map_err(|e| format!("Failed to invoke Windows window manager: {e}"))?;
+            if !out.status.success() {
+                let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
+                return Err(if err.is_empty() {
+                    format!("Could not arrange window for {app_clean}.")
+                } else {
+                    err
+                });
+            }
+            let detail = if let Some(b) = behind_clean {
+                if has_rect == 1 {
+                    format!("Positioned {app_clean} ({rx},{ry} {rw}×{rh}) behind {b}.")
+                } else {
+                    format!("Placed {app_clean} behind {b}.")
+                }
+            } else if has_rect == 1 {
+                format!("Positioned {app_clean} to ({rx},{ry} {rw}×{rh}).")
+            } else {
+                format!("Brought {app_clean} to front.")
+            };
+            return Ok(WindowGeometryResult {
+                ok: true,
+                detail,
+                app: app_clean,
+                x: rx,
+                y: ry,
+                width: rw,
+                height: rh,
+            });
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            let _ = (action, behind_clean, x, y, width, height);
+            Err(format!("Window geometry action not supported on this OS for {app_clean}."))
+        }
+    }
+}
+
+#[tauri::command]
+pub(crate) async fn live_window_geometry_action(
+    action: String,
+    app: String,
+    behind_app: Option<String>,
+    x: Option<i32>,
+    y: Option<i32>,
+    width: Option<u32>,
+    height: Option<u32>,
+) -> Result<WindowGeometryResult, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        platform::window_geometry_action(&action, &app, behind_app.as_deref(), x, y, width, height)
+    })
+    .await
+    .map_err(|e| format!("live_window_geometry_action join error: {e}"))?
 }
 
 #[tauri::command]
@@ -598,5 +939,17 @@ mod tests {
         assert!(!is_excluded_live_app("Notes", 50698, 999));
         assert!(!is_excluded_live_app("System Settings", 77648, 999));
         assert!(!is_excluded_live_app("Finder", 500, 999));
+    }
+
+    #[test]
+    fn computes_window_tile_rects_and_sanitizes_app_names() {
+        assert_eq!(compute_tile_rect("tile_left", 1920, 1080, 28), Some((0, 28, 960, 1052)));
+        assert_eq!(compute_tile_rect("tile_right", 1920, 1080, 28), Some((960, 28, 960, 1052)));
+        assert_eq!(compute_tile_rect("maximize", 1920, 1080, 28), Some((0, 28, 1920, 1052)));
+        assert!(compute_tile_rect("center", 1920, 1080, 28).is_some());
+        assert_eq!(compute_tile_rect("unknown", 1920, 1080, 28), None);
+        assert_eq!(sanitize_window_app_name("Google Chrome").unwrap(), "Google Chrome");
+        assert!(sanitize_window_app_name("").is_err());
+        assert!(sanitize_window_app_name("Chrome; rm -rf /").is_err());
     }
 }

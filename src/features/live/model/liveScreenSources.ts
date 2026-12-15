@@ -21,10 +21,22 @@ export interface LiveScreenSource {
   kind: "display" | "window";
   app: string;
   title: string;
+  x?: number;
+  y?: number;
   width: number;
   height: number;
   onScreen: boolean;
   thumbnailDataUrl?: string | null;
+}
+
+export interface WindowGeometryActionResult {
+  ok: boolean;
+  detail: string;
+  app: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
 }
 
 export interface LiveScreenFrame {
@@ -80,5 +92,48 @@ export async function captureNativeLiveScreenFrame(
     };
   } catch {
     return null;
+  }
+}
+
+export async function runNativeWindowGeometryAction(params: {
+  action: string;
+  app: string;
+  behindApp?: string;
+  x?: number;
+  y?: number;
+  width?: number;
+  height?: number;
+}): Promise<WindowGeometryActionResult> {
+  if (!isTauri()) {
+    return {
+      ok: false,
+      detail: "Window arrangement requires Watchman Desktop.",
+      app: params.app,
+      x: 0,
+      y: 0,
+      width: 0,
+      height: 0,
+    };
+  }
+  try {
+    return await invoke<WindowGeometryActionResult>("live_window_geometry_action", {
+      action: params.action,
+      app: params.app,
+      behindApp: params.behindApp ?? null,
+      x: typeof params.x === "number" ? Math.round(params.x) : null,
+      y: typeof params.y === "number" ? Math.round(params.y) : null,
+      width: typeof params.width === "number" ? Math.round(params.width) : null,
+      height: typeof params.height === "number" ? Math.round(params.height) : null,
+    });
+  } catch (err) {
+    return {
+      ok: false,
+      detail: err instanceof Error ? err.message : String(err),
+      app: params.app,
+      x: 0,
+      y: 0,
+      width: 0,
+      height: 0,
+    };
   }
 }

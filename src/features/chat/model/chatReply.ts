@@ -94,6 +94,7 @@ import {
   isIncuSessionActive,
   tryFastIncuPlan,
 } from "./incuClient";
+import { computerUseVision, getComputerUseSpatialGroundingBlock } from "./computerUseVision";
 import { normalizeAccentText } from "./accentNormalizer";
 import { findMatchingCardAudio, isPlayCardSummaryRequest, toggleCardAudioPlayback } from "./cardAudio";
 import type { LiveSystemContext } from "./inagentClient";
@@ -484,10 +485,16 @@ async function buildReplyPromptInput(params: {
     ? stripDnaCuriosityForComputerUse(req.scope.instructions)
     : req.scope.instructions?.trim();
   const incuSessionLine = computerUseQuiet ? formatIncuSessionBlock() : "";
+  let spatialGroundingBlock = "";
+  if (computerUseQuiet) {
+    computerUseVision.markActiveControl();
+    spatialGroundingBlock = await getComputerUseSpatialGroundingBlock().catch(() => "");
+  }
   const instructionParts = [
     baseInstructions,
     computerUseQuiet ? COMPUTER_USE_QUIET_MODE_RULE : "",
     incuSessionLine,
+    spatialGroundingBlock,
     proactiveUmaTopicBlock.trim(),
     indexedDnaLines.length
       ? `Indexed DNA & past user reactions matching this topic/question:\n${indexedDnaLines.join("\n")}`

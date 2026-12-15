@@ -72,6 +72,8 @@ import {
   stopIncuComputerUse,
   undoLastUmaActions,
 } from "./incuClient";
+import { runNativeWindowGeometryAction } from "../../live/model/liveScreenSources";
+import { computerUseVision, verifyComputerUseActionClosedLoop } from "./computerUseVision";
 import {
   listUmaAgentMemory,
   recordUmaLesson,
@@ -207,6 +209,7 @@ export interface WatchmanActionCall {
     | "computer_file_organize"
     | "computer_action"
     | "computer_social_post"
+    | "computer_window"
     | "computer_undo"
     | "computer_stop"
     | "record_mistake"
@@ -1312,6 +1315,7 @@ export async function fetchPersonalContextWithData(
       '{"tool":"computer_file_write","args":{"path":"Desktop/summary.md","content":"# Summary\\n..."}}',
       '{"tool":"computer_file_organize","args":{"mode":"sort_by_type","folder":"Downloads","dry_run":false}}',
       '{"tool":"computer_action","args":{"tool":"paste_text","arguments":{"text":"Hello"}}}',
+      '{"tool":"computer_window","args":{"action":"tile_left","app":"Google Chrome","behind_app":"Calendar"}}',
       '{"tool":"computer_undo","args":{"steps":1}}',
       '{"tool":"computer_stop","args":{}}',
       '{"tool":"record_mistake","args":{"topic":"paint job","mistake":"What went wrong","avoid_rule":"Never do X again","correct_behavior":"Do Y instead"}}',
@@ -1736,6 +1740,7 @@ const ALLOWED_ACTIONS = new Set<WatchmanActionCall["tool"]>([
   "computer_file_organize",
   "computer_action",
   "computer_social_post",
+  "computer_window",
   "computer_undo",
   "computer_stop",
   "record_mistake",
@@ -2125,6 +2130,34 @@ export async function runWatchmanActionCalls(
           browser: typeof call.args.browser === "string" ? call.args.browser : undefined,
         });
         if (!res.ok) throw new Error(res.detail);
+      } else if (call.tool === "computer_window") {
+        const action = String(call.args.action ?? "tile_left").trim();
+        const app = String(call.args.app ?? call.args.name ?? "").trim();
+        if (!app) throw new Error("computer_window requires app");
+        const behindApp =
+          typeof call.args.behind_app === "string"
+            ? call.args.behind_app.trim()
+            : typeof call.args.behindApp === "string"
+              ? call.args.behindApp.trim()
+              : undefined;
+        computerUseVision.markActiveControl(app);
+        const before = await computerUseVision.captureNow(720).catch(() => null);
+        const res = await runNativeWindowGeometryAction({
+          action,
+          app,
+          behindApp,
+          x: typeof call.args.x === "number" ? call.args.x : undefined,
+          y: typeof call.args.y === "number" ? call.args.y : undefined,
+          width: typeof call.args.width === "number" ? call.args.width : undefined,
+          height: typeof call.args.height === "number" ? call.args.height : undefined,
+        });
+        if (!res.ok) throw new Error(res.detail);
+        await verifyComputerUseActionClosedLoop({
+          actionLabel: `${action} ${app}`,
+          expectedApp: behindApp ?? app,
+          beforeSnapshot: before,
+          settleMs: 160,
+        }).catch(() => undefined);
       } else if (call.tool === "computer_undo") {
         const steps = typeof call.args.steps === "number" ? call.args.steps : 1;
         const undone = await undoLastUmaActions(steps);

@@ -8,12 +8,14 @@ import {
   Camera,
   Check,
   CircleDot,
+  Lock,
   Maximize2,
   Mic,
   MicOff,
   Minimize2,
   Monitor,
   Share,
+  Shield,
   Square,
   X,
 } from "../../../shared/ui/icons";
@@ -59,6 +61,8 @@ import {
   LiveMoqRoomClient,
   type LiveMoqConnectionState,
   type LiveMoqRemotePeer,
+  type LiveRoomAudioMode,
+  type LiveRoomPolicySnapshot,
 } from "../model/liveMoqRoomClient";
 import {
   enableUmaPublicMeeting,
@@ -379,6 +383,19 @@ export function WatchmanLiveStage({
 
   const [moqState, setMoqState] = useState<LiveMoqConnectionState>("connecting");
   const [remotePeers, setRemotePeers] = useState<LiveMoqRemotePeer[]>([]);
+  const [roomPolicy, setRoomPolicy] = useState<LiveRoomPolicySnapshot>({
+    passwordProtected: false,
+    audioMode: "open",
+    canUnmute: true,
+    speakRequested: false,
+    hostPresent: true,
+    updatedAt: 0,
+    speakRequests: [],
+    allowedSpeakers: [],
+  });
+  const [securityPanelOpen, setSecurityPanelOpen] = useState(false);
+  const [roomPasswordDraft, setRoomPasswordDraft] = useState("");
+  const [securitySaving, setSecuritySaving] = useState(false);
   const [remoteLiveBubble, setRemoteLiveBubble] = useState<{ id: string; sender: string; text: string } | null>(null);
   const remoteBubbleTimerRef = useRef<number | null>(null);
   const moqRoomRef = useRef<LiveMoqRoomClient | null>(null);
@@ -808,6 +825,9 @@ export function WatchmanLiveStage({
           liveAudioRef.current?.detachRemoteMoqAudioNode(peerId);
           recorderRef.current?.removeAudioSource(`remote:${peerId}`);
         }
+      },
+      onPolicyChange: (policy) => {
+        setRoomPolicy(policy);
       },
     });
     moqRoomRef.current = client;
@@ -1567,6 +1587,56 @@ export function WatchmanLiveStage({
     }
   };
 
+  const handleSetAudioMode = async (nextMode: LiveRoomAudioMode) => {
+    setSecuritySaving(true);
+    try {
+      const updated = await moqRoomRef.current?.updateRoomSecurity({ audioMode: nextMode });
+      if (updated) {
+        setDecodeStatus(
+          nextMode === "hard_mute"
+            ? "Hard Mute active — only you can unmute guests"
+            : nextMode === "mute_on_join"
+              ? "Mute on Join active — guests join muted and can unmute"
+              : "Guest mics set to Open",
+        );
+        window.setTimeout(() => setDecodeStatus(null), 3500);
+      }
+    } finally {
+      setSecuritySaving(false);
+    }
+  };
+
+  const handleSetRoomPassword = async (clear = false) => {
+    const pwd = roomPasswordDraft.trim();
+    if (!clear && !pwd) return;
+    setSecuritySaving(true);
+    try {
+      const updated = await moqRoomRef.current?.updateRoomSecurity(
+        clear ? { clearPassword: true } : { password: pwd },
+      );
+      if (updated) {
+        setRoomPasswordDraft("");
+        setDecodeStatus(
+          updated.passwordProtected
+            ? "Room is now Private — guests need your password to join"
+            : "Room is now Public — anyone with the link can join",
+        );
+        window.setTimeout(() => setDecodeStatus(null), 3500);
+      }
+    } finally {
+      setSecuritySaving(false);
+    }
+  };
+
+  const handleSpeakDecision = async (params: {
+    identity?: string;
+    allow?: boolean;
+    dismiss?: boolean;
+    muteAll?: boolean;
+  }) => {
+    await moqRoomRef.current?.sendSpeakDecision(params).catch(() => undefined);
+  };
+
   // Drag & scroll-zoom handlers matching hang.live's spatial tile interaction.
   const hitTile = (x: number, y: number): TilePhysics | undefined => {
     const tiles = tilesRef.current;
@@ -1695,6 +1765,17 @@ export function WatchmanLiveStage({
             className="rounded bg-emerald-500/20 px-1.5 py-0.5 text-[10px] font-medium text-emerald-300"
           >
             {remotePeers.length + 1} in room
+          </span>
+        ) : null}
+        {roomPolicy.passwordProtected ? (
+          <span className="inline-flex items-center gap-1 rounded bg-amber-500/20 px-1.5 py-0.5 text-[10px] font-medium text-amber-200">
+            <Lock className="h-2.5 w-2.5" />
+            Private
+          </span>
+        ) : null}
+        {roomPolicy.audioMode !== "open" ? (
+          <span className="rounded bg-rose-500/20 px-1.5 py-0.5 text-[10px] font-medium text-rose-200">
+            {roomPolicy.audioMode === "hard_mute" ? "Hard Mute" : "Mute on Join"}
           </span>
         ) : null}
         {mode === "uma" && umaPublicMeeting ? (
@@ -2161,6 +2242,26 @@ export function WatchmanLiveStage({
 
             <button
               type="button"
+              onClick={() => setSecurityPanelOpen((v) => !v)}
+              aria-label="Room security and guest audio moderation"
+              className={`relative flex items-center gap-1.5 rounded-md px-2 py-1.5 text-[11.5px] font-medium transition ${
+                roomPolicy.passwordProtected || roomPolicy.audioMode !== "open" || securityPanelOpen
+                  ? "bg-amber-500/20 text-amber-200 hover:bg-amber-500/30"
+                  : "text-white/80 hover:bg-white/10 hover:text-white"
+              }`}
+              title="Room privacy password, Mute on Join / Hard Mute, and Speak Requests"
+            >
+              {roomPolicy.passwordProtected ? <Lock className="h-3.5 w-3.5" /> : <Shield className="h-3.5 w-3.5" />}
+              <span className="hidden sm:inline">Security</span>
+              {roomPolicy.speakRequests.length > 0 ? (
+                <span className="ml-0.5 inline-flex h-4 min-w-4 items-center justify-center rounded bg-amber-400 px-1 text-[10px] font-bold text-black">
+                  {roomPolicy.speakRequests.length}
+                </span>
+              ) : null}
+            </button>
+
+            <button
+              type="button"
               onClick={() => void copyShareLink()}
               aria-label={mode === "team" ? "Copy team live share link" : "Copy public meeting share link"}
               className={`flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-[11.5px] font-medium transition ${
@@ -2175,6 +2276,187 @@ export function WatchmanLiveStage({
             </button>
           </div>
         </div>
+
+      {/* Host/Admin Security & Guest Audio Moderation Popover (works in BOTH Uma Live & Team Live) */}
+      {securityPanelOpen ? (
+        <div
+          role="dialog"
+          aria-label="Room Security & Moderation"
+          className="pointer-events-auto absolute right-3 bottom-16 z-30 w-[320px] max-w-[calc(100%-1.5rem)] rounded-xl border border-white/15 bg-[#0e1015]/95 p-3.5 text-white shadow-2xl backdrop-blur-xl"
+        >
+          <div className="mb-3 flex items-center justify-between">
+            <div className="flex items-center gap-1.5 text-[12px] font-semibold text-white">
+              {roomPolicy.passwordProtected ? (
+                <Lock className="h-3.5 w-3.5 text-amber-300" />
+              ) : (
+                <Shield className="h-3.5 w-3.5 text-sky-300" />
+              )}
+              <span>Room Security &amp; Audio</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setSecurityPanelOpen(false)}
+              className="rounded p-0.5 text-white/55 hover:bg-white/10 hover:text-white"
+              aria-label="Close security panel"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+
+          {/* 1. Public vs Private Password-Protected Share Link */}
+          <div className="mb-3 space-y-1.5">
+            <div className="flex items-center justify-between text-[11px] text-white/70">
+              <span>Share Link Access</span>
+              <span className={roomPolicy.passwordProtected ? "font-medium text-amber-300" : "text-emerald-300"}>
+                {roomPolicy.passwordProtected ? "Private · Password" : "Public Link"}
+              </span>
+            </div>
+            <div className="flex items-center gap-1.5">
+              <input
+                type="password"
+                value={roomPasswordDraft}
+                onChange={(e) => setRoomPasswordDraft(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") void handleSetRoomPassword(false);
+                }}
+                placeholder={roomPolicy.passwordProtected ? "New password…" : "Set room password…"}
+                aria-label="Room password"
+                className="min-w-0 flex-1 rounded-lg border border-white/15 bg-black/50 px-2.5 py-1.5 text-[11.5px] text-white placeholder:text-white/35 outline-none focus:border-amber-400/60"
+              />
+              <button
+                type="button"
+                disabled={securitySaving || !roomPasswordDraft.trim()}
+                onClick={() => void handleSetRoomPassword(false)}
+                className="shrink-0 rounded-lg bg-amber-500/25 px-2.5 py-1.5 text-[11px] font-medium text-amber-200 transition hover:bg-amber-500/35 disabled:opacity-40"
+              >
+                Lock
+              </button>
+              {roomPolicy.passwordProtected ? (
+                <button
+                  type="button"
+                  disabled={securitySaving}
+                  onClick={() => void handleSetRoomPassword(true)}
+                  className="shrink-0 rounded-lg border border-white/15 px-2 py-1.5 text-[11px] text-white/75 transition hover:bg-white/10 hover:text-white"
+                >
+                  Public
+                </button>
+              ) : null}
+            </div>
+          </div>
+
+          {/* 2. Guest Mic Moderation Mode (Open / Mute on Join / Hard Mute) */}
+          <div className="mb-3 space-y-1.5">
+            <div className="text-[11px] text-white/70">Guest Microphone Mode</div>
+            <div className="grid grid-cols-3 gap-1 rounded-lg border border-white/10 bg-white/[0.04] p-0.5">
+              {(
+                [
+                  { id: "open" as const, label: "Open" },
+                  { id: "mute_on_join" as const, label: "Mute on Join" },
+                  { id: "hard_mute" as const, label: "Hard Mute" },
+                ] as const
+              ).map((opt) => {
+                const active = roomPolicy.audioMode === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    disabled={securitySaving}
+                    onClick={() => void handleSetAudioMode(opt.id)}
+                    className={`rounded-md px-1.5 py-1 text-[10.5px] font-medium transition ${
+                      active
+                        ? opt.id === "hard_mute"
+                          ? "bg-rose-500/30 text-rose-200"
+                          : opt.id === "mute_on_join"
+                            ? "bg-amber-500/25 text-amber-200"
+                            : "bg-emerald-500/25 text-emerald-200"
+                        : "text-white/60 hover:text-white"
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                );
+              })}
+            </div>
+            <div className="text-[10.5px] text-white/45">
+              {roomPolicy.audioMode === "hard_mute"
+                ? "Guests join locked muted. Only you can approve speak requests."
+                : roomPolicy.audioMode === "mute_on_join"
+                  ? "Guests join muted and can unmute themselves to talk."
+                  : "Guests can unmute freely after joining."}
+            </div>
+          </div>
+
+          {/* 3. Live Speak Requests & Approved Speakers Queue */}
+          {(roomPolicy.speakRequests.length > 0 || roomPolicy.allowedSpeakers.length > 0) ? (
+            <div className="space-y-2 border-t border-white/10 pt-2.5">
+              {roomPolicy.speakRequests.length > 0 ? (
+                <div className="space-y-1">
+                  <div className="text-[11px] font-medium text-amber-300">
+                    Speak Requests ({roomPolicy.speakRequests.length})
+                  </div>
+                  {roomPolicy.speakRequests.map((req) => (
+                    <div
+                      key={req.identity}
+                      className="flex items-center justify-between gap-2 rounded-lg bg-white/[0.05] px-2 py-1.5 text-[11px]"
+                    >
+                      <span className="truncate text-white/90">{req.name}</span>
+                      <div className="flex shrink-0 items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => void handleSpeakDecision({ identity: req.identity, allow: true })}
+                          className="rounded bg-emerald-500/25 px-2 py-0.5 text-[10.5px] font-medium text-emerald-200 hover:bg-emerald-500/35"
+                        >
+                          Unmute
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void handleSpeakDecision({ identity: req.identity, dismiss: true })}
+                          className="rounded bg-white/10 px-1.5 py-0.5 text-[10.5px] text-white/65 hover:bg-white/20"
+                        >
+                          Dismiss
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              ) : null}
+
+              {roomPolicy.allowedSpeakers.length > 0 ? (
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between text-[11px] text-white/70">
+                    <span>Approved Speakers ({roomPolicy.allowedSpeakers.length})</span>
+                    <button
+                      type="button"
+                      onClick={() => void handleSpeakDecision({ muteAll: true })}
+                      className="text-[10.5px] font-medium text-rose-300 hover:underline"
+                    >
+                      Mute All
+                    </button>
+                  </div>
+                  {roomPolicy.allowedSpeakers.map((id) => {
+                    const matched = remotePeers.find((p) => p.identity === id);
+                    return (
+                      <div
+                        key={id}
+                        className="flex items-center justify-between gap-2 rounded-lg bg-white/[0.04] px-2 py-1 text-[11px]"
+                      >
+                        <span className="truncate text-white/85">{matched?.name || id.slice(0, 18)}</span>
+                        <button
+                          type="button"
+                          onClick={() => void handleSpeakDecision({ identity: id, allow: false })}
+                          className="rounded bg-rose-500/20 px-2 py-0.5 text-[10.5px] font-medium text-rose-200 hover:bg-rose-500/35"
+                        >
+                          Mute
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              ) : null}
+            </div>
+          ) : null}
+        </div>
+      ) : null}
     </div>
   );
 }

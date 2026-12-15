@@ -18,6 +18,12 @@ import { isWebClient } from "../../../platform/web/mode";
 import { openInBrowserTab } from "../../browser/model/browserTabs";
 import { loadOpenLinksInWatchman } from "../../settings/model/displayPrefs";
 import { normalizeAccentText } from "./accentNormalizer";
+import {
+  computerUseVision,
+  parseWindowGeometryCommand,
+  verifyComputerUseActionClosedLoop,
+} from "./computerUseVision";
+import { runNativeWindowGeometryAction } from "../../live/model/liveScreenSources";
 
 export interface IncuCallResponse {
   ok?: boolean;
@@ -797,6 +803,15 @@ async function callIncuToolRaw(
   // Carry forward active browser & searchable site automatically when omitted in follow-up calls
   const effectiveArgs: Record<string, unknown> = { ...argumentsObj };
   const sess = getIncuSession();
+  if (!testOverrideCaller) {
+    computerUseVision.markActiveControl(
+      typeof effectiveArgs.name === "string"
+        ? effectiveArgs.name
+        : typeof effectiveArgs.browser === "string"
+          ? effectiveArgs.browser
+          : sess.activeApp,
+    );
+  }
 
   // Direct Watchman Browser Operator Mode tools (DOM read/click/type/navigate/tabs inside Watchman's own browser)
   if (WATCHMAN_OPERATOR_BROWSER_TOOLS.has(tool)) {
@@ -1291,6 +1306,7 @@ const COMPUTER_USE_INTENT_RE =
 export function isComputerUseRequest(raw: string): boolean {
   const norm = normalizeAccentText(raw).trim();
   if (!norm || norm.length > 260) return false;
+  if (parseWindowGeometryCommand(norm)) return true;
   if (/\b(?:stop\s+computer\s+use|undo|revert|reinstate|put\s+(?:it|that|them|files?)\s+back|close\s+(?:that|this|it|the\s+tab|tab|window))\b/i.test(norm)) {
     return true;
   }
@@ -1359,9 +1375,36 @@ export async function tryFastIncuPlan(raw: string): Promise<FastIncuResult> {
 
   // 1. Stop computer use
   if (/^(?:please\s+)?(?:stop|halt|kill|cancel)\s+computer\s+use[.!?]*$/i.test(norm)) {
+    computerUseVision.stop();
     await stopIncuComputerUse().catch(() => false);
     resetIncuSession();
     return { matched: true, ok: true, reply: "Stopped computer use.", toolsUsed: ["incu.stop"] };
+  }
+
+  // 1b. Spatial window geometry ("move Chrome left behind Calendar", "tile Notes right", "maximize Safari")
+  const winCmd = parseWindowGeometryCommand(norm);
+  if (winCmd) {
+    computerUseVision.markActiveControl(winCmd.app);
+    const before = !testOverrideCaller ? await computerUseVision.captureNow(720).catch(() => null) : null;
+    const res = await runNativeWindowGeometryAction({
+      action: winCmd.action,
+      app: winCmd.app,
+      behindApp: winCmd.behindApp,
+    });
+    if (res.ok && !testOverrideCaller) {
+      await verifyComputerUseActionClosedLoop({
+        actionLabel: `${winCmd.action} ${winCmd.app}`,
+        expectedApp: winCmd.behindApp ?? winCmd.app,
+        beforeSnapshot: before,
+        settleMs: 160,
+      }).catch(() => undefined);
+    }
+    return {
+      matched: true,
+      ok: res.ok,
+      reply: res.ok ? res.detail : `Could not arrange ${winCmd.app}: ${res.detail}`,
+      toolsUsed: ["incu.window_geometry"],
+    };
   }
 
   // 2. Undo / Revert / Close tab / Reinstate

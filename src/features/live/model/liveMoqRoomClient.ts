@@ -26,6 +26,25 @@ import { getWatchmanLiveOrigin, resolveMoqRoomName, type WatchmanLiveMode } from
 
 export type LiveMoqConnectionState = "connecting" | "connected" | "error" | "closed";
 
+export type LiveRoomAudioMode = "open" | "mute_on_join" | "hard_mute";
+
+export interface LiveSpeakRequest {
+  identity: string;
+  name: string;
+  requestedAt: number;
+}
+
+export interface LiveRoomPolicySnapshot {
+  passwordProtected: boolean;
+  audioMode: LiveRoomAudioMode;
+  canUnmute: boolean;
+  speakRequested: boolean;
+  hostPresent: boolean;
+  updatedAt: number;
+  speakRequests: LiveSpeakRequest[];
+  allowedSpeakers: string[];
+}
+
 export interface LiveMoqJoinGrant {
   path: string;
   relay: string;
@@ -65,6 +84,7 @@ export interface LiveMoqRoomClientOptions {
   onRemotePeersChange?: (peers: LiveMoqRemotePeer[]) => void;
   onRemoteChat?: (msg: { peerId: string; sender: string; text: string }) => void;
   onRemoteAudioNode?: (peerId: string, name: string, node: AudioNode | null) => void;
+  onPolicyChange?: (policy: LiveRoomPolicySnapshot) => void;
 }
 
 const PEER_ACCENTS = ["#60a5fa", "#c084fc", "#f59e0b", "#f472b6", "#2dd4bf", "#fb7185"];
@@ -83,12 +103,13 @@ export async function requestMoqRoomGrant(
   roomName: string,
   secret: string,
   signal?: AbortSignal,
+  hostToken?: string,
 ): Promise<LiveMoqJoinGrant> {
   const url = `${origin.replace(/\/+$/, "")}/api/room/${encodeURIComponent(roomName)}/join`;
   const res = await fetch(url, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ secret }),
+    body: JSON.stringify({ secret, ...(hostToken ? { hostToken } : {}) }),
     signal,
   });
   if (!res.ok) {
@@ -122,8 +143,20 @@ export class LiveMoqRoomClient {
 
   private readonly hostSecret = generateGuestSecret();
   private readonly umaSecret = generateGuestSecret();
+  private readonly hostToken = generateGuestSecret();
   private readonly abort = new AbortController();
   private readonly effects = new Effect();
+  private policyPollTimer: number | null = null;
+  private currentPolicy: LiveRoomPolicySnapshot = {
+    passwordProtected: false,
+    audioMode: "open",
+    canUnmute: true,
+    speakRequested: false,
+    hostPresent: true,
+    updatedAt: Date.now(),
+    speakRequests: [],
+    allowedSpeakers: [],
+  };
 
   private readonly hostTokens = new Signal<readonly string[]>([]);
   private readonly hostIdentity = new Signal<Moq.Path.Valid>(Moq.Path.from("pending"));
@@ -174,10 +207,59 @@ export class LiveMoqRoomClient {
   start(): void {
     if (this.closed) return;
     this.options.onStateChange?.("connecting");
-    void this.connectSession("host");
-    if (this.options.publishUma) {
-      void this.connectSession("uma");
-    }
+    void this.registerInitialPolicy().finally(() => {
+      if (this.closed) return;
+      void this.connectSession("host");
+      if (this.options.publishUma) {
+        void this.connectSession("uma");
+      }
+      this.startPolicyPolling();
+    });
+  }
+
+  /** Host/Admin updates room password (public vs private) and guest audio moderation mode. */
+  async updateRoomSecurity(params: {
+    password?: string | null;
+    clearPassword?: boolean;
+    audioMode?: LiveRoomAudioMode;
+  }): Promise<LiveRoomPolicySnapshot | null> {
+    if (this.closed) return null;
+    const url = `${this.origin}/api/room/${encodeURIComponent(this.roomName)}/policy`;
+    const res = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ hostToken: this.hostToken, ...params }),
+      signal: this.abort.signal,
+    });
+    if (!res.ok) return null;
+    const snap = this.normalizePolicy((await res.json()) as Partial<LiveRoomPolicySnapshot>);
+    this.emitPolicy(snap);
+    return snap;
+  }
+
+  /** Host/Admin approves or revokes a guest's speaking permission (or mutes all guests). */
+  async sendSpeakDecision(params: {
+    identity?: string;
+    allow?: boolean;
+    dismiss?: boolean;
+    muteAll?: boolean;
+  }): Promise<LiveRoomPolicySnapshot | null> {
+    if (this.closed) return null;
+    const url = `${this.origin}/api/room/${encodeURIComponent(this.roomName)}/speak-decision`;
+    const res = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ hostToken: this.hostToken, ...params }),
+      signal: this.abort.signal,
+    });
+    if (!res.ok) return null;
+    const snap = this.normalizePolicy((await res.json()) as Partial<LiveRoomPolicySnapshot>);
+    this.emitPolicy(snap);
+    return snap;
+  }
+
+  getPolicy(): LiveRoomPolicySnapshot {
+    return this.currentPolicy;
   }
 
   /** Updates the Host's published camera track (reuses existing stream; never stops it). */
@@ -263,6 +345,10 @@ export class LiveMoqRoomClient {
     if (this.closed) return;
     this.closed = true;
     this.abort.abort();
+    if (this.policyPollTimer !== null) {
+      window.clearInterval(this.policyPollTimer);
+      this.policyPollTimer = null;
+    }
     for (const timer of this.renewTimers) window.clearTimeout(timer);
     this.renewTimers = [];
 
@@ -294,11 +380,57 @@ export class LiveMoqRoomClient {
     });
   }
 
+  private normalizePolicy(raw: Partial<LiveRoomPolicySnapshot>): LiveRoomPolicySnapshot {
+    return {
+      passwordProtected: Boolean(raw.passwordProtected),
+      audioMode:
+        raw.audioMode === "mute_on_join" || raw.audioMode === "hard_mute" ? raw.audioMode : "open",
+      canUnmute: raw.canUnmute !== false,
+      speakRequested: Boolean(raw.speakRequested),
+      hostPresent: raw.hostPresent !== false,
+      updatedAt: typeof raw.updatedAt === "number" ? raw.updatedAt : Date.now(),
+      speakRequests: Array.isArray(raw.speakRequests) ? raw.speakRequests : [],
+      allowedSpeakers: Array.isArray(raw.allowedSpeakers) ? raw.allowedSpeakers : [],
+    };
+  }
+
+  private emitPolicy(snap: LiveRoomPolicySnapshot): void {
+    this.currentPolicy = snap;
+    if (!this.closed) this.options.onPolicyChange?.(snap);
+  }
+
+  private async registerInitialPolicy(): Promise<void> {
+    try {
+      await this.updateRoomSecurity({ audioMode: this.currentPolicy.audioMode });
+    } catch {
+      // Non-fatal: join still works even if initial policy register fails transiently.
+    }
+  }
+
+  private startPolicyPolling(): void {
+    if (this.closed || typeof window === "undefined") return;
+    if (this.policyPollTimer !== null) window.clearInterval(this.policyPollTimer);
+    this.policyPollTimer = window.setInterval(() => {
+      if (this.closed) return;
+      const url = `${this.origin}/api/room/${encodeURIComponent(this.roomName)}/policy`;
+      void fetch(url, {
+        headers: { "X-Host-Token": this.hostToken },
+        signal: this.abort.signal,
+      })
+        .then(async (res) => {
+          if (!res.ok) return;
+          const snap = this.normalizePolicy((await res.json()) as Partial<LiveRoomPolicySnapshot>);
+          this.emitPolicy(snap);
+        })
+        .catch(() => undefined);
+    }, 2500);
+  }
+
   private async connectSession(role: "host" | "uma"): Promise<void> {
     if (this.closed) return;
     const secret = role === "host" ? this.hostSecret : this.umaSecret;
     try {
-      const grant = await requestMoqRoomGrant(this.origin, this.roomName, secret, this.abort.signal);
+      const grant = await requestMoqRoomGrant(this.origin, this.roomName, secret, this.abort.signal, this.hostToken);
       if (this.closed) return;
       const identity = Moq.Path.from(grant.path);
       this.localIdentities.add(identity);
