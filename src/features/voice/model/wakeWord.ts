@@ -38,6 +38,26 @@ export const DEFAULT_WAKE_PRONUNCIATIONS = [
 ] as const;
 export const MAX_WAKE_PRONUNCIATIONS = 16;
 
+/**
+ * Additional phonetic lookalikes that local CPU STT (Incord-STT-Fast) frequently outputs
+ * for "Hey Uma" across Indian/Chinese/UK/US/Vietnamese accents (e.g. "Hey Omar.", "Hey Emma.",
+ * "Hey Amma.", "Hey Umaar."). Accepted ONLY after an explicit wake prefix ("hey"/"hi"/"ok")
+ * so casual mention of a person's name alone never falsely triggers standby wake.
+ */
+const PREFIXED_UMA_STT_ALIASES = [
+  "omar",
+  "emma",
+  "amma",
+  "imma",
+  "umaar",
+  "oomar",
+  "ruma",
+  "luma",
+  "numa",
+  "kuma",
+  "oomaa",
+] as const;
+
 const NAME_KEY = "watchman.voice.assistantName";
 const PRONUNCIATIONS_KEY = "watchman.voice.pronunciations";
 const IDENTITY_EVENT = "watchman:wake-identity";
@@ -49,6 +69,8 @@ const STANDBY_PREFIXES = new Set([
   "hay",
   "ay",
   "eh",
+  "ey",
+  "a",
   "hi",
   "hai",
   "high",
@@ -248,6 +270,10 @@ export function wakeWordPromptHint(identity: WakeIdentity = loadWakeIdentity()):
  * calm, normal-volume "Hey Uma" / "Uma" utterances instead of forcing the owner to shout loudly,
  * while staying well within the engine's `MAX_KEEP_WORDS` budget alongside voice commands.
  */
+/**
+ * Compact engine `keep_words` for wake phrases (<= 14 entries) used alongside `SEND_WORDS`
+ * and `commandKeepWords` inside `dictation.ts` so total keep words stay well under `MAX_KEEP_WORDS`.
+ */
 export function wakeWordKeepWords(identity: WakeIdentity = loadWakeIdentity()): string[] {
   const variants = resolvePronunciations(identity.name || DEFAULT_ASSISTANT_NAME, identity.pronunciations);
   const primary = variants[0] ?? "uma";
@@ -262,6 +288,38 @@ export function wakeWordKeepWords(identity: WakeIdentity = loadWakeIdentity()): 
     out.add(v);
   }
   if (variants[1]) out.add(`hey ${variants[1]}`);
+  return [...out];
+}
+
+/**
+ * Rich engine `keep_words` (<= 155 entries) used exclusively by standby `WakeWordListener`
+ * (where all 160 `MAX_KEEP_WORDS` slots are available). Ensures Inmem's Incord-STT-Fast
+ * never drops calm 0.55..0.67 confidence hearings of "Hey Uma" / "Hey Omar" / "Hey Umar" /
+ * "Hey Huma" / "Hey Youma" / "Hey Emma" / "Hey Amma" across accents.
+ */
+export function standbyWakeKeepWords(identity: WakeIdentity = loadWakeIdentity()): string[] {
+  const cleanName = normalisePhrase(identity.name || DEFAULT_ASSISTANT_NAME) || "uma";
+  const variants = resolvePronunciations(identity.name || DEFAULT_ASSISTANT_NAME, identity.pronunciations);
+  const allAliases =
+    cleanName === "uma"
+      ? Array.from(new Set([...variants, ...DEFAULT_WAKE_PRONUNCIATIONS, ...PREFIXED_UMA_STT_ALIASES]))
+      : variants;
+  const out = new Set<string>();
+  const prefixes = ["hey", "hi", "ok", "okay", "hay", "hai", "he"];
+  for (const v of variants) {
+    out.add(v);
+  }
+  for (const prefix of prefixes) {
+    for (const alias of allAliases) {
+      if (out.size >= 145) break;
+      out.add(`${prefix} ${alias}`);
+    }
+  }
+  if (cleanName === "uma") {
+    for (const merged of ["heyuma", "heyouma", "hiuma", "okuma", "okayuma", "hayuma", "haiuma", "heyomar", "heyumar"]) {
+      if (out.size < 155) out.add(merged);
+    }
+  }
   return [...out];
 }
 
@@ -312,10 +370,18 @@ export function matchWakeWord(
   const norm = normalisePhrase(transcript);
   if (!norm) return null;
 
+  const cleanAssistantName = normalisePhrase(options.name ?? DEFAULT_ASSISTANT_NAME) || "uma";
   const aliases = resolvePronunciations(
     options.name ?? DEFAULT_ASSISTANT_NAME,
     options.pronunciations,
   );
+  // After an explicit wake prefix ("hey"/"hi"/"ok"/"hay"/"hai"/"he"), always include
+  // all default Uma pronunciations + CPU-STT phonetic hearings even if older localStorage
+  // only stored a 3-item pronunciation list.
+  const prefixedAliases =
+    cleanAssistantName === "uma"
+      ? Array.from(new Set([...aliases, ...DEFAULT_WAKE_PRONUNCIATIONS, ...PREFIXED_UMA_STT_ALIASES]))
+      : aliases;
   const tokens = norm.split(" ").filter(Boolean);
   if (tokens.length === 0) return null;
 
@@ -334,7 +400,7 @@ export function matchWakeWord(
     for (const prefix of ["hey", "hay", "hai", "hi", "okay", "ok", "ey"]) {
       if (mergedTok.startsWith(prefix) && mergedTok.length >= prefix.length + 3) {
         const tailAlias = mergedTok.slice(prefix.length);
-        if (tokenMatchesAlias(tailAlias, aliases, true)) {
+        if (tokenMatchesAlias(tailAlias, prefixedAliases, true)) {
           const remainder = stripWakeTail(rawWords.slice(start + 1).join(" "));
           return {
             matched: true,
@@ -378,7 +444,7 @@ export function matchWakeWord(
     }
 
     // Single-word alias check (exact or bounded fuzzy after explicit wake prefix)
-    if (tokenMatchesAlias(afterPrefix[0]!, aliases, true)) {
+    if (tokenMatchesAlias(afterPrefix[0]!, prefixedAliases, true)) {
       const consumed = start + 2;
       const remainder = stripWakeTail(rawWords.slice(consumed).join(" "));
       return {
@@ -521,7 +587,7 @@ export class WakeWordListener {
         this.opts.language?.() ?? "",
         wakeWordPromptHint(id),
         "",
-        wakeWordKeepWords(id),
+        standbyWakeKeepWords(id),
       );
       if (!this.running || this.stopping) return;
       const text = (rawText ?? "").trim();

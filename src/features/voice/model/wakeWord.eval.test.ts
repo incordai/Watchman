@@ -39,6 +39,12 @@ describe("wakeWord identity & pronunciation matching (eval)", () => {
       ["hi ooma", ""],
       ["Hay Uma", ""],
       ["Hai Uma, open Chrome", "open Chrome"],
+      ["Hey Omar.", ""],
+      ["Hey Umar.", ""],
+      ["Hey Emma.", ""],
+      ["Hey Amma.", ""],
+      ["Hey Huma.", ""],
+      ["Hey Youma.", ""],
       ["Heyuma", ""],
       ["Okuma check coding status", "check coding status"],
       ["Alo Uma", ""],
@@ -262,7 +268,7 @@ describe("wakeWord identity & pronunciation matching (eval)", () => {
       "",
       expect.stringContaining("Hey Uma"),
       "",
-      expect.arrayContaining(["uma", "hey uma", "ooma"]),
+      expect.arrayContaining(["uma", "hey uma", "ooma", "hey omar", "hey umar", "hey emma", "hey amma", "hey youma"]),
     );
   });
 });
