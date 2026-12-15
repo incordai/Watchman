@@ -49,8 +49,12 @@ import { ProxyChat } from "../../automations/ui/builtin/ConsoleChat";
 import { TeamChat } from "./TeamChat";
 import { Video } from "../../../shared/ui/icons";
 import { umaLiveRoomId } from "../../live/model/liveLinks";
+import { checkLivePermissions } from "../../live/model/livePermissions";
 import type { DecodedMeetingReport } from "../../live/model/umaMeetingDecoder";
+import { startUmaLiveVoice, stopUmaLiveVoice } from "../../live/model/umaLiveVoiceBridge";
+import { LivePermissionsGate } from "../../live/ui/LivePermissionsGate";
 import { WatchmanLiveStage } from "../../live/ui/WatchmanLiveStage";
+import type { PermissionEntry } from "../../permissions/model/permissions";
 import { speechLevel, subscribeSpeaking } from "../../voice/model/speech";
 import { ProfileCard } from "../../profile/ui/ProfileForm";
 import { profileCardShown } from "../model/profileCardShown";
@@ -1395,9 +1399,36 @@ function ChatMainSection(props: {
     onSyncComplete: ctl.bumpFeedRefresh,
   });
   const [umaLiveOpen, setUmaLiveOpen] = useState(false);
+  const [umaLiveGateEntries, setUmaLiveGateEntries] = useState<PermissionEntry[] | null>(null);
   const [umaSpeaking, setUmaSpeaking] = useState(false);
   const [umaDecodedNotice, setUmaDecodedNotice] = useState<string | null>(null);
   useEffect(() => subscribeSpeaking(setUmaSpeaking), []);
+  useEffect(() => () => stopUmaLiveVoice(), []);
+
+  const closeUmaLive = useCallback(() => {
+    setUmaLiveOpen(false);
+    stopUmaLiveVoice();
+  }, []);
+
+  const openUmaLiveNow = useCallback(() => {
+    setUmaLiveGateEntries(null);
+    setUmaLiveOpen(true);
+    startUmaLiveVoice();
+  }, []);
+
+  const toggleUmaLive = useCallback(async () => {
+    if (umaLiveOpen) {
+      closeUmaLive();
+      return;
+    }
+    const perm = await checkLivePermissions();
+    if (!perm.allowed) {
+      setUmaLiveGateEntries(perm.entries);
+      return;
+    }
+    openUmaLiveNow();
+  }, [umaLiveOpen, closeUmaLive, openUmaLiveNow]);
+
   const handleUmaMeetingDecoded = useCallback((report: DecodedMeetingReport) => {
     setUmaDecodedNotice(
       `Decoded & saved to Uma memory (${report.topics.slice(0, 3).join(", ") || "session"}${
@@ -1411,7 +1442,7 @@ function ChatMainSection(props: {
       type="button"
       data-uma-live-toggle="true"
       onMouseDown={(e) => e.preventDefault()}
-      onClick={() => setUmaLiveOpen((v) => !v)}
+      onClick={() => void toggleUmaLive()}
       aria-label={umaLiveOpen ? "Close Uma live video" : "Open Uma live video"}
       aria-pressed={umaLiveOpen}
       title={umaLiveOpen ? "Close Uma live video" : "Start Uma live video call"}
@@ -1427,6 +1458,14 @@ function ChatMainSection(props: {
       className={`min-h-0 min-w-0 flex-1 flex-col overflow-hidden ${(ctl.scope.chatWindow && ctl.tabCtl.target) || ctl.browsing ? "hidden" : "flex"}`}
       aria-label="Conversation"
     >
+      {umaLiveGateEntries ? (
+        <LivePermissionsGate
+          title="Allow permissions to start Uma Live"
+          initialEntries={umaLiveGateEntries}
+          onAllowed={openUmaLiveNow}
+          onClose={() => setUmaLiveGateEntries(null)}
+        />
+      ) : null}
       {umaLiveOpen && ctl.scope.chatWindow ? (
         <div className="shrink-0 px-3 pt-2">
           <WatchmanLiveStage
@@ -1434,10 +1473,10 @@ function ChatMainSection(props: {
             roomId={umaLiveRoomId(ctl.activeChat?.id)}
             title={`${ctl.assistant.settings.assistant_name || "Uma"} · Live`}
             localLabel={ctl.assistant.ownerName || "You"}
-            umaState={ctl.busy ? "thinking" : umaSpeaking ? "speaking" : "idle"}
+            umaState={ctl.busy ? "thinking" : umaSpeaking ? "speaking" : "listening"}
             umaAudioLevel={umaSpeaking ? Math.max(0.35, speechLevel()) : 0.14}
             onMeetingDecoded={handleUmaMeetingDecoded}
-            onClose={() => setUmaLiveOpen(false)}
+            onClose={closeUmaLive}
           />
         </div>
       ) : null}

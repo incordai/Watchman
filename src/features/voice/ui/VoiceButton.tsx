@@ -29,6 +29,7 @@ import { markCharacterLeft } from "../model/characterPresence";
 import { setOwnerTalking, sayVoiceLine, speechQueue } from "../model/speechQueue";
 import {
   activeVoiceSurface,
+  CHAT_VOICE_SCOPE,
   isConversationSurface,
   isVoiceSurfaceManaged,
   OTHER_VOICE_SCOPE,
@@ -37,6 +38,12 @@ import {
   type ActiveVoiceSurface,
   type VoiceScope,
 } from "../model/voiceSurface";
+import {
+  isUmaLiveActive,
+  notifyUmaLiveVoiceState,
+  registerChatVoiceControls,
+  subscribeUmaLiveActive,
+} from "../../live/model/umaLiveVoiceBridge";
 import { WALK_OFF_MS } from "../model/gestures";
 import { answerApprovalByVoice, setChatMode, setWakeCanBeHeard, subscribeWorkDone } from "../model/turnSpeech";
 import { isOwnEcho, normalisePhrase, personalApprovalEcho, voiceCommandGuide, type VoiceCommand } from "../model/voiceCommands";
@@ -1333,8 +1340,11 @@ export function VoiceButton(props: VoiceButtonProps) {
   const status = useVoiceStatus();
   const prefs = JSON.parse(useSyncExternalStore(subscribeVoicePreferences, prefsSnapshot, prefsSnapshot)) as VoicePrefs;
   const surface = useSyncExternalStore(subscribeActiveVoiceSurface, activeVoiceSurface, activeVoiceSurface);
+  const umaLiveActive = useSyncExternalStore(subscribeUmaLiveActive, isUmaLiveActive, isUmaLiveActive);
   const [state, setState] = useState<DictationState>("idle");
   const [auto, setAuto] = useState(false);
+  const autoRef = useRef(false);
+  autoRef.current = auto;
   const [menuOpen, setMenuOpen] = useState(false);
   const menuAnchor = useRef<HTMLSpanElement>(null);
   const [voiceMode, setVoiceMode] = useState(false);
@@ -1374,6 +1384,25 @@ export function VoiceButton(props: VoiceButtonProps) {
     { root, voiceScope },
   );
 
+  const liveCtrlRef = useRef(ctrl);
+  liveCtrlRef.current = ctrl;
+  useEffect(() => {
+    if (resolvedScope !== CHAT_VOICE_SCOPE) return;
+    registerChatVoiceControls({
+      open: () => liveCtrlRef.current.openVoiceMode(),
+      end: () => liveCtrlRef.current.endVoiceMode(),
+      toggleMute: () => liveCtrlRef.current.toggleAuto(),
+      isMuted: () => !autoRef.current,
+      isVoiceActive: () => voiceModeRef.current,
+      micLevel: () => pipe.micLevel.current,
+    });
+    return () => registerChatVoiceControls(null);
+  }, [resolvedScope, pipe.micLevel]);
+
+  useEffect(() => {
+    if (resolvedScope === CHAT_VOICE_SCOPE) notifyUmaLiveVoiceState();
+  }, [resolvedScope, auto, voiceMode]);
+
   pipe.commandRef.current = (command, heard) =>
     handleVoiceButtonCommand(command, heard, {
       router: pipe.routerRef.current!,
@@ -1406,7 +1435,7 @@ export function VoiceButton(props: VoiceButtonProps) {
         onToggleMenu={() => setMenuOpen((open) => !open)}
       />
       {menuOpen ? <VoiceHandsFreePopover anchor={menuAnchor} prefs={prefs} onDismiss={() => setMenuOpen(false)} /> : null}
-      {voiceMode ? (
+      {voiceMode && !(umaLiveActive && resolvedScope === CHAT_VOICE_SCOPE) ? (
         <VoiceMode
           shown={panelShown}
           anchor={root}

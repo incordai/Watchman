@@ -7,8 +7,11 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { ENGINE_API } from "../../../config/engineApi";
 import { Check, Link2, Video } from "../../../shared/ui/icons";
 import { teamLiveShareUrl } from "../../live/model/liveLinks";
+import { checkLivePermissions } from "../../live/model/livePermissions";
 import type { DecodedMeetingReport } from "../../live/model/umaMeetingDecoder";
+import { LivePermissionsGate } from "../../live/ui/LivePermissionsGate";
 import { WatchmanLiveStage } from "../../live/ui/WatchmanLiveStage";
+import type { PermissionEntry } from "../../permissions/model/permissions";
 import { fetchTeamMemberEmails, MEMORY_ENGINE_ORIGIN } from "../../memory/model/memoryEngine";
 import { clearError, reasonText, reportError } from "../../notifications/model/errorNotices";
 import { DEFAULT_RUNTIME_MODE, type HarnessId } from "../../sessions/model/session";
@@ -68,6 +71,7 @@ export function TeamChat({
   const [emails, setEmails] = useState<Record<string, string>>({});
   const [sending, setSending] = useState(false);
   const [liveOpen, setLiveOpen] = useState(false);
+  const [liveGateEntries, setLiveGateEntries] = useState<PermissionEntry[] | null>(null);
   const [copiedLink, setCopiedLink] = useState(false);
   const [decodedNotice, setDecodedNotice] = useState<string | null>(null);
 
@@ -192,6 +196,19 @@ export function TeamChat({
     setQueued(next);
   };
 
+  const toggleTeamLive = useCallback(async () => {
+    if (liveOpen) {
+      setLiveOpen(false);
+      return;
+    }
+    const perm = await checkLivePermissions();
+    if (!perm.allowed) {
+      setLiveGateEntries(perm.entries);
+      return;
+    }
+    setLiveOpen(true);
+  }, [liveOpen]);
+
   const teamLiveActions = (
     <>
       <button
@@ -211,7 +228,7 @@ export function TeamChat({
         type="button"
         data-team-live-toggle="true"
         onMouseDown={(e) => e.preventDefault()}
-        onClick={() => setLiveOpen((v) => !v)}
+        onClick={() => void toggleTeamLive()}
         aria-label={liveOpen ? "Close team live video" : "Open team live video"}
         aria-pressed={liveOpen}
         title={liveOpen ? "Close team live video" : "Start team live video call"}
@@ -226,6 +243,17 @@ export function TeamChat({
 
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+      {liveGateEntries ? (
+        <LivePermissionsGate
+          title="Allow permissions to start Team Live"
+          initialEntries={liveGateEntries}
+          onAllowed={() => {
+            setLiveGateEntries(null);
+            setLiveOpen(true);
+          }}
+          onClose={() => setLiveGateEntries(null)}
+        />
+      ) : null}
       {liveOpen ? (
         <div className="shrink-0 px-3 pt-2">
           <WatchmanLiveStage

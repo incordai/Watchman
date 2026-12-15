@@ -19,6 +19,17 @@ import {
   resampleMonoPcm,
   transcribeWavChunkWithInmem,
 } from "./umaMeetingDecoder";
+import { canStartLiveSession, missingRequiredLivePermissions } from "./livePermissions";
+import {
+  isUmaLiveActive,
+  isUmaLiveMicOn,
+  readUmaLiveMicLevel,
+  registerChatVoiceControls,
+  resetUmaLiveVoiceBridgeForTests,
+  startUmaLiveVoice,
+  stopUmaLiveVoice,
+  toggleUmaLiveMic,
+} from "./umaLiveVoiceBridge";
 
 describe("Watchman Live room & share links", () => {
   it("uses teamId directly as the room slug and shareable join URL", () => {
@@ -142,5 +153,84 @@ describe("Uma meeting audio decoder & memory ingestion", () => {
     expect(text).toBe("Deploy live room to phone");
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(String(fetchMock.mock.calls[0]?.[0])).toBe("http://127.0.0.1:18789/v1/memory/stt/transcribe");
+  });
+});
+
+describe("Live pre-start permissions gate (Accessibility + Screen Recording)", () => {
+  it("blocks Live when either Accessibility or Screen Recording is not granted", () => {
+    const missingScreen = [
+      { kind: "accessibility" as const, state: "granted" as const, next: "none" as const, note: null },
+      { kind: "screen_recording" as const, state: "denied" as const, next: "open_settings" as const, note: null },
+      { kind: "camera" as const, state: "granted" as const, next: "none" as const, note: null },
+    ];
+    expect(canStartLiveSession(missingScreen)).toBe(false);
+    expect(missingRequiredLivePermissions(missingScreen).map((e) => e.kind)).toEqual(["screen_recording"]);
+
+    const missingAccessibility = [
+      { kind: "accessibility" as const, state: "not_determined" as const, next: "prompt" as const, note: null },
+      { kind: "screen_recording" as const, state: "granted" as const, next: "none" as const, note: null },
+    ];
+    expect(canStartLiveSession(missingAccessibility)).toBe(false);
+    expect(missingRequiredLivePermissions(missingAccessibility).map((e) => e.kind)).toEqual(["accessibility"]);
+  });
+
+  it("allows Live only once both Accessibility and Screen Recording are granted (or not_needed on Windows)", () => {
+    expect(
+      canStartLiveSession([
+        { kind: "accessibility", state: "granted", next: "none", note: null },
+        { kind: "screen_recording", state: "granted", next: "none", note: null },
+      ]),
+    ).toBe(true);
+    expect(
+      canStartLiveSession([
+        { kind: "accessibility", state: "not_needed", next: "none", note: null },
+        { kind: "screen_recording", state: "not_needed", next: "none", note: null },
+      ]),
+    ).toBe(true);
+  });
+});
+
+describe("Uma Live single-Uma & auto-listening voice bridge", () => {
+  afterEach(() => {
+    resetUmaLiveVoiceBridgeForTests();
+  });
+
+  it("auto-starts hands-free Uma voice on Live open, suppresses duplicate VRM, shares one mic, and ends on close", () => {
+    let voiceActive = false;
+    let muted = false;
+    const open = vi.fn(() => {
+      voiceActive = true;
+      muted = false;
+    });
+    const end = vi.fn(() => {
+      voiceActive = false;
+    });
+    const toggleMute = vi.fn(() => {
+      muted = !muted;
+    });
+
+    registerChatVoiceControls({
+      open,
+      end,
+      toggleMute,
+      isMuted: () => muted,
+      isVoiceActive: () => voiceActive,
+      micLevel: () => 0.42,
+    });
+
+    expect(isUmaLiveActive()).toBe(false);
+    startUmaLiveVoice();
+    expect(isUmaLiveActive()).toBe(true);
+    expect(open).toHaveBeenCalledTimes(1);
+    expect(isUmaLiveMicOn()).toBe(true);
+    expect(readUmaLiveMicLevel()).toBe(0.42);
+
+    toggleUmaLiveMic();
+    expect(toggleMute).toHaveBeenCalledTimes(1);
+    expect(isUmaLiveMicOn()).toBe(false);
+
+    stopUmaLiveVoice();
+    expect(isUmaLiveActive()).toBe(false);
+    expect(end).toHaveBeenCalledTimes(1);
   });
 });

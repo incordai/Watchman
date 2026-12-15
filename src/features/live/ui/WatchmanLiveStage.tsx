@@ -3,7 +3,7 @@
 //
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import {
   Camera,
   Check,
@@ -32,6 +32,14 @@ import {
   type RecorderState,
 } from "../model/meetingRecorder";
 import { drawUmaBlobTile, type UmaLiveState } from "../model/umaBlobRenderer";
+import { stopSpeaking } from "../../voice/model/speech";
+import {
+  isUmaLiveMicOn,
+  readUmaLiveMicLevel,
+  subscribeUmaLiveVoiceState,
+  toggleUmaLiveMic,
+  umaLiveVoiceStateVersion,
+} from "../model/umaLiveVoiceBridge";
 import { decodeAndIngestMeetingForUma, type DecodedMeetingReport } from "../model/umaMeetingDecoder";
 
 export interface LiveParticipantTile {
@@ -209,6 +217,15 @@ export function WatchmanLiveStage({
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
 
   const [micOn, setMicOn] = useState(false);
+  useSyncExternalStore(subscribeUmaLiveVoiceState, umaLiveVoiceStateVersion, umaLiveVoiceStateVersion);
+  const usesSharedUmaVoice = mode === "uma";
+  const effectiveMicOn = usesSharedUmaVoice ? isUmaLiveMicOn() : micOn;
+  const effectiveUmaState: UmaLiveState =
+    umaState === "speaking" || umaState === "thinking"
+      ? umaState
+      : effectiveMicOn
+        ? "listening"
+        : umaState;
   const [camOn, setCamOn] = useState(false);
   const [screenOn, setScreenOn] = useState(false);
   const [expanded, setExpanded] = useState(false);
@@ -231,9 +248,9 @@ export function WatchmanLiveStage({
 
   const tilesRef = useRef<TilePhysics[]>([]);
   const dragRef = useRef<{ id: string; ox: number; oy: number; lastX: number; lastY: number } | null>(null);
-  const umaStateRef = useRef(umaState);
+  const umaStateRef = useRef(effectiveUmaState);
   const umaLevelRef = useRef(umaAudioLevel);
-  umaStateRef.current = umaState;
+  umaStateRef.current = effectiveUmaState;
   umaLevelRef.current = umaAudioLevel;
 
   const shareUrl = mode === "team" ? teamLiveShareUrl(roomId) : "";
@@ -377,8 +394,8 @@ export function WatchmanLiveStage({
       const w = container.clientWidth || 720;
       const h = container.clientHeight || 360;
 
-      // Read live local mic level when mic is enabled.
-      let localMicLevel = 0;
+      // Read live local mic level (shared VoiceButton mic in Uma Live, or local mic analyser in Team mode).
+      let localMicLevel = mode === "uma" ? readUmaLiveMicLevel() : 0;
       const micA = micAnalyserRef.current;
       if (micA) {
         micA.analyser.getByteTimeDomainData(micA.buf);
@@ -387,7 +404,7 @@ export function WatchmanLiveStage({
           const d = (micA.buf[i] - 128) / 128;
           sum += d * d;
         }
-        localMicLevel = Math.min(1, Math.sqrt(sum / micA.buf.length) * 4.5);
+        localMicLevel = Math.max(localMicLevel, Math.min(1, Math.sqrt(sum / micA.buf.length) * 4.5));
       }
 
       drawHangBackground(ctx, w, h, timeSec);
@@ -540,6 +557,10 @@ export function WatchmanLiveStage({
   const toggleMic = async () => {
     setMediaError(null);
     setBlockedPermission(null);
+    if (usesSharedUmaVoice) {
+      toggleUmaLiveMic();
+      return;
+    }
     if (micOn) {
       micStreamRef.current?.getTracks().forEach((t) => t.stop());
       micStreamRef.current = null;
@@ -709,6 +730,9 @@ export function WatchmanLiveStage({
     const y = e.clientY - rect.top;
     const tile = hitTile(x, y);
     if (!tile) return;
+    if (tile.kind === "uma" && umaStateRef.current === "speaking") {
+      stopSpeaking();
+    }
     // Bring dragged tile to top z-order.
     tilesRef.current = [...tilesRef.current.filter((t) => t.id !== tile.id), tile];
     dragRef.current = { id: tile.id, ox: x - tile.x, oy: y - tile.y, lastX: x, lastY: y };
@@ -822,12 +846,12 @@ export function WatchmanLiveStage({
             <button
               type="button"
               onClick={() => void toggleMic()}
-              aria-label={micOn ? "Mute microphone" : "Enable microphone"}
+              aria-label={effectiveMicOn ? "Mute microphone" : "Enable microphone"}
               className={`flex items-center gap-1.5 rounded-md px-2 py-1.5 text-[11.5px] font-medium transition sm:px-2.5 ${
-                micOn ? "bg-emerald-500/20 text-emerald-300" : "text-white/75 hover:bg-white/10 hover:text-white"
+                effectiveMicOn ? "bg-emerald-500/20 text-emerald-300" : "text-white/75 hover:bg-white/10 hover:text-white"
               }`}
             >
-              {micOn ? <Mic className="h-3.5 w-3.5" /> : <MicOff className="h-3.5 w-3.5" />}
+              {effectiveMicOn ? <Mic className="h-3.5 w-3.5" /> : <MicOff className="h-3.5 w-3.5" />}
               <span className="hidden sm:inline">Mic</span>
             </button>
             <button
