@@ -17,18 +17,22 @@ import tailwindcss from "@tailwindcss/vite";
 function moqHostedAssetsPlugin(): Plugin {
   let root = "";
   const collectAssetFiles = (): Array<{ name: string; fullPath: string }> => {
-    const req = createRequire(join(root || process.cwd(), "package.json"));
+    const baseDir = root || process.cwd();
+    const req = createRequire(join(baseDir, "package.json"));
     const out = new Map<string, string>();
     for (const pkg of ["@moq/publish", "@moq/watch"]) {
+      const candidates = [join(baseDir, "node_modules", pkg, "assets")];
       try {
-        const pkgDir = dirname(req.resolve(`${pkg}/package.json`));
-        const assetsDir = join(pkgDir, "assets");
+        candidates.push(join(dirname(req.resolve(pkg)), "assets"));
+      } catch {
+        // ignore resolve fallback error
+      }
+      for (const assetsDir of candidates) {
         if (!existsSync(assetsDir)) continue;
         for (const name of readdirSync(assetsDir)) {
           if (!out.has(name)) out.set(name, join(assetsDir, name));
         }
-      } catch {
-        // ignore if optional package is unavailable in minimal test env
+        break;
       }
     }
     return Array.from(out.entries()).map(([name, fullPath]) => ({ name, fullPath }));
