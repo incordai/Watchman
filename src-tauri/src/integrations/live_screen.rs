@@ -95,7 +95,10 @@ pub(crate) fn sanitize_window_app_name(raw: &str) -> Result<String, String> {
     if cleaned.is_empty() || cleaned.len() > 80 {
         return Err("App name must be 1..80 characters.".to_string());
     }
-    if cleaned.chars().any(|c| c.is_control() || matches!(c, '"' | '\'' | '`' | '$' | ';' | '\\')) {
+    if cleaned
+        .chars()
+        .any(|c| c.is_control() || matches!(c, '"' | '\'' | '`' | '$' | ';' | '\\'))
+    {
         return Err(format!("Unsupported characters in app name: {cleaned}"));
     }
     Ok(cleaned.to_string())
@@ -613,18 +616,20 @@ mod platform {
         let screen_h = (unsafe { CGDisplayPixelsHigh(main_id) } as u32).max(720);
 
         let act_lower = action.trim().to_ascii_lowercase();
-        let rect = if let Some(preset) = super::compute_tile_rect(&act_lower, screen_w, screen_h, 28)
-        {
-            Some(preset)
-        } else if act_lower == "move" || act_lower == "resize" {
-            let rx = x.unwrap_or(40);
-            let ry = y.unwrap_or(40);
-            let rw = width.unwrap_or(screen_w / 2).clamp(240, screen_w);
-            let rh = height.unwrap_or(screen_h.saturating_sub(60)).clamp(180, screen_h);
-            Some((rx, ry, rw, rh))
-        } else {
-            None
-        };
+        let rect =
+            if let Some(preset) = super::compute_tile_rect(&act_lower, screen_w, screen_h, 28) {
+                Some(preset)
+            } else if act_lower == "move" || act_lower == "resize" {
+                let rx = x.unwrap_or(40);
+                let ry = y.unwrap_or(40);
+                let rw = width.unwrap_or(screen_w / 2).clamp(240, screen_w);
+                let rh = height
+                    .unwrap_or(screen_h.saturating_sub(60))
+                    .clamp(180, screen_h);
+                Some((rx, ry, rw, rh))
+            } else {
+                None
+            };
 
         let script = r#"
 on run argv
@@ -705,7 +710,12 @@ end run
             .filter_map(|s| s.trim().parse::<i32>().ok())
             .collect();
         let (fx, fy, fw, fh) = if nums.len() == 4 {
-            (nums[0], nums[1], nums[2].max(0) as u32, nums[3].max(0) as u32)
+            (
+                nums[0],
+                nums[1],
+                nums[2].max(0) as u32,
+                nums[3].max(0) as u32,
+            )
         } else {
             (rx, ry, rw, rh)
         };
@@ -853,7 +863,9 @@ Write-Output "OK"
         #[cfg(not(target_os = "windows"))]
         {
             let _ = (action, behind_clean, x, y, width, height);
-            Err(format!("Window geometry action not supported on this OS for {app_clean}."))
+            Err(format!(
+                "Window geometry action not supported on this OS for {app_clean}."
+            ))
         }
     }
 }
@@ -943,12 +955,24 @@ mod tests {
 
     #[test]
     fn computes_window_tile_rects_and_sanitizes_app_names() {
-        assert_eq!(compute_tile_rect("tile_left", 1920, 1080, 28), Some((0, 28, 960, 1052)));
-        assert_eq!(compute_tile_rect("tile_right", 1920, 1080, 28), Some((960, 28, 960, 1052)));
-        assert_eq!(compute_tile_rect("maximize", 1920, 1080, 28), Some((0, 28, 1920, 1052)));
+        assert_eq!(
+            compute_tile_rect("tile_left", 1920, 1080, 28),
+            Some((0, 28, 960, 1052))
+        );
+        assert_eq!(
+            compute_tile_rect("tile_right", 1920, 1080, 28),
+            Some((960, 28, 960, 1052))
+        );
+        assert_eq!(
+            compute_tile_rect("maximize", 1920, 1080, 28),
+            Some((0, 28, 1920, 1052))
+        );
         assert!(compute_tile_rect("center", 1920, 1080, 28).is_some());
         assert_eq!(compute_tile_rect("unknown", 1920, 1080, 28), None);
-        assert_eq!(sanitize_window_app_name("Google Chrome").unwrap(), "Google Chrome");
+        assert_eq!(
+            sanitize_window_app_name("Google Chrome").unwrap(),
+            "Google Chrome"
+        );
         assert!(sanitize_window_app_name("").is_err());
         assert!(sanitize_window_app_name("Chrome; rm -rf /").is_err());
     }
