@@ -30,10 +30,19 @@ describe("wakeWord identity & pronunciation matching (eval)", () => {
     expect(wakeWordPromptHint(id)).toContain("ooma");
   });
 
-  it("activates in standby ONLY on prefixed wake phrases and supports pronunciation variants", () => {
+  it("activates in standby on BOTH prefixed wake phrases ('Hey Uma') AND bare 'Uma' + multi-accent variants", () => {
     const cases: Array<[string, string]> = [
       ["Hey Uma", ""],
+      ["Uma", ""],
+      ["ooma", ""],
+      ["Uma, check my weather", "check my weather"],
       ["hi ooma", ""],
+      ["Hay Uma", ""],
+      ["Hai Uma, open Chrome", "open Chrome"],
+      ["Heyuma", ""],
+      ["Okuma check coding status", "check coding status"],
+      ["Alo Uma", ""],
+      ["Oye Uma", ""],
       ["OK oooma", ""],
       ["Okay Uma, check coding status", "check coding status"],
       ["Hey Ooma tell the watchman coder to add dark mode", "tell the watchman coder to add dark mode"],
@@ -50,10 +59,10 @@ describe("wakeWord identity & pronunciation matching (eval)", () => {
     }
   });
 
-  it("strictly rejects bare name and lookalike false-positives in standby mode", () => {
+  it("strictly rejects lookalike false-positives in standby mode", () => {
     for (const phrase of [
-      "Uma",
-      "ooma",
+      "um",
+      "um a second",
       "Hey human how are you",
       "Hey woman wait a second",
       "Hey um a quick question",
@@ -208,5 +217,52 @@ describe("wakeWord identity & pronunciation matching (eval)", () => {
     );
     expect(stopCapture).toHaveBeenCalledTimes(1);
     expect(listener.isRunning()).toBe(false);
+  });
+
+  it("WakeWordListener wakes on calm normal-volume 'Uma' (0.005 RMS, no shouting) and sends keepWords to STT", async () => {
+    let pushAudio: ((samples: Float32Array) => void) | null = null;
+    const stopCapture = vi.fn();
+    const onWake = vi.fn();
+    const transcribe = vi.fn(async () => "Uma");
+
+    const listener = new WakeWordListener({
+      onWake,
+      transcribe,
+      openCapture: async (cb) => {
+        pushAudio = cb;
+        return { stop: stopCapture };
+      },
+    });
+
+    expect(await listener.start()).toBe(true);
+
+    // Feed 200ms of calm desk-distance 200Hz voice (peak 0.007 => ~0.005 RMS, well below the old 0.008 floor!)
+    const calmVoice = new Float32Array(3200);
+    for (let i = 0; i < calmVoice.length; i += 1) {
+      calmVoice[i] = 0.007 * Math.sin((2 * Math.PI * 200 * i) / 16000);
+    }
+    const silence = new Float32Array(9600).fill(0);
+    pushAudio!(calmVoice);
+    pushAudio!(silence);
+
+    await vi.waitFor(() => {
+      expect(onWake).toHaveBeenCalledTimes(1);
+    });
+    expect(onWake).toHaveBeenCalledWith(
+      expect.objectContaining({
+        matched: true,
+        mode: "standby",
+        matchedPhrase: "uma",
+        remainder: "",
+      }),
+    );
+    // Proves keepWords were forwarded to local Inmem STT so calm "Hey Uma" / "Uma" is never dropped as noise.
+    expect(transcribe).toHaveBeenCalledWith(
+      expect.any(Uint8Array),
+      "",
+      expect.stringContaining("Hey Uma"),
+      "",
+      expect.arrayContaining(["uma", "hey uma", "ooma"]),
+    );
   });
 });

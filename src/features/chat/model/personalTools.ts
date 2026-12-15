@@ -79,6 +79,7 @@ import {
   recordUmaTodo,
 } from "./umaLearning";
 import { fetchAiKbJoke, queryAiKb } from "../../dna/model/dnaEngine";
+import { normalizeAccentText } from "./accentNormalizer";
 import { appLog } from "../../../shared/appLog";
 
 export interface PersonalToolNeeds {
@@ -170,6 +171,7 @@ export const WATCHMAN_LIVE_TOOL_RULES = [
   '  • Lesson (learned preference / how to do a task): `{"tool":"record_lesson","args":{"topic":"paint job","lesson":"...","do_rule":"..."}}`',
   '  • Future Todo + Calendar reminder: `{"tool":"record_todo","args":{"topic":"launch","title":"...","due_iso":"2026-12-15T16:00:00Z","remind_minutes_before":15,"add_to_calendar":true}}`',
   '  • Undo / close / revert / reinstate last desktop action: `{"tool":"computer_undo","args":{"steps":1}}` · Open app/site/social post/organize files: `computer_open_app`, `computer_open_url`, `computer_social_post`, `computer_file_write`, `computer_file_organize`, `computer_action`, `computer_stop`.',
+  "  • MULTI-ACCENT VOICE TOLERANCE (India, China, UK, US, Vietnam): Users frequently speak via voice STT with regional phonetic spellings (e.g. mistek/galat=mistake, lestion=lesson, andu/ribert/closs=undo/revert/close, vatsapp=whatsapp, veder/weda=weather, calender/shedule=calendar/schedule, crome/bruser=chrome/browser, pant/scach=paint/sketch, sech=search, foda=folder). ALWAYS interpret the intended action naturally and execute the matching tool.",
   "- NEVER say 'I cannot open Chrome/apps', 'I cannot organize folders', 'I cannot copy/paste', 'I cannot check live weather', 'I cannot read/write Watchman Notes', or 'I cannot start coding sessions' — you have Watchman Operator + Incu Computer Use ON by default; use `<watchman_live_personal_data>`, ```watchman_tool```, or ```watchman``` action blocks instead.",
   "- RESPONSE QUALITY: When Watchman provides live data (weather, market quotes, TrendKia news summaries/What-Why/Q&A, or SEC/PDF/research docs), ALWAYS write a crisp, readable 2–4 sentence executive summary synthesizing ALL of those signals together in plain language in THIS single turn (never ask the user to trigger a second AI draft/summary turn). For broad finance/market requests, cover the global picture (the user's DNA-tracked assets first, plus global indices, gold/commodities, currencies, and top movers — never fixate on a single coin). Never dump raw JSON, RSI/timestamp clutter, SEC accession IDs, or long noisy lists — the UI cards already show the visual chart, tabbed news/X feed, and document links.",
 ].join("\n");
@@ -255,7 +257,7 @@ const CODING_RE =
 
 /** Extracts an explicit city/place from a weather query (e.g. "weather in Mumbai", "Tokyo forecast"). */
 export function extractRequestedWeatherLocation(message: string): string | undefined {
-  const trimmed = message.trim();
+  const trimmed = normalizeAccentText(message).trim();
   const inMatch = trimmed.match(
     /\b(?:weath?er|wether|wetehr|temp(?:erature)?|forecast|rain(?:ing)?|climate)\s+(?:in|at|for|of)\s+([a-zA-Z][a-zA-Z\s,.-]{1,42}?)(?:\s+(?:today|tomorrow|now|right\s+now|this\s+week|please)\b|[?!.\n]|$)/i,
   );
@@ -295,9 +297,9 @@ export function formatLiveWeatherBlock(w: LiveSystemWeather): string {
   return parts.join("\n");
 }
 
-/** Detects which live personal data sources a chat message is asking about (typo-tolerant). */
+/** Detects which live personal data sources a chat message is asking about (multi-accent & typo-tolerant). */
 export function detectPersonalToolNeeds(message: string): PersonalToolNeeds {
-  const text = message.trim();
+  const text = normalizeAccentText(message).trim();
   if (text.length < 4) {
     return {
       weather: false,

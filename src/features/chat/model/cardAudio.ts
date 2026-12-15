@@ -18,6 +18,7 @@ import { sayableText, sentences } from "../../voice/model/speakable";
 import { loadVoicePreferences } from "../../voice/model/voicePreferences";
 import type { DocCardItem, NewsCardItem, RadarChartAsset } from "./chatCardsData";
 import type { ActivityCard } from "./inagentClient";
+import { normalizeAccentText } from "./accentNormalizer";
 
 export interface RegisteredCardAudio {
   cardId: string;
@@ -327,18 +328,18 @@ export async function toggleCardAudioPlayback(cardId: string, fallbackText?: str
 const PLAY_CARD_SUMMARY_RE =
   /^(?:please\s+|can\s+you\s+|could\s+you\s+)?(?:play|read|listen(?:\s+to)?|speak)\s+(?:the\s+|that\s+|this\s+|my\s+|last\s+|latest\s+)?(?:(?:market|markets|radar|news|briefing|morning|afternoon|evening|night|draft|email|whatsapp|calendar|travel|deals)\s+)?(?:card|summary|briefing|radar|recording|audio|voice\s+(?:summary|note|recording))(?:\s+(?:aloud|for\s+me|please|now))?[?!.\s]*$/i;
 
-/** True when the user asks to play/read a card's pre-recorded voice summary (0 LLM tokens). */
+/** True when the user asks to play/read a card's pre-recorded voice summary (0 LLM tokens, accent-tolerant). */
 export function isPlayCardSummaryRequest(raw: string): boolean {
-  const clean = raw.replace(/\s+/g, " ").trim();
+  const clean = normalizeAccentText(raw).replace(/\s+/g, " ").trim();
   if (!clean || clean.length > 64) return false;
   return PLAY_CARD_SUMMARY_RE.test(clean);
 }
 
-/** Match the user's "play <topic> card/summary" command against registered cards (newest first). */
+/** Match the user's "play <topic> card/summary" command against registered cards (newest first, accent-tolerant). */
 export function findMatchingCardAudio(query: string): RegisteredCardAudio | null {
   const all = Array.from(registry.values()).reverse();
   if (all.length === 0) return null;
-  const low = query.toLowerCase();
+  const low = normalizeAccentText(query).toLowerCase();
   const keywords = ["market", "radar", "news", "briefing", "morning", "afternoon", "evening", "night", "draft", "email", "whatsapp", "calendar", "travel", "deals"];
   const asked = keywords.filter((kw) => low.includes(kw));
   if (asked.length > 0) {

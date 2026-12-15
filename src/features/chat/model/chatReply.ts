@@ -83,6 +83,7 @@ import {
 } from "./personalTools";
 import { buildChatVisualsFromTurn, type ChatVisualPayload } from "./chatCardsData";
 import { buildProactiveUmaTopicContext } from "./umaLearning";
+import { normalizeAccentText } from "./accentNormalizer";
 import { findMatchingCardAudio, isPlayCardSummaryRequest, toggleCardAudioPlayback } from "./cardAudio";
 import type { LiveSystemContext } from "./inagentClient";
 import type { ExplainMeta } from "../../explain/model/explainTool";
@@ -504,9 +505,9 @@ const REPEAT_LAST_REPLY_RE =
 
 const lastAssistantReplyByChat = new Map<string, string>();
 
-/** True when the user asks to replay/re-read the last assistant reply (0 tokens, zero LLM calls). */
+/** True when the user asks to replay/re-read the last assistant reply (0 tokens, zero LLM calls, accent-tolerant). */
 export function isRepeatLastReplyRequest(raw: string): boolean {
-  const clean = raw.replace(/\s+/g, " ").trim();
+  const clean = normalizeAccentText(raw).replace(/\s+/g, " ").trim();
   if (!clean || clean.length > 56) return false;
   return REPEAT_LAST_REPLY_RE.test(clean);
 }

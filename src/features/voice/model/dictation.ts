@@ -7,7 +7,7 @@ import { DEFAULTS, PhraseSegmenter, isNonSpeech, toPcm16, type Phrase } from "./
 import { transcribePhrase, VoiceError } from "./voiceEngine";
 import { COMMAND_PROMPT, commandKeepWords, matchVoiceCommand } from "./voiceCommands";
 import { loadPersonalPhrases } from "./personalPhrases";
-import { loadWakeIdentity, matchWakeWord } from "./wakeWord";
+import { loadWakeIdentity, matchWakeWord, wakeWordKeepWords, wakeWordPromptHint } from "./wakeWord";
 import { isFillerOnly } from "./voiceEcho";
 import { isWebClient } from "../../../platform/web/mode";
 import { appLog } from "../../../shared/appLog";
@@ -228,7 +228,20 @@ export class Dictation {
     this.live = true;
     this.failed = false;
     this.previous = null;
-    this.segmenter = new PhraseSegmenter(isWebClient() ? { maxMs: WEB_PHRASE_MS } : {});
+    this.segmenter = new PhraseSegmenter({
+      ...(isWebClient() ? { maxMs: WEB_PHRASE_MS } : {}),
+      // Commands-only / sleep mode listens for short calm-volume wake words ("Hey Uma", "Uma")
+      // and voice commands without forcing the owner to shout.
+      ...(this.commandsOnly
+        ? {
+            minLevel: 0.0035,
+            aboveFloor: 2.1,
+            voicing: 0.38,
+            minVoicedMs: 120,
+            silenceMs: 500,
+          }
+        : {}),
+    });
     this.events.onState("listening");
     this.open((samples) => this.samples(samples)).then(
       (capture) => {
@@ -250,7 +263,20 @@ export class Dictation {
     this.era += 1;
     this.previous = null;
     if (this.segmenter.speaking) this.events.onSpeaking?.(false);
-    this.segmenter = new PhraseSegmenter(isWebClient() ? { maxMs: WEB_PHRASE_MS } : {});
+    this.segmenter = new PhraseSegmenter({
+      ...(isWebClient() ? { maxMs: WEB_PHRASE_MS } : {}),
+      // Commands-only / sleep mode listens for short calm-volume wake words ("Hey Uma", "Uma")
+      // and voice commands without forcing the owner to shout.
+      ...(on
+        ? {
+            minLevel: 0.0035,
+            aboveFloor: 2.1,
+            voicing: 0.38,
+            minVoicedMs: 120,
+            silenceMs: 500,
+          }
+        : {}),
+    });
   }
 
   /** Stops listening; the phrase in progress is still transcribed. */
@@ -301,11 +327,12 @@ export class Dictation {
     this.queue = this.queue.then(async () => {
       try {
         if (this.failed || era !== this.era) return;
-        const keep = commandKeepWords(loadPersonalPhrases());
-        const text = (await this.transcribe(pcm, this.language(), COMMAND_PROMPT, this.cwd(), keep)).trim();
+        const wakeId = loadWakeIdentity();
+        const keep = [...commandKeepWords(loadPersonalPhrases()), ...wakeWordKeepWords(wakeId)];
+        const prompt = `${COMMAND_PROMPT} ${wakeWordPromptHint(wakeId)}`;
+        const text = (await this.transcribe(pcm, this.language(), prompt, this.cwd(), keep)).trim();
         if (this.failed || era !== this.era) return;
         this.events.onHeard?.(text, ms);
-        const wakeId = loadWakeIdentity();
         const isWake = Boolean(matchWakeWord(text, { name: wakeId.name, pronunciations: wakeId.pronunciations, mode: "sleep" }));
         if (matchVoiceCommand(text, loadPersonalPhrases()) || isWake) this.events.onText(text);
         else if (!this.events.onHeard) logCommandMiss(text, ms, phrase.speechMs);
@@ -332,7 +359,7 @@ export class Dictation {
         // second STT pass (`hearInContext`) or drop it as lone-word noise.
         const wakeId = loadWakeIdentity();
         const isWake = Boolean(
-          matchWakeWord(text, { name: wakeId.name, pronunciations: wakeId.pronunciations, mode: "standby" }),
+          matchWakeWord(text, { name: wakeId.name, pronunciations: wakeId.pronunciations, mode: "sleep" }),
         );
         if (this.events.commandWords?.() && (matchVoiceCommand(text, loadPersonalPhrases()) || isWake)) {
           if (!this.failed && era === this.era) this.events.onText(text);
@@ -402,7 +429,9 @@ export class Dictation {
    * heard phrase can also be a voice command (`commandWords`), every command phrase too.
    */
   private keepWords(): readonly string[] {
-    return this.events.commandWords?.() ? [...SEND_WORDS, ...commandKeepWords(loadPersonalPhrases())] : SEND_WORDS;
+    return this.events.commandWords?.()
+      ? [...SEND_WORDS, ...commandKeepWords(loadPersonalPhrases()), ...wakeWordKeepWords(loadWakeIdentity())]
+      : SEND_WORDS;
   }
 
   private fail(message: string): void {

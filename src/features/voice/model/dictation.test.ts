@@ -17,6 +17,7 @@ import {
 } from "./dictation";
 import { MAX_KEEP_WORDS, VoiceError, engineKeepWords } from "./voiceEngine";
 import { VOICE_COMMANDS, commandKeepWords } from "./voiceCommands";
+import { wakeWordKeepWords } from "./wakeWord";
 import { MAX_PERSONAL_PHRASES } from "./personalPhrases";
 import { markWebClient, resetWebMode } from "../../../platform/web/mode";
 
@@ -265,8 +266,8 @@ describe("dictation", () => {
       await flush();
       const keep = transcribe.mock.calls[0][4];
       expect(keep, `hands-free ${commandWords}`).toEqual(expect.arrayContaining(["go", "send"]));
-      // Hands-free also runs voice commands from what it hears: their phrases are kept too.
-      if (commandWords) expect(keep).toEqual([...SEND_WORDS, ...commandKeepWords()]);
+      // Hands-free also runs voice commands & wake phrases from what it hears: their phrases are kept too.
+      if (commandWords) expect(keep).toEqual([...SEND_WORDS, ...commandKeepWords(), ...wakeWordKeepWords()]);
       else expect(keep).toEqual(SEND_WORDS);
       expect(events.onText, `hands-free ${commandWords}`).toHaveBeenCalledWith("Go.");
       dictation.abort();

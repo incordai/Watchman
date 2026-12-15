@@ -9,6 +9,8 @@
  * Add a phrase here and `VoiceButton.tsx` acts on it.
  */
 
+import { normalizeAccentText } from "../../chat/model/accentNormalizer";
+
 export type VoiceCommand = "sleep" | "wake" | "stop" | "start" | "quiet" | "approve" | "deny" | "chat" | "work" | "dance" | "end" | "bye";
 
 // Short words first, several per action (the owner, 2026-11-11: "turn off, turn on, that is
@@ -135,6 +137,16 @@ export function matchVoiceCommandSource(
     if (entries.some((entry) => allowed(entry) && normalise(entry.phrase) === heard)) found.add(command);
   }
   if (found.size === 1) return { command: [...found][0], source: "personal" };
+  // Multi-accent normalization fallback (India, China, UK, US, Vietnam) for non-approval commands only.
+  const accented = normalise(normalizeAccentText(heard));
+  if (accented && accented !== heard) {
+    const accentedBuiltin = BY_PHRASE.get(accented);
+    if (accentedBuiltin && !CONFIRMED_ONLY.includes(accentedBuiltin)) {
+      return { command: accentedBuiltin, source: "builtin" };
+    }
+    const accentedNear = nearestCommand(accented);
+    if (accentedNear) return { command: accentedNear, source: "builtin" };
+  }
   const near = nearestCommand(heard);
   return near ? { command: near, source: "builtin" } : null;
 }

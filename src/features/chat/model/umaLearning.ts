@@ -38,6 +38,7 @@ import {
   type DnaIdentityEntry,
 } from "../../dna/model/dnaEngine";
 import { listUmaReversals } from "./incuClient";
+import { normalizeAccentText } from "./accentNormalizer";
 
 const TOPIC_STOPWORDS = new Set([
   "a",
@@ -147,9 +148,9 @@ function slugPart(text: string, maxLen = 32): string {
     .slice(0, maxLen);
 }
 
-/** Extract meaningful lowercase tokens (>= 3 chars, stopwords removed) for topic matching. */
+/** Extract meaningful lowercase tokens (>= 3 chars, stopwords removed, multi-accent normalized) for topic matching. */
 export function extractTopicTokens(text: string): string[] {
-  const raw = text
+  const raw = normalizeAccentText(text)
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, " ")
     .trim()
@@ -158,12 +159,12 @@ export function extractTopicTokens(text: string): string[] {
   return Array.from(new Set(raw));
 }
 
-/** Normalize an explicit topic or auto-derive a concise 2-4 word topic from fallback text. */
+/** Normalize an explicit topic or auto-derive a concise 2-4 word topic from fallback text (accent-tolerant). */
 export function normalizeUmaTopic(
   rawTopic?: string,
   fallbackText?: string,
 ): { label: string; slug: string; tokens: string[] } {
-  const cleaned = (rawTopic || "")
+  const cleaned = normalizeAccentText(rawTopic || "")
     .replace(/^topic\s*:\s*/i, "")
     .replace(/\s+/g, " ")
     .trim()
