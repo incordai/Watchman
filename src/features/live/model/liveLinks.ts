@@ -10,9 +10,11 @@
  * teammate opens the exact same spatial room inside Watchman or on the web.
  */
 
+import { hosts } from "../../../../src-tauri/memory-engine.json";
+
 export type WatchmanLiveMode = "team" | "uma";
 
-const DEFAULT_LIVE_ORIGIN = "https://live.incord.ai";
+const DEFAULT_LIVE_ORIGIN = (hosts.live || hosts.pair_page).replace(/\/+$/, "");
 const LIVE_ORIGIN_KEY = "watchman:live:origin";
 
 /** Reads the configured Watchman Live origin (defaults to `https://live.incord.ai`). */
