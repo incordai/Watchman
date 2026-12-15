@@ -298,20 +298,22 @@ describe("the send light on the voice buttons", () => {
 });
 
 describe("the owner talking while the voice speaks", () => {
-  // SPEC CHANGED 2026-11-18 (the owner: the AI's spoken reply was typed into the input, "it should never do it"):
-  // nothing heard over the voice is typed, so nothing is sent from it either, with the pause on.
-  it("types nothing heard over the voice, so the pause sends nothing from it", async () => {
+  // SPEC UPDATED 2026-12-15: non-echo multi-word follow-ups spoken while Uma is speaking
+  // pre-warm Haru in the background and queue cleanly to send once the voice finishes,
+  // while actual voice echo and short bleed fragments are still dropped.
+  it("queues a non-echo follow-up spoken over the voice and sends it once the voice finishes", async () => {
     saveAutoSend(true);
     saveAutoSendMs("1000");
     await voiceSpeaks(true);
     voice.now = "Here is what I changed in the build.";
     voice.said = voice.now;
     await say("also check the docs");
-    expect(written()).toEqual([]);
-    await voiceSpeaks(false);
-    // The tail, then the pause: still nothing to send.
-    await wait(2500);
+    expect(written()).toEqual(["also check the docs"]);
     expect(send).not.toHaveBeenCalled();
+    await voiceSpeaks(false);
+    // After the speech tail, the queued Haru-prewarmed follow-up sends automatically.
+    await wait(1200);
+    expect(send).toHaveBeenCalledTimes(1);
   }, 15_000);
 
   it("holds a spoken send until the voice is done, with the pause off", async () => {
@@ -324,15 +326,24 @@ describe("the owner talking while the voice speaks", () => {
     expect(send).toHaveBeenCalledTimes(1);
   });
 
-  // SPEC CHANGED 2026-11-18: a misheard echo is not the voice's words, so over the voice nothing is typed at all.
-  it("drops the voice heard back and anything else said over it", async () => {
+  it("drops the voice heard back and short fragments, while queuing a genuine multi-word follow-up", async () => {
     await voiceSpeaks(true);
     voice.said = "I fixed the parser and ran all the tests, they pass.";
     voice.now = voice.said;
     await say("fixed the parser and ran all the tests");
     await say("ran");
-    await say("great now update the changelog");
     expect(written()).toEqual([]);
+    await say("great now update the changelog");
+    expect(written()).toEqual(["great now update the changelog"]);
+  });
+
+  it("barges in immediately when the owner speaks a computer-use command over the voice", async () => {
+    await voiceSpeaks(true);
+    voice.said = "Here is your morning brief.";
+    voice.now = voice.said;
+    await say("open YouTube and search inception");
+    expect(written()).toEqual(["open YouTube and search inception"]);
+    expect(send).toHaveBeenCalledTimes(1);
   });
 
   it("drops the voice heard back just after it is done, but not later", async () => {
