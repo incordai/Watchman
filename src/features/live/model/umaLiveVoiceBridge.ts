@@ -60,6 +60,18 @@ let meetingAutoSaveTimer: number | null = null;
 let meetingNoteSavedCount = 0;
 let meetingLastSavedTitle: string | null = null;
 
+// ── Ephemeral hang.live-style in-stage chat (stays ONLY inside Live, readable by Uma) ──
+export interface LiveStageChatEntry {
+  id: string;
+  atMs: number;
+  sender: string;
+  senderKind: "local" | "uma" | "peer";
+  text: string;
+}
+
+let liveStageChatEntries: LiveStageChatEntry[] = [];
+let latestUmaStageBubble: { id: string; text: string; atMs: number } | null = null;
+
 const activeListeners = new Set<() => void>();
 const voiceStateListeners = new Set<() => void>();
 
@@ -221,6 +233,8 @@ export function resetUmaLiveVoiceBridgeForTests(): void {
   meetingSession = null;
   meetingNoteSavedCount = 0;
   meetingLastSavedTitle = null;
+  liveStageChatEntries = [];
+  latestUmaStageBubble = null;
   umaLiveActive = false;
   chatVoiceControls = null;
   liveVisionProvider = null;
@@ -266,6 +280,8 @@ export function initUmaLiveMeetingSession(opts: {
   };
   meetingNoteSavedCount = 0;
   meetingLastSavedTitle = null;
+  liveStageChatEntries = [];
+  latestUmaStageBubble = null;
   notifyUmaLiveVoiceState();
 }
 
@@ -345,6 +361,68 @@ export function recordUmaMeetingUtterance(speaker: string, text: string): void {
 export function getUmaMeetingPromptContext(): string {
   if (!meetingSession || meetingSession.utterances.length === 0) return "";
   return formatRecentMeetingContext(meetingSession);
+}
+
+/**
+ * Records an ephemeral hang.live-style chat message typed inside the Live stage.
+ * Stays ONLY inside the Live stage (never clutters main chat history) while making
+ * it immediately readable by Uma on every Live turn and saved in Meeting Notes.
+ */
+export function recordUmaLiveStageChat(
+  sender: string,
+  text: string,
+  senderKind: "local" | "uma" | "peer" = "local",
+): LiveStageChatEntry | null {
+  const clean = text.trim();
+  if (!clean) return null;
+  const entry: LiveStageChatEntry = {
+    id: `live-chat-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+    atMs: Date.now(),
+    sender: sender.trim() || "You",
+    senderKind,
+    text: clean,
+  };
+  liveStageChatEntries = [...liveStageChatEntries.slice(-39), entry];
+  if (senderKind === "uma") {
+    latestUmaStageBubble = { id: entry.id, text: clean, atMs: entry.atMs };
+  }
+  // Also record into the active meeting note so silent/public meetings capture typed chat points too!
+  recordUmaMeetingUtterance(`${entry.sender} (live chat)`, clean);
+  return entry;
+}
+
+/** Returns ephemeral Live-stage chat entries (cleared automatically when Live closes). */
+export function getUmaLiveStageChatEntries(): readonly LiveStageChatEntry[] {
+  return liveStageChatEntries;
+}
+
+/** Latest floating reply bubble for Uma's tile inside Live stage. */
+export function getLatestUmaStageBubble(): { id: string; text: string; atMs: number } | null {
+  return latestUmaStageBubble;
+}
+
+/** Updates Uma's floating live-stage bubble when Uma replies during Live. */
+export function setUmaLiveStageBubble(text: string): void {
+  const clean = text.replace(/\s+/g, " ").trim();
+  if (!clean) return;
+  const snippet = clean.length > 140 ? `${clean.slice(0, 137)}…` : clean;
+  latestUmaStageBubble = {
+    id: `uma-bubble-${Date.now()}`,
+    text: snippet,
+    atMs: Date.now(),
+  };
+  notifyUmaLiveVoiceState();
+}
+
+/** Formats recent ephemeral Live-stage chat messages so Uma can read everything typed in Live. */
+export function getUmaLiveStageChatContext(maxEntries = 15): string {
+  const recent = liveStageChatEntries.slice(-maxEntries);
+  if (recent.length === 0) return "";
+  const lines = recent.map((e) => `- ${e.sender}: ${e.text}`);
+  return [
+    "EPHEMERAL LIVE STAGE CHAT (typed inside the Live room — you CAN read these messages directly):",
+    ...lines,
+  ].join("\n");
 }
 
 export async function saveUmaMeetingNoteNow(opts?: {

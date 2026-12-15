@@ -54,12 +54,14 @@ import { isAddressedToUma, saveDecodedReportToWatchmanNotes } from "../../live/m
 import { recordUmaLiveVisualObservation, type DecodedMeetingReport } from "../../live/model/umaMeetingDecoder";
 import {
   captureUmaLiveVisionFrames,
+  getUmaLiveStageChatContext,
   getUmaMeetingPromptContext,
   getUmaMeetingVoiceMode,
   isUmaLiveActive,
   isUmaMeetingPublic,
   recordUmaMeetingUtterance,
   setUmaLiveActive,
+  setUmaLiveStageBubble,
   stopUmaLiveVoice,
 } from "../../live/model/umaLiveVoiceBridge";
 import { chatSeesImages } from "../model/chatFiles";
@@ -816,6 +818,7 @@ function useChatPageController(params: {
       dispatchingRef.current = false;
       if (personalAssistantEnabled) bumpFeedRefresh();
       if (pageScope.chatWindow && isUmaLiveActive() && info && !info.aborted && info.replyText?.trim()) {
+        setUmaLiveStageBubble(info.replyText);
         if (getUmaMeetingVoiceMode() === "on_demand" || isUmaMeetingPublic()) {
           recordUmaMeetingUtterance(assistant.settings.assistant_name || "Uma", info.replyText);
         }
@@ -1010,12 +1013,20 @@ function useChatPageController(params: {
             "```",
           ].join("\n")
         : "";
+      const liveStageChatDirective = umaLiveNow ? getUmaLiveStageChatContext() : "";
       const meetingContextDirective =
         umaLiveNow && (liveMeetingMode === "on_demand" || liveMeetingPublic)
           ? getUmaMeetingPromptContext()
           : "";
       const mergedExtra =
-        [liveVisionDirective, meetingContextDirective, extraSystemContext?.trim(), routedSystemContext, draftDirective]
+        [
+          liveVisionDirective,
+          liveStageChatDirective,
+          meetingContextDirective,
+          extraSystemContext?.trim(),
+          routedSystemContext,
+          draftDirective,
+        ]
           .filter(Boolean)
           .join("\n\n") || undefined;
       const turnScope = withExtraSystemContext(withGroupMemory(pageScope, state), mergedExtra);

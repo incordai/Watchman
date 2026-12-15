@@ -12,6 +12,14 @@ import {
   isAddressedToUma,
   type LiveMeetingSessionState,
 } from "./liveMeetingNotes";
+import {
+  getUmaLiveStageChatContext,
+  getUmaLiveStageChatEntries,
+  getUmaMeetingUtteranceCount,
+  initUmaLiveMeetingSession,
+  recordUmaLiveStageChat,
+  resetUmaLiveVoiceBridgeForTests,
+} from "./umaLiveVoiceBridge";
 
 describe("Public Meeting Link, Silent/On-Demand Mode & Meeting Notes", () => {
   it("builds a clean public share link for Uma Live meetings", () => {
@@ -85,5 +93,25 @@ describe("Public Meeting Link, Silent/On-Demand Mode & Meeting Notes", () => {
     expect(ctx).toContain("Q1 Product Launch Sync");
     expect(ctx).toContain("[00:25] Ravi:");
     expect(ctx).toContain("[01:20] Alex:");
+  });
+
+  it("keeps hang.live-style ephemeral chat inside Live while making it readable by Uma and Meeting Notes", () => {
+    resetUmaLiveVoiceBridgeForTests();
+    initUmaLiveMeetingSession({ roomId: "uma-demo", title: "Demo Sync", hostLabel: "Ravi" });
+
+    recordUmaLiveStageChat("Ravi", "Drop the staging link here: v2 looks ready");
+    recordUmaLiveStageChat("Alex", "Confirmed latency is under 120ms", "peer");
+
+    expect(getUmaLiveStageChatEntries()).toHaveLength(2);
+    expect(getUmaMeetingUtteranceCount()).toBe(2);
+
+    const umaCtx = getUmaLiveStageChatContext();
+    expect(umaCtx).toContain("EPHEMERAL LIVE STAGE CHAT");
+    expect(umaCtx).toContain("Ravi: Drop the staging link here: v2 looks ready");
+    expect(umaCtx).toContain("Alex: Confirmed latency is under 120ms");
+
+    // Re-initializing or resetting clears ephemeral chat cleanly when Live closes.
+    resetUmaLiveVoiceBridgeForTests();
+    expect(getUmaLiveStageChatEntries()).toHaveLength(0);
   });
 });

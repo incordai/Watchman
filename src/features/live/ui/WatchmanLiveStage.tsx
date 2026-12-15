@@ -57,6 +57,7 @@ import { stopSpeaking } from "../../voice/model/speech";
 import { LiveMoqAudioEngine } from "../model/liveMoqAudio";
 import {
   enableUmaPublicMeeting,
+  getLatestUmaStageBubble,
   getUmaMeetingNoteSavedStatus,
   getUmaMeetingTitle,
   getUmaMeetingUtteranceCount,
@@ -65,6 +66,7 @@ import {
   isUmaLiveMicOn,
   isUmaMeetingPublic,
   readUmaLiveMicLevel,
+  recordUmaLiveStageChat,
   registerLiveDecodedAudioCapture,
   registerLiveVisionProvider,
   saveUmaMeetingNoteNow,
@@ -316,12 +318,55 @@ export function WatchmanLiveStage({
   const [recElapsedMs, setRecElapsedMs] = useState(0);
   const [decodeStatus, setDecodeStatus] = useState<string | null>(null);
   const [noteSavedFlash, setNoteSavedFlash] = useState(false);
+  const [liveChatDraft, setLiveChatDraft] = useState("");
+  const [localLiveBubble, setLocalLiveBubble] = useState<{ id: string; text: string } | null>(null);
+  const [umaVisibleBubble, setUmaVisibleBubble] = useState<{ id: string; text: string } | null>(null);
+  const localBubbleTimerRef = useRef<number | null>(null);
+  const umaBubbleTimerRef = useRef<number | null>(null);
 
   const umaMeetingMode: UmaMeetingVoiceMode = mode === "uma" ? getUmaMeetingVoiceMode() : "talk";
   const umaPublicMeeting = mode === "uma" ? isUmaMeetingPublic() : false;
   const umaMeetingTitle = mode === "uma" ? getUmaMeetingTitle() : "";
   const umaUtteranceCount = mode === "uma" ? getUmaMeetingUtteranceCount() : 0;
   const umaNoteSaved = mode === "uma" ? getUmaMeetingNoteSavedStatus() : { count: 0, title: null };
+  const latestUmaBubble = mode === "uma" ? getLatestUmaStageBubble() : null;
+
+  // Auto-fade Uma's floating live-stage bubble cleanly after 8.5s (hang.live style).
+  useEffect(() => {
+    if (!latestUmaBubble) return;
+    setUmaVisibleBubble({ id: latestUmaBubble.id, text: latestUmaBubble.text });
+    if (umaBubbleTimerRef.current !== null) window.clearTimeout(umaBubbleTimerRef.current);
+    umaBubbleTimerRef.current = window.setTimeout(() => {
+      setUmaVisibleBubble(null);
+      umaBubbleTimerRef.current = null;
+    }, 8500);
+    return () => {
+      if (umaBubbleTimerRef.current !== null) window.clearTimeout(umaBubbleTimerRef.current);
+    };
+  }, [latestUmaBubble?.id]);
+
+  useEffect(() => {
+    return () => {
+      if (localBubbleTimerRef.current !== null) window.clearTimeout(localBubbleTimerRef.current);
+      if (umaBubbleTimerRef.current !== null) window.clearTimeout(umaBubbleTimerRef.current);
+    };
+  }, []);
+
+  const submitLiveStageChat = (e: React.FormEvent) => {
+    e.preventDefault();
+    const msg = liveChatDraft.trim();
+    if (!msg) return;
+    setLiveChatDraft("");
+    const entry = recordUmaLiveStageChat(localLabel, msg, "local");
+    if (entry) {
+      setLocalLiveBubble({ id: entry.id, text: entry.text });
+      if (localBubbleTimerRef.current !== null) window.clearTimeout(localBubbleTimerRef.current);
+      localBubbleTimerRef.current = window.setTimeout(() => {
+        setLocalLiveBubble(null);
+        localBubbleTimerRef.current = null;
+      }, 9000);
+    }
+  };
 
   const micStreamRef = useRef<MediaStream | null>(null);
   const recMicStreamRef = useRef<MediaStream | null>(null);
@@ -1613,10 +1658,71 @@ export function WatchmanLiveStage({
         </div>
       ) : null}
 
+      {/* Ephemeral hang.live-style floating chat bubbles (stay ONLY inside Live, readable by Uma) */}
+      {(localLiveBubble || liveChatDraft.trim() || umaVisibleBubble) ? (
+        <div
+          data-live-ephemeral-bubbles="true"
+          className="pointer-events-none absolute inset-x-4 bottom-14 z-20 flex items-end justify-between gap-3"
+        >
+          <div className="flex max-w-[46%] justify-start">
+            {umaVisibleBubble ? (
+              <div
+                key={umaVisibleBubble.id}
+                className="rounded-lg border border-orange-300/25 bg-black/65 px-3 py-1.5 text-[12px] text-white/95 shadow-lg backdrop-blur-md transition-all duration-200"
+              >
+                <span className="mr-1.5 text-[10.5px] font-semibold text-orange-300">Uma</span>
+                <span>{umaVisibleBubble.text}</span>
+              </div>
+            ) : null}
+          </div>
+          <div className="flex max-w-[46%] justify-end">
+            {liveChatDraft.trim() ? (
+              <div className="rounded-lg border border-white/15 bg-black/55 px-3 py-1.5 text-[12px] text-white/80 shadow-lg backdrop-blur-md">
+                <span className="mr-1.5 text-[10.5px] font-semibold text-emerald-300">{localLabel}</span>
+                <span>{liveChatDraft}</span>
+                <span className="ml-1 inline-block animate-pulse text-white/50">•••</span>
+              </div>
+            ) : localLiveBubble ? (
+              <div
+                key={localLiveBubble.id}
+                className="rounded-lg border border-emerald-400/25 bg-black/65 px-3 py-1.5 text-[12px] text-white/95 shadow-lg backdrop-blur-md transition-all duration-200"
+              >
+                <span className="mr-1.5 text-[10.5px] font-semibold text-emerald-300">{localLabel}</span>
+                <span>{localLiveBubble.text}</span>
+              </div>
+            ) : null}
+          </div>
+        </div>
+      ) : null}
+
+      {/* Floating status / permission banner cleanly above bottom bar */}
+      {(decodeStatus || mediaError) ? (
+        <div className="pointer-events-none absolute inset-x-0 bottom-14 z-20 flex justify-center px-4">
+          <div
+            className={`pointer-events-auto flex max-w-[60%] items-center gap-2 rounded-lg border px-2.5 py-1 text-[11px] backdrop-blur-md ${
+              mediaError
+                ? "border-red-500/30 bg-red-950/80 text-red-200"
+                : "border-orange-400/30 bg-black/80 text-orange-200"
+            }`}
+          >
+            <span className="truncate">{mediaError || decodeStatus}</span>
+            {mediaError && blockedPermission ? (
+              <button
+                type="button"
+                onClick={() => void openPermissionSettings(blockedPermission).catch(() => undefined)}
+                className="shrink-0 rounded border border-red-300/35 bg-red-500/20 px-1.5 py-0.5 text-[10.5px] font-medium text-red-100 hover:bg-red-500/35"
+              >
+                Open Settings
+              </button>
+            ) : null}
+          </div>
+        </div>
+      ) : null}
+
       {/* Floating hang.live-style bottom controls bar */}
       <div className="pointer-events-none absolute inset-x-0 bottom-0 z-20 flex items-center justify-between gap-2 px-3 py-2.5">
           {/* Left: Mic, Camera, Screen */}
-          <div className="pointer-events-auto flex items-center gap-1.5 rounded-lg border border-white/10 bg-black/70 p-1 backdrop-blur-md">
+          <div className="pointer-events-auto flex shrink-0 items-center gap-1.5 rounded-lg border border-white/10 bg-black/70 p-1 backdrop-blur-md">
             <button
               type="button"
               onClick={() => void toggleMic()}
@@ -1652,27 +1758,21 @@ export function WatchmanLiveStage({
             </button>
           </div>
 
-          {/* Center: Decode / Media status */}
-          {(decodeStatus || mediaError) ? (
-            <div
-              className={`pointer-events-auto flex max-w-[46%] items-center gap-2 rounded-lg border px-2.5 py-1 text-[11px] backdrop-blur-md ${
-                mediaError
-                  ? "border-red-500/30 bg-red-950/75 text-red-200"
-                  : "border-orange-400/30 bg-black/75 text-orange-200"
-              }`}
-            >
-              <span className="truncate">{mediaError || decodeStatus}</span>
-              {mediaError && blockedPermission ? (
-                <button
-                  type="button"
-                  onClick={() => void openPermissionSettings(blockedPermission).catch(() => undefined)}
-                  className="shrink-0 rounded border border-red-300/35 bg-red-500/20 px-1.5 py-0.5 text-[10.5px] font-medium text-red-100 hover:bg-red-500/35"
-                >
-                  Open Settings
-                </button>
-              ) : null}
-            </div>
-          ) : null}
+          {/* Center: hang.live ephemeral live chat input (stays ONLY inside Live; readable by Uma) */}
+          <form
+            onSubmit={submitLiveStageChat}
+            className="pointer-events-auto flex min-w-[110px] max-w-[260px] flex-1 items-center"
+          >
+            <input
+              type="text"
+              autoComplete="off"
+              value={liveChatDraft}
+              onChange={(e) => setLiveChatDraft(e.target.value)}
+              placeholder="chat"
+              aria-label="Live room chat (stays in Live; Uma can read)"
+              className="w-full rounded-lg border border-white/10 bg-black/55 px-3 py-1.5 text-center text-[12px] text-white placeholder:text-center placeholder:text-white/40 backdrop-blur-md outline-none transition focus:border-white/30 focus:bg-black/75"
+            />
+          </form>
 
           {/* Right: Uma Meeting Mode (Silent / On Demand / Live), Record & Public Share Link */}
           <div className="pointer-events-auto flex items-center gap-1.5 rounded-lg border border-white/10 bg-black/70 p-1 backdrop-blur-md">
