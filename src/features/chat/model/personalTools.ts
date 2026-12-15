@@ -2040,23 +2040,52 @@ export async function runWatchmanActionCalls(
         });
         if (!res.ok) throw new Error(res.text);
       } else if (call.tool === "computer_file_organize") {
-        const mode = String(call.args.mode ?? "").trim();
-        if (!mode) throw new Error("computer_file_organize requires mode");
+        const mode = String(call.args.mode ?? "").trim() || "sort_by_type";
+        const folder =
+          typeof call.args.folder === "string" && call.args.folder.trim()
+            ? call.args.folder.trim()
+            : typeof call.args.path === "string" && call.args.path.trim()
+              ? call.args.path.trim()
+              : mode === "sort_by_type"
+                ? "Downloads"
+                : undefined;
         const res = await callIncuReversible("file_organize", {
           mode,
-          ...(typeof call.args.folder === "string" ? { folder: call.args.folder } : {}),
+          ...(folder ? { folder } : {}),
           ...(typeof call.args.source === "string" ? { source: call.args.source } : {}),
           ...(typeof call.args.destination === "string" ? { destination: call.args.destination } : {}),
           dry_run: call.args.dry_run === true,
         });
         if (!res.ok) throw new Error(res.text);
       } else if (call.tool === "computer_action") {
-        const incuTool = String(call.args.tool ?? call.args.action ?? "").trim();
-        if (!incuTool) throw new Error("computer_action requires tool");
-        const incuArgs =
+        const rawTool = String(call.args.tool ?? call.args.action ?? "").trim();
+        if (!rawTool) throw new Error("computer_action requires tool");
+        const toolAliases: Record<string, string> = {
+          hotkey: "key",
+          press_key: "key",
+          shortcut: "key",
+          key_press: "key",
+          type: "type_text",
+          paste: "paste_text",
+          find: "find_element",
+          open_folder: "file_open",
+          open_file: "file_open",
+          new_note: "open_app",
+        };
+        const incuTool = toolAliases[rawTool.toLowerCase()] ?? rawTool;
+        const nestedArgs =
           call.args.arguments && typeof call.args.arguments === "object" && !Array.isArray(call.args.arguments)
             ? (call.args.arguments as Record<string, unknown>)
             : {};
+        const flatArgs: Record<string, unknown> = {};
+        for (const [k, v] of Object.entries(call.args)) {
+          if (k !== "tool" && k !== "action" && k !== "arguments") flatArgs[k] = v;
+        }
+        const incuArgs: Record<string, unknown> = { ...flatArgs, ...nestedArgs };
+        if (rawTool.toLowerCase() === "new_note") {
+          incuArgs.name = "Notes";
+          incuArgs.new_note = true;
+        }
         const res = await callIncuTool(incuTool, incuArgs);
         if (!res.ok) throw new Error(res.text);
       } else if (call.tool === "computer_social_post") {

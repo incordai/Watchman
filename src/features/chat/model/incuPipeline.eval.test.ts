@@ -193,4 +193,45 @@ describe("chained FIFO Incu pipeline, quiet computer-use mode, Haru prewarm & VA
     expect(calls).toHaveLength(3);
     expect(calls[2]?.args.window).toBe("36018.4211");
   });
+
+  it("fast-paths organize Downloads, open Gallery collection, open Downloads folder, and create New Note", async () => {
+    const calls: Array<{ tool: string; args: Record<string, unknown> }> = [];
+    setIncuTestDriver(async (tool, args) => {
+      calls.push({ tool, args });
+      return { ok: true, content: [{ type: "text", text: JSON.stringify({ ok: true, moved_count: 5 }) }] };
+    });
+
+    const org = await tryFastIncuPlan("organize the download folder");
+    expect(org.matched).toBe(true);
+    expect(org.ok).toBe(true);
+    expect(calls[0]).toEqual({
+      tool: "file_organize",
+      args: { mode: "sort_by_type", folder: "Downloads", dry_run: false },
+    });
+
+    const gal = await tryFastIncuPlan("open the gallery collection");
+    expect(gal.matched).toBe(true);
+    expect(calls[1]).toEqual({
+      tool: "open_app",
+      args: { name: "Photos", wait_ms: 400 },
+    });
+
+    const note = await tryFastIncuPlan("open notes and create a new note buy milk");
+    expect(note.matched).toBe(true);
+    expect(calls[2]).toEqual({
+      tool: "open_app",
+      args: { name: "Notes", new_note: true, note_title: "buy milk", note_body: "buy milk" },
+    });
+
+    const folder = await tryFastIncuPlan("open downloads folder");
+    expect(folder.matched).toBe(true);
+    expect(calls[3]).toEqual({
+      tool: "file_open",
+      args: { path: "Downloads" },
+    });
+
+    // Adding an appointment still delegates to LLM + writable create_calendar_event!
+    const cal = await tryFastIncuPlan("open calendar and add an appointment tomorrow at 3pm");
+    expect(cal.matched).toBe(false);
+  });
 });

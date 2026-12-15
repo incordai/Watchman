@@ -797,24 +797,32 @@ const SIMPLE_DESKTOP_APPS: ReadonlyArray<readonly [RegExp, string]> = [
   [/\bfirefox(?:\s+browser)?\b/i, "Firefox"],
   [/\barc(?:\s+browser)?\b/i, "Arc"],
   [/\b(?:microsoft\s+)?edge(?:\s+browser)?\b/i, "Microsoft Edge"],
-  [/\bfinder\b/i, "Finder"],
-  [/\bterminal\b/i, "Terminal"],
-  [/\bnotes?\s+app\b|\bapple\s+notes\b/i, "Notes"],
-  [/\bcalculator\b/i, "Calculator"],
+  [/\b(?:photo\s+)?gallery(?:\s+collection)?\b|\b(?:apple\s+|my\s+)?photos?(?:\s+app|\s+collection)?\b|\bcamera\s+roll\b/i, "Photos"],
+  [/\bfinder\b|\bfile\s+explorer\b|\bfile\s+manager\b|\bexplorer\b/i, "Finder"],
+  [/\bterminal\b|\bpowershell\b|\bcommand\s+prompt\b/i, "Terminal"],
+  [/\b(?:apple\s+)?notes?(?:\s+app)?\b|\bsticky\s+notes?\b/i, "Notes"],
+  [/\b(?:system\s+)?(?:settings|preferences)\b|\bcontrol\s+panel\b/i, "System Settings"],
+  [/\b(?:apple\s+)?calendar\b/i, "Calendar"],
+  [/\breminders?\b/i, "Reminders"],
+  [/\b(?:apple\s+)?mail(?:\s+app)?\b/i, "Mail"],
+  [/\bcalculator\b|\bcalc\b/i, "Calculator"],
+  [/\bclock\b|\balarm\b|\btimer\b/i, "Clock"],
+  [/\bcontacts?\b|\baddress\s+book\b/i, "Contacts"],
+  [/\bmessages?\b|\bimessage\b/i, "Messages"],
   [/\bspotify\b/i, "Spotify"],
   [/\bslack\b/i, "Slack"],
-  [/\bvscode\b|\bvisual\s+studio\s+code\b/i, "Visual Studio Code"],
+  [/\bvscode\b|\bvs\s+code\b|\bvisual\s+studio\s+code\b/i, "Visual Studio Code"],
   [/\bpreview\b/i, "Preview"],
-  [/\bmusic\s+app\b|\bapple\s+music\b/i, "Music"],
-  [/\bpaint\b|\bmspaint\b/i, "Paint"],
+  [/\bmusic(?:\s+app)?\b|\bapple\s+music\b/i, "Music"],
+  [/\bpaint\b|\bmspaint\b|\bfreeform\b/i, "Paint"],
   [/\bnotepad\b/i, "Notepad"],
 ];
 
 const COMPLEX_LLM_GUARD_RE =
-  /\b(?:summarize|summary|explain|analyze|analyse|write\s+(?:a|an|me|some)|draft\s+(?:a|an|me)|create\s+(?:a|an)\s+(?:post|tweet|email|report|plan|sketch)|compare|what\s+is|why\s+did|how\s+do|tell\s+me\s+about|weather|bitcoin|price|inbox|calendar|meeting|coding|mistake|lesson|todo|remind)\b/i;
+  /\b(?:summarize|summary|explain|analyze|analyse|write\s+(?:a|an|me|some)|draft\s+(?:a|an|me)|create\s+(?:a|an)\s+(?:post|tweet|email|report|plan|sketch)|compare|what\s+is|why\s+did|how\s+do|tell\s+me\s+about|weather|bitcoin|price|inbox|appointment|schedule|meeting|event|coding|mistake|lesson|todo|remind\s+me)\b/i;
 
 const COMPUTER_USE_INTENT_RE =
-  /\b(?:open|launch|close|undo|revert|reinstate|put\s+back|roll\s*back|rollback|organize|sort|move\s+files?|clipboard|paste|copy|screenshot|click|scroll|type\s+text|stop\s+computer\s+use)\b/i;
+  /\b(?:open|launch|close|undo|revert|reinstate|put\s+back|roll\s*back|rollback|organize|clean\s+up|sort|move\s+files?|new\s+note|take\s+a\s+note|clipboard|paste|copy|screenshot|click|scroll|type\s+text|stop\s+computer\s+use)\b/i;
 
 /**
  * True when the user's message is a Computer-Use / desktop-control task (multi-accent tolerant).
@@ -837,7 +845,10 @@ export function isComputerUseRequest(raw: string): boolean {
       return true;
     }
   }
-  if (/\b(?:organize|sort)\s+(?:my\s+)?(?:downloads|desktop|documents|folder)\b/i.test(norm)) {
+  if (/\b(?:organize|clean\s+up|sort)\s+(?:the\s+|my\s+)?(?:downloads?|desktop|documents?|pictures?|folder)\b/i.test(norm)) {
+    return true;
+  }
+  if (/\b(?:create|make|add|open|take)\s+(?:a\s+)?new\s+note\b|^(?:please\s+)?new\s+note\b/i.test(norm)) {
     return true;
   }
   if (/\b(?:search|find|look\s+up|play)\b/i.test(norm)) {
@@ -909,22 +920,90 @@ export async function tryFastIncuPlan(raw: string): Promise<FastIncuResult> {
     };
   }
 
-  // 3. Organize user folder ("organize my Downloads folder")
+  // 3. Organize user folder ("organize the downloads folder", "sort my download folder", "clean up desktop")
   const orgMatch = norm.match(
-    /^(?:please\s+)?(?:organize|sort)\s+(?:my\s+)?(downloads|desktop|documents)(?:\s+folder)?(?:\s+by\s+(?:file\s+)?type)?[.!?]*$/i,
+    /^(?:please\s+|can\s+you\s+)?(?:organize|organise|clean\s+up|sort)\s+(?:all\s+(?:files\s+)?in\s+)?(?:the\s+|my\s+)?(downloads?|desktop|documents?|pictures?)(?:\s+folder)?(?:\s+(?:by\s+(?:file\s+)?type|into\s+folders?))?[.!?]*$/i,
   );
   if (orgMatch?.[1]) {
-    const folder = orgMatch[1][0]!.toUpperCase() + orgMatch[1].slice(1).toLowerCase();
+    const rawFolder = orgMatch[1].toLowerCase();
+    const folder =
+      rawFolder.startsWith("download")
+        ? "Downloads"
+        : rawFolder.startsWith("doc")
+          ? "Documents"
+          : rawFolder.startsWith("pic")
+            ? "Pictures"
+            : "Desktop";
     const res = await callIncuReversible("file_organize", {
       mode: "sort_by_type",
       folder,
       dry_run: false,
     });
+    let summary = `Organized ${folder} into category folders.`;
+    if (res.ok) {
+      try {
+        const parsed = JSON.parse(res.text) as { moved_count?: number };
+        if (typeof parsed.moved_count === "number") {
+          summary =
+            parsed.moved_count > 0
+              ? `Organized ${folder}: moved ${parsed.moved_count} file(s) into category folders.`
+              : `${folder} is already organized (no loose files to move).`;
+        }
+      } catch {
+        // Keep default summary.
+      }
+    }
     return {
       matched: true,
       ok: res.ok,
-      reply: res.ok ? `Organized ${folder} by file type.` : `Could not organize ${folder}: ${res.text}`,
+      reply: res.ok ? summary : `Could not organize ${folder}: ${res.text}`,
       toolsUsed: ["incu.file_organize"],
+    };
+  }
+
+  // 3b. Open user folder directly in Finder / File Explorer ("open downloads folder", "open desktop", "open documents")
+  const openFolderMatch = norm.match(
+    /^(?:please\s+|can\s+you\s+)?(?:open|show)\s+(?:the\s+|my\s+)?(downloads?|desktop|documents?|pictures?|music|movies|videos|home)(?:\s+folder)?[.!?]*$/i,
+  );
+  if (openFolderMatch?.[1] && !/\b(?:gallery|photos?)\b/i.test(norm)) {
+    const rawF = openFolderMatch[1].toLowerCase();
+    const folderPath =
+      rawF === "home"
+        ? "~"
+        : rawF.startsWith("download")
+          ? "Downloads"
+          : rawF.startsWith("doc")
+            ? "Documents"
+            : rawF.startsWith("pic")
+              ? "Pictures"
+              : rawF[0]!.toUpperCase() + rawF.slice(1);
+    const res = await callIncuTool("file_open", { path: folderPath });
+    return {
+      matched: true,
+      ok: res.ok,
+      reply: res.ok ? `Opened ${folderPath === "~" ? "Home" : folderPath} folder.` : `Could not open ${folderPath}: ${res.text}`,
+      toolsUsed: ["incu.file_open"],
+    };
+  }
+
+  // 3c. Native New Note creation ("new note", "create a new note buy milk", "open notes and add a new note about ...")
+  const newNoteMatch = norm.match(
+    /^(?:please\s+|can\s+you\s+)?(?:(?:open\s+(?:apple\s+)?notes?(?:\s+app)?\s+(?:and\s+)?)|)(?:create|make|add|start|take|open)?\s*(?:a\s+)?new\s+note(?:\s+(?:(?:titled|called|about|saying|with|:)\s+)?(.+))?[.!?]*$/i,
+  );
+  if (newNoteMatch) {
+    const content = (newNoteMatch[1] ?? "").trim();
+    const noteTitle = content ? content.slice(0, 64) : "Quick Note";
+    const res = await callIncuReversible("open_app", {
+      name: "Notes",
+      new_note: true,
+      note_title: noteTitle,
+      note_body: content,
+    });
+    return {
+      matched: true,
+      ok: res.ok,
+      reply: res.ok ? `Created new note${content ? `: ${noteTitle}` : ""}.` : `Could not create note: ${res.text}`,
+      toolsUsed: ["incu.open_app"],
     };
   }
 

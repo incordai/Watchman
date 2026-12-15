@@ -158,19 +158,51 @@ function run() {
   if (!calendars || calendars.length === 0) {
     throw new Error("No Apple Calendar calendars found on this Mac.");
   }
+  function isWritableCal(cal) {
+    try {
+      if (cal.writable() === false) return false;
+    } catch (_ignored) {}
+    try {
+      var n = String(cal.name()).toLowerCase();
+      if (n === "birthdays" || n === "siri suggestions" || n.indexOf("holiday") !== -1) {
+        return false;
+      }
+    } catch (_ignored) {}
+    return true;
+  }
+  var writable = [];
+  for (var w = 0; w < calendars.length; w++) {
+    if (isWritableCal(calendars[w])) writable.push(calendars[w]);
+  }
+  if (writable.length === 0) {
+    throw new Error("No writable Apple Calendar found on this Mac. Enable a local or iCloud calendar in Apple Calendar.");
+  }
   var target = null;
   if (requestedCalendar.length > 0) {
-    for (var i = 0; i < calendars.length; i++) {
+    for (var i = 0; i < writable.length; i++) {
       try {
-        if (String(calendars[i].name()).toLowerCase() === requestedCalendar.toLowerCase()) {
-          target = calendars[i];
+        if (String(writable[i].name()).toLowerCase() === requestedCalendar.toLowerCase()) {
+          target = writable[i];
           break;
         }
       } catch (_ignored) {}
     }
   }
   if (!target) {
-    target = calendars[0];
+    var preferred = ["calendar", "home", "personal", "work", "icloud"];
+    for (var p = 0; p < preferred.length && !target; p++) {
+      for (var j = 0; j < writable.length; j++) {
+        try {
+          if (String(writable[j].name()).toLowerCase() === preferred[p]) {
+            target = writable[j];
+            break;
+          }
+        } catch (_ignored) {}
+      }
+    }
+  }
+  if (!target) {
+    target = writable[0];
   }
   var startDate = new Date(startUnix * 1000);
   var endDate = new Date(endUnix * 1000);
@@ -184,6 +216,7 @@ function run() {
 
   var ev = calApp.Event(props);
   target.events.push(ev);
+  try { calApp.viewCalendar({ at: startDate }); } catch (_ignored) {}
 
   var uid = "";
   try { uid = String(ev.uid()); } catch (_ignored) { uid = "apple:" + startUnix; }
@@ -696,11 +729,68 @@ pub(crate) async fn calendar_create_event(
         .map_err(|e| format!("calendar_create_event: {e}"))?
     }
 
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "windows")]
+    {
+        let _ = &app;
+        let start_ics = format_unix_iso_utc(params.start_unix)?.replace(['-', ':'], "");
+        let end_ics = format_unix_iso_utc(params.end_unix)?.replace(['-', ':'], "");
+        let esc = |s: &str| {
+            s.replace('\\', "\\\\")
+                .replace('\n', "\\n")
+                .replace(',', "\\,")
+                .replace(';', "\\;")
+        };
+        let uid = format!("watchman-{}@incord.ai", params.start_unix);
+        let mut lines = vec![
+            "BEGIN:VCALENDAR".to_string(),
+            "VERSION:2.0".to_string(),
+            "PRODID:-//Incord AI//Watchman//EN".to_string(),
+            "BEGIN:VEVENT".to_string(),
+            format!("UID:{uid}"),
+            format!("DTSTART:{start_ics}"),
+            format!("DTEND:{end_ics}"),
+            format!("SUMMARY:{}", esc(&params.title)),
+        ];
+        if let Some(loc) = params.location.as_deref() {
+            lines.push(format!("LOCATION:{}", esc(loc)));
+        }
+        if let Some(notes) = params.notes.as_deref() {
+            lines.push(format!("DESCRIPTION:{}", esc(notes)));
+        }
+        lines.push("END:VEVENT".to_string());
+        lines.push("END:VCALENDAR".to_string());
+
+        let ics_path =
+            std::env::temp_dir().join(format!("watchman-event-{}.ics", params.start_unix));
+        std::fs::write(&ics_path, lines.join("\r\n"))
+            .map_err(|e| format!("failed to write Windows calendar .ics file: {e}"))?;
+        let _ = std::process::Command::new("cmd")
+            .args(["/C", "start", "", &ics_path.to_string_lossy()])
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn();
+
+        Ok(CalendarEvent {
+            id: uid,
+            title: params.title,
+            start_iso: format_unix_iso_utc(params.start_unix)?,
+            end_iso: format_unix_iso_utc(params.end_unix)?,
+            start_unix: params.start_unix,
+            end_unix: params.end_unix,
+            calendar_name: params
+                .calendar_name
+                .unwrap_or_else(|| "Windows Calendar".to_string()),
+            location: params.location,
+            source: "windows_calendar_ics".to_string(),
+        })
+    }
+
+    #[cfg(all(not(target_os = "macos"), not(target_os = "windows")))]
     {
         let _ = (&app, params);
         Err(
-            "Apple Calendar is only available on macOS. Connect Google Calendar in Settings › Connectors to create calendar events on this system."
+            "Native Calendar event creation is available on macOS and Windows. Connect Google Calendar in Settings › Connectors on Linux."
                 .to_string(),
         )
     }
