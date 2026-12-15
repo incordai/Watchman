@@ -90,11 +90,13 @@ import {
 } from "./haruQueuePrewarm";
 import {
   formatIncuSessionBlock,
+  getIncuSession,
   isComputerUseRequest,
   isIncuSessionActive,
   tryFastIncuPlan,
 } from "./incuClient";
 import { computerUseVision, getComputerUseSpatialGroundingBlock } from "./computerUseVision";
+import { buildScopedAppNotesPrompt } from "./appNotes";
 import { normalizeAccentText } from "./accentNormalizer";
 import { findMatchingCardAudio, isPlayCardSummaryRequest, toggleCardAudioPlayback } from "./cardAudio";
 import type { LiveSystemContext } from "./inagentClient";
@@ -485,6 +487,9 @@ async function buildReplyPromptInput(params: {
     ? stripDnaCuriosityForComputerUse(req.scope.instructions)
     : req.scope.instructions?.trim();
   const incuSessionLine = computerUseQuiet ? formatIncuSessionBlock() : "";
+  const appScopedNotesBlock = computerUseQuiet
+    ? buildScopedAppNotesPrompt(getIncuSession().activeApp)
+    : "";
   let spatialGroundingBlock = "";
   if (computerUseQuiet) {
     computerUseVision.markActiveControl();
@@ -494,6 +499,7 @@ async function buildReplyPromptInput(params: {
     baseInstructions,
     computerUseQuiet ? COMPUTER_USE_QUIET_MODE_RULE : "",
     incuSessionLine,
+    appScopedNotesBlock,
     spatialGroundingBlock,
     proactiveUmaTopicBlock.trim(),
     indexedDnaLines.length

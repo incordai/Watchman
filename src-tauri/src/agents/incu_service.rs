@@ -308,9 +308,110 @@ pub(crate) async fn incu_call(
     .map_err(|e| format!("incu_call join error: {e}"))?
 }
 
+pub(crate) fn get_incu_http(path: &str) -> Result<Value, String> {
+    let url = format!("{DEFAULT_ORIGIN}{path}");
+    match ureq::get(&url).timeout(Duration::from_secs(10)).call() {
+        Ok(resp) => {
+            let txt = resp
+                .into_string()
+                .map_err(|e| format!("failed reading incu response: {e}"))?;
+            serde_json::from_str::<Value>(&txt)
+                .map_err(|e| format!("invalid incu JSON response: {e}"))
+        }
+        Err(ureq::Error::Status(code, resp)) => {
+            let txt = resp.into_string().unwrap_or_default();
+            Err(format!("incu HTTP {code}: {txt}"))
+        }
+        Err(e) => Err(format!("incu request failed: {e}")),
+    }
+}
+
+pub(crate) fn post_incu_http(path: &str, body: Value) -> Result<Value, String> {
+    let url = format!("{DEFAULT_ORIGIN}{path}");
+    let encoded = body.to_string();
+    match ureq::post(&url)
+        .timeout(Duration::from_secs(10))
+        .set("Content-Type", "application/json")
+        .send_string(&encoded)
+    {
+        Ok(resp) => {
+            let txt = resp
+                .into_string()
+                .map_err(|e| format!("failed reading incu response: {e}"))?;
+            serde_json::from_str::<Value>(&txt)
+                .map_err(|e| format!("invalid incu JSON response: {e}"))
+        }
+        Err(ureq::Error::Status(code, resp)) => {
+            let txt = resp.into_string().unwrap_or_default();
+            Err(format!("incu HTTP {code}: {txt}"))
+        }
+        Err(e) => Err(format!("incu request failed: {e}")),
+    }
+}
+
 pub(crate) fn stop_incu_http() {
     let url = format!("{DEFAULT_ORIGIN}/v1/stop");
     let _ = ureq::post(&url).timeout(Duration::from_millis(800)).call();
+}
+
+#[tauri::command]
+pub(crate) async fn incu_doctor(app: AppHandle) -> Result<Value, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let status = ensure_running(&app)?;
+        if !status.running {
+            return Err(status
+                .error
+                .unwrap_or_else(|| "Incu computer-use service is not running.".to_string()));
+        }
+        get_incu_http("/v1/doctor")
+    })
+    .await
+    .map_err(|e| format!("incu_doctor join error: {e}"))?
+}
+
+#[tauri::command]
+pub(crate) async fn incu_get_mode(app: AppHandle) -> Result<Value, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let status = ensure_running(&app)?;
+        if !status.running {
+            return Err(status
+                .error
+                .unwrap_or_else(|| "Incu computer-use service is not running.".to_string()));
+        }
+        get_incu_http("/v1/mode")
+    })
+    .await
+    .map_err(|e| format!("incu_get_mode join error: {e}"))?
+}
+
+#[tauri::command]
+pub(crate) async fn incu_set_mode(app: AppHandle, payload: Value) -> Result<Value, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let status = ensure_running(&app)?;
+        if !status.running {
+            return Err(status
+                .error
+                .unwrap_or_else(|| "Incu computer-use service is not running.".to_string()));
+        }
+        post_incu_http("/v1/mode", payload)
+    })
+    .await
+    .map_err(|e| format!("incu_set_mode join error: {e}"))?
+}
+
+#[tauri::command]
+pub(crate) async fn incu_telemetry(app: AppHandle) -> Result<Value, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let status = ensure_running(&app)?;
+        if !status.running {
+            return Err(status
+                .error
+                .unwrap_or_else(|| "Incu computer-use service is not running.".to_string()));
+        }
+        get_incu_http("/v1/telemetry")
+    })
+    .await
+    .map_err(|e| format!("incu_telemetry join error: {e}"))?
 }
 
 #[tauri::command]

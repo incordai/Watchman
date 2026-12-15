@@ -1600,7 +1600,13 @@ export function WatchmanLiveStage({
               : "Guest mics set to Open",
         );
         window.setTimeout(() => setDecodeStatus(null), 3500);
+      } else {
+        setDecodeStatus("Could not update guest mic mode — check Live relay connection");
+        window.setTimeout(() => setDecodeStatus(null), 4000);
       }
+    } catch (err) {
+      setDecodeStatus(err instanceof Error ? err.message : "Failed to update guest mic mode");
+      window.setTimeout(() => setDecodeStatus(null), 4000);
     } finally {
       setSecuritySaving(false);
     }
@@ -1622,7 +1628,13 @@ export function WatchmanLiveStage({
             : "Room is now Public — anyone with the link can join",
         );
         window.setTimeout(() => setDecodeStatus(null), 3500);
+      } else {
+        setDecodeStatus("Could not save room password — check Live relay connection");
+        window.setTimeout(() => setDecodeStatus(null), 4000);
       }
+    } catch (err) {
+      setDecodeStatus(err instanceof Error ? err.message : "Failed to save room password");
+      window.setTimeout(() => setDecodeStatus(null), 4000);
     } finally {
       setSecuritySaving(false);
     }
@@ -2282,7 +2294,9 @@ export function WatchmanLiveStage({
         <div
           role="dialog"
           aria-label="Room Security & Moderation"
-          className="pointer-events-auto absolute right-3 bottom-16 z-30 w-[320px] max-w-[calc(100%-1.5rem)] rounded-xl border border-white/15 bg-[#0e1015]/95 p-3.5 text-white shadow-2xl backdrop-blur-xl"
+          onPointerDown={(e) => e.stopPropagation()}
+          onMouseDown={(e) => e.stopPropagation()}
+          className="pointer-events-auto absolute right-3 bottom-16 z-40 w-[320px] max-w-[calc(100%-1.5rem)] rounded-xl border border-white/15 bg-[#0e1015]/95 p-3.5 text-white shadow-2xl backdrop-blur-xl"
         >
           <div className="mb-3 flex items-center justify-between">
             <div className="flex items-center gap-1.5 text-[12px] font-semibold text-white">

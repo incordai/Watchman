@@ -97,6 +97,7 @@ import { useAssistantComposerControls, usePersonalAssistant } from "./AssistantM
 import { AssistantOnboardingCard } from "./AssistantOnboardingCard";
 import { AssistantFeedbackCard, shouldAutoShowFeedbackCheckIn } from "./AssistantFeedbackCard";
 import { useAssistantActivityTimeline } from "./AssistantActivityCards";
+import { ComputerUseConfirmBanner } from "./ComputerUseConfirmBanner";
 import {
   createQueuedChatMessage,
   enqueueChatMessage,
@@ -1715,6 +1716,7 @@ function ChatMainComposer(props: {
   );
   return (
     <div data-chat-composer className="mx-auto w-full max-w-4xl shrink-0 p-1.5 pt-0">
+      <ComputerUseConfirmBanner />
       {props.renderComposer ? (
         props.renderComposer({
           busy: ctl.busy,

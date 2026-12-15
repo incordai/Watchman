@@ -23,7 +23,64 @@ import {
   parseWindowGeometryCommand,
   verifyComputerUseActionClosedLoop,
 } from "./computerUseVision";
+import {
+  evaluateComputerUseSafety,
+  requestUserConfirmation,
+} from "./computerUseSafety";
+import { matchInstantCommand, resetInstantCommandMemory } from "./instantCommands";
+import { StuckLoopDetector } from "./computerUseLoop";
 import { runNativeWindowGeometryAction } from "../../live/model/liveScreenSources";
+
+export type IncuExecutionMode = "dry_run" | "background" | "drive" | "guide";
+
+const CU_CONFIRM_STORAGE_KEY = "watchman.computerUse.confirmations.v1";
+const incuStuckDetector = new StuckLoopDetector(3);
+
+export function getComputerUseConfirmationsEnabled(): boolean {
+  try {
+    if (typeof localStorage === "undefined") return true;
+    const raw = localStorage.getItem(CU_CONFIRM_STORAGE_KEY);
+    return raw === null ? true : raw !== "false";
+  } catch {
+    return true;
+  }
+}
+
+export function setComputerUseConfirmationsEnabled(enabled: boolean): void {
+  try {
+    if (typeof localStorage !== "undefined") {
+      localStorage.setItem(CU_CONFIRM_STORAGE_KEY, enabled ? "true" : "false");
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export async function getIncuModeStatus(): Promise<Record<string, unknown> | null> {
+  if (isWebClient()) return null;
+  return invoke<Record<string, unknown>>("incu_get_mode").catch(() => null);
+}
+
+export async function setIncuModeConfig(payload: {
+  mode?: IncuExecutionMode;
+  private_enabled?: boolean;
+  private_app?: string | null;
+  assistive_tolerance?: boolean;
+  resume_yield?: boolean;
+}): Promise<Record<string, unknown> | null> {
+  if (isWebClient()) return null;
+  return invoke<Record<string, unknown>>("incu_set_mode", { payload }).catch(() => null);
+}
+
+export async function runIncuDoctor(): Promise<Record<string, unknown> | null> {
+  if (isWebClient()) return null;
+  return invoke<Record<string, unknown>>("incu_doctor").catch(() => null);
+}
+
+export async function getIncuTelemetry(): Promise<Record<string, unknown> | null> {
+  if (isWebClient()) return null;
+  return invoke<Record<string, unknown>>("incu_telemetry").catch(() => null);
+}
 
 export interface IncuCallResponse {
   ok?: boolean;
@@ -803,6 +860,36 @@ async function callIncuToolRaw(
   // Carry forward active browser & searchable site automatically when omitted in follow-up calls
   const effectiveArgs: Record<string, unknown> = { ...argumentsObj };
   const sess = getIncuSession();
+
+  // Action-level safety risk gate (hard-deny destructive shell + confirm irreversible send/delete/pay/credentials)
+  if (!testOverrideCaller) {
+    const safetyVerdict = evaluateComputerUseSafety({
+      tool,
+      arguments: effectiveArgs,
+      confirmationsEnabled: getComputerUseConfirmationsEnabled(),
+    });
+    if (safetyVerdict.decision === "deny") {
+      return {
+        ok: false,
+        text: `Blocked by safety gate: ${safetyVerdict.reason}`,
+        raw: { ok: false, isError: true, error: safetyVerdict.reason },
+      };
+    }
+    if (safetyVerdict.decision === "confirm") {
+      const targetSummary = String(
+        effectiveArgs.label ?? effectiveArgs.selector ?? effectiveArgs.name ?? effectiveArgs.keys ?? tool,
+      );
+      const approved = await requestUserConfirmation(tool, targetSummary, safetyVerdict);
+      if (!approved) {
+        return {
+          ok: false,
+          text: `Action cancelled (confirmation required): ${safetyVerdict.reason}`,
+          raw: { ok: false, isError: true, error: safetyVerdict.reason },
+        };
+      }
+    }
+  }
+
   if (!testOverrideCaller) {
     computerUseVision.markActiveControl(
       typeof effectiveArgs.name === "string"
@@ -1307,6 +1394,7 @@ export function isComputerUseRequest(raw: string): boolean {
   const norm = normalizeAccentText(raw).trim();
   if (!norm || norm.length > 260) return false;
   if (parseWindowGeometryCommand(norm)) return true;
+  if (matchInstantCommand(norm)) return true;
   if (/\b(?:stop\s+computer\s+use|undo|revert|reinstate|put\s+(?:it|that|them|files?)\s+back|close\s+(?:that|this|it|the\s+tab|tab|window))\b/i.test(norm)) {
     return true;
   }
@@ -1376,9 +1464,27 @@ export async function tryFastIncuPlan(raw: string): Promise<FastIncuResult> {
   // 1. Stop computer use
   if (/^(?:please\s+)?(?:stop|halt|kill|cancel)\s+computer\s+use[.!?]*$/i.test(norm)) {
     computerUseVision.stop();
+    incuStuckDetector.reset();
+    resetInstantCommandMemory();
     await stopIncuComputerUse().catch(() => false);
     resetIncuSession();
     return { matched: true, ok: true, reply: "Stopped computer use.", toolsUsed: ["incu.stop"] };
+  }
+
+  // 1a. 0-ms Instant local navigation grammar (scroll, page scroll, again, a little more, next/prev tab, zoom, press chord, literal type)
+  const instant = matchInstantCommand(norm);
+  if (instant) {
+    const res = await callIncuTool(instant.tool, instant.arguments);
+    const stuckCheck = incuStuckDetector.record(instant.tool, instant.arguments, res.ok);
+    if (stuckCheck.stuck && stuckCheck.reason) {
+      return { matched: true, ok: false, reply: stuckCheck.reason, toolsUsed: [`incu.${instant.tool}`] };
+    }
+    return {
+      matched: true,
+      ok: res.ok,
+      reply: res.ok ? `${instant.spokenLabel}.` : `Could not run ${instant.tool}: ${res.text}`,
+      toolsUsed: [`incu.${instant.tool}`],
+    };
   }
 
   // 1b. Spatial window geometry ("move Chrome left behind Calendar", "tile Notes right", "maximize Safari")
