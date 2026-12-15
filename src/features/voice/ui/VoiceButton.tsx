@@ -65,7 +65,9 @@ import {
 } from "../model/wakeWord";
 import { workNarrator } from "../model/workNarration";
 import { clearError, reportError } from "../../notifications/model/errorNotices";
-import { heardOverTheVoice, isVoiceEcho } from "../model/voiceEcho";
+import { heardOverTheVoice, isFillerOnly, isVoiceEcho } from "../model/voiceEcho";
+import { isComputerUseRequest } from "../../chat/model/incuClient";
+import { prewarmQueuedTurn } from "../../chat/model/haruQueuePrewarm";
 import { greetedBefore, greetingLine } from "../model/voiceGreeting";
 import { firstName } from "../model/acknowledgements";
 import { profileSnapshot } from "../../profile/model/userProfile";
@@ -73,8 +75,8 @@ import { appLog } from "../../../shared/appLog";
 import { recheckVoiceStatus, useVoiceStatus, voiceReady } from "./useVoiceStatus";
 import { VoiceWaves } from "./VoiceWaves";
 
-const SPEECH_TAIL_MS = 1000;
-const ECHO_AFTER_MS = 3000;
+const SPEECH_TAIL_MS = 350;
+const ECHO_AFTER_MS = 1200;
 
 const COMMAND_LINES: Partial<Record<VoiceCommand, string>> = {
   sleep: "Okay, I'll step away. Say wake when you need me.",
@@ -319,6 +321,35 @@ function handleDictationText(text: string, deps: DictationFlowDeps) {
       return;
     }
     const echo = isVoiceEcho(text, saidRecently(), wordsBeingSaid());
+    // Full-duplex non-echo barge-in & Haru background queuing while Uma is speaking:
+    // 1. Computer-use follow-ups ("open YouTube", "search xyz movie", "undo") immediately
+    //    barge in, silence non-essential speech, and run in the FIFO Incu queue.
+    // 2. Non-echo multi-word follow-up questions pre-warm Haru + DNA/topic context in the
+    //    background right away and queue cleanly to send the moment speech finishes.
+    if (handsFree && !echo && !isFillerOnly(text)) {
+      if (isComputerUseRequest(text)) {
+        appLog("voice.barge_in_computer_use", `chars=${text.length}`);
+        stopSpeaking();
+        deps.voiceTalking.current = false;
+        deps.pausedForSpeech.current = false;
+        deps.voiceDoneAt.current = 0;
+        deps.showSendHold();
+        deps.handlers.current.onText(text);
+        deps.unsent.current = false;
+        deps.handlers.current.onSend?.();
+        return;
+      }
+      const wordLen = text.trim().split(/\s+/).filter(Boolean).length;
+      if (wordLen >= 3) {
+        appLog("voice.queue_over_speech_haru", `words=${wordLen}`);
+        prewarmQueuedTurn(text);
+        deps.handlers.current.onText(text);
+        deps.unsent.current = true;
+        deps.sendWhenDone.current = true;
+        deps.showSendHold();
+        return;
+      }
+    }
     appLog("voice.over_voice_dropped", `chars=${text.length} talking=${deps.voiceTalking.current} mic=${!deps.autoRef.current} echo=${echo}`);
     return;
   }
@@ -466,8 +497,11 @@ function useSpeakingHoldSubscription(deps: DictationFlowDeps) {
         deps.voiceTalking.current = true;
         deps.pausedForSpeech.current = true;
         deps.showSendHold();
+        // On web/mobile clients without strong desktop AEC, abort mic during TTS.
+        // On desktop hands-free, keep dictation listening (protected by hardware AEC +
+        // `isVoiceEcho` in `handleDictationText`) so the owner can barge in with chained
+        // computer-use commands or queue follow-ups into Haru while Uma is speaking.
         if (isWebClient()) deps.dictationRef.current?.abort();
-        else deps.dictationRef.current?.setCommandsOnly(true);
         deps.updateOwnerTalking();
       } else if (deps.pausedForSpeech.current || deps.voiceTalking.current) {
         resume = window.setTimeout(() => {

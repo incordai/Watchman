@@ -65,17 +65,17 @@ export interface SegmenterOptions {
 export const DEFAULTS: SegmenterOptions = {
   sampleRate: 16_000,
   frameMs: 30,
-  silenceMs: 700,
+  silenceMs: 560,
   minVoicedMs: 200,
   minCommandMs: 90,
   maxMs: 28_000,
   // 500, was 300 (the owner, 2026-11-11: the first words were lost): a soft or unvoiced
   // start before the first voiced frame is kept.
   preRollMs: 500,
-  minLevel: 0.008,
-  aboveFloor: 3,
+  minLevel: 0.005,
+  aboveFloor: 2.4,
   floorWindowMs: 2_000,
-  voicing: 0.5,
+  voicing: 0.44,
   minPitchHz: 70,
   maxPitchHz: 400,
 };
@@ -156,16 +156,30 @@ export class PhraseSegmenter {
     return this.inPhrase;
   }
 
-  /** The background level: the quietest frame of the recent window. */
+  /**
+   * The background level: 10th-percentile of recent unvoiced frames so isolated zero-dropout
+   * frames cannot collapse a steady fan's floor, while an unvoiced leading consonant ("s" in
+   * "sleep") after silence never raises the floor above the vowel that follows it.
+   */
   private floor(): number {
-    return this.levels.length ? Math.min(...this.levels) : 0;
+    if (this.levels.length === 0) return 0;
+    const sorted = [...this.levels].sort((a, b) => a - b);
+    const idx = Math.floor(sorted.length * 0.1);
+    return sorted[idx] ?? sorted[0]!;
   }
 
-  /** Is this frame a voice: loud against the room, and pitched. */
-  isVoiced(f: Float32Array): boolean {
+  /**
+   * Is this frame a voice: loud against the room, and pitched.
+   * Uses dual-threshold hysteresis (`sustain = true` once a phrase is underway) so soft
+   * trailing syllables and consonants are never clipped mid-sentence.
+   */
+  isVoiced(f: Float32Array, sustain = false): boolean {
     const level = rms(f);
-    const loud = level > Math.max(this.o.minLevel, this.floor() * this.o.aboveFloor);
-    return loud && periodicity(f, this.minLag, this.maxLag) >= this.o.voicing;
+    const minLvl = sustain ? this.o.minLevel * 0.6 : this.o.minLevel;
+    const mult = sustain ? Math.max(1.4, this.o.aboveFloor * 0.65) : this.o.aboveFloor;
+    const minVoicing = sustain ? this.o.voicing * 0.72 : this.o.voicing;
+    const loud = level > Math.max(minLvl, this.floor() * mult);
+    return loud && periodicity(f, this.minLag, this.maxLag) >= minVoicing;
   }
 
   /** Feeds samples; returns every phrase that ended within them. */
@@ -192,7 +206,7 @@ export class PhraseSegmenter {
   }
 
   private frame(f: Float32Array): Phrase | null {
-    const voiced = this.isVoiced(f);
+    const voiced = this.isVoiced(f, this.inPhrase);
     // The floor learns only from frames that are not a voice. Learning from
     // the voice too made a speaker who starts the moment the mic opens into
     // "the room": after one frame their own level was the floor, and nothing

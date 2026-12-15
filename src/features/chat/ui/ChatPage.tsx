@@ -84,6 +84,8 @@ import {
   updateQueuedChatMessage,
   type QueuedChatMessage,
 } from "../model/chatQueue";
+import { consumePrewarmedKb, prewarmQueuedTurn } from "../model/haruQueuePrewarm";
+import { isComputerUseRequest } from "../model/incuClient";
 import { DocsBox } from "./DocsBox";
 import { NewsBox } from "./NewsBox";
 import { RadarChartBox } from "./RadarChartBox";
@@ -765,6 +767,9 @@ function useChatPageController(params: {
       const targetKey = opts?.targetChatId ?? activeChatId ?? runningChatId;
       const item = createQueuedChatMessage(targetKey, raw.trim(), attached);
       setQueue((prev) => enqueueChatMessage(prev, item));
+      // Immediately pre-warm Haru hybrid RAG + topic-indexed Uma memory in the background
+      // while the current turn finishes so queued messages execute with 0ms context lag.
+      prewarmQueuedTurn(raw.trim());
       return true;
     }
     const targetChat = opts?.targetChatId
@@ -798,29 +803,32 @@ function useChatPageController(params: {
     }
     dispatchingRef.current = true;
     const dispatch = async () => {
-      // Fast local Hybrid RAG lookup (Haru + Tantivy BM25 + Embedder, bounded fail-soft)
-      // so the LLM gets the exact Permanent Soul anchor + top 3 conversational guidance cards
-      // from the 5-dataset KB on every chat turn (whether Personal Assistant mode is on or off).
+      // Fast local Hybrid RAG lookup (Haru + Tantivy BM25 + Embedder, bounded fail-soft).
+      // Skip life-coaching/KB lookup on Computer-Use commands so desktop tasks stay instant
+      // and quiet with zero unsolicited suggestions, and reuse any Haru background pre-warm!
       let kbRagBlock = "";
       let soulOverride = "";
-      if (raw.trim().length >= 2) {
+      const isComputerTask = isComputerUseRequest(raw);
+      if (raw.trim().length >= 2 && !isComputerTask) {
         try {
           const ragController = new AbortController();
           const ragTimer = window.setTimeout(() => ragController.abort(), 3000);
           const wantsJoke = /\b(joke|jokes|funny|make me laugh|cheer me up|humor|pun|roast me|crack me up)\b/i.test(raw);
+          const prewarmedKb = consumePrewarmedKb(raw);
           const [ragRes, directJokeRes] = await Promise.all([
-            queryAiKb(raw, {
-              top_k: 5,
-              use_haru: true,
-              live_chat: true,
-              signal: ragController.signal,
-            }),
+            prewarmedKb ??
+              queryAiKb(raw, {
+                top_k: 5,
+                use_haru: true,
+                live_chat: true,
+                signal: ragController.signal,
+              }),
             wantsJoke
               ? fetchAiKbJoke(String(Date.now()), ragController.signal).catch(() => null)
               : Promise.resolve(null),
           ]);
           window.clearTimeout(ragTimer);
-          if (ragRes.ok) {
+          if (ragRes?.ok) {
             kbRagBlock = ragRes.data.prompt_block;
             soulOverride = ragRes.data.soul_anchor_block;
             const cls = ragRes.data.classification;

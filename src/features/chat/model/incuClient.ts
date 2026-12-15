@@ -14,6 +14,7 @@
  */
 
 import { invoke } from "@tauri-apps/api/core";
+import { normalizeAccentText } from "./accentNormalizer";
 
 export interface IncuCallResponse {
   ok?: boolean;
@@ -77,6 +78,157 @@ export type UmaReversalEntry =
 const MAX_REVERSAL_STACK = 30;
 const reversalStack: UmaReversalEntry[] = [];
 
+// ── Active Computer-Use Session State + Strict FIFO Action Queue ───────────
+const INCU_SESSION_TTL_MS = 5 * 60_000;
+
+export interface IncuSessionState {
+  activeApp: string | null;
+  activeBrowser: string | null;
+  activeSite: string | null;
+  lastUrl: string | null;
+  lastFolder: string | null;
+  lastActionAt: number;
+}
+
+let incuSession: IncuSessionState = {
+  activeApp: null,
+  activeBrowser: null,
+  activeSite: null,
+  lastUrl: null,
+  lastFolder: null,
+  lastActionAt: 0,
+};
+
+/** Strict FIFO promise chain so back-to-back Incu calls execute cleanly in order without racing. */
+let incuQueueTail: Promise<unknown> = Promise.resolve();
+
+export function enqueueIncuWork<T>(fn: () => Promise<T>): Promise<T> {
+  const next = incuQueueTail.then(fn, fn);
+  incuQueueTail = next.then(
+    () => undefined,
+    () => undefined,
+  );
+  return next;
+}
+
+const KNOWN_BROWSERS: ReadonlyArray<readonly [RegExp, string]> = [
+  [/\b(?:google\s+)?chrome\b/i, "Google Chrome"],
+  [/\bsafari\b/i, "Safari"],
+  [/\bbrave(?:\s+browser)?\b/i, "Brave Browser"],
+  [/\bfirefox\b/i, "Firefox"],
+  [/\barc\b/i, "Arc"],
+  [/\b(?:microsoft\s+)?edge\b/i, "Microsoft Edge"],
+];
+
+function detectBrowserName(raw: string): string | null {
+  for (const [re, canonical] of KNOWN_BROWSERS) {
+    if (re.test(raw)) return canonical;
+  }
+  return null;
+}
+
+const SEARCHABLE_SITES = new Set([
+  "youtube",
+  "google",
+  "x",
+  "twitter",
+  "reddit",
+  "linkedin",
+  "facebook",
+  "tiktok",
+  "pinterest",
+  "github",
+  "amazon",
+  "maps",
+  "gmail",
+]);
+
+export function getIncuSession(now = Date.now()): IncuSessionState {
+  if (incuSession.lastActionAt > 0 && now - incuSession.lastActionAt > INCU_SESSION_TTL_MS) {
+    incuSession = {
+      activeApp: null,
+      activeBrowser: null,
+      activeSite: null,
+      lastUrl: null,
+      lastFolder: null,
+      lastActionAt: 0,
+    };
+  }
+  return { ...incuSession };
+}
+
+export function isIncuSessionActive(windowMs = 2 * 60_000, now = Date.now()): boolean {
+  return incuSession.lastActionAt > 0 && now - incuSession.lastActionAt <= windowMs;
+}
+
+export function resetIncuSession(): void {
+  incuSession = {
+    activeApp: null,
+    activeBrowser: null,
+    activeSite: null,
+    lastUrl: null,
+    lastFolder: null,
+    lastActionAt: 0,
+  };
+}
+
+/** 1-line active desktop session hint injected on Computer-Use turns so follow-ups stay connected. */
+export function formatIncuSessionBlock(now = Date.now()): string {
+  const s = getIncuSession(now);
+  if (!s.lastActionAt) return "";
+  const parts: string[] = [];
+  if (s.activeBrowser) parts.push(`browser="${s.activeBrowser}"`);
+  if (s.activeSite) parts.push(`site="${s.activeSite}"`);
+  if (s.activeApp && s.activeApp !== s.activeBrowser) parts.push(`app="${s.activeApp}"`);
+  if (s.lastUrl) parts.push(`last_url="${s.lastUrl}"`);
+  if (s.lastFolder) parts.push(`folder="${s.lastFolder}"`);
+  if (parts.length === 0) return "";
+  return `Active Incu desktop session (keep chained follow-ups in this SAME browser/site/app unless the user names another): ${parts.join(", ")}.`;
+}
+
+function updateIncuSessionFromCall(
+  tool: string,
+  args: Record<string, unknown>,
+  responseText: string,
+): void {
+  const now = Date.now();
+  incuSession.lastActionAt = now;
+  if (tool === "open_app" && typeof args.name === "string" && args.name.trim()) {
+    const appName = args.name.trim();
+    incuSession.activeApp = appName;
+    const browser = detectBrowserName(appName);
+    if (browser) {
+      incuSession.activeBrowser = browser;
+    }
+  } else if (tool === "open_url") {
+    if (typeof args.browser === "string" && args.browser.trim()) {
+      const browser = detectBrowserName(args.browser) ?? args.browser.trim();
+      incuSession.activeBrowser = browser;
+      incuSession.activeApp = browser;
+    }
+    if (typeof args.site === "string" && args.site.trim()) {
+      incuSession.activeSite = args.site.trim().toLowerCase();
+    }
+    try {
+      const parsed = JSON.parse(responseText) as { url?: string; browser?: string };
+      if (typeof parsed.url === "string" && parsed.url) incuSession.lastUrl = parsed.url;
+      if (typeof parsed.browser === "string" && parsed.browser) {
+        const b = detectBrowserName(parsed.browser) ?? parsed.browser;
+        incuSession.activeBrowser = b;
+        incuSession.activeApp = b;
+      }
+    } catch {
+      if (typeof args.url === "string" && args.url.trim()) incuSession.lastUrl = args.url.trim();
+    }
+  } else if (
+    (tool === "file_list" || tool === "file_organize") &&
+    typeof (args.folder ?? args.path) === "string"
+  ) {
+    const folder = String(args.folder ?? args.path).trim();
+    if (folder) incuSession.lastFolder = folder;
+  }
+}
+
 let testOverrideCaller: IncuCaller | null = null;
 let testOverrideStopper: (() => Promise<boolean>) | null = null;
 
@@ -87,7 +239,11 @@ export function setIncuTestDriver(
 ): void {
   testOverrideCaller = caller;
   testOverrideStopper = stopper;
-  if (caller === null) reversalStack.length = 0;
+  if (caller === null) {
+    reversalStack.length = 0;
+    resetIncuSession();
+    incuQueueTail = Promise.resolve();
+  }
 }
 
 export function pushUmaReversal(entry: UmaReversalEntry): void {
@@ -123,137 +279,158 @@ export function incuResponseText(resp: IncuCallResponse | null | undefined): str
   return "";
 }
 
-/** Call any `incu` desktop tool over Watchman's supervised Tauri → loopback HTTP bridge. */
-export async function callIncuTool(
+async function callIncuToolRaw(
   tool: string,
   argumentsObj: Record<string, unknown> = {},
 ): Promise<{ ok: boolean; text: string; raw: IncuCallResponse }> {
+  // Carry forward active browser & searchable site automatically when omitted in follow-up calls
+  const effectiveArgs: Record<string, unknown> = { ...argumentsObj };
+  if (tool === "open_url") {
+    const sess = getIncuSession();
+    if (!effectiveArgs.browser && sess.activeBrowser) {
+      effectiveArgs.browser = sess.activeBrowser;
+    }
+    if (!effectiveArgs.site && !effectiveArgs.url && effectiveArgs.query && sess.activeSite && SEARCHABLE_SITES.has(sess.activeSite)) {
+      effectiveArgs.site = sess.activeSite;
+    }
+  }
   const raw = testOverrideCaller
-    ? await testOverrideCaller(tool, argumentsObj)
+    ? await testOverrideCaller(tool, effectiveArgs)
     : await invoke<IncuCallResponse>("incu_call", {
         tool,
-        arguments: argumentsObj,
+        arguments: effectiveArgs,
       });
   const text = incuResponseText(raw);
   const failed = raw?.ok === false || raw?.isError === true;
   if (failed) {
     return { ok: false, text: text || `incu tool '${tool}' failed`, raw };
   }
+  updateIncuSessionFromCall(tool, effectiveArgs, text);
   return { ok: true, text, raw };
+}
+
+/** Call any `incu` desktop tool over Watchman's supervised FIFO queue → Tauri → loopback HTTP bridge. */
+export async function callIncuTool(
+  tool: string,
+  argumentsObj: Record<string, unknown> = {},
+): Promise<{ ok: boolean; text: string; raw: IncuCallResponse }> {
+  return enqueueIncuWork(() => callIncuToolRaw(tool, argumentsObj));
 }
 
 /**
  * Execute an `incu` desktop mutation WITH automatic reversal-stack snapshotting
- * so the owner can say "undo", "revert", "close that", or "reinstate" anytime.
+ * and strict FIFO ordering so back-to-back steps stay sequenced and reversible.
  */
 export async function callIncuReversible(
   tool: string,
   argumentsObj: Record<string, unknown>,
 ): Promise<{ ok: boolean; text: string; raw: IncuCallResponse }> {
-  let prevClipboard: string | null = null;
-  let prevFile: { exists: boolean; content: string } | null = null;
+  return enqueueIncuWork(async () => {
+    let prevClipboard: string | null = null;
+    let prevFile: { exists: boolean; content: string } | null = null;
 
-  if (tool === "clipboard_set") {
-    const snap = await callIncuTool("clipboard_get", {}).catch(() => null);
-    if (snap?.ok) {
-      try {
-        const parsed = JSON.parse(snap.text) as { text?: unknown };
-        prevClipboard = typeof parsed.text === "string" ? parsed.text : "";
-      } catch {
-        prevClipboard = snap.text;
-      }
-    }
-  } else if (tool === "file_write" && typeof argumentsObj.path === "string" && argumentsObj.path.trim()) {
-    const snap = await callIncuTool("file_read", { path: argumentsObj.path.trim(), max_chars: 32_000 }).catch(
-      () => null,
-    );
-    if (snap?.ok) {
-      try {
-        const parsed = JSON.parse(snap.text) as { content?: unknown };
-        prevFile = { exists: true, content: typeof parsed.content === "string" ? parsed.content : "" };
-      } catch {
-        prevFile = { exists: true, content: snap.text };
-      }
-    } else {
-      prevFile = { exists: false, content: "" };
-    }
-  }
-
-  const res = await callIncuTool(tool, argumentsObj);
-  if (!res.ok) return res;
-
-  const now = Date.now();
-  if (tool === "clipboard_set" && prevClipboard !== null) {
-    pushUmaReversal({
-      kind: "clipboard",
-      label: "Updated clipboard",
-      atMs: now,
-      previousText: prevClipboard,
-    });
-  } else if (tool === "file_write" && typeof argumentsObj.path === "string") {
-    pushUmaReversal({
-      kind: "file_write",
-      label: `Wrote ${argumentsObj.path}`,
-      atMs: now,
-      path: argumentsObj.path,
-      hadPrevious: prevFile?.exists === true,
-      previousContent: prevFile?.content ?? "",
-    });
-  } else if (tool === "file_organize" && argumentsObj.dry_run !== true) {
-    try {
-      const parsed = JSON.parse(res.text) as {
-        mode?: string;
-        from?: string;
-        to?: string;
-        folder?: string;
-        moves?: Array<{ file?: string; to?: string }>;
-      };
-      if (parsed.mode === "move" && parsed.from && parsed.to) {
-        pushUmaReversal({
-          kind: "file_moves",
-          label: `Moved ${parsed.from} → ${parsed.to}`,
-          atMs: now,
-          moves: [{ from: parsed.from, to: parsed.to }],
-        });
-      } else if (parsed.mode === "sort_by_type" && parsed.folder && Array.isArray(parsed.moves) && parsed.moves.length > 0) {
-        const sep = parsed.folder.includes("\\") ? "\\" : "/";
-        const base = parsed.folder.replace(/[\\/]+$/, "");
-        const moves = parsed.moves
-          .filter((m): m is { file: string; to: string } => typeof m.file === "string" && typeof m.to === "string")
-          .map((m) => ({ from: `${base}${sep}${m.file}`, to: m.to }));
-        if (moves.length > 0) {
-          pushUmaReversal({
-            kind: "file_moves",
-            label: `Sorted ${moves.length} file(s) in ${parsed.folder}`,
-            atMs: now,
-            moves,
-          });
+    if (tool === "clipboard_set") {
+      const snap = await callIncuToolRaw("clipboard_get", {}).catch(() => null);
+      if (snap?.ok) {
+        try {
+          const parsed = JSON.parse(snap.text) as { text?: unknown };
+          prevClipboard = typeof parsed.text === "string" ? parsed.text : "";
+        } catch {
+          prevClipboard = snap.text;
         }
       }
-    } catch {
-      // Non-JSON response: skip manifest recording.
+    } else if (tool === "file_write" && typeof argumentsObj.path === "string" && argumentsObj.path.trim()) {
+      const snap = await callIncuToolRaw("file_read", { path: argumentsObj.path.trim(), max_chars: 32_000 }).catch(
+        () => null,
+      );
+      if (snap?.ok) {
+        try {
+          const parsed = JSON.parse(snap.text) as { content?: unknown };
+          prevFile = { exists: true, content: typeof parsed.content === "string" ? parsed.content : "" };
+        } catch {
+          prevFile = { exists: true, content: snap.text };
+        }
+      } else {
+        prevFile = { exists: false, content: "" };
+      }
     }
-  } else if (tool === "open_url") {
-    const label = String(argumentsObj.site ?? argumentsObj.url ?? argumentsObj.query ?? "web page");
-    pushUmaReversal({
-      kind: "opened_window",
-      label: `Opened ${label} in browser`,
-      atMs: now,
-      isBrowserTab: true,
-      target: label,
-    });
-  } else if (tool === "open_app" || tool === "file_open") {
-    const label = String(argumentsObj.name ?? argumentsObj.path ?? "app");
-    pushUmaReversal({
-      kind: "opened_window",
-      label: `Opened ${label}`,
-      atMs: now,
-      isBrowserTab: false,
-      target: label,
-    });
-  }
 
-  return res;
+    const res = await callIncuToolRaw(tool, argumentsObj);
+    if (!res.ok) return res;
+
+    const now = Date.now();
+    if (tool === "clipboard_set" && prevClipboard !== null) {
+      pushUmaReversal({
+        kind: "clipboard",
+        label: "Updated clipboard",
+        atMs: now,
+        previousText: prevClipboard,
+      });
+    } else if (tool === "file_write" && typeof argumentsObj.path === "string") {
+      pushUmaReversal({
+        kind: "file_write",
+        label: `Wrote ${argumentsObj.path}`,
+        atMs: now,
+        path: argumentsObj.path,
+        hadPrevious: prevFile?.exists === true,
+        previousContent: prevFile?.content ?? "",
+      });
+    } else if (tool === "file_organize" && argumentsObj.dry_run !== true) {
+      try {
+        const parsed = JSON.parse(res.text) as {
+          mode?: string;
+          from?: string;
+          to?: string;
+          folder?: string;
+          moves?: Array<{ file?: string; to?: string }>;
+        };
+        if (parsed.mode === "move" && parsed.from && parsed.to) {
+          pushUmaReversal({
+            kind: "file_moves",
+            label: `Moved ${parsed.from} → ${parsed.to}`,
+            atMs: now,
+            moves: [{ from: parsed.from, to: parsed.to }],
+          });
+        } else if (parsed.mode === "sort_by_type" && parsed.folder && Array.isArray(parsed.moves) && parsed.moves.length > 0) {
+          const sep = parsed.folder.includes("\\") ? "\\" : "/";
+          const base = parsed.folder.replace(/[\\/]+$/, "");
+          const moves = parsed.moves
+            .filter((m): m is { file: string; to: string } => typeof m.file === "string" && typeof m.to === "string")
+            .map((m) => ({ from: `${base}${sep}${m.file}`, to: m.to }));
+          if (moves.length > 0) {
+            pushUmaReversal({
+              kind: "file_moves",
+              label: `Sorted ${moves.length} file(s) in ${parsed.folder}`,
+              atMs: now,
+              moves,
+            });
+          }
+        }
+      } catch {
+        // Non-JSON response: skip manifest recording.
+      }
+    } else if (tool === "open_url") {
+      const label = String(argumentsObj.site ?? argumentsObj.url ?? argumentsObj.query ?? "web page");
+      pushUmaReversal({
+        kind: "opened_window",
+        label: `Opened ${label} in browser`,
+        atMs: now,
+        isBrowserTab: true,
+        target: label,
+      });
+    } else if (tool === "open_app" || tool === "file_open") {
+      const label = String(argumentsObj.name ?? argumentsObj.path ?? "app");
+      pushUmaReversal({
+        kind: "opened_window",
+        label: `Opened ${label}`,
+        atMs: now,
+        isBrowserTab: false,
+        target: label,
+      });
+    }
+
+    return res;
+  });
 }
 
 /**
@@ -392,4 +569,248 @@ export async function prepareSocialBrowserPost(args: {
     ok: true,
     detail: `Opened ${target.label} compose page in ${args.browser?.trim() || "your browser"}${caption ? " and copied your post text to clipboard (ready to paste & review before publishing)" : ""}.${imageNote}`,
   };
+}
+
+// ── Multi-Accent Computer-Use Intent Detector + Zero-LLM Chained Fast Path ─
+
+const SITE_KEYWORDS: ReadonlyArray<readonly [RegExp, string, string]> = [
+  [/\byoutube\s+studio\b/i, "youtube_studio", "YouTube Studio"],
+  [/\byoutube\b/i, "youtube", "YouTube"],
+  [/\bgoogle\s+docs?\b/i, "google_docs", "Google Docs"],
+  [/\bgoogle\s+sheets?\b/i, "google_sheets", "Google Sheets"],
+  [/\bgoogle\s+drive\b/i, "google_drive", "Google Drive"],
+  [/\bgoogle\s+calendar\b/i, "google_calendar", "Google Calendar"],
+  [/\bgoogle\s+maps?\b|\bmaps\b/i, "maps", "Google Maps"],
+  [/\bgoogle\b/i, "google", "Google"],
+  [/\b(?:twitter|x\.com)\b|\bon\s+x\b|\bopen\s+x\b/i, "x", "X"],
+  [/\blinkedin\b/i, "linkedin", "LinkedIn"],
+  [/\binstagram\b/i, "instagram", "Instagram"],
+  [/\bfacebook\b/i, "facebook", "Facebook"],
+  [/\breddit\b/i, "reddit", "Reddit"],
+  [/\btiktok\b/i, "tiktok", "TikTok"],
+  [/\bthreads\b/i, "threads", "Threads"],
+  [/\bpinterest\b/i, "pinterest", "Pinterest"],
+  [/\bwhatsapp\b/i, "whatsapp", "WhatsApp Web"],
+  [/\btelegram\b/i, "telegram", "Telegram"],
+  [/\bdiscord\b/i, "discord", "Discord"],
+  [/\bgmail\b/i, "gmail", "Gmail"],
+  [/\bgithub\b/i, "github", "GitHub"],
+  [/\bnotion\b/i, "notion", "Notion"],
+  [/\bcanva\b/i, "canva", "Canva"],
+  [/\bfigma\b/i, "figma", "Figma"],
+  [/\bamazon\b/i, "amazon", "Amazon"],
+  [/\bchatgpt\b/i, "chatgpt", "ChatGPT"],
+  [/\bclaude\b/i, "claude", "Claude"],
+];
+
+const SIMPLE_DESKTOP_APPS: ReadonlyArray<readonly [RegExp, string]> = [
+  [/\b(?:google\s+)?chrome(?:\s+browser)?\b/i, "Google Chrome"],
+  [/\bsafari(?:\s+browser)?\b/i, "Safari"],
+  [/\bbrave(?:\s+browser)?\b/i, "Brave Browser"],
+  [/\bfirefox(?:\s+browser)?\b/i, "Firefox"],
+  [/\barc(?:\s+browser)?\b/i, "Arc"],
+  [/\b(?:microsoft\s+)?edge(?:\s+browser)?\b/i, "Microsoft Edge"],
+  [/\bfinder\b/i, "Finder"],
+  [/\bterminal\b/i, "Terminal"],
+  [/\bnotes?\s+app\b|\bapple\s+notes\b/i, "Notes"],
+  [/\bcalculator\b/i, "Calculator"],
+  [/\bspotify\b/i, "Spotify"],
+  [/\bslack\b/i, "Slack"],
+  [/\bvscode\b|\bvisual\s+studio\s+code\b/i, "Visual Studio Code"],
+  [/\bpreview\b/i, "Preview"],
+  [/\bmusic\s+app\b|\bapple\s+music\b/i, "Music"],
+  [/\bpaint\b|\bmspaint\b/i, "Paint"],
+  [/\bnotepad\b/i, "Notepad"],
+];
+
+const COMPLEX_LLM_GUARD_RE =
+  /\b(?:summarize|summary|explain|analyze|analyse|write\s+(?:a|an|me|some)|draft\s+(?:a|an|me)|create\s+(?:a|an)\s+(?:post|tweet|email|report|plan|sketch)|compare|what\s+is|why\s+did|how\s+do|tell\s+me\s+about|weather|bitcoin|price|inbox|calendar|meeting|coding|mistake|lesson|todo|remind)\b/i;
+
+const COMPUTER_USE_INTENT_RE =
+  /\b(?:open|launch|close|undo|revert|reinstate|put\s+back|roll\s*back|rollback|organize|sort|move\s+files?|clipboard|paste|copy|screenshot|click|scroll|type\s+text|stop\s+computer\s+use)\b/i;
+
+/**
+ * True when the user's message is a Computer-Use / desktop-control task (multi-accent tolerant).
+ * Used to enable Quiet Computer-Use Mode (zero DNA questions, zero unsolicited suggestions)
+ * and allow instant voice barge-in while Uma is speaking.
+ */
+export function isComputerUseRequest(raw: string): boolean {
+  const norm = normalizeAccentText(raw).trim();
+  if (!norm || norm.length > 260) return false;
+  if (/\b(?:stop\s+computer\s+use|undo|revert|reinstate|put\s+(?:it|that|them|files?)\s+back|close\s+(?:that|this|it|the\s+tab|tab|window))\b/i.test(norm)) {
+    return true;
+  }
+  if (/\b(?:open|launch)\b/i.test(norm)) {
+    if (
+      detectBrowserName(norm) ||
+      SIMPLE_DESKTOP_APPS.some(([re]) => re.test(norm)) ||
+      SITE_KEYWORDS.some(([re]) => re.test(norm)) ||
+      /\b(?:app|browser|folder|desktop|downloads|documents|file|window|tab)\b/i.test(norm)
+    ) {
+      return true;
+    }
+  }
+  if (/\b(?:organize|sort)\s+(?:my\s+)?(?:downloads|desktop|documents|folder)\b/i.test(norm)) {
+    return true;
+  }
+  if (/\b(?:search|find|look\s+up|play)\b/i.test(norm)) {
+    if (SITE_KEYWORDS.some(([re]) => re.test(norm))) return true;
+    // Follow-up search inside an already-open browser/site session (e.g. "search xyz movie")
+    const sess = getIncuSession();
+    if (sess.lastActionAt > 0 && (sess.activeSite || sess.activeBrowser) && isIncuSessionActive()) {
+      return true;
+    }
+  }
+  if (COMPUTER_USE_INTENT_RE.test(norm) && isIncuSessionActive()) {
+    return !/\b(?:weather|email|inbox|calendar|bitcoin|crypto|stock|coding|project)\b/i.test(norm);
+  }
+  return false;
+}
+
+function cleanSearchQuery(raw: string): string {
+  return raw
+    .replace(/\b(?:in|on)\s+(?:google\s+chrome|chrome|safari|brave|firefox|arc|edge|browser|same\s+chrome|same\s+browser|youtube|google|twitter|x|reddit|github|amazon|maps|linkedin|instagram|facebook|tiktok)\b/gi, " ")
+    .replace(/^[\s,.:;-]+|[\s,.:;!?-]+$/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+export interface FastIncuResult {
+  matched: boolean;
+  ok: boolean;
+  reply: string;
+  toolsUsed: string[];
+}
+
+/**
+ * ZERO-LLM FAST PATH FOR CHAINED COMPUTER USE (~50ms, 0 cloud tokens, 0 DNA questions):
+ * Coalesces chained utterances like:
+ * - "open Chrome, open YouTube, search Inception movie" -> ONE `open_url(site=youtube, query="Inception movie", browser="Google Chrome")`
+ * - Turn 1 "open Chrome and YouTube" -> Turn 2 "search xyz movie" -> inherits `browser="Google Chrome"` + `site="youtube"`
+ * - "undo" / "close that" / "put files back" -> `undoLastUmaActions(1)`
+ * - "stop computer use" -> `stopIncuComputerUse()`
+ * - "organize my Downloads folder" -> `file_organize(sort_by_type)`
+ * Returns `{ matched: false }` for complex tasks so they flow cleanly to the LLM in Quiet Computer-Use Mode.
+ */
+export async function tryFastIncuPlan(raw: string): Promise<FastIncuResult> {
+  const norm = normalizeAccentText(raw).replace(/\s+/g, " ").trim();
+  if (!norm || norm.length > 220) return { matched: false, ok: false, reply: "", toolsUsed: [] };
+  if (COMPLEX_LLM_GUARD_RE.test(norm)) return { matched: false, ok: false, reply: "", toolsUsed: [] };
+
+  // 1. Stop computer use
+  if (/^(?:please\s+)?(?:stop|halt|kill|cancel)\s+computer\s+use[.!?]*$/i.test(norm)) {
+    await stopIncuComputerUse().catch(() => false);
+    resetIncuSession();
+    return { matched: true, ok: true, reply: "Stopped computer use.", toolsUsed: ["incu.stop"] };
+  }
+
+  // 2. Undo / Revert / Close tab / Reinstate
+  if (
+    /^(?:please\s+)?(?:undo(?:\s+(?:that|it|last(?:\s+action)?))?|revert(?:\s+(?:that|it|last))?|reinstate(?:\s+(?:that|it|files?))?|put\s+(?:it|that|them|the\s+files?)\s+back|close\s+(?:that|this|it|the\s+tab|tab|window)|go\s+back)[.!?]*$/i.test(
+      norm,
+    ) &&
+    reversalStack.length > 0
+  ) {
+    const undone = await undoLastUmaActions(1);
+    return {
+      matched: true,
+      ok: undone.ok,
+      reply: undone.ok
+        ? undone.reverted[0] || "Undid last action."
+        : `Could not undo: ${undone.errors[0] || "no action to revert"}.`,
+      toolsUsed: ["incu.undo"],
+    };
+  }
+
+  // 3. Organize user folder ("organize my Downloads folder")
+  const orgMatch = norm.match(
+    /^(?:please\s+)?(?:organize|sort)\s+(?:my\s+)?(downloads|desktop|documents)(?:\s+folder)?(?:\s+by\s+(?:file\s+)?type)?[.!?]*$/i,
+  );
+  if (orgMatch?.[1]) {
+    const folder = orgMatch[1][0]!.toUpperCase() + orgMatch[1].slice(1).toLowerCase();
+    const res = await callIncuReversible("file_organize", {
+      mode: "sort_by_type",
+      folder,
+      dry_run: false,
+    });
+    return {
+      matched: true,
+      ok: res.ok,
+      reply: res.ok ? `Organized ${folder} by file type.` : `Could not organize ${folder}: ${res.text}`,
+      toolsUsed: ["incu.file_organize"],
+    };
+  }
+
+  // 4. Coalesced Browser + Site + Search chain!
+  const browser = detectBrowserName(norm) ?? getIncuSession().activeBrowser ?? undefined;
+  let matchedSite: { key: string; label: string } | null = null;
+  for (const [re, key, label] of SITE_KEYWORDS) {
+    if (re.test(norm)) {
+      matchedSite = { key, label };
+      break;
+    }
+  }
+
+  // Extract search query if user said "search <X>" / "search for <X>" / "find <X>" / "look up <X>"
+  let searchQuery = "";
+  const searchMatch = norm.match(
+    /\b(?:search(?:\s+for)?|look\s+up|find)\s+(.+)$/i,
+  );
+  if (searchMatch?.[1]) {
+    searchQuery = cleanSearchQuery(searchMatch[1]);
+  }
+
+  // 4a. Site + optional query (or browser + site + query coalesced into ONE call!)
+  if (matchedSite && (/\b(?:open|launch|go\s+to|visit|search|find|look\s+up)\b/i.test(norm) || Boolean(searchQuery))) {
+    const args: Record<string, unknown> = {
+      site: matchedSite.key,
+      ...(searchQuery ? { query: searchQuery } : {}),
+      ...(browser ? { browser } : {}),
+    };
+    const res = await callIncuReversible("open_url", args);
+    const inBrowser = browser ? ` in ${browser}` : "";
+    const reply = res.ok
+      ? searchQuery
+        ? `Searching ${matchedSite.label} for ${searchQuery}${inBrowser}.`
+        : `Opened ${matchedSite.label}${inBrowser}.`
+      : `Could not open ${matchedSite.label}: ${res.text}`;
+    return { matched: true, ok: res.ok, reply, toolsUsed: ["incu.open_url"] };
+  }
+
+  // 4b. Follow-up search using the ALREADY-ACTIVE site/browser session (e.g. Turn 1 "open Chrome & YouTube", Turn 2 "search xyz movie")
+  if (searchQuery && isIncuSessionActive()) {
+    const sess = getIncuSession();
+    const targetSite =
+      sess.activeSite && SEARCHABLE_SITES.has(sess.activeSite) ? sess.activeSite : "google";
+    const siteLabel =
+      SITE_KEYWORDS.find(([, key]) => key === targetSite)?.[2] ?? targetSite;
+    const args: Record<string, unknown> = {
+      site: targetSite,
+      query: searchQuery,
+      ...(browser ? { browser } : {}),
+    };
+    const res = await callIncuReversible("open_url", args);
+    const inBrowser = browser ? ` in ${browser}` : "";
+    const reply = res.ok
+      ? `Searching ${siteLabel} for ${searchQuery}${inBrowser}.`
+      : `Could not search ${siteLabel}: ${res.text}`;
+    return { matched: true, ok: res.ok, reply, toolsUsed: ["incu.open_url"] };
+  }
+
+  // 4c. Plain app launch ("open Chrome", "open Safari", "open Finder", "open Notes app", "open Spotify")
+  if (/^(?:please\s+|can\s+you\s+)?(?:open|launch)\s+/i.test(norm)) {
+    for (const [re, appName] of SIMPLE_DESKTOP_APPS) {
+      if (re.test(norm)) {
+        const res = await callIncuReversible("open_app", { name: appName, wait_ms: 400 });
+        return {
+          matched: true,
+          ok: res.ok,
+          reply: res.ok ? `Opened ${appName}.` : `Could not open ${appName}: ${res.text}`,
+          toolsUsed: ["incu.open_app"],
+        };
+      }
+    }
+  }
+
+  return { matched: false, ok: false, reply: "", toolsUsed: [] };
 }

@@ -1,0 +1,162 @@
+// Copyright (c) 2026-2027 Incord Ai.
+// https://incord.ai
+//
+// SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
+// @vitest-environment happy-dom
+import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  callIncuReversible,
+  formatIncuSessionBlock,
+  getIncuSession,
+  isComputerUseRequest,
+  setIncuTestDriver,
+  tryFastIncuPlan,
+} from "./incuClient";
+import {
+  clearPrewarmCacheForTests,
+  consumePrewarmedKb,
+  consumePrewarmedUmaTopic,
+  prewarmQueuedTurn,
+  stripDnaCuriosityForComputerUse,
+} from "./haruQueuePrewarm";
+import { DEFAULTS, PhraseSegmenter } from "../../voice/model/voiceSegmenter";
+
+describe("chained FIFO Incu pipeline, quiet computer-use mode, Haru prewarm & VAD hysteresis", () => {
+  afterEach(() => {
+    setIncuTestDriver(null);
+    clearPrewarmCacheForTests();
+    vi.restoreAllMocks();
+  });
+
+  it("coalesces 'open Chrome, open YouTube, search xyz movie' and connects follow-up turns in the same browser/site", async () => {
+    const calls: Array<{ tool: string; args: Record<string, unknown> }> = [];
+    setIncuTestDriver(async (tool, args) => {
+      calls.push({ tool, args });
+      return {
+        ok: true,
+        content: [
+          {
+            type: "text",
+            text: JSON.stringify({
+              opened: true,
+              browser: args.browser ?? "Google Chrome",
+              url: "https://www.youtube.com/results?search_query=inception+movie",
+            }),
+          },
+        ],
+      };
+    });
+
+    // 1. Single chained utterance -> ONE coalesced Chrome YouTube search call (no 3 redundant launches!)
+    const chained = await tryFastIncuPlan("open Chrome browser open YouTube search Inception movie");
+    expect(chained.matched).toBe(true);
+    expect(chained.ok).toBe(true);
+    expect(chained.reply).toBe("Searching YouTube for Inception movie in Google Chrome.");
+    expect(calls).toHaveLength(1);
+    expect(calls[0]).toEqual({
+      tool: "open_url",
+      args: { site: "youtube", query: "Inception movie", browser: "Google Chrome" },
+    });
+
+    // Active session remembers Google Chrome + YouTube
+    expect(getIncuSession().activeBrowser).toBe("Google Chrome");
+    expect(getIncuSession().activeSite).toBe("youtube");
+    expect(formatIncuSessionBlock()).toContain('browser="Google Chrome"');
+    expect(formatIncuSessionBlock()).toContain('site="youtube"');
+
+    // 2. Next turn: user just says "search interstellar trailer" (with accent "sech") -> stays in YouTube inside Chrome!
+    const followUp = await tryFastIncuPlan("sech interstellar trailer");
+    expect(followUp.matched).toBe(true);
+    expect(followUp.ok).toBe(true);
+    expect(calls).toHaveLength(2);
+    expect(calls[1]).toEqual({
+      tool: "open_url",
+      args: { site: "youtube", query: "interstellar trailer", browser: "Google Chrome" },
+    });
+  });
+
+  it("executes back-to-back Incu calls in strict FIFO order without racing", async () => {
+    const order: string[] = [];
+    setIncuTestDriver(async (tool, args) => {
+      const label = `${tool}:${String(args.name ?? args.site ?? "")}`;
+      order.push(`start:${label}`);
+      // First call deliberately slower than second -> FIFO queue MUST still finish first before starting second!
+      await new Promise((r) => setTimeout(r, tool === "open_app" ? 35 : 5));
+      order.push(`end:${label}`);
+      return { ok: true, content: [{ type: "text", text: JSON.stringify({ opened: true }) }] };
+    });
+
+    const p1 = callIncuReversible("open_app", { name: "Google Chrome" });
+    const p2 = callIncuReversible("open_url", { site: "youtube" });
+    await Promise.all([p1, p2]);
+
+    expect(order).toEqual([
+      "start:open_app:Google Chrome",
+      "end:open_app:Google Chrome",
+      "start:open_url:youtube",
+      "end:open_url:youtube",
+    ]);
+  });
+
+  it("strips mandatory DNA curiosity questions and unsolicited suggestions during Computer Use", () => {
+    const promptWithDna = [
+      "Core assistant rules.",
+      "Organic DNA curiosity cues & MANDATORY DNA FILLING TASK (5 User DNA fields still empty — MUST ask ONE natural question this turn):\n- THIS TURN'S TARGET DNA FIELD: Hobbies.\n- REQUIRED CLOSING MOVE: Ask a question.",
+      "KEEP THE CONVERSATION ALIVE, BUILD DNA & CHECK IN ON YOUR BEHAVIOR:\n- Ask follow-up questions.",
+      "Live inbox & today's activity feed:\n- 0 unread.",
+    ].join("\n\n");
+
+    const stripped = stripDnaCuriosityForComputerUse(promptWithDna);
+    expect(stripped).toContain("Core assistant rules.");
+    expect(stripped).toContain("Live inbox & today's activity feed:");
+    expect(stripped).not.toContain("MANDATORY DNA FILLING TASK");
+    expect(stripped).not.toContain("KEEP THE CONVERSATION ALIVE");
+    expect(isComputerUseRequest("open Chrome and open YouTube")).toBe(true);
+    expect(isComputerUseRequest("what is the weather in Mumbai?")).toBe(false);
+  });
+
+  it("pre-warms Haru KB & topic memory in the background for queued chat turns and skips KB for computer-use turns", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        new Response(JSON.stringify({ ok: true, matches: [], prompt_block: "kb-ready", soul_anchor_block: "" }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        }),
+      ),
+    );
+
+    prewarmQueuedTurn("explain quantum entanglement simply");
+    expect(consumePrewarmedKb("explain quantum entanglement simply")).not.toBeNull();
+    expect(consumePrewarmedUmaTopic("explain quantum entanglement simply")).not.toBeNull();
+    // Consumed once -> second consume returns null
+    expect(consumePrewarmedKb("explain quantum entanglement simply")).toBeNull();
+
+    // Computer-use turns skip irrelevant life-coaching KB prewarm!
+    prewarmQueuedTurn("open Chrome");
+    expect(consumePrewarmedKb("open Chrome")).toBeNull();
+  });
+
+  it("PhraseSegmenter dual-threshold hysteresis sustains soft trailing syllables without clipping", () => {
+    const rate = DEFAULTS.sampleRate;
+    const tone = (ms: number, amp: number) =>
+      Float32Array.from({ length: Math.round((rate * ms) / 1000) }, (_, i) => {
+        const t = (2 * Math.PI * 160 * i) / rate;
+        return amp * (Math.sin(t) + 0.4 * Math.sin(2 * t));
+      });
+    const silence = (ms: number) => new Float32Array(Math.round((rate * ms) / 1000));
+
+    const seg = new PhraseSegmenter();
+    // Start at normal level (0.04), drop to soft trailing syllable (0.0055 peak -> ~0.0039 RMS, below start minLevel 0.005 but above sustain 0.003!), then pause.
+    const out = [
+      ...seg.push(silence(400)),
+      ...seg.push(tone(450, 0.04)),
+      ...seg.push(tone(250, 0.0055)),
+      ...seg.push(silence(800)),
+    ];
+    expect(out).toHaveLength(1);
+    // Soft trailing 250ms syllable was sustained inside the phrase (speechMs >= 600ms, not cut at 450ms!)
+    expect(out[0]!.speechMs).toBeGreaterThanOrEqual(600);
+  });
+});

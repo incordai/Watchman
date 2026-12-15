@@ -83,6 +83,17 @@ import {
 } from "./personalTools";
 import { buildChatVisualsFromTurn, type ChatVisualPayload } from "./chatCardsData";
 import { buildProactiveUmaTopicContext } from "./umaLearning";
+import {
+  COMPUTER_USE_QUIET_MODE_RULE,
+  consumePrewarmedUmaTopic,
+  stripDnaCuriosityForComputerUse,
+} from "./haruQueuePrewarm";
+import {
+  formatIncuSessionBlock,
+  isComputerUseRequest,
+  isIncuSessionActive,
+  tryFastIncuPlan,
+} from "./incuClient";
 import { normalizeAccentText } from "./accentNormalizer";
 import { findMatchingCardAudio, isPlayCardSummaryRequest, toggleCardAudioPlayback } from "./cardAudio";
 import type { LiveSystemContext } from "./inagentClient";
@@ -428,7 +439,8 @@ async function buildReplyPromptInput(params: {
         }))
       : Promise.resolve({ block: "", researchRows: [], liveWeather: null }),
     isPersonalChat && dnaLookupQuery.trim()
-      ? buildProactiveUmaTopicContext(dnaLookupQuery, req.signal).catch(() => "")
+      ? (consumePrewarmedUmaTopic(req.text || req.asked) ??
+          buildProactiveUmaTopicContext(dnaLookupQuery, req.signal)).catch(() => "")
       : Promise.resolve(""),
     req.scope.chatWindow
       ? syncChatDetectedRelationshipAndMedia(req.text || req.asked, req.images.length > 0, req.signal).catch(() => false)
@@ -466,8 +478,16 @@ async function buildReplyPromptInput(params: {
     const note = typeof d.reaction_note === "string" && d.reaction_note ? ` — ${d.reaction_note}` : "";
     indexedDnaLines.push(`- [${rec.table ?? "dna"}] ${signal.slice(0, 220)}${rx}${note}`);
   }
+  const userRawText = req.text || req.asked;
+  const computerUseQuiet = isComputerUseRequest(userRawText) || isIncuSessionActive();
+  const baseInstructions = computerUseQuiet
+    ? stripDnaCuriosityForComputerUse(req.scope.instructions)
+    : req.scope.instructions?.trim();
+  const incuSessionLine = computerUseQuiet ? formatIncuSessionBlock() : "";
   const instructionParts = [
-    req.scope.instructions?.trim(),
+    baseInstructions,
+    computerUseQuiet ? COMPUTER_USE_QUIET_MODE_RULE : "",
+    incuSessionLine,
     proactiveUmaTopicBlock.trim(),
     indexedDnaLines.length
       ? `Indexed DNA & past user reactions matching this topic/question:\n${indexedDnaLines.join("\n")}`
@@ -578,6 +598,25 @@ export async function produceReply(req: ReplyRequest, hooks: ReplyHooks, turn: R
       hooks.onText(match.spokenText);
       void toggleCardAudioPlayback(match.cardId, match.spokenText);
       return match.spokenText;
+    }
+  }
+
+  // Zero-LLM instant FIFO Computer-Use fast path (~50ms, 0 cloud tokens, 0 DNA questions):
+  // executes chained browser/site/search/app/undo/organize commands sequentially and keeps
+  // active browser + site context connected across turns.
+  if (req.scope.chatWindow) {
+    const fastIncu = await tryFastIncuPlan(req.text || req.asked);
+    if (fastIncu.matched) {
+      turn.streamed = fastIncu.reply;
+      for (const t of fastIncu.toolsUsed) {
+        if (!turn.toolsUsed.includes(t)) turn.toolsUsed.push(t);
+      }
+      turn.parts.push({
+        label: "Incu Computer Use · Instant FIFO (0 tokens)",
+        note: fastIncu.toolsUsed.join(", "),
+      });
+      hooks.onText(fastIncu.reply);
+      return rememberAssistantReply(req.chatId, fastIncu.reply);
     }
   }
 
