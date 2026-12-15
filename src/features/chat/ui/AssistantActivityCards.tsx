@@ -53,6 +53,7 @@ import {
   extractNewsFromCard,
   extractRadarChartsFromCard,
   extractTodayChannelCounts,
+  isRawXHashtagNoise,
   normalizeWeatherCardData,
   type TodayChannelKey,
   type WeatherCardData,
@@ -1503,7 +1504,9 @@ export function useAssistantActivityTimeline({
       }
       return -1;
     })();
-    if (hostIdx === -1) return deduped;
+    if (hostIdx === -1) {
+      return deduped.filter((c) => !isRawXHashtagNoise(c.title || "", c.summary || "", c.id));
+    }
 
     const mergedXEntries: Record<string, unknown>[] = [];
     const absorbedIds = new Set<string>();
@@ -1516,32 +1519,45 @@ export function useAssistantActivityTimeline({
         c.status !== "needs_reply";
       if (!isXFeedSignal) continue;
       absorbedIds.add(c.id);
+      // Drop raw trending #hashtag spam cards (e.g. "X Niche Radar · 5 trending #hashtags" / CJK hashtags):
+      // trending hashtags stay in background AI context for post ideas and never appear inside Morning/Market cards.
+      if (isRawXHashtagNoise(c.title || "", c.summary || "", c.id)) {
+        continue;
+      }
       const parsed = parseStructuredCard(c);
       const rawMeta = c.meta && typeof c.meta === "object" ? (c.meta as Record<string, unknown>) : {};
       const existingList = Array.isArray(rawMeta.x_trends) ? rawMeta.x_trends : [];
       if (existingList.length > 0) {
         for (const item of existingList) {
-          if (item && typeof item === "object") mergedXEntries.push(item as Record<string, unknown>);
+          if (!item || typeof item !== "object") continue;
+          const rec = item as Record<string, unknown>;
+          const itemTitle = typeof rec.title === "string" ? rec.title : "";
+          const itemSummary = typeof rec.summary === "string" ? rec.summary : "";
+          if (isRawXHashtagNoise(itemTitle, itemSummary)) continue;
+          mergedXEntries.push(rec);
         }
       } else {
+        const title = parsed.subject || c.title;
+        const summary = parsed.summaryLine || parsed.cleanBody.slice(0, 220);
+        if (isRawXHashtagNoise(title, summary, c.id)) continue;
         mergedXEntries.push({
           id: c.id,
           category: "X",
           source: "X",
           topic: parsed.partyName || "X",
-          title: parsed.subject || c.title,
-          summary: parsed.summaryLine || parsed.cleanBody.slice(0, 220),
+          title,
+          summary,
           url: (c as { source_url?: string }).source_url || rawMeta.source_url,
           image_url: parsed.imageUrls[0] ?? rawMeta.image_url,
         });
       }
     }
-    if (mergedXEntries.length === 0) return deduped;
+    if (absorbedIds.size === 0) return deduped;
 
     return deduped
       .filter((c) => !absorbedIds.has(c.id))
       .map((c) => {
-        if (c.id !== deduped[hostIdx]!.id) return c;
+        if (c.id !== deduped[hostIdx]!.id || mergedXEntries.length === 0) return c;
         const prevMeta = c.meta && typeof c.meta === "object" ? (c.meta as Record<string, unknown>) : {};
         const prevX = Array.isArray(prevMeta.x_trends) ? prevMeta.x_trends : [];
         return {

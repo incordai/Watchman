@@ -776,8 +776,37 @@ export function dedupeNewsItems(items: readonly NewsCardItem[]): NewsCardItem[] 
   return out;
 }
 
-/** Extract structured news items from an ActivityCard (excludes SEC filings / PDFs / technical docs). */
+const CJK_OR_FOREIGN_TREND_RE = /[\u2E80-\u9FFF\uAC00-\uD7AF\uF900-\uFAFF\u0600-\u06FF\u0E00-\u0E7F]/;
+
+/**
+ * Returns `true` when an X item or card is just raw trending `#hashtag` spam (e.g.
+ * `"X Niche Radar · 5 trending #hashtags"`, `"#ViVi国宝級イケメンランキング"`, `"Trending on X: #..."`).
+ * Trending hashtags stay in background AI context for post suggestions and NEVER belong in Morning/Market cards.
+ */
+export function isRawXHashtagNoise(title: string, summary = "", cardId = ""): boolean {
+  const t = title.trim();
+  const s = summary.trim();
+  const combined = `${t} ${s}`;
+  if (/^xgrowth-/i.test(cardId) && /trending\s+#?hashtags?|x\s+niche\s+radar/i.test(combined)) {
+    return true;
+  }
+  if (/^x\s+niche\s+radar\b/i.test(t) || /\btrending\s+#?hashtags?\b/i.test(t)) {
+    return true;
+  }
+  if (/^#[^\s]+(?:\s*,\s*#[^\s]+)*$/i.test(t) || /\btrending\s+on\s+x:\s*#/i.test(combined)) {
+    return true;
+  }
+  if (/#\S+/.test(combined) && CJK_OR_FOREIGN_TREND_RE.test(combined)) {
+    return true;
+  }
+  return false;
+}
+
+/** Extract structured news items from an ActivityCard (excludes SEC filings / PDFs / technical docs / raw X hashtag spam). */
 export function extractNewsFromCard(card: ActivityCard, chartSymbols: Set<string> = new Set()): NewsCardItem[] {
+  if (isRawXHashtagNoise(card.title || "", card.summary || "", card.id || "")) {
+    return [];
+  }
   const meta = asRecord(card.meta);
   const metaNewsList = [
     ...(Array.isArray(meta.news) ? meta.news : []),
@@ -795,6 +824,7 @@ export function extractNewsFromCard(card: ActivityCard, chartSymbols: Set<string
       const url = asStr(rec.url) || undefined;
       if (classifyResearchDoc(source, title, url)) return;
       const summary = asStr(rec.summary) || undefined;
+      if (isRawXHashtagNoise(title, summary || "", asStr(rec.id))) return;
       const whyItHappened = asStr(rec.why_it_happened ?? rec.why) || undefined;
       const whatItMeans = asStr(rec.what_it_means_for_you ?? rec.for_you ?? rec.forYou) || undefined;
       const qa = extractQaList(rec);
@@ -844,6 +874,7 @@ export function extractNewsFromCard(card: ActivityCard, chartSymbols: Set<string
     const title = (headlinePart || rest).replace(/\)$/, "").trim();
     const why = whyParts.join(" — ").replace(/\)$/, "").trim();
     if (!title) return;
+    if (isRawXHashtagNoise(title, why, card.id)) return;
     const source = isXTrendCard ? "X" : topic.startsWith("r/") ? "Reddit" : "Radar";
     items.push({
       id: `${card.id}-line-${idx}`,
