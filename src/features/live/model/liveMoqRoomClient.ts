@@ -24,6 +24,18 @@ import { Effect, Signal } from "@moq/signals";
 import * as Watch from "@moq/watch";
 import { getWatchmanLiveOrigin, resolveMoqRoomName, type WatchmanLiveMode } from "./liveLinks";
 
+let moqAssetsConfigured = false;
+function ensureMoqHostedAssets(): void {
+  if (moqAssetsConfigured || typeof document === "undefined") return;
+  moqAssetsConfigured = true;
+  try {
+    Publish.assets("/moq-assets/");
+    Watch.assets("/moq-assets/");
+  } catch {
+    // Non-fatal in unit test environments without document.baseURI.
+  }
+}
+
 export type LiveMoqConnectionState = "connecting" | "connected" | "error" | "closed";
 
 export type LiveRoomAudioMode = "open" | "mute_on_join" | "hard_mute";
@@ -189,6 +201,7 @@ export class LiveMoqRoomClient {
   private colorCursor = 0;
 
   constructor(private readonly options: LiveMoqRoomClientOptions) {
+    ensureMoqHostedAssets();
     this.origin = (options.origin || getWatchmanLiveOrigin()).replace(/\/+$/, "");
     this.roomName = resolveMoqRoomName(options.mode, options.roomId);
 
@@ -518,7 +531,7 @@ export class LiveMoqRoomClient {
     });
     this.effects.cleanup(() => micCapture.close());
 
-    const micEncoder = new Publish.Audio.Encoder("audio/data", {
+    const micEncoder = new Publish.Audio.Encoder("audio", {
       broadcast: cameraBroadcast,
       capture: micCapture,
       enabled: this.hostJoined,
@@ -768,6 +781,9 @@ export class LiveMoqRoomClient {
       entry.lastAudioNode = root ?? null;
       if (root) {
         try {
+          if (root.context.state === "suspended" && "resume" in root.context) {
+            void (root.context as AudioContext).resume().catch(() => undefined);
+          }
           const analyser = root.context.createAnalyser();
           analyser.fftSize = 256;
           root.connect(analyser);
@@ -778,6 +794,14 @@ export class LiveMoqRoomClient {
           entry.analyserBuf = null;
         }
         this.options.onRemoteAudioNode?.(path, entry.peer.name, root);
+      }
+    });
+
+    // Surface audio decode errors cleanly for diagnostics instead of failing silently.
+    peerEffect.run((eff) => {
+      const audioErr = eff.get(player.audio.out.error);
+      if (audioErr) {
+        console.warn(`[watchman-live] remote audio decode error (${path}):`, audioErr);
       }
     });
 

@@ -5,7 +5,9 @@
 
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import {
+  BellOff,
   Camera,
+  Chatting,
   Check,
   CircleDot,
   Lock,
@@ -16,6 +18,7 @@ import {
   Monitor,
   Share,
   Shield,
+  Sparkles,
   Square,
   X,
 } from "../../../shared/ui/icons";
@@ -67,9 +70,6 @@ import {
 import {
   enableUmaPublicMeeting,
   getLatestUmaStageBubble,
-  getUmaMeetingNoteSavedStatus,
-  getUmaMeetingTitle,
-  getUmaMeetingUtteranceCount,
   getUmaMeetingVoiceMode,
   initUmaLiveMeetingSession,
   isUmaLiveMicOn,
@@ -79,7 +79,6 @@ import {
   registerLiveDecodedAudioCapture,
   registerLiveVisionProvider,
   saveUmaMeetingNoteNow,
-  setUmaMeetingTitle,
   setUmaMeetingVoiceMode,
   startUmaLiveVoice,
   subscribeUmaLiveVoiceState,
@@ -328,7 +327,6 @@ export function WatchmanLiveStage({
   const [recState, setRecState] = useState<RecorderState>("idle");
   const [recElapsedMs, setRecElapsedMs] = useState(0);
   const [decodeStatus, setDecodeStatus] = useState<string | null>(null);
-  const [noteSavedFlash, setNoteSavedFlash] = useState(false);
   const [liveChatDraft, setLiveChatDraft] = useState("");
   const [localLiveBubble, setLocalLiveBubble] = useState<{ id: string; text: string } | null>(null);
   const [umaVisibleBubble, setUmaVisibleBubble] = useState<{ id: string; text: string } | null>(null);
@@ -337,9 +335,6 @@ export function WatchmanLiveStage({
 
   const umaMeetingMode: UmaMeetingVoiceMode = mode === "uma" ? getUmaMeetingVoiceMode() : "talk";
   const umaPublicMeeting = mode === "uma" ? isUmaMeetingPublic() : false;
-  const umaMeetingTitle = mode === "uma" ? getUmaMeetingTitle() : "";
-  const umaUtteranceCount = mode === "uma" ? getUmaMeetingUtteranceCount() : 0;
-  const umaNoteSaved = mode === "uma" ? getUmaMeetingNoteSavedStatus() : { count: 0, title: null };
   const latestUmaBubble = mode === "uma" ? getLatestUmaStageBubble() : null;
 
   // Auto-fade Uma's floating live-stage bubble cleanly after 8.5s (hang.live style).
@@ -895,12 +890,11 @@ export function WatchmanLiveStage({
     // Uma Live's LiveMoqAudioEngine starts async — re-check briefly so the mic track attaches as soon as ready.
     const micPoll = window.setInterval(() => {
       const micTrack = (liveAudioRef.current?.mediaStream ?? micStreamRef.current)?.getAudioTracks()[0] ?? null;
-      if (micTrack) {
+      if (micTrack && micTrack.readyState === "live") {
         client.setMicTrack(micTrack, !effectiveMicOn);
-        window.clearInterval(micPoll);
       }
-    }, 500);
-    const micPollStop = window.setTimeout(() => window.clearInterval(micPoll), 10_000);
+    }, 800);
+    const micPollStop = window.setTimeout(() => window.clearInterval(micPoll), 30_000);
 
     if (screenOn && screenStreamRef.current) {
       if (desktopPublishTrackRef.current) {
@@ -1358,6 +1352,7 @@ export function WatchmanLiveStage({
       source.connect(analyser);
       micAnalyserRef.current = { ctx, analyser, buf: new Uint8Array(analyser.frequencyBinCount) };
       recorderRef.current?.addAudioStream("local-mic", localLabel, stream);
+      moqRoomRef.current?.setMicTrack(stream.getAudioTracks()[0] ?? null, false);
       setMicOn(true);
     } catch (err) {
       const msg = err instanceof Error ? err.message : "Microphone permission denied";
@@ -1575,18 +1570,6 @@ export function WatchmanLiveStage({
     }
   };
 
-  const handleSaveMeetingNote = async () => {
-    const res = await saveUmaMeetingNoteNow({ ingestMemory: true }).catch(() => null);
-    if (res?.title) {
-      setNoteSavedFlash(true);
-      setDecodeStatus(`Saved note: ${res.title}`);
-      window.setTimeout(() => {
-        setNoteSavedFlash(false);
-        setDecodeStatus(null);
-      }, 4000);
-    }
-  };
-
   const handleSetAudioMode = async (nextMode: LiveRoomAudioMode) => {
     setSecuritySaving(true);
     try {
@@ -1739,117 +1722,36 @@ export function WatchmanLiveStage({
         expanded ? "h-[72vh]" : "h-[270px] sm:h-[360px]"
       }`}
     >
-      {/* Top-left subtle room identity badge + editable meeting title + Live Open Window selector */}
-      <div className="pointer-events-auto absolute top-3 left-3 z-20 flex max-w-[78%] flex-wrap items-center gap-2 rounded-lg border border-white/10 bg-black/65 px-2.5 py-1.5 text-[11.5px] backdrop-blur-md">
+      {/* Top-left: single clean live status dot only (all details in hover tooltip) */}
+      <div
+        className="pointer-events-auto absolute top-3 left-3 z-20 flex h-7 w-7 items-center justify-center rounded-lg border border-white/10 bg-black/65 backdrop-blur-md"
+        title={
+          moqState === "connected"
+            ? `${title || (mode === "team" ? "Team Live" : "Uma Live")} · Connected${remotePeers.length > 0 ? ` (${remotePeers.length + 1} in room)` : ""}`
+            : moqState === "error"
+              ? "Reconnecting to live room…"
+              : "Connecting to live room…"
+        }
+      >
         <span
-          className={`h-2 w-2 shrink-0 rounded-full ${
+          className={`h-2.5 w-2.5 rounded-full ${
             moqState === "connected"
               ? "bg-emerald-400"
               : moqState === "error"
                 ? "bg-amber-400"
                 : "animate-pulse bg-sky-400"
           }`}
-          title={
-            moqState === "connected"
-              ? `Live on ${shareUrl}`
-              : moqState === "error"
-                ? "Reconnecting to live room…"
-                : "Connecting to live room…"
-          }
         />
-        {mode === "uma" && (umaPublicMeeting || umaMeetingMode !== "talk") ? (
-          <input
-            type="text"
-            value={umaMeetingTitle}
-            onChange={(e) => setUmaMeetingTitle(e.target.value)}
-            aria-label="Meeting title"
-            placeholder="Meeting title"
-            className="w-[155px] rounded border border-white/15 bg-black/60 px-1.5 py-0.5 text-[11.5px] font-medium text-white/95 outline-none focus:border-sky-400/60"
-          />
-        ) : (
-          <span className="font-medium text-white/90">
-            {title || (mode === "team" ? `Team · ${roomId}` : "Uma Live")}
-          </span>
-        )}
-        {remotePeers.length > 0 ? (
-          <span
-            data-live-remote-count="true"
-            className="rounded bg-emerald-500/20 px-1.5 py-0.5 text-[10px] font-medium text-emerald-300"
-          >
-            {remotePeers.length + 1} in room
-          </span>
-        ) : null}
-        {roomPolicy.passwordProtected ? (
-          <span className="inline-flex items-center gap-1 rounded bg-amber-500/20 px-1.5 py-0.5 text-[10px] font-medium text-amber-200">
-            <Lock className="h-2.5 w-2.5" />
-            Private
-          </span>
-        ) : null}
-        {roomPolicy.audioMode !== "open" ? (
-          <span className="rounded bg-rose-500/20 px-1.5 py-0.5 text-[10px] font-medium text-rose-200">
-            {roomPolicy.audioMode === "hard_mute" ? "Hard Mute" : "Mute on Join"}
-          </span>
-        ) : null}
-        {mode === "uma" && umaPublicMeeting ? (
-          <span className="rounded bg-sky-500/20 px-1.5 py-0.5 text-[10px] font-medium text-sky-300">
-            Public Meeting
-          </span>
-        ) : null}
-        {mode === "uma" && umaUtteranceCount > 0 ? (
-          <button
-            type="button"
-            onClick={() => void handleSaveMeetingNote()}
-            title={umaNoteSaved.title ? `Synced to Notes: ${umaNoteSaved.title}` : "Save meeting points to Watchman Notes"}
-            className="rounded bg-emerald-500/20 px-1.5 py-0.5 text-[10px] font-medium text-emerald-300 transition hover:bg-emerald-500/30"
-          >
-            {noteSavedFlash ? "Note Saved" : `${umaUtteranceCount} pt${umaUtteranceCount === 1 ? "" : "s"} · Notes`}
-          </button>
-        ) : null}
-        {mode === "uma" && (desktopScreenOn || screenOn || camOn) && umaMeetingMode === "talk" ? (
-          <span
-            data-live-vision-badge="true"
-            className="rounded bg-emerald-500/20 px-1.5 py-0.5 text-[10px] font-medium text-emerald-300"
-          >
-            AI Vision On
-          </span>
-        ) : null}
-        {desktopScreenOn && !isWebClient() ? (
-          <button
-            type="button"
-            onClick={() => void openDesktopScreenPicker()}
-            className="max-w-[200px] truncate rounded border border-white/15 bg-black/80 px-2 py-0.5 text-[10.5px] text-white/85 transition hover:border-white/35 hover:text-white"
-            title="Switch shared screen or window"
-          >
-            {desktopSourceId
-              ? formatLiveScreenSourceLabel(
-                  desktopSources.find((s) => s.id === desktopSourceId) ?? {
-                    id: desktopSourceId,
-                    kind: desktopSourceId.startsWith("display:") ? "display" : "window",
-                    app: desktopSourceId.startsWith("display:") ? "Entire Screen" : "Window",
-                    title: desktopSourceId,
-                  },
-                )
-              : "Entire Screen"}
-            {" ▾"}
-          </button>
-        ) : null}
       </div>
 
-      {/* Top-right expand & close */}
-      <div className="pointer-events-auto absolute top-3 right-3 z-20 flex items-center gap-1.5">
-        <button
-          type="button"
-          onClick={() => setExpanded((v) => !v)}
-          aria-label={expanded ? "Restore live stage size" : "Expand live stage"}
-          className="rounded-lg border border-white/10 bg-black/65 p-1.5 text-white/75 backdrop-blur-md hover:bg-white/10 hover:text-white"
-        >
-          {expanded ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
-        </button>
+      {/* Top-right: close icon only */}
+      <div className="pointer-events-auto absolute top-3 right-3 z-20 flex items-center">
         <button
           type="button"
           onClick={() => void handleCloseStage()}
           aria-label="Close live video"
-          className="rounded-lg border border-white/10 bg-black/65 p-1.5 text-white/75 backdrop-blur-md hover:bg-red-500/25 hover:text-red-300"
+          title="Close live"
+          className="flex h-7 w-7 items-center justify-center rounded-lg border border-white/10 bg-black/65 text-white/75 backdrop-blur-md transition hover:bg-red-500/25 hover:text-red-300"
         >
           <X className="h-3.5 w-3.5" />
         </button>
@@ -2123,49 +2025,49 @@ export function WatchmanLiveStage({
         </div>
       ) : null}
 
-      {/* Floating hang.live-style bottom controls bar */}
-      <div className="pointer-events-none absolute inset-x-0 bottom-0 z-20 flex items-center justify-between gap-2 px-3 py-2.5">
-          {/* Left: Mic, Camera, Screen */}
-          <div className="pointer-events-auto flex shrink-0 items-center gap-1.5 rounded-lg border border-white/10 bg-black/70 p-1 backdrop-blur-md">
+      {/* Floating single-row icon-only footer controls (never wraps to 2nd line; all labels in hover tooltips) */}
+      <div className="pointer-events-none absolute inset-x-0 bottom-0 z-20 flex flex-nowrap items-center justify-between gap-2 px-3 py-2.5">
+          {/* Left: Mic, Camera, Screen (icon-only) */}
+          <div className="pointer-events-auto flex shrink-0 flex-nowrap items-center gap-1 rounded-lg border border-white/10 bg-black/70 p-1 backdrop-blur-md">
             <button
               type="button"
               onClick={() => void toggleMic()}
               aria-label={effectiveMicOn ? "Mute microphone" : "Enable microphone"}
-              className={`flex items-center gap-1.5 rounded-md px-2 py-1.5 text-[11.5px] font-medium transition sm:px-2.5 ${
+              title={effectiveMicOn ? "Mute microphone" : "Enable microphone"}
+              className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-md transition ${
                 effectiveMicOn ? "bg-emerald-500/20 text-emerald-300" : "text-white/75 hover:bg-white/10 hover:text-white"
               }`}
             >
               {effectiveMicOn ? <Mic className="h-3.5 w-3.5" /> : <MicOff className="h-3.5 w-3.5" />}
-              <span className="hidden sm:inline">Mic</span>
             </button>
             <button
               type="button"
               onClick={() => void toggleCamera()}
               aria-label={camOn ? "Turn off camera" : "Turn on camera"}
-              className={`flex items-center gap-1.5 rounded-md px-2 py-1.5 text-[11.5px] font-medium transition sm:px-2.5 ${
+              title={camOn ? "Turn off camera" : "Turn on camera"}
+              className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-md transition ${
                 camOn ? "bg-emerald-500/20 text-emerald-300" : "text-white/75 hover:bg-white/10 hover:text-white"
               }`}
             >
               <Camera className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">Camera</span>
             </button>
             <button
               type="button"
               onClick={() => void toggleScreen()}
-              aria-label={screenOn || desktopScreenOn ? "Stop sharing screen" : "Share open window or screen"}
-              className={`flex items-center gap-1.5 rounded-md px-2 py-1.5 text-[11.5px] font-medium transition sm:px-2.5 ${
+              aria-label={screenOn || desktopScreenOn ? "Stop sharing screen" : "Share screen or window"}
+              title={screenOn || desktopScreenOn ? "Stop sharing screen" : "Share screen or window"}
+              className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-md transition ${
                 screenOn || desktopScreenOn ? "bg-sky-500/20 text-sky-300" : "text-white/75 hover:bg-white/10 hover:text-white"
               }`}
             >
               <Monitor className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">Screen</span>
             </button>
           </div>
 
-          {/* Center: hang.live ephemeral live chat input (stays ONLY inside Live; readable by Uma) */}
+          {/* Center: compact single-line live chat input */}
           <form
             onSubmit={submitLiveStageChat}
-            className="pointer-events-auto flex min-w-[110px] max-w-[260px] flex-1 items-center"
+            className="pointer-events-auto flex min-w-[64px] max-w-[220px] flex-1 items-center"
           >
             <input
               type="text"
@@ -2173,100 +2075,95 @@ export function WatchmanLiveStage({
               value={liveChatDraft}
               onChange={(e) => setLiveChatDraft(e.target.value)}
               placeholder="chat"
-              aria-label="Live room chat (stays in Live; Uma can read)"
-              className="w-full rounded-lg border border-white/10 bg-black/55 px-3 py-1.5 text-center text-[12px] text-white placeholder:text-center placeholder:text-white/40 backdrop-blur-md outline-none transition focus:border-white/30 focus:bg-black/75"
+              aria-label="Live room chat"
+              title="Send message in Live room"
+              className="h-9 w-full rounded-lg border border-white/10 bg-black/55 px-2.5 text-center text-[12px] text-white placeholder:text-center placeholder:text-white/40 backdrop-blur-md outline-none transition focus:border-white/30 focus:bg-black/75"
             />
           </form>
 
-          {/* Right: Uma Meeting Mode (Silent / On Demand / Live), Record & Public Share Link */}
-          <div className="pointer-events-auto flex items-center gap-1.5 rounded-lg border border-white/10 bg-black/70 p-1 backdrop-blur-md">
+          {/* Right: Uma Voice Mode (cycle icon), Record, Security, Share, Expand (all icon-only, single line) */}
+          <div className="pointer-events-auto flex shrink-0 flex-nowrap items-center gap-1 rounded-lg border border-white/10 bg-black/70 p-1 backdrop-blur-md">
             {mode === "uma" ? (
-              <div
-                role="group"
-                aria-label="Uma meeting voice mode"
-                className="flex items-center rounded-md border border-white/10 bg-white/[0.04] p-0.5"
+              <button
+                type="button"
+                onClick={() => {
+                  const next =
+                    umaMeetingMode === "talk"
+                      ? "on_demand"
+                      : umaMeetingMode === "on_demand"
+                        ? "silent"
+                        : "talk";
+                  setUmaMeetingVoiceMode(next);
+                  if (next === "silent") stopSpeaking();
+                }}
+                aria-label={`Uma voice mode: ${umaMeetingMode}`}
+                title={
+                  umaMeetingMode === "silent"
+                    ? "Uma: Silent (Notes & STT only) — click to switch to Talk"
+                    : umaMeetingMode === "on_demand"
+                      ? "Uma: On Demand (replies when asked) — click to switch to Silent"
+                      : "Uma: Talk (live 1:1 conversation) — click to switch to On Demand"
+                }
+                className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-md transition ${
+                  umaMeetingMode === "silent"
+                    ? "bg-amber-500/25 text-amber-200"
+                    : umaMeetingMode === "on_demand"
+                      ? "bg-sky-500/25 text-sky-200"
+                      : "bg-emerald-500/25 text-emerald-200"
+                }`}
               >
-                {(
-                  [
-                    {
-                      id: "silent" as const,
-                      label: "Silent",
-                      tip: "STT & Notes only — Uma listens to all speakers, captures main points into Notes, and never speaks",
-                    },
-                    {
-                      id: "on_demand" as const,
-                      label: "On Demand",
-                      tip: "Meeting assist — Uma captures Notes and only talks when someone asks Uma a question or opinion",
-                    },
-                    {
-                      id: "talk" as const,
-                      label: "Talk",
-                      tip: "1:1 Live conversation — Uma replies directly to everything you say",
-                    },
-                  ] as const
-                ).map((opt) => {
-                  const active = umaMeetingMode === opt.id;
-                  return (
-                    <button
-                      key={opt.id}
-                      type="button"
-                      onClick={() => {
-                        setUmaMeetingVoiceMode(opt.id);
-                        if (opt.id === "silent") stopSpeaking();
-                      }}
-                      title={opt.tip}
-                      aria-pressed={active}
-                      className={`rounded px-2 py-1 text-[10.5px] font-medium transition ${
-                        active
-                          ? opt.id === "silent"
-                            ? "bg-amber-500/25 text-amber-200"
-                            : opt.id === "on_demand"
-                              ? "bg-sky-500/25 text-sky-200"
-                              : "bg-emerald-500/25 text-emerald-200"
-                          : "text-white/60 hover:text-white"
-                      }`}
-                    >
-                      {opt.label}
-                    </button>
-                  );
-                })}
-              </div>
+                {umaMeetingMode === "silent" ? (
+                  <BellOff className="h-3.5 w-3.5" />
+                ) : umaMeetingMode === "on_demand" ? (
+                  <Sparkles className="h-3.5 w-3.5" />
+                ) : (
+                  <Chatting className="h-3.5 w-3.5" />
+                )}
+              </button>
             ) : null}
 
             <button
               type="button"
               onClick={() => void toggleRecording()}
-              aria-label={isRecording ? "Stop meeting recording" : "Record full meeting"}
-              className={`flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-[11.5px] font-medium transition ${
+              aria-label={isRecording ? "Stop meeting recording" : "Record meeting"}
+              className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-md transition ${
                 isRecording
                   ? "bg-red-500/25 text-red-300"
                   : "text-white/80 hover:bg-white/10 hover:text-white"
               }`}
-              title={isRecording ? "Stop and save recording into Watchman Live folder" : "Record full meeting into Watchman Live folder (Movies / Videos)"}
+              title={
+                isRecording
+                  ? `Recording ${formatRecordingDuration(recElapsedMs)} — click to stop & save`
+                  : "Record meeting into Watchman Live folder"
+              }
             >
               {isRecording ? (
                 <Square className="h-3.5 w-3.5 fill-current text-red-400" />
               ) : (
                 <CircleDot className="h-3.5 w-3.5 text-red-400" />
               )}
-              <span>{isRecording ? `REC ${formatRecordingDuration(recElapsedMs)}` : "Record"}</span>
             </button>
 
             <button
               type="button"
               onClick={() => setSecurityPanelOpen((v) => !v)}
               aria-label="Room security and guest audio moderation"
-              className={`relative flex items-center gap-1.5 rounded-md px-2 py-1.5 text-[11.5px] font-medium transition ${
+              className={`relative flex h-7 w-7 shrink-0 items-center justify-center rounded-md transition ${
                 roomPolicy.passwordProtected || roomPolicy.audioMode !== "open" || securityPanelOpen
                   ? "bg-amber-500/20 text-amber-200 hover:bg-amber-500/30"
                   : "text-white/80 hover:bg-white/10 hover:text-white"
               }`}
-              title="Room privacy password, Mute on Join / Hard Mute, and Speak Requests"
+              title={`Security: ${roomPolicy.passwordProtected ? "Password Protected" : "Public"} · ${
+                roomPolicy.audioMode === "hard_mute"
+                  ? "Hard Mute"
+                  : roomPolicy.audioMode === "mute_on_join"
+                    ? "Mute on Join"
+                    : "Open Mics"
+              }`}
             >
               {roomPolicy.passwordProtected ? <Lock className="h-3.5 w-3.5" /> : <Shield className="h-3.5 w-3.5" />}
-              <span className="hidden sm:inline">Security</span>
               {roomPolicy.speakRequests.length > 0 ? (
-                <span className="ml-0.5 inline-flex h-4 min-w-4 items-center justify-center rounded bg-amber-400 px-1 text-[10px] font-bold text-black">
+                <span className="absolute -top-1 -right-1 inline-flex h-3.5 min-w-3.5 items-center justify-center rounded bg-amber-400 px-0.5 text-[9px] font-bold text-black">
                   {roomPolicy.speakRequests.length}
                 </span>
               ) : null}
@@ -2275,16 +2172,25 @@ export function WatchmanLiveStage({
             <button
               type="button"
               onClick={() => void copyShareLink()}
-              aria-label={mode === "team" ? "Copy team live share link" : "Copy public meeting share link"}
-              className={`flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-[11.5px] font-medium transition ${
-                umaPublicMeeting
+              aria-label="Copy live share link"
+              className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-md transition ${
+                copiedLink || umaPublicMeeting
                   ? "bg-sky-500/20 text-sky-200 hover:bg-sky-500/30"
                   : "text-white/80 hover:bg-white/10 hover:text-white"
               }`}
-              title={`Copy public join link: ${shareUrl}`}
+              title={copiedLink ? "Link copied!" : `Copy share link: ${shareUrl}`}
             >
               {copiedLink ? <Check className="h-3.5 w-3.5 text-emerald-400" /> : <Share className="h-3.5 w-3.5" />}
-              <span>{copiedLink ? "Copied" : mode === "team" ? "Team Link" : "Share Link"}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setExpanded((v) => !v)}
+              aria-label={expanded ? "Collapse live stage" : "Expand live stage"}
+              title={expanded ? "Collapse live window" : "Expand live window"}
+              className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-white/80 transition hover:bg-white/10 hover:text-white"
+            >
+              {expanded ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
             </button>
           </div>
         </div>

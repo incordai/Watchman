@@ -3,9 +3,65 @@
 //
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
-import { defineConfig } from "vite";
+import { readdirSync, readFileSync, existsSync } from "node:fs";
+import { createRequire } from "node:module";
+import { dirname, join } from "node:path";
+import { defineConfig, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
+
+/**
+ * Ships `@moq/publish/assets/*` and `@moq/watch/assets/*` (AudioWorklets + `@moq/libav` WASM)
+ * under `/moq-assets/` so macOS WKWebView and Safari have full 2-way Opus/AAC audio under strict CSP.
+ */
+function moqHostedAssetsPlugin(): Plugin {
+  let root = "";
+  const collectAssetFiles = (): Array<{ name: string; fullPath: string }> => {
+    const req = createRequire(join(root || process.cwd(), "package.json"));
+    const out = new Map<string, string>();
+    for (const pkg of ["@moq/publish", "@moq/watch"]) {
+      try {
+        const pkgDir = dirname(req.resolve(`${pkg}/package.json`));
+        const assetsDir = join(pkgDir, "assets");
+        if (!existsSync(assetsDir)) continue;
+        for (const name of readdirSync(assetsDir)) {
+          if (!out.has(name)) out.set(name, join(assetsDir, name));
+        }
+      } catch {
+        // ignore if optional package is unavailable in minimal test env
+      }
+    }
+    return Array.from(out.entries()).map(([name, fullPath]) => ({ name, fullPath }));
+  };
+  return {
+    name: "moq-hosted-assets",
+    configResolved(config) {
+      root = config.root;
+    },
+    configureServer(server) {
+      const files = new Map(collectAssetFiles().map((f) => [f.name, f.fullPath]));
+      server.middlewares.use("/moq-assets", (req, res, next) => {
+        const clean = (req.url || "").split("?")[0].replace(/^\/+/, "");
+        const hit = files.get(clean);
+        if (!hit) return next();
+        res.setHeader(
+          "Content-Type",
+          clean.endsWith(".wasm") ? "application/wasm" : "application/javascript; charset=utf-8",
+        );
+        res.end(readFileSync(hit));
+      });
+    },
+    buildStart() {
+      for (const { name, fullPath } of collectAssetFiles()) {
+        this.emitFile({
+          type: "asset",
+          fileName: `moq-assets/${name}`,
+          source: readFileSync(fullPath),
+        });
+      }
+    },
+  };
+}
 
 // @ts-expect-error process is a nodejs global
 const host = process.env.TAURI_DEV_HOST;
@@ -20,7 +76,7 @@ export default defineConfig(async ({ mode }) => {
 
   return {
     base: mode === "phone-link" ? phoneBase : "/",
-    plugins: [react(), tailwindcss()],
+    plugins: [moqHostedAssetsPlugin(), react(), tailwindcss()],
     // Scale app CSS without changing the units used by layouts.
     css: {
       postcss: {
