@@ -690,7 +690,35 @@ async function runWatchmanBrowserOperatorTool(
   try {
     const canonical = tool.replace(/^watchman_/, "");
     if (canonical === "browser_open") {
-      const url = resolveWatchmanBrowserUrl(args);
+      let url = resolveWatchmanBrowserUrl(args);
+      let playedVideo = false;
+      let videoId: string | null = null;
+      let videoTitle: string | null = null;
+      if (
+        args.play === true &&
+        (!testWatchmanBrowserDriver || testOverrideCaller) &&
+        /^https?:\/\/(?:www\.)?youtube\.com\/results\?search_query=/i.test(url)
+      ) {
+        const resolved = await invokeIncuRaw("open_url", { ...args, resolve_only: true }).catch(() => null);
+        if (resolved?.ok) {
+          try {
+            const parsed = JSON.parse(resolved.text) as {
+              url?: string;
+              played_video?: boolean;
+              video_id?: string;
+              video_title?: string;
+            };
+            if (typeof parsed.url === "string" && /^https?:\/\/(?:www\.)?youtube\.com\/watch\?v=/i.test(parsed.url)) {
+              url = parsed.url;
+              playedVideo = parsed.played_video === true;
+              videoId = typeof parsed.video_id === "string" ? parsed.video_id : null;
+              videoTitle = typeof parsed.video_title === "string" ? parsed.video_title : null;
+            }
+          } catch {
+            // Keep search URL fallback.
+          }
+        }
+      }
       const reuseTab = args.new_tab !== true && Boolean(url) && incuSession.activeBrowserTabId;
       let tabId: string | null = null;
       if (reuseTab && incuSession.activeBrowserTabId) {
@@ -711,7 +739,15 @@ async function runWatchmanBrowserOperatorTool(
         incuSession.activeSite = args.site.trim().toLowerCase();
       }
       if (url) incuSession.lastUrl = url;
-      return makeOk({ opened: true, browser: WATCHMAN_BROWSER_NAME, tabId, url: url || "about:home" });
+      return makeOk({
+        opened: true,
+        browser: WATCHMAN_BROWSER_NAME,
+        tabId,
+        url: url || "about:home",
+        played_video: playedVideo,
+        ...(videoId ? { video_id: videoId } : {}),
+        ...(videoTitle ? { video_title: videoTitle } : {}),
+      });
     }
 
     if (canonical === "browser_tabs") {
@@ -1421,13 +1457,26 @@ export function isComputerUseRequest(raw: string): boolean {
   if (/\b(?:create|make|add|open|take)\s+(?:a\s+)?new\s+note\b|^(?:please\s+)?new\s+note\b/i.test(norm)) {
     return true;
   }
-  if (/\b(?:search|find|look\s+up|play)\b/i.test(norm)) {
+  if (/\b(?:search|find|look\s+up|play|watch)\b/i.test(norm)) {
     if (SITE_KEYWORDS.some(([re]) => re.test(norm))) return true;
+    if (/\b(?:first|1st|second|2nd|third|3rd|fourth|4th|fifth|5th|next|previous)\s+(?:video|clip|song|post|result|repo)\b/i.test(norm)) {
+      return true;
+    }
+    if (/\bvideos?\b/i.test(norm) && /\b(?:play|watch|open|search)\b/i.test(norm)) {
+      return true;
+    }
     // Follow-up search inside an already-open browser/site session (e.g. "search xyz movie")
     const sess = getIncuSession();
     if (sess.lastActionAt > 0 && (sess.activeSite || sess.activeBrowser) && isIncuSessionActive()) {
       return true;
     }
+  }
+  if (
+    /\b(?:check|read|show|get|see)\s+(?:the\s+)?comments?\b/i.test(norm) ||
+    /^(?:please\s+|can\s+you\s+)?(?:post\s+(?:a\s+)?|add\s+(?:a\s+)?|write\s+(?:a\s+)?|leave\s+(?:a\s+)?)?comment\b/i.test(norm) ||
+    /\b(?:pause|resume|unpause|mute|unmute|fullscreen|full\s+screen|skip\s+forward|skip\s+back|rewind|fast\s+forward|like\s+this\s+video|captions|subtitles)\b/i.test(norm)
+  ) {
+    return true;
   }
   if (COMPUTER_USE_INTENT_RE.test(norm) && isIncuSessionActive()) {
     return !/\b(?:weather|email|inbox|calendar|bitcoin|crypto|stock|coding|project)\b/i.test(norm);
@@ -1438,12 +1487,87 @@ export function isComputerUseRequest(raw: string): boolean {
 function cleanSearchQuery(raw: string): string {
   return raw
     .replace(
-      /\b(?:in|on)\s+(?:watchman(?:\s+inbuilt|\s+built[- ]?in)?\s+browser|inbuilt\s+browser|built[- ]?in\s+browser|google\s+chrome|chrome|safari|brave|firefox|arc|edge|browser|same\s+chrome|same\s+browser|youtube|google|twitter|x|reddit|github|amazon|maps|linkedin|instagram|facebook|tiktok)\b/gi,
+      /\b(?:in|on)\s+(?:watchman(?:\s+inbuilt|\s+built[- ]?in)?\s+browser|inbuilt\s+browser|built[- ]?in\s+browser|our\s+browser|google\s+chrome|chrome|safari|brave|firefox|arc|edge|browser|same\s+chrome|same\s+browser|youtube|google|twitter|x|reddit|github|amazon|maps|linkedin|instagram|facebook|tiktok)\b/gi,
       " ",
     )
     .replace(/^[\s,.:;-]+|[\s,.:;!?-]+$/g, "")
     .replace(/\s+/g, " ")
     .trim();
+}
+
+function parseOrdinalIndex(raw: string): number | null {
+  const s = raw.trim().toLowerCase();
+  const words: Record<string, number> = {
+    first: 1,
+    "1st": 1,
+    "1": 1,
+    one: 1,
+    top: 1,
+    second: 2,
+    "2nd": 2,
+    "2": 2,
+    two: 2,
+    third: 3,
+    "3rd": 3,
+    "3": 3,
+    three: 3,
+    fourth: 4,
+    "4th": 4,
+    "4": 4,
+    fifth: 5,
+    "5th": 5,
+    "5": 5,
+    sixth: 6,
+    "6th": 6,
+    "6": 6,
+  };
+  return words[s] ?? null;
+}
+
+function cleanVideoPlayNoise(raw: string): string {
+  return raw
+    .replace(/^(?:and\s+)?(?:open|play|watch|start|click)\s+/i, "")
+    .replace(
+      /^(?:the\s+|a\s+|an\s+|first\s+|1st\s+|second\s+|2nd\s+|third\s+|3rd\s+|top\s+)?(?:youtube\s+)?videos?\s+(?:of|about|on|for|called|titled|named)?\s*/i,
+      "",
+    )
+    .replace(/^(?:of|about|for)\s+/i, "")
+    .replace(
+      /\s+and\s+(?:open|play|watch|start|click)(?:\s+(?:the\s+|a\s+|first\s+|1st\s+|second\s+|2nd\s+|top\s+)?(?:video|clip|song|it|that))?\s*$/i,
+      "",
+    )
+    .replace(/\s+(?:youtube\s+)?videos?\s*$/i, "")
+    .replace(/^[\s,.:;-]+|[\s,.:;!?-]+$/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function extractVideoOrSearchQuery(norm: string, wantsVideoPlay: boolean): string {
+  const searchMatch = norm.match(/\b(?:search(?:\s+for)?|look\s+up|find)\s+(.+)$/i);
+  if (searchMatch?.[1]) {
+    const base = cleanSearchQuery(searchMatch[1]);
+    return wantsVideoPlay ? cleanVideoPlayNoise(base) : base;
+  }
+  if (!wantsVideoPlay) return "";
+
+  const playMatch = norm.match(/\b(?:play|watch)\s+(.+)$/i);
+  if (playMatch?.[1]) {
+    const cleaned = cleanVideoPlayNoise(cleanSearchQuery(playMatch[1]));
+    if (cleaned) return cleaned;
+  }
+  const openVideoAfter = norm.match(
+    /\b(?:open|start)\s+(?:a\s+|the\s+|first\s+|top\s+)?(?:youtube\s+)?videos?\s+(?:of|about|on|for)?\s*(.+)$/i,
+  );
+  if (openVideoAfter?.[1]) {
+    const cleaned = cleanVideoPlayNoise(cleanSearchQuery(openVideoAfter[1]));
+    if (cleaned) return cleaned;
+  }
+  const openVideoBefore = norm.match(/\b(?:open|start)\s+(.+?)\s+videos?\b/i);
+  if (openVideoBefore?.[1]) {
+    const cleaned = cleanVideoPlayNoise(cleanSearchQuery(openVideoBefore[1]));
+    if (cleaned) return cleaned;
+  }
+  return "";
 }
 
 export interface FastIncuResult {
@@ -1625,8 +1749,174 @@ export async function tryFastIncuPlan(raw: string): Promise<FastIncuResult> {
     };
   }
 
-  // 4. Coalesced Browser + Site + Search chain!
+  // 4. Interactive Website Actions (Play 1st/2nd/Nth video/post, Check Comments, Comment on video, Player Controls)
   const browser = detectBrowserName(norm) ?? getIncuSession().activeBrowser ?? undefined;
+
+  // 4.0 Check / read comments on the active video or post ("check comments of this video", "read comments")
+  if (
+    /^(?:please\s+|can\s+you\s+)?(?:check|read|show|get|see|list|what\s+are)\s+(?:the\s+|top\s+)?comments?(?:\s+(?:of|on|for|under|in)\s+(?:this\s+|the\s+)?(?:video|post|youtube|reddit|page))?[.!?]*$/i.test(
+      norm,
+    )
+  ) {
+    const res = await callIncuTool("web_action", {
+      action: "read_comments",
+      limit: 6,
+      ...(browser && !isWatchmanBrowserTarget(browser) ? { browser } : {}),
+    });
+    if (res.ok) {
+      try {
+        const parsed = JSON.parse(res.text) as {
+          title?: string;
+          comments?: Array<{ author?: string; text?: string; likes?: string; score?: number }>;
+        };
+        const list = Array.isArray(parsed.comments) ? parsed.comments : [];
+        if (list.length === 0) {
+          return {
+            matched: true,
+            ok: true,
+            reply: `No comments found on ${parsed.title || "this video"}.`,
+            toolsUsed: ["incu.web_action"],
+          };
+        }
+        const lines = list.slice(0, 5).map((c, idx) => {
+          const meta = c.likes ? ` (${c.likes} likes)` : typeof c.score === "number" ? ` (${c.score} pts)` : "";
+          const snippet = String(c.text ?? "").replace(/\s+/g, " ").trim().slice(0, 140);
+          return `${idx + 1}. ${c.author || "User"}${meta}: ${snippet}`;
+        });
+        return {
+          matched: true,
+          ok: true,
+          reply: `Top comments${parsed.title ? ` on "${parsed.title}"` : ""}:\n${lines.join("\n")}`,
+          toolsUsed: ["incu.web_action"],
+        };
+      } catch {
+        return { matched: true, ok: true, reply: res.text, toolsUsed: ["incu.web_action"] };
+      }
+    }
+    return {
+      matched: true,
+      ok: false,
+      reply: `Could not read comments: ${res.text}`,
+      toolsUsed: ["incu.web_action"],
+    };
+  }
+
+  // 4.0b Comment on active video/post ("comment great video on this video", "post comment nice work")
+  const commentMatch = norm.match(
+    /^(?:please\s+|can\s+you\s+)?(?:(post|submit|send)\s+(?:a\s+)?comment|(?:add|write|leave|type)?\s*(?:a\s+)?comment)(?:\s+(?:on|in|under)\s+(?:this\s+|the\s+)?(?:video|post))?\s*(?:saying|that|:)?\s*["']?(.+?)["']?(?:\s+(?:on|in|under)\s+(?:this\s+|the\s+)?(?:video|post))?[.!?]*$/i,
+  );
+  if (commentMatch?.[2] && commentMatch[2].trim().length > 0) {
+    const commentText = commentMatch[2].trim();
+    const wantsSubmit = Boolean(commentMatch[1]) || /\b(?:post|submit|send)\b/i.test(norm);
+    const res = await callIncuTool("web_action", {
+      action: "comment",
+      text: commentText,
+      submit: wantsSubmit,
+      ...(browser && !isWatchmanBrowserTarget(browser) ? { browser } : {}),
+    });
+    let reply = res.ok
+      ? wantsSubmit
+        ? `Commented "${commentText}".`
+        : `Drafted comment "${commentText}" in the comment box.`
+      : `Could not comment: ${res.text}`;
+    if (res.ok) {
+      try {
+        const parsed = JSON.parse(res.text) as { method?: string; submitted?: boolean; note?: string };
+        if (parsed.method === "clipboard_ready") {
+          reply = `Copied "${commentText}" to clipboard and scrolled to comments — click the comment box and paste (Cmd+V) or enable Chrome's "Allow JavaScript from Apple Events" for 1-click commenting.`;
+        } else if (parsed.submitted) {
+          reply = `Posted comment "${commentText}".`;
+        }
+      } catch {
+        // Keep default reply.
+      }
+    }
+    return { matched: true, ok: res.ok, reply, toolsUsed: ["incu.web_action"] };
+  }
+
+  // 4.0c Play / open Nth video, post, or result ("play first video", "play second video", "play next video", "open 2nd post")
+  const ordinalMediaMatch = norm.match(
+    /^(?:please\s+|can\s+you\s+)?(?:play|open|watch|click|start)\s+(?:the\s+)?(first|1st|second|2nd|third|3rd|fourth|4th|fifth|5th|sixth|6th|top|next|previous)\s+(video|clip|song|post|result|repo)(?:\s+(?:on|in)\s+.+)?[.!?]*$/i,
+  );
+  const videoNumMatch = norm.match(
+    /^(?:please\s+|can\s+you\s+)?(?:play|open|watch|click)\s+(?:video|post|result)\s+#?(\d+)(?:\s+(?:on|in)\s+.+)?[.!?]*$/i,
+  );
+  if (ordinalMediaMatch || videoNumMatch) {
+    const token = (ordinalMediaMatch?.[1] ?? videoNumMatch?.[1] ?? "").toLowerCase();
+    const kind = (ordinalMediaMatch?.[2] ?? "video").toLowerCase();
+    const isDir = token === "next" || token === "previous";
+    const idx = isDir ? undefined : (parseOrdinalIndex(token) ?? 1);
+    const actionName = kind === "post" || kind === "result" || kind === "repo" ? "open_result" : "play_video";
+    const useWatchmanBrowser =
+      isWatchmanBrowserTarget(browser) ||
+      (!browser && !testOverrideCaller && !isWebClient() && loadOpenLinksInWatchman());
+    const res = await callIncuTool("web_action", {
+      action: actionName,
+      ...(idx ? { index: idx } : {}),
+      ...(isDir ? { direction: token } : {}),
+      ...(browser && !isWatchmanBrowserTarget(browser) ? { browser } : {}),
+      ...(useWatchmanBrowser ? { resolve_only: true } : {}),
+    });
+    if (res.ok && useWatchmanBrowser) {
+      try {
+        const parsed = JSON.parse(res.text) as { url?: string; title?: string; index?: number };
+        if (parsed.url) {
+          const opened = await callIncuReversible("watchman_browser_open", { url: parsed.url });
+          const label = parsed.title ? `"${parsed.title}"` : `${kind} #${parsed.index ?? idx ?? 1}`;
+          return {
+            matched: true,
+            ok: opened.ok,
+            reply: opened.ok ? `Playing ${label} in Watchman Browser.` : `Could not open ${label}: ${opened.text}`,
+            toolsUsed: ["incu.web_action", "watchman.browser_open"],
+          };
+        }
+      } catch {
+        // Fall through to standard reply.
+      }
+    }
+    let reply = res.ok ? `Opened ${token} ${kind}.` : `Could not open ${token} ${kind}: ${res.text}`;
+    if (res.ok) {
+      try {
+        const parsed = JSON.parse(res.text) as { title?: string; index?: number; browser?: string };
+        const label = parsed.title ? `"${parsed.title}"` : `${kind} #${parsed.index ?? idx ?? 1}`;
+        const inBrowser = browser ? ` in ${browser}` : "";
+        reply = actionName === "play_video" ? `Playing ${label}${inBrowser}.` : `Opened ${label}${inBrowser}.`;
+      } catch {
+        // Keep default reply.
+      }
+    }
+    return { matched: true, ok: res.ok, reply, toolsUsed: ["incu.web_action"] };
+  }
+
+  // 4.0d Media player controls ("pause video", "resume video", "mute video", "fullscreen", "skip forward", "rewind", "like this video", "captions")
+  const playerControlMap: ReadonlyArray<readonly [RegExp, string, string]> = [
+    [/^(?:please\s+|can\s+you\s+)?pause(?:\s+(?:the\s+)?(?:video|youtube|it))?[.!?]*$/i, "pause", "Paused video"],
+    [/^(?:please\s+|can\s+you\s+)?(?:resume|unpause)(?:\s+(?:the\s+)?(?:video|youtube|it))?[.!?]*$/i, "resume", "Resumed video"],
+    [/^(?:please\s+|can\s+you\s+)?mute(?:\s+(?:the\s+)?(?:video|youtube|it))?[.!?]*$/i, "mute", "Muted video"],
+    [/^(?:please\s+|can\s+you\s+)?unmute(?:\s+(?:the\s+)?(?:video|youtube|it))?[.!?]*$/i, "unmute", "Unmuted video"],
+    [/^(?:please\s+|can\s+you\s+)?(?:fullscreen|full\s+screen)(?:\s+(?:the\s+)?video)?[.!?]*$/i, "fullscreen", "Toggled fullscreen"],
+    [/^(?:please\s+|can\s+you\s+)?(?:skip\s+forward|fast\s+forward)[.!?]*$/i, "skip_forward", "Skipped forward 10 seconds"],
+    [/^(?:please\s+|can\s+you\s+)?(?:skip\s+back|rewind)[.!?]*$/i, "skip_back", "Rewound 10 seconds"],
+    [/^(?:please\s+|can\s+you\s+)?like\s+(?:this|the)\s+video[.!?]*$/i, "like", "Liked the video"],
+    [/^(?:please\s+|can\s+you\s+)?(?:toggle\s+|turn\s+(?:on|off)\s+)?(?:captions|subtitles)[.!?]*$/i, "captions", "Toggled captions"],
+  ];
+  for (const [re, command, label] of playerControlMap) {
+    if (re.test(norm)) {
+      const res = await callIncuTool("web_action", {
+        action: "player_control",
+        command,
+        ...(browser && !isWatchmanBrowserTarget(browser) ? { browser } : {}),
+      });
+      return {
+        matched: true,
+        ok: res.ok,
+        reply: res.ok ? `${label}.` : `Could not run ${command}: ${res.text}`,
+        toolsUsed: ["incu.web_action"],
+      };
+    }
+  }
+
+  // 4. Coalesced Browser + Site + Search/Play chain!
   let matchedSite: { key: string; label: string } | null = null;
   for (const [re, key, label] of SITE_KEYWORDS) {
     if (re.test(norm)) {
@@ -1635,48 +1925,82 @@ export async function tryFastIncuPlan(raw: string): Promise<FastIncuResult> {
     }
   }
 
-  // Extract search query if user said "search <X>" / "search for <X>" / "find <X>" / "look up <X>"
-  let searchQuery = "";
-  const searchMatch = norm.match(
-    /\b(?:search(?:\s+for)?|look\s+up|find)\s+(.+)$/i,
-  );
-  if (searchMatch?.[1]) {
-    searchQuery = cleanSearchQuery(searchMatch[1]);
+  const wantsYoutubeVideoPlay =
+    (matchedSite?.key === "youtube" ||
+      (!matchedSite && (/\bvideos?\b/i.test(norm) || getIncuSession().activeSite === "youtube"))) &&
+    (/\b(?:play|watch)\b/i.test(norm) ||
+      /\b(?:open|click|start)\s+(?:a\s+|the\s+|first\s+|1st\s+|second\s+|2nd\s+|top\s+)?(?:youtube\s+)?(?:video|clip|song|movie|trailer)\b/i.test(
+        norm,
+      ) ||
+      /\b(?:search|find|look\s+up)\b.*\b(?:open|play|watch)\b/i.test(norm));
+
+  if (!matchedSite && wantsYoutubeVideoPlay && /\bvideos?\b/i.test(norm)) {
+    matchedSite = { key: "youtube", label: "YouTube" };
   }
 
-  // 4a. Site + optional query (or browser + site + query coalesced into ONE call!)
-  if (matchedSite && (/\b(?:open|launch|go\s+to|visit|search|find|look\s+up)\b/i.test(norm) || Boolean(searchQuery))) {
+  // Check if user requested a specific ordinal alongside a query (e.g. "play second inception video on youtube")
+  const queryOrdinalMatch = wantsYoutubeVideoPlay
+    ? norm.match(/\b(?:play|open|watch)\s+(?:the\s+)?(first|1st|second|2nd|third|3rd|fourth|4th|fifth|5th)\b/i)
+    : null;
+  const playIndex = queryOrdinalMatch?.[1] ? (parseOrdinalIndex(queryOrdinalMatch[1]) ?? 1) : 1;
+
+  // Extract search or play query cleanly
+  const searchQuery = extractVideoOrSearchQuery(norm, wantsYoutubeVideoPlay);
+
+  // 4a. Site + optional query (or browser + site + query/play coalesced into ONE call!)
+  if (
+    matchedSite &&
+    (/\b(?:open|launch|go\s+to|visit|search|find|look\s+up|play|watch)\b/i.test(norm) || Boolean(searchQuery))
+  ) {
+    const doPlay = matchedSite.key === "youtube" && wantsYoutubeVideoPlay && Boolean(searchQuery);
     const args: Record<string, unknown> = {
       site: matchedSite.key,
       ...(searchQuery ? { query: searchQuery } : {}),
+      ...(doPlay ? { play: true, ...(playIndex > 1 ? { index: playIndex } : {}) } : {}),
       ...(browser ? { browser } : {}),
     };
     const res = await callIncuReversible("open_url", args);
     const inBrowser = browser ? ` in ${browser}` : "";
-    const reply = res.ok
+    let reply = res.ok
       ? searchQuery
-        ? `Searching ${matchedSite.label} for ${searchQuery}${inBrowser}.`
+        ? doPlay
+          ? `Playing ${searchQuery} on ${matchedSite.label}${inBrowser}.`
+          : `Searching ${matchedSite.label} for ${searchQuery}${inBrowser}.`
         : `Opened ${matchedSite.label}${inBrowser}.`
       : `Could not open ${matchedSite.label}: ${res.text}`;
+    if (res.ok && doPlay) {
+      try {
+        const parsed = JSON.parse(res.text) as { video_title?: string; played_video?: boolean };
+        if (parsed.played_video && parsed.video_title) {
+          reply = `Playing "${parsed.video_title}" on ${matchedSite.label}${inBrowser}.`;
+        }
+      } catch {
+        // Keep default reply.
+      }
+    }
     return { matched: true, ok: res.ok, reply, toolsUsed: ["incu.open_url"] };
   }
 
-  // 4b. Follow-up search using the ALREADY-ACTIVE site/browser session (e.g. Turn 1 "open Chrome & YouTube", Turn 2 "search xyz movie")
+  // 4b. Follow-up search or play using the ALREADY-ACTIVE site/browser session (e.g. Turn 1 "open Chrome & YouTube", Turn 2 "search xyz movie" or "play xyz")
   if (searchQuery && isIncuSessionActive()) {
     const sess = getIncuSession();
     const targetSite =
       sess.activeSite && SEARCHABLE_SITES.has(sess.activeSite) ? sess.activeSite : "google";
     const siteLabel =
       SITE_KEYWORDS.find(([, key]) => key === targetSite)?.[2] ?? targetSite;
+    const doPlay = targetSite === "youtube" && wantsYoutubeVideoPlay;
     const args: Record<string, unknown> = {
       site: targetSite,
       query: searchQuery,
+      ...(doPlay ? { play: true, ...(playIndex > 1 ? { index: playIndex } : {}) } : {}),
       ...(browser ? { browser } : {}),
     };
     const res = await callIncuReversible("open_url", args);
     const inBrowser = browser ? ` in ${browser}` : "";
     const reply = res.ok
-      ? `Searching ${siteLabel} for ${searchQuery}${inBrowser}.`
+      ? doPlay
+        ? `Playing ${searchQuery} on ${siteLabel}${inBrowser}.`
+        : `Searching ${siteLabel} for ${searchQuery}${inBrowser}.`
       : `Could not search ${siteLabel}: ${res.text}`;
     return { matched: true, ok: res.ok, reply, toolsUsed: ["incu.open_url"] };
   }

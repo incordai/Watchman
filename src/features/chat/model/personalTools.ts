@@ -199,6 +199,7 @@ export interface WatchmanActionCall {
     | "folders_move"
     | "computer_open_app"
     | "computer_open_url"
+  | "computer_web_action"
     | "watchman_browser_open"
     | "watchman_browser_read"
     | "watchman_browser_act"
@@ -1304,7 +1305,11 @@ export async function fetchPersonalContextWithData(
       '{"tool":"worktrees_create","args":{"project":"watchman","branch":"feat/my-branch","base":"HEAD"}}',
       '{"tool":"folders_move","args":{"project":"watchman","session_id":"<id>","new_folder_name":"Research"}}',
       '{"tool":"computer_open_app","args":{"name":"Watchman Browser"}}',
-      '{"tool":"computer_open_url","args":{"site":"youtube","query":"BTC analysis","browser":"Watchman Browser"}}',
+      '{"tool":"computer_open_url","args":{"site":"youtube","query":"BTC analysis","play":true,"browser":"Watchman Browser"}}',
+      '{"tool":"computer_web_action","args":{"action":"play_video","index":2}}',
+      '{"tool":"computer_web_action","args":{"action":"read_comments","limit":6}}',
+      '{"tool":"computer_web_action","args":{"action":"comment","text":"Great breakdown!","submit":true}}',
+      '{"tool":"computer_web_action","args":{"action":"player_control","command":"pause"}}',
       '{"tool":"watchman_browser_open","args":{"site":"google","query":"BTC price today"}}',
       '{"tool":"watchman_browser_read","args":{}}',
       '{"tool":"watchman_browser_act","args":{"action":"click","text":"Sign in"}}',
@@ -1730,6 +1735,7 @@ const ALLOWED_ACTIONS = new Set<WatchmanActionCall["tool"]>([
   "folders_move",
   "computer_open_app",
   "computer_open_url",
+  "computer_web_action",
   "watchman_browser_open",
   "watchman_browser_read",
   "watchman_browser_act",
@@ -2032,7 +2038,12 @@ export async function runWatchmanActionCalls(
           ...(typeof call.args.site === "string" ? { site: call.args.site } : {}),
           ...(typeof call.args.query === "string" ? { query: call.args.query } : {}),
           ...(typeof call.args.browser === "string" ? { browser: call.args.browser } : {}),
+          ...(typeof call.args.play === "boolean" ? { play: call.args.play } : {}),
+          ...(typeof call.args.index === "number" ? { index: call.args.index } : {}),
         });
+        if (!res.ok) throw new Error(res.text);
+      } else if (call.tool === "computer_web_action") {
+        const res = await callIncuTool("web_action", call.args);
         if (!res.ok) throw new Error(res.text);
       } else if (call.tool === "watchman_browser_open") {
         const res = await callIncuReversible("watchman_browser_open", call.args);

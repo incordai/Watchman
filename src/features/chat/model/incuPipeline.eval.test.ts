@@ -301,4 +301,124 @@ describe("chained FIFO Incu pipeline, quiet computer-use mode, Haru prewarm & VA
     expect(undone.ok).toBe(true);
     expect(events.at(-1)).toEqual({ op: "close", args: ["wm-tab-1"] });
   });
+
+  it("handles direct YouTube video play, 1st/2nd/next video, reading comments, commenting, and player controls", async () => {
+    const calls: Array<{ tool: string; args: Record<string, unknown> }> = [];
+    setIncuTestDriver(async (tool, args) => {
+      calls.push({ tool, args });
+      if (tool === "web_action" && args.action === "read_comments") {
+        return {
+          ok: true,
+          content: [
+            {
+              type: "text",
+              text: JSON.stringify({
+                ok: true,
+                title: "Inception Trailer",
+                comments: [
+                  { author: "@nolanfan", likes: "11K", text: "Still a masterpiece!" },
+                  { author: "@cinema", likes: "4K", text: "Hans Zimmer score hits hard." },
+                ],
+              }),
+            },
+          ],
+        };
+      }
+      if (tool === "web_action" && args.action === "play_video") {
+        return {
+          ok: true,
+          content: [
+            {
+              type: "text",
+              text: JSON.stringify({
+                ok: true,
+                index: args.index ?? 2,
+                title: "Inception Official Trailer #2",
+                url: "https://www.youtube.com/watch?v=8hP9D6kZseM",
+              }),
+            },
+          ],
+        };
+      }
+      if (tool === "web_action" && args.action === "comment") {
+        return {
+          ok: true,
+          content: [
+            {
+              type: "text",
+              text: JSON.stringify({
+                ok: true,
+                method: "browser_js",
+                submitted: args.submit === true,
+                text: args.text,
+              }),
+            },
+          ],
+        };
+      }
+      return {
+        ok: true,
+        content: [
+          {
+            type: "text",
+            text: JSON.stringify({
+              opened: true,
+              played_video: args.play === true,
+              video_id: "YoHD9XEInc0",
+              video_title: "Inception (2010) Official Trailer #1",
+              url: "https://www.youtube.com/watch?v=YoHD9XEInc0",
+              browser: args.browser ?? "Google Chrome",
+            }),
+          },
+        ],
+      };
+    });
+
+    const playDirect = await tryFastIncuPlan("search and open video inception in youtube in chrome");
+    expect(playDirect.matched).toBe(true);
+    expect(playDirect.ok).toBe(true);
+    expect(calls[0]).toEqual({
+      tool: "open_url",
+      args: { site: "youtube", query: "inception", play: true, browser: "Google Chrome" },
+    });
+    expect(playDirect.reply).toContain("Playing");
+
+    const playSecond = await tryFastIncuPlan("play second video");
+    expect(playSecond.matched).toBe(true);
+    expect(calls[1]).toEqual({
+      tool: "web_action",
+      args: { action: "play_video", index: 2, browser: "Google Chrome" },
+    });
+
+    const playFirst = await tryFastIncuPlan("play first video");
+    expect(playFirst.matched).toBe(true);
+    expect(calls[2]).toEqual({
+      tool: "web_action",
+      args: { action: "play_video", index: 1, browser: "Google Chrome" },
+    });
+
+    const readComments = await tryFastIncuPlan("check comments of this video");
+    expect(readComments.matched).toBe(true);
+    expect(calls[3]).toEqual({
+      tool: "web_action",
+      args: { action: "read_comments", limit: 6, browser: "Google Chrome" },
+    });
+    expect(readComments.reply).toContain("@nolanfan");
+    expect(readComments.reply).toContain("Still a masterpiece!");
+
+    const postComment = await tryFastIncuPlan("post comment awesome video on this video");
+    expect(postComment.matched).toBe(true);
+    expect(calls[4]).toEqual({
+      tool: "web_action",
+      args: { action: "comment", text: "awesome video", submit: true, browser: "Google Chrome" },
+    });
+    expect(postComment.reply).toContain('Posted comment "awesome video"');
+
+    const pause = await tryFastIncuPlan("pause video");
+    expect(pause.matched).toBe(true);
+    expect(calls[5]).toEqual({
+      tool: "web_action",
+      args: { action: "player_control", command: "pause", browser: "Google Chrome" },
+    });
+  });
 });
