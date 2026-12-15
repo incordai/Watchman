@@ -72,10 +72,10 @@ export const DEFAULTS: SegmenterOptions = {
   // 500, was 300 (the owner, 2026-11-11: the first words were lost): a soft or unvoiced
   // start before the first voiced frame is kept.
   preRollMs: 500,
-  minLevel: 0.005,
-  aboveFloor: 2.4,
+  minLevel: 0.008,
+  aboveFloor: 2.9,
   floorWindowMs: 2_000,
-  voicing: 0.44,
+  voicing: 0.48,
   minPitchHz: 70,
   maxPitchHz: 400,
 };

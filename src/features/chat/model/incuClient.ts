@@ -85,6 +85,9 @@ export interface IncuSessionState {
   activeApp: string | null;
   activeBrowser: string | null;
   activeSite: string | null;
+  activeWindowId: string | null;
+  activeWindowTitle: string | null;
+  windowIdsByApp: Record<string, string>;
   lastUrl: string | null;
   lastFolder: string | null;
   lastActionAt: number;
@@ -94,6 +97,9 @@ let incuSession: IncuSessionState = {
   activeApp: null,
   activeBrowser: null,
   activeSite: null,
+  activeWindowId: null,
+  activeWindowTitle: null,
+  windowIdsByApp: {},
   lastUrl: null,
   lastFolder: null,
   lastActionAt: 0,
@@ -149,12 +155,15 @@ export function getIncuSession(now = Date.now()): IncuSessionState {
       activeApp: null,
       activeBrowser: null,
       activeSite: null,
+      activeWindowId: null,
+      activeWindowTitle: null,
+      windowIdsByApp: {},
       lastUrl: null,
       lastFolder: null,
       lastActionAt: 0,
     };
   }
-  return { ...incuSession };
+  return { ...incuSession, windowIdsByApp: { ...incuSession.windowIdsByApp } };
 }
 
 export function isIncuSessionActive(windowMs = 2 * 60_000, now = Date.now()): boolean {
@@ -166,10 +175,112 @@ export function resetIncuSession(): void {
     activeApp: null,
     activeBrowser: null,
     activeSite: null,
+    activeWindowId: null,
+    activeWindowTitle: null,
+    windowIdsByApp: {},
     lastUrl: null,
     lastFolder: null,
     lastActionAt: 0,
   };
+}
+
+/** Whether `raw` already looks like a real OS window ID (`pid.number`, numeric HWND, or `x11:0x...`). */
+export function isNumericWindowId(raw: string): boolean {
+  const s = raw.trim();
+  return /^\d+\.\d+$/.test(s) || /^\d+$/.test(s) || /^x11:0x[0-9a-f]+$/i.test(s);
+}
+
+interface ParsedIncuWindow {
+  id: string;
+  app: string;
+  title: string;
+  focused: boolean;
+}
+
+/** Extracts window records from `incu` `list_windows` JSON or formatted text output. */
+export function parseIncuWindowList(text: string): ParsedIncuWindow[] {
+  const out: ParsedIncuWindow[] = [];
+  const trimmed = text.trim();
+  if (!trimmed) return out;
+  try {
+    const parsed = JSON.parse(trimmed) as unknown;
+    const rows = Array.isArray(parsed)
+      ? parsed
+      : parsed && typeof parsed === "object" && Array.isArray((parsed as { windows?: unknown[] }).windows)
+        ? (parsed as { windows: unknown[] }).windows
+        : [];
+    for (const row of rows) {
+      if (!row || typeof row !== "object") continue;
+      const r = row as Record<string, unknown>;
+      const id = typeof r.id === "string" ? r.id.trim() : typeof r.id === "number" ? String(r.id) : "";
+      if (!id) continue;
+      out.push({
+        id,
+        app: typeof r.app === "string" ? r.app.trim() : "",
+        title: typeof r.title === "string" ? r.title.trim() : "",
+        focused: r.focused === true,
+      });
+    }
+    if (out.length > 0) return out;
+  } catch {
+    // Fall through to plain-text line parsing.
+  }
+  for (const line of trimmed.split(/\r?\n/)) {
+    // Matches lines like: `36018.4211  Google Chrome — YouTube [focused]` or `[36018.4211] Google Chrome: YouTube`
+    const m = line.match(/^\s*\[?(\d+\.\d+|\d+|x11:0x[0-9a-f]+)\]?\s+(.+?)(?:\s+[—–:-]\s+(.*))?$/i);
+    if (!m) continue;
+    const id = m[1].trim();
+    const focused = /\bfocused\b|\*/i.test(line);
+    const app = (m[2] || "").replace(/\[focused\]|\(focused\)/gi, "").trim();
+    const title = (m[3] || "").replace(/\[focused\]|\(focused\)/gi, "").trim();
+    out.push({ id, app, title, focused });
+  }
+  return out;
+}
+
+function recordWindowEntries(windows: ParsedIncuWindow[], preferredApp?: string | null): ParsedIncuWindow | null {
+  let matched: ParsedIncuWindow | null = null;
+  const targetLc = (preferredApp || "").trim().toLowerCase();
+  for (const w of windows) {
+    const appKey = w.app.toLowerCase();
+    if (appKey) {
+      incuSession.windowIdsByApp[appKey] = w.id;
+      const browser = detectBrowserName(w.app);
+      if (browser) incuSession.windowIdsByApp[browser.toLowerCase()] = w.id;
+    }
+    if (targetLc) {
+      const appMatch = appKey === targetLc || appKey.includes(targetLc) || targetLc.includes(appKey);
+      const titleMatch = w.title.toLowerCase().includes(targetLc);
+      if (appMatch || titleMatch) {
+        if (!matched || w.focused) matched = w;
+      }
+    }
+  }
+  if (!matched && !targetLc) {
+    matched = windows.find((w) => w.focused) ?? windows[0] ?? null;
+  }
+  if (matched) {
+    incuSession.activeWindowId = matched.id;
+    incuSession.activeWindowTitle = matched.title || matched.app || null;
+    if (matched.app) incuSession.activeApp = matched.app;
+  }
+  return matched;
+}
+
+function lookupSavedWindowId(query: string): string | null {
+  const needle = query.trim().toLowerCase();
+  if (!needle) return null;
+  const canonical = detectBrowserName(query)?.toLowerCase();
+  if (canonical && incuSession.windowIdsByApp[canonical]) {
+    return incuSession.windowIdsByApp[canonical];
+  }
+  if (incuSession.windowIdsByApp[needle]) {
+    return incuSession.windowIdsByApp[needle];
+  }
+  for (const [appKey, id] of Object.entries(incuSession.windowIdsByApp)) {
+    if (appKey.includes(needle) || needle.includes(appKey)) return id;
+  }
+  return null;
 }
 
 /** 1-line active desktop session hint injected on Computer-Use turns so follow-ups stay connected. */
@@ -180,10 +291,12 @@ export function formatIncuSessionBlock(now = Date.now()): string {
   if (s.activeBrowser) parts.push(`browser="${s.activeBrowser}"`);
   if (s.activeSite) parts.push(`site="${s.activeSite}"`);
   if (s.activeApp && s.activeApp !== s.activeBrowser) parts.push(`app="${s.activeApp}"`);
+  if (s.activeWindowId) parts.push(`window_id="${s.activeWindowId}"`);
+  if (s.activeWindowTitle) parts.push(`window_title="${s.activeWindowTitle}"`);
   if (s.lastUrl) parts.push(`last_url="${s.lastUrl}"`);
   if (s.lastFolder) parts.push(`folder="${s.lastFolder}"`);
   if (parts.length === 0) return "";
-  return `Active Incu desktop session (keep chained follow-ups in this SAME browser/site/app unless the user names another): ${parts.join(", ")}.`;
+  return `Active Incu desktop session (keep chained follow-ups in this SAME browser/site/app and pass window_id when inspecting or clicking UI): ${parts.join(", ")}.`;
 }
 
 function updateIncuSessionFromCall(
@@ -220,12 +333,58 @@ function updateIncuSessionFromCall(
     } catch {
       if (typeof args.url === "string" && args.url.trim()) incuSession.lastUrl = args.url.trim();
     }
+  } else if (tool === "list_windows") {
+    recordWindowEntries(parseIncuWindowList(responseText));
+  } else if (tool === "focus_window" && typeof args.window === "string" && isNumericWindowId(args.window)) {
+    incuSession.activeWindowId = args.window.trim();
   } else if (
     (tool === "file_list" || tool === "file_organize") &&
     typeof (args.folder ?? args.path) === "string"
   ) {
     const folder = String(args.folder ?? args.path).trim();
     if (folder) incuSession.lastFolder = folder;
+  }
+}
+
+const WINDOW_TARGETING_TOOLS = new Set([
+  "ui_tree",
+  "focus_window",
+  "screenshot",
+  "find_element",
+  "click_element",
+  "type_in_element",
+  "scroll",
+  "wait_for",
+]);
+
+async function invokeIncuRaw(
+  tool: string,
+  args: Record<string, unknown>,
+): Promise<{ ok: boolean; text: string; raw: IncuCallResponse }> {
+  const raw = testOverrideCaller
+    ? await testOverrideCaller(tool, args)
+    : await invoke<IncuCallResponse>("incu_call", {
+        tool,
+        arguments: args,
+      });
+  const text = incuResponseText(raw);
+  const failed = raw?.ok === false || raw?.isError === true;
+  if (failed) {
+    return { ok: false, text: text || `incu tool '${tool}' failed`, raw };
+  }
+  return { ok: true, text, raw };
+}
+
+async function refreshIncuWindowId(preferredApp?: string | null): Promise<string | null> {
+  try {
+    const res = await invokeIncuRaw("list_windows", {});
+    if (!res.ok) return null;
+    const windows = parseIncuWindowList(res.text);
+    if (windows.length === 0) return null;
+    const matched = recordWindowEntries(windows, preferredApp);
+    return matched?.id ?? (preferredApp ? lookupSavedWindowId(preferredApp) : incuSession.activeWindowId);
+  } catch {
+    return null;
   }
 }
 
@@ -285,8 +444,8 @@ async function callIncuToolRaw(
 ): Promise<{ ok: boolean; text: string; raw: IncuCallResponse }> {
   // Carry forward active browser & searchable site automatically when omitted in follow-up calls
   const effectiveArgs: Record<string, unknown> = { ...argumentsObj };
+  const sess = getIncuSession();
   if (tool === "open_url") {
-    const sess = getIncuSession();
     if (!effectiveArgs.browser && sess.activeBrowser) {
       effectiveArgs.browser = sess.activeBrowser;
     }
@@ -294,19 +453,47 @@ async function callIncuToolRaw(
       effectiveArgs.site = sess.activeSite;
     }
   }
-  const raw = testOverrideCaller
-    ? await testOverrideCaller(tool, effectiveArgs)
-    : await invoke<IncuCallResponse>("incu_call", {
-        tool,
-        arguments: effectiveArgs,
-      });
-  const text = incuResponseText(raw);
-  const failed = raw?.ok === false || raw?.isError === true;
-  if (failed) {
-    return { ok: false, text: text || `incu tool '${tool}' failed`, raw };
+
+  // Auto-resolve friendly app/window names (e.g. "Google Chrome") or omitted window args to real OS window IDs.
+  let requestedWindowHint: string | null = null;
+  if (WINDOW_TARGETING_TOOLS.has(tool)) {
+    const rawWin = typeof effectiveArgs.window === "string" ? effectiveArgs.window.trim() : "";
+    if (rawWin && !isNumericWindowId(rawWin)) {
+      requestedWindowHint = rawWin;
+      const resolved = lookupSavedWindowId(rawWin) ?? (await refreshIncuWindowId(rawWin));
+      if (resolved) {
+        effectiveArgs.window = resolved;
+      }
+    } else if (!rawWin && (tool === "ui_tree" || tool === "focus_window") && sess.activeWindowId) {
+      effectiveArgs.window = sess.activeWindowId;
+    }
   }
-  updateIncuSessionFromCall(tool, effectiveArgs, text);
-  return { ok: true, text, raw };
+
+  let res = await invokeIncuRaw(tool, effectiveArgs);
+
+  // If a cached window_id went stale ("not open any more"), refresh list_windows once and retry.
+  if (!res.ok && WINDOW_TARGETING_TOOLS.has(tool) && /not open any more|not a window id/i.test(res.text)) {
+    const hint = requestedWindowHint || sess.activeBrowser || sess.activeApp;
+    const freshId = await refreshIncuWindowId(hint);
+    if (freshId && freshId !== effectiveArgs.window) {
+      effectiveArgs.window = freshId;
+      res = await invokeIncuRaw(tool, effectiveArgs);
+    }
+  }
+
+  if (!res.ok) {
+    return res;
+  }
+
+  updateIncuSessionFromCall(tool, effectiveArgs, res.text);
+
+  // Immediately record the opened app/browser's window ID so follow-up UI tools (ui_tree, focus, click) always have it.
+  if (!testOverrideCaller && (tool === "open_app" || tool === "open_url")) {
+    const preferred = incuSession.activeBrowser || incuSession.activeApp;
+    void refreshIncuWindowId(preferred);
+  }
+
+  return res;
 }
 
 /** Call any `incu` desktop tool over Watchman's supervised FIFO queue → Tauri → loopback HTTP bridge. */

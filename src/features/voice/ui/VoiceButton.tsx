@@ -321,37 +321,48 @@ function handleDictationText(text: string, deps: DictationFlowDeps) {
       return;
     }
     const echo = isVoiceEcho(text, saidRecently(), wordsBeingSaid());
-    // Full-duplex non-echo barge-in & Haru background queuing while Uma is speaking:
-    // 1. Computer-use follow-ups ("open YouTube", "search xyz movie", "undo") immediately
-    //    barge in, silence non-essential speech, and run in the FIFO Incu queue.
-    // 2. Non-echo multi-word follow-up questions pre-warm Haru + DNA/topic context in the
-    //    background right away and queue cleanly to send the moment speech finishes.
-    if (handsFree && !echo && !isFillerOnly(text)) {
-      if (isComputerUseRequest(text)) {
-        appLog("voice.barge_in_computer_use", `chars=${text.length}`);
-        stopSpeaking();
-        deps.voiceTalking.current = false;
-        deps.pausedForSpeech.current = false;
-        deps.voiceDoneAt.current = 0;
-        deps.showSendHold();
-        deps.handlers.current.onText(text);
-        deps.unsent.current = false;
-        deps.handlers.current.onSend?.();
+    // Full-duplex text-box dictation: when the owner explicitly clicked the composer
+    // microphone (!handsFree), allow non-echo dictation directly into the text input
+    // simultaneously while TTS is speaking (echo of Uma's own voice is still dropped).
+    if (!handsFree) {
+      if (echo) {
+        appLog("voice.over_voice_dropped", `chars=${text.length} talking=${deps.voiceTalking.current} mic=true echo=true`);
         return;
       }
-      const wordLen = text.trim().split(/\s+/).filter(Boolean).length;
-      if (wordLen >= 3) {
-        appLog("voice.queue_over_speech_haru", `words=${wordLen}`);
-        prewarmQueuedTurn(text);
-        deps.handlers.current.onText(text);
-        deps.unsent.current = true;
-        deps.sendWhenDone.current = true;
-        deps.showSendHold();
-        return;
+      // Fall through to normal text-box dictation below so TTS + dictation work together.
+    } else {
+      // Full-duplex non-echo barge-in & Haru background queuing while Uma is speaking:
+      // 1. Computer-use follow-ups ("open YouTube", "search xyz movie", "undo") immediately
+      //    barge in, silence non-essential speech, and run in the FIFO Incu queue.
+      // 2. Non-echo multi-word follow-up questions pre-warm Haru + DNA/topic context in the
+      //    background right away and queue cleanly to send the moment speech finishes.
+      if (!echo && !isFillerOnly(text)) {
+        if (isComputerUseRequest(text)) {
+          appLog("voice.barge_in_computer_use", `chars=${text.length}`);
+          stopSpeaking();
+          deps.voiceTalking.current = false;
+          deps.pausedForSpeech.current = false;
+          deps.voiceDoneAt.current = 0;
+          deps.showSendHold();
+          deps.handlers.current.onText(text);
+          deps.unsent.current = false;
+          deps.handlers.current.onSend?.();
+          return;
+        }
+        const wordLen = text.trim().split(/\s+/).filter(Boolean).length;
+        if (wordLen >= 3) {
+          appLog("voice.queue_over_speech_haru", `words=${wordLen}`);
+          prewarmQueuedTurn(text);
+          deps.handlers.current.onText(text);
+          deps.unsent.current = true;
+          deps.sendWhenDone.current = true;
+          deps.showSendHold();
+          return;
+        }
       }
+      appLog("voice.over_voice_dropped", `chars=${text.length} talking=${deps.voiceTalking.current} mic=false echo=${echo}`);
+      return;
     }
-    appLog("voice.over_voice_dropped", `chars=${text.length} talking=${deps.voiceTalking.current} mic=${!deps.autoRef.current} echo=${echo}`);
-    return;
   }
   if (deps.voiceModeRef.current && deps.autoRef.current) {
     deps.routerRef.current?.heard(text);
@@ -407,7 +418,7 @@ function createVoiceDictation(deps: DictationFlowDeps): Dictation {
         else deps.armSend();
         deps.updateOwnerTalking();
       },
-      deaf: () => effectPlaying() || (deps.voiceTalking.current && !deps.autoRef.current),
+      deaf: () => effectPlaying(),
       commandWords: () => deps.voiceModeRef.current && deps.autoRef.current,
     },
     () => languageCode(dictationLanguage()),

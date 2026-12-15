@@ -7,6 +7,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   callIncuReversible,
+  callIncuTool,
   formatIncuSessionBlock,
   getIncuSession,
   isComputerUseRequest,
@@ -148,15 +149,48 @@ describe("chained FIFO Incu pipeline, quiet computer-use mode, Haru prewarm & VA
     const silence = (ms: number) => new Float32Array(Math.round((rate * ms) / 1000));
 
     const seg = new PhraseSegmenter();
-    // Start at normal level (0.04), drop to soft trailing syllable (0.0055 peak -> ~0.0039 RMS, below start minLevel 0.005 but above sustain 0.003!), then pause.
+    // Start at normal level (0.04), drop to soft trailing syllable (0.0085 peak -> ~0.006 RMS, below start minLevel 0.008 but above sustain 0.0048!), then pause.
     const out = [
       ...seg.push(silence(400)),
       ...seg.push(tone(450, 0.04)),
-      ...seg.push(tone(250, 0.0055)),
+      ...seg.push(tone(250, 0.0085)),
       ...seg.push(silence(800)),
     ];
     expect(out).toHaveLength(1);
     // Soft trailing 250ms syllable was sustained inside the phrase (speechMs >= 600ms, not cut at 450ms!)
     expect(out[0]!.speechMs).toBeGreaterThanOrEqual(600);
+  });
+
+  it("auto-resolves friendly app names like 'Google Chrome' to saved numeric window_id and remembers it for follow-ups", async () => {
+    const calls: Array<{ tool: string; args: Record<string, unknown> }> = [];
+    setIncuTestDriver(async (tool, args) => {
+      calls.push({ tool, args });
+      if (tool === "list_windows") {
+        return {
+          ok: true,
+          content: [
+            {
+              type: "text",
+              text: JSON.stringify([
+                { id: "36018.4211", app: "Google Chrome", title: "YouTube — Inception", focused: true },
+              ]),
+            },
+          ],
+        };
+      }
+      return { ok: true, content: [{ type: "text", text: "ok" }] };
+    });
+
+    const first = await callIncuTool("ui_tree", { window: "Google Chrome" });
+    expect(first.ok).toBe(true);
+    expect(calls.map((c) => c.tool)).toEqual(["list_windows", "ui_tree"]);
+    expect(calls[1]?.args.window).toBe("36018.4211");
+    expect(getIncuSession().activeWindowId).toBe("36018.4211");
+    expect(formatIncuSessionBlock()).toContain('window_id="36018.4211"');
+
+    // Follow-up ui_tree without explicit window automatically reuses saved activeWindowId without re-listing!
+    await callIncuTool("ui_tree", {});
+    expect(calls).toHaveLength(3);
+    expect(calls[2]?.args.window).toBe("36018.4211");
   });
 });

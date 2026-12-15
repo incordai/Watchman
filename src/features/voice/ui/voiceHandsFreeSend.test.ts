@@ -237,10 +237,11 @@ describe("the send light on the voice buttons", () => {
     await voiceSpeaks(true);
     expect(lights()).toEqual(["wait"]);
     expect(lightLabel()).toBe("AI is speaking — wait to send");
-    // SPEC CHANGED 2026-11-18 (the owner: the AI's spoken reply was typed into the input, "it should never do
-    // it"): words heard over the voice are not typed; a send word alone still queues the send.
+    // SPEC UPDATED 2026-12-15 (the owner: "the text input box do not let me speak when tts is in use,
+    // both this can work in same time"): non-echo dictation types into the input while TTS speaks,
+    // while a spoken "send" still holds until TTS finishes.
     await say("fix the parser");
-    expect(written()).toEqual([]);
+    expect(written()).toEqual(["fix the parser"]);
     await say("send");
     expect(send).not.toHaveBeenCalled();
     expect(lights()).toEqual(["queued"]);
@@ -344,6 +345,21 @@ describe("the owner talking while the voice speaks", () => {
     await say("open YouTube and search inception");
     expect(written()).toEqual(["open YouTube and search inception"]);
     expect(send).toHaveBeenCalledTimes(1);
+  });
+
+  it("allows text-input-box dictation simultaneously while TTS is speaking, while still dropping voice echo", async () => {
+    await act(async () => button("End voice mode").click());
+    await wait(0);
+    await act(async () => button("Dictate").click());
+    await wait(0);
+    await voiceSpeaks(true);
+    voice.said = "Opening your morning summary now.";
+    voice.now = voice.said;
+    expect(mic.events!.deaf?.()).toBe(false);
+    await say("opening your morning summary now");
+    expect(written()).toEqual([]);
+    await say("also open YouTube for me");
+    expect(written()).toEqual(["also open YouTube for me"]);
   });
 
   it("drops the voice heard back just after it is done, but not later", async () => {
