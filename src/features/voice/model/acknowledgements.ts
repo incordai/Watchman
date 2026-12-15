@@ -138,22 +138,27 @@ const prepared = new Map<string, { audio: AudioBuffer | null }>();
 const keyOf = (voice: string, text: string) => `${voice}\u0000${text}`;
 
 /**
- * Makes every line in the engine's voice for the current name, once each, so
- * one plays with no wait. Only when replies are spoken in the engine's voice;
- * a line the engine can't make is tried again next time.
+ * Makes the two immediate conversational acknowledgement lines (`answer` and
+ * `followup`, first line each) in the engine's voice for the current name,
+ * once each, so replies acknowledge with no wait WITHOUT flooding the local
+ * speech engine with 13 back-to-back TTS requests right when the user starts
+ * talking to STT. Only when replies are spoken in the engine's voice; a line
+ * the engine can't make is tried again next time.
  */
 export function warmAcknowledgements(): void {
   watchForChanges();
   const prefs = loadVoicePreferences();
   if (prefs.voiceSource !== "engine") return;
   const voice = prefs.engineVoice;
-  for (const text of acknowledgementLines(firstName(profileSnapshot()))) {
+  const name = firstName(profileSnapshot());
+  const eagerLines = [LINES.answer[0]!(name), LINES.followup[0]!(name)];
+  for (const text of eagerLines) {
     const key = keyOf(voice, text);
     if (prepared.has(key)) continue;
     const entry: { audio: AudioBuffer | null } = { audio: null };
     prepared.set(key, entry);
-    // Made AHEAD: one at a time, and after any sentence to be said now (engineSpeech.ts), so warming all of them as
-    // hands-free opens never holds a reply back (the owner, 2026-11-23).
+    // Made AHEAD: one at a time, and after any sentence to be said now (engineSpeech.ts), so warming
+    // as hands-free opens never holds a reply back (the owner, 2026-11-23).
     prepareSpeech(text, voice, "ahead").then(
       (audio) => {
         entry.audio = audio;

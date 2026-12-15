@@ -946,6 +946,13 @@ async function callIncuToolRaw(
 
   let res = await invokeIncuRaw(tool, effectiveArgs);
 
+  // If a prior Drive action yielded on human mouse/key input, auto-resume once
+  // for this fresh user-initiated request so opening URLs/apps never stalls.
+  if (!res.ok && !testOverrideCaller && /paused:\s*human/i.test(res.text)) {
+    await setIncuModeConfig({ resume_yield: true });
+    res = await invokeIncuRaw(tool, effectiveArgs);
+  }
+
   // If a cached window_id went stale ("not open any more"), refresh list_windows once and retry.
   if (!res.ok && WINDOW_TARGETING_TOOLS.has(tool) && /not open any more|not a window id/i.test(res.text)) {
     const hint = requestedWindowHint || sess.activeBrowser || sess.activeApp;

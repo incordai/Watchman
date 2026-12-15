@@ -95,10 +95,11 @@ describe("the lines made ahead", () => {
       "Let me hand this to my agent, Ravi. I'll get back to you with more.",
       "Let me plan that out for you, Ravi.",
     ]);
-    expect(prepareSpeech).toHaveBeenCalledTimes(lines.length);
-    // SPEC CHANGED, 2026-11-23: made AHEAD, so the engine makes them one at a time after any sentence to be said now
-    // (engineSpeech.ts; engineLane.test.ts).
+    expect(prepareSpeech).toHaveBeenCalledTimes(2);
+    // SPEC CHANGED, 2026-11-23 / 2026-12-15: only the two immediate conversational
+    // lines (answer + followup) warm AHEAD so opening hands-free never floods STT/TTS.
     expect(prepareSpeech).toHaveBeenCalledWith(lines[0], "af_heart", "ahead");
+    expect(prepareSpeech).toHaveBeenCalledWith("Got it Ravi, let me process that.", "af_heart", "ahead");
     // Still being made: not waited for.
     expect(preparedAcknowledgement(lines[0]!)).toBeNull();
     finishers[0]!(audio);
@@ -106,7 +107,7 @@ describe("the lines made ahead", () => {
     expect(preparedAcknowledgement(lines[0]!)).toBe(audio);
     // Warming again makes nothing new.
     warmAcknowledgements();
-    expect(prepareSpeech).toHaveBeenCalledTimes(lines.length);
+    expect(prepareSpeech).toHaveBeenCalledTimes(2);
   });
 
   it("follow the name saved in the profile: a new name is made again, never a fixed one", () => {
