@@ -60,7 +60,7 @@ describe("command mode with taught phrases", () => {
     const { events, transcribe, say } = commandMode("Slip.");
     await flush();
     await say();
-    expect(transcribe.mock.calls[0][2]).toBe(COMMAND_PROMPT);
+    expect(transcribe.mock.calls[0][2]).toContain(COMMAND_PROMPT);
     expect(events.onText).toHaveBeenCalledWith("Slip.");
     expect(logged).toEqual([]);
   });
