@@ -3,8 +3,9 @@
 //
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ComponentProps } from "react";
 import { OverlayNav } from "../../../app/shell/TitleBar";
+import { WorkspaceTitleActions } from "../../../app/shell/TitleBarControls";
 import { WindowControls } from "../../../app/shell/WindowControls";
 import { IS_MAC } from "../../../platform/tauri/platform";
 import { Bot, Building, ChevronRight, Settings } from "../../../shared/ui/icons";
@@ -21,6 +22,8 @@ import {
   type SpacesState,
 } from "../model/spaces";
 import { AgentDialog } from "./AgentDialog";
+import { AgentsStudioView } from "./AgentsStudioView";
+import { CompanyStudioView } from "./CompanyStudioView";
 import { CONNECTOR_ICONS } from "./ConnectorDialog";
 import { applyConnectorPicks } from "./ConnectorToggles";
 import { commitSpaces, ensureSelectionMemory, useSpaces } from "./spacesStore";
@@ -33,6 +36,7 @@ type Props = {
   onToggleSidebar?: () => void;
   /** Opens Settings › Connectors, where connectors are signed in to. */
   onOpenConnectors?: () => void;
+  titleActions?: ComponentProps<typeof WorkspaceTitleActions>;
 };
 
 /** What the top bar names, and the scope the chat talks within, for a selection. */
@@ -46,6 +50,7 @@ function describe(state: SpacesState, selection: SpaceSelection): { trail: strin
     recall: memory.recall,
     chatWindow: false,
   };
+  if (selection.kind === "agents-studio" || selection.kind === "company-studio") return null;
   if (selection.kind === "agent") {
     const agent = state.agents.find((a) => a.id === selection.agentId)!;
     const kind = agentBase(agent.base);
@@ -91,6 +96,7 @@ export function SpacesView({
   onClose,
   onToggleSidebar,
   onOpenConnectors,
+  titleActions,
 }: Props) {
   const spaces = useSpaces();
   const view = describe(spaces, selection);
@@ -106,6 +112,30 @@ export function SpacesView({
     // The key names the selection; the object is new on every render.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectionKey, unregistered]);
+
+  if (selection.kind === "agents-studio") {
+    return (
+      <AgentsStudioView
+        besideRail={besideRail}
+        compactRail={compactRail}
+        onClose={onClose}
+        onToggleSidebar={onToggleSidebar}
+        titleActions={titleActions}
+      />
+    );
+  }
+
+  if (selection.kind === "company-studio") {
+    return (
+      <CompanyStudioView
+        besideRail={besideRail}
+        compactRail={compactRail}
+        onClose={onClose}
+        onToggleSidebar={onToggleSidebar}
+        titleActions={titleActions}
+      />
+    );
+  }
 
   return (
     <div role="region" aria-label={view?.trail.join(" › ") ?? "Agents and companies"} className="flex min-h-0 min-w-0 flex-1 flex-col text-content">

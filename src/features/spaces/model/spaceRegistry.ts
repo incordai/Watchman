@@ -132,6 +132,7 @@ export async function ensureSelectionIds(
   register: Register = registerSpace,
 ): Promise<MintedIds> {
   const minted = new Map<string, string>();
+  if (selection.kind === "agents-studio" || selection.kind === "company-studio") return minted;
   if (selection.kind === "agent") {
     const agent = state.agents.find((a) => a.id === selection.agentId);
     if (agent && !agent.memoryId) minted.set(agent.id, await register(agent.name, "agent"));

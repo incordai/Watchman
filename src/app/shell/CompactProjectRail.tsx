@@ -51,9 +51,13 @@ export type CompactRailProps = {
   onOpenNetwork?: () => void;
   onOpenChat?: () => void;
   onOpenDesign?: () => void;
+  onOpenAgents?: () => void;
+  onOpenCompany?: () => void;
   networkActive: boolean;
   chatActive: boolean;
   designActive?: boolean;
+  agentsActive?: boolean;
+  companyActive?: boolean;
   onOpenSettings?: () => void;
   onTogglePanel?: () => void;
   /** A page's icon while it is open goes back from it instead. */
@@ -172,6 +176,8 @@ function pageActions(p: CompactRailProps) {
     { label: "Network", icon: Globe, open: p.onOpenNetwork, active: p.networkActive, optional: true },
     { label: "Chat", icon: MessageSquare, open: p.onOpenChat, active: p.chatActive, optional: true },
     { label: "Design", icon: Palette, open: p.onOpenDesign, active: Boolean(p.designActive), optional: true },
+    { label: "Agents", icon: Bot, open: p.onOpenAgents, active: Boolean(p.agentsActive), optional: true },
+    { label: "Company", icon: Building, open: p.onOpenCompany, active: Boolean(p.companyActive), optional: true },
   ].filter((page) => !page.optional || page.open);
 }
 
@@ -229,11 +235,9 @@ export function CompactProjectRail(p: CompactRailProps) {
             onClick={action(page.active, page.open)}
           />
         ))}
-        {/* The full rail's lists, which need its width: each opens the rail, where its list is. */}
+        {/* The full rail's project list, which needs its width: opens the rail. */}
         <span aria-hidden className="my-0.5 h-px w-5 bg-stroke" />
         <CompactRailAction label="Projects" icon={Folder} onClick={p.onTogglePanel} />
-        <CompactRailAction label="Agents" icon={Bot} onClick={p.onTogglePanel} />
-        <CompactRailAction label="Companies" icon={Building} onClick={p.onTogglePanel} />
       </div>
       <div className="flex w-full shrink-0 flex-col items-center gap-1 py-1.5">
         {/* Light or dark, just above Settings while the rail is folded (the

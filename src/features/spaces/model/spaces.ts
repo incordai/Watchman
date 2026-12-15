@@ -102,8 +102,10 @@ export interface SpacesState {
   companies: Company[];
 }
 
-/** What the main view shows: one agent, or a company as a whole or one department of it. */
+/** What the main view shows: one agent, a company/department, or the full Agents / Company studio pages. */
 export type SpaceSelection =
+  | { kind: "agents-studio" }
+  | { kind: "company-studio" }
   | { kind: "agent"; agentId: string }
   | { kind: "company"; companyId: string; departmentId: string | null };
 
@@ -133,6 +135,7 @@ export interface SelectionMemory {
 }
 
 export function selectionMemory(state: SpacesState, selection: SpaceSelection): SelectionMemory | null {
+  if (selection.kind === "agents-studio" || selection.kind === "company-studio") return null;
   if (selection.kind === "agent") {
     const agent = state.agents.find((a) => a.id === selection.agentId);
     if (!agent) return null;
@@ -157,6 +160,8 @@ function whole(scopes: (MemoryScope | null)[]): SelectionMemory {
 
 /** The local chat index a selection keeps its chats in, one per agent / company / department. */
 export function selectionStoreKey(selection: SpaceSelection): string {
+  if (selection.kind === "agents-studio") return "watchman.studio.agents.v1";
+  if (selection.kind === "company-studio") return "watchman.studio.company.v1";
   return selection.kind === "agent"
     ? `watchman.chat.agent.${selection.agentId}.v1`
     : `watchman.chat.company.${selection.companyId}.${selection.departmentId ?? "all"}.v1`;
@@ -168,6 +173,8 @@ export function selectionStoreKey(selection: SpaceSelection): string {
  * `listMemoryChats`).
  */
 export function selectionChatPrefix(selection: SpaceSelection): string {
+  if (selection.kind === "agents-studio") return "wstudio-agents-";
+  if (selection.kind === "company-studio") return "wstudio-company-";
   return selection.kind === "agent"
     ? `wagent-${selection.agentId}-`
     : `wco-${selection.companyId}-${selection.departmentId ?? "all"}-`;

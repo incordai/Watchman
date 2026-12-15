@@ -4,6 +4,8 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
 import {
+  Bot,
+  Building,
   Inbox,
   Plus,
   Search,
@@ -83,7 +85,6 @@ import { useNotificationProjects } from "../../features/notifications/hooks/useN
 import { GithubStarPrompt } from "./GithubStarPrompt";
 import { useProjectMenu } from "./useProjectMenu";
 import type { SpaceSelection } from "../../features/spaces/model/spaces";
-import { SpacesRailSections } from "../../features/spaces/ui/SpacesRailSections";
 import {
   ProjectGroupSection,
   ProjectSection,
@@ -309,6 +310,18 @@ function railMenuItems(p: Props, openInboxMenu: (x: number, y: number) => void):
     ...optional("Network", Globe, p.onOpenNetwork, p.networkActive),
     ...optional("Chat", MessageSquare, p.onOpenChat, p.chatActive),
     ...optional("Design", Palette, p.onOpenDesign, p.designActive),
+    ...optional(
+      "Agents",
+      Bot,
+      p.onOpenSpace ? () => p.onOpenSpace?.({ kind: "agents-studio" }) : undefined,
+      p.spaceSelection?.kind === "agents-studio" || p.spaceSelection?.kind === "agent",
+    ),
+    ...optional(
+      "Company",
+      Building,
+      p.onOpenSpace ? () => p.onOpenSpace?.({ kind: "company-studio" }) : undefined,
+      p.spaceSelection?.kind === "company-studio" || p.spaceSelection?.kind === "company",
+    ),
   ];
 }
 
@@ -594,13 +607,11 @@ export function ProjectRail(props: Props) {
     () => (worktreeAgents ? { agents: worktreeAgents, activeSessionId, onSelectAgent } : null),
     [worktreeAgents, activeSessionId, onSelectAgent],
   );
-  // The three sections in the order the owner dragged them to, the empty ones
-  // last (`useRailSectionPlaces.ts`). Agents and Companies say when they are empty.
-  const [spacesEmpty, setSpacesEmpty] = useState({ agents: false, companies: false });
   const { view } = rail;
   const places = useRailSectionPlaces({
     projects: view.pinned.length === 0 && !view.hasProjects && view.projectGroups.length === 0,
-    ...spacesEmpty,
+    agents: true,
+    companies: true,
   });
 
   return (
@@ -663,17 +674,6 @@ export function ProjectRail(props: Props) {
                 <RailProjects {...rail.view} />
               </RailList>
             </RailSectionFrame>
-            {props.onOpenSpace ? (
-              <SpacesRailSections
-                selection={props.spaceSelection ?? null}
-                capped={!phone}
-                places={phone ? undefined : { agents: places.agents, companies: places.companies }}
-                onEmpty={setSpacesEmpty}
-                onOpen={props.onOpenSpace}
-                onManageCompanies={props.onManageCompanies}
-                onOpenConnectors={props.onOpenConnectors}
-              />
-            ) : null}
           </div>
           {/* No "Working" list here (the owner, 2026-10-26): running sessions
               are tabs in the title bar, every project's (`App.tsx`

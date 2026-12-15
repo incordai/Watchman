@@ -178,6 +178,7 @@ function WorkspaceKeptViews({ model }: { model: WorkspaceModel }) {
             onClose={pageAndKeys.onLeaveSpace}
             onToggleSidebar={pageAndKeys.onToggleSidebar}
             onOpenConnectors={pageAndKeys.onOpenConnectors}
+            titleActions={titleActions}
           />
         ) : null}
       </KeptOpen>

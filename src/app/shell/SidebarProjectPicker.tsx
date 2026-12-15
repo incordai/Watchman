@@ -4,7 +4,9 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
 import {
+  Bot,
   Brain,
+  Building,
   Globe,
   Inbox,
   MessageSquare,
@@ -75,6 +77,8 @@ export type SidebarProjectPickerProps = {
   onOpenNetwork?: () => void;
   onOpenChat?: () => void;
   onOpenDesign?: () => void;
+  onOpenAgents?: () => void;
+  onOpenCompany?: () => void;
   searchActive?: boolean;
   inboxActive?: boolean;
   notesActive?: boolean;
@@ -83,6 +87,8 @@ export type SidebarProjectPickerProps = {
   networkActive?: boolean;
   chatActive?: boolean;
   designActive?: boolean;
+  agentsActive?: boolean;
+  companyActive?: boolean;
   inboxUnseen?: boolean;
 };
 
@@ -95,6 +101,8 @@ function pageButtons(p: SidebarProjectPickerProps) {
     { label: "Network", icon: Globe, open: p.onOpenNetwork, active: p.networkActive ?? false },
     { label: "Chat", icon: MessageSquare, open: p.onOpenChat, active: p.chatActive ?? false },
     { label: "Design", icon: Palette, open: p.onOpenDesign, active: p.designActive ?? false },
+    { label: "Agents", icon: Bot, open: p.onOpenAgents, active: p.agentsActive ?? false },
+    { label: "Company", icon: Building, open: p.onOpenCompany, active: p.companyActive ?? false },
   ].flatMap((page) => (page.open ? [{ ...page, open: page.open }] : []));
 }
 

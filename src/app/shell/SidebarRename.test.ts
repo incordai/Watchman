@@ -180,18 +180,15 @@ describe("the phone drawer's top", () => {
     act(() => render());
   }
 
-  it("on a phone has the Project, Agent and Company menus and no row that opens the rail as a second drawer", () => {
+  it("on a phone has the Project picker plus direct Agents and Company page buttons and no row that opens the rail as a second drawer", () => {
     drawer(true);
     expect(back()).toBeUndefined();
-    expect(named("Agent")).toBeDefined();
+    expect(named("Agents")).toBeDefined();
     expect(named("Company")).toBeDefined();
-    // Agent ▾ lists your agents, as the desktop rail's Agents section does; the
-    // sessions at work are the footer's Workers (`app/mobile/PhoneWorkers.tsx`),
-    // not this menu (the owner, 2026-10-28).
-    act(() => named("Agent")!.click());
-    const menu = document.querySelector('[aria-label="Agents"]')!.textContent ?? "";
-    expect(menu).toContain("Agents");
-    expect(menu).not.toContain("Fix the quote check");
+    act(() => named("Agents")!.click());
+    expect(props.onOpenSpace).toHaveBeenCalledWith({ kind: "agents-studio" });
+    act(() => named("Company")!.click());
+    expect(props.onOpenSpace).toHaveBeenCalledWith({ kind: "company-studio" });
   });
 
   it("on a phone slides the drawer away once a session is picked, even the one already open", () => {
@@ -1631,17 +1628,13 @@ describe("collapsed rail Inbox actions", () => {
       "Notes",
       "Automations",
       "Projects",
-      "Agents",
-      "Companies",
       // Light or dark, just above Settings while folded (the owner, 2026-10-26).
       "Switch to light",
       "Settings",
     ]);
-    // Projects, Agents and Companies open the full rail, where their lists are.
-    for (const label of ["Projects", "Agents", "Companies"]) {
-      act(() => rail.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!.click());
-    }
-    expect(props.onToggleProjectRail).toHaveBeenCalledTimes(3);
+    // Projects opens the full rail, where its list is.
+    act(() => rail.querySelector<HTMLButtonElement>('button[aria-label="Projects"]')!.click());
+    expect(props.onToggleProjectRail).toHaveBeenCalledTimes(1);
     vi.mocked(props.onToggleProjectRail!).mockClear();
     // Only the menu: the workspace's tabs stay in the second panel, project or no project.
     expect(rail.querySelector('[role="tablist"]')).toBeNull();

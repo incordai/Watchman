@@ -14,7 +14,7 @@
  */
 
 import { playPrepared, prepareSpeech, speak, stopSpeaking, subscribeSpeaking } from "../../voice/model/speech";
-import { sentences } from "../../voice/model/speakable";
+import { sayableText, sentences } from "../../voice/model/speakable";
 import { loadVoicePreferences } from "../../voice/model/voicePreferences";
 import type { DocCardItem, NewsCardItem, RadarChartAsset } from "./chatCardsData";
 import type { ActivityCard } from "./inagentClient";
@@ -71,6 +71,18 @@ function cleanSpokenPiece(raw: string | undefined | null): string {
     .trim();
 }
 
+function trimToCompleteSentence(text: string, maxChars: number): string {
+  if (text.length <= maxChars) return text;
+  const parts = sentences(text);
+  let out = "";
+  for (const part of parts) {
+    const next = out ? `${out} ${part}` : part;
+    if (next.length > maxChars && out) break;
+    out = next;
+  }
+  return out || text.slice(0, maxChars).trimEnd();
+}
+
 /** Build the complete, natural spoken AI conclusion for any card (zero raw URLs or messy symbols). */
 export function buildCardVoiceSummary(params: {
   card: ActivityCard;
@@ -85,11 +97,11 @@ export function buildCardVoiceSummary(params: {
   const { card, executiveSummary, subject, cleanBody, calendarSlots, charts = [], news = [], docs = [] } = params;
   // 1. Prefer the backend's unified one-call AI spoken conclusion (`card.meta.voice_summary`)
   //    which already weaves weather + BTC/markets + top news + full DNA health/life tips + inbox
-  //    into one warm, natural voice briefing — never append raw headline/bullet dumps on top of it!
+  //    into one warm, natural voice briefing — never clip mid-sentence!
   const metaRec = card.meta && typeof card.meta === "object" ? (card.meta as Record<string, unknown>) : null;
   const aiVoiceSummary = typeof metaRec?.voice_summary === "string" ? cleanSpokenPiece(metaRec.voice_summary) : "";
   if (aiVoiceSummary.length >= 24) {
-    return aiVoiceSummary.length > 760 ? `${aiVoiceSummary.slice(0, 757).trimEnd()}...` : aiVoiceSummary;
+    return trimToCompleteSentence(aiVoiceSummary, 1400);
   }
 
   const parts: string[] = [];
@@ -145,52 +157,53 @@ export function buildCardVoiceSummary(params: {
   }
 
   const joined = parts.join(" ").replace(/\.\s*\./g, ".").replace(/\s+/g, " ").trim();
-  return joined.length > 560 ? `${joined.slice(0, 557).trimEnd()}...` : joined;
+  return trimToCompleteSentence(joined, 1200);
 }
 
 function concatAudioBuffers(buffers: readonly AudioBuffer[]): AudioBuffer {
-  if (buffers.length === 1 || typeof AudioContext === "undefined") return buffers[0]!;
+  if (buffers.length === 1) return buffers[0]!;
   const first = buffers[0]!;
   const sampleRate = first.sampleRate;
   const channels = first.numberOfChannels;
   const gapSamples = Math.round(sampleRate * 0.08);
   const totalLen =
     buffers.reduce((acc, b) => acc + b.length, 0) + gapSamples * Math.max(0, buffers.length - 1);
-  const ctx = new AudioContext();
-  try {
-    const merged = ctx.createBuffer(channels, totalLen, sampleRate);
-    for (let ch = 0; ch < channels; ch += 1) {
-      const dest = merged.getChannelData(ch);
-      let offset = 0;
-      for (let i = 0; i < buffers.length; i += 1) {
-        const src = buffers[i]!;
-        const data = src.getChannelData(Math.min(ch, src.numberOfChannels - 1));
-        dest.set(data, offset);
-        offset += data.length + gapSamples;
-      }
-    }
-    return merged;
-  } finally {
+  // Prefer standalone AudioBuffer constructor (no throwaway AudioContext needed in WKWebView/Safari).
+  let merged: AudioBuffer;
+  if (typeof AudioBuffer === "function") {
+    merged = new AudioBuffer({ numberOfChannels: channels, length: totalLen, sampleRate });
+  } else if (typeof AudioContext !== "undefined") {
+    const ctx = new AudioContext();
+    merged = ctx.createBuffer(channels, totalLen, sampleRate);
     void ctx.close().catch(() => undefined);
+  } else {
+    return first;
   }
+  for (let ch = 0; ch < channels; ch += 1) {
+    const dest = merged.getChannelData(ch);
+    let offset = 0;
+    for (let i = 0; i < buffers.length; i += 1) {
+      const src = buffers[i]!;
+      const data = src.getChannelData(Math.min(ch, src.numberOfChannels - 1));
+      dest.set(data, offset);
+      offset += data.length + gapSamples;
+    }
+  }
+  return merged;
 }
 
 async function prepareMergedCardAudio(text: string, voice: string): Promise<AudioBuffer> {
-  const parts = sentences(text).filter((s) => s.trim().length > 0);
-  if (parts.length <= 1 || text.length <= 190) {
-    return prepareSpeech(text, voice, "ahead");
+  const spoken = sayableText(text);
+  const parts = sentences(spoken).filter((s) => s.trim().length > 0);
+  if (parts.length <= 1 || spoken.length <= 180) {
+    return prepareSpeech(spoken || text, voice, "ahead");
   }
-  // Synthesize sentence chunks with 2-way concurrency so long conclusions never time out
-  // in a single /tts call, then stitch them into ONE continuous pre-recorded AudioBuffer.
-  const decoded: AudioBuffer[] = new Array(parts.length);
-  let cursor = 0;
-  const worker = async () => {
-    while (cursor < parts.length) {
-      const idx = cursor++;
-      decoded[idx] = await prepareSpeech(parts[idx]!, voice, "ahead");
-    }
-  };
-  await Promise.all([worker(), worker()]);
+  // Synthesize sentence chunks cleanly in order on the low-priority ahead lane and stitch into ONE
+  // continuous AudioBuffer so every single sentence plays smoothly from start to finish.
+  const decoded: AudioBuffer[] = [];
+  for (const part of parts) {
+    decoded.push(await prepareSpeech(part, voice, "ahead"));
+  }
   return concatAudioBuffers(decoded);
 }
 
@@ -260,6 +273,12 @@ export function registerCardAudioSummary(
   const key = cacheKey(cardId, voice, clean);
   if (bufferCache.has(key) || pendingPrep.has(key)) return;
   pendingPrep.add(key);
+  // Keep at most 2 cards queued for background pre-recording (newest cards win) so old history
+  // cards never flood local Kokoro TTS when the user taps Listen on the latest briefing.
+  while (prepQueue.length >= 2) {
+    const dropped = prepQueue.shift();
+    if (dropped) pendingPrep.delete(dropped.key);
+  }
   prepQueue.push({ key, cardId, text: clean, voice });
   pumpPrepQueue();
 }
@@ -289,7 +308,7 @@ export async function toggleCardAudioPlayback(cardId: string, fallbackText?: str
   notifyPlaying(cardId);
   try {
     if (cached) {
-      await playPrepared(cached, "card_summary");
+      await playPrepared(cached, "card_summary", { text });
     } else {
       await speak(text, {
         source: prefs.voiceSource,

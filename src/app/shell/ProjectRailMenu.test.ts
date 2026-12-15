@@ -207,26 +207,18 @@ it("has no resize edge on a list that fits in five rows", () => {
   }
 });
 
-// The owner, 2026-10-29: "if any of the 3 has 0 items it goes last, and the
-// user can move all 3 up and down by dragging".
-it("puts an empty section last, keeps the saved order of the rest, and lets only those be moved", async () => {
-  const { commitSpaces } = await import("../../features/spaces/ui/spacesStore");
-  const { addAgent, AGENT_BASES } = await import("../../features/spaces/model/spaces");
-  localStorage.setItem("watchman.railSectionOrder", JSON.stringify(["companies", "agents", "projects"]));
-  commitSpaces((s) => {
-    const added = addAgent(s, { name: "Researcher", base: AGENT_BASES[0]!.id });
-    if (!added) throw new Error("the test agent was not made");
-    return added[0];
-  });
-  render({ recents: [project(1)], onOpenSpace: () => {} });
-
-  const placeOf = (id: string) => host.querySelector<HTMLElement>(`[data-rail-section="${id}"]`)!.style.order;
-  // Companies has none, so it goes last; Agents and Projects keep their saved order.
-  expect([placeOf("agents"), placeOf("projects"), placeOf("companies")]).toEqual(["0", "1", "2"]);
-  const grip = (id: string) => host.querySelector(`[data-rail-section="${id}"] [data-rail-section-grip]`);
-  expect(grip("agents")).not.toBeNull();
-  expect(grip("projects")).not.toBeNull();
-  expect(grip("companies")).toBeNull();
+// Agents and Company now live in the top menu (like Design) and open their
+// full-page Studio views when clicked, with no inline + or settings icons.
+it("opens Agents and Company studio pages from the rail menu without inline + or settings buttons", () => {
+  const opened: unknown[] = [];
+  render({ recents: [project(1)], onOpenSpace: (sel) => opened.push(sel) });
+  act(() => button("Agents").click());
+  act(() => button("Company").click());
+  expect(opened).toEqual([{ kind: "agents-studio" }, { kind: "company-studio" }]);
+  expect(host.querySelector('button[aria-label="New agent"]')).toBeNull();
+  expect(host.querySelector('button[aria-label="Manage companies"]')).toBeNull();
+  expect(host.querySelector('[data-rail-section="agents"]')).toBeNull();
+  expect(host.querySelector('[data-rail-section="companies"]')).toBeNull();
 });
 
 it("shows five project rows before the list scrolls, and lists everything in the phone's drawer", () => {

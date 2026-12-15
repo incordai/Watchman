@@ -330,6 +330,8 @@ function ProjectPickerSlot({ p, onSelectProject }: { p: Props; onSelectProject: 
       onOpenNetwork={p.onOpenNetwork}
       onOpenChat={p.onOpenChat}
       onOpenDesign={p.onOpenDesign}
+      onOpenAgents={!p.phone && p.onOpenSpace ? () => p.onOpenSpace?.({ kind: "agents-studio" }) : undefined}
+      onOpenCompany={!p.phone && p.onOpenSpace ? () => p.onOpenSpace?.({ kind: "company-studio" }) : undefined}
       searchActive={p.searchActive ?? false}
       inboxActive={p.inboxActive ?? false}
       notesActive={p.notesActive ?? false}
@@ -338,6 +340,8 @@ function ProjectPickerSlot({ p, onSelectProject }: { p: Props; onSelectProject: 
       networkActive={p.networkActive ?? false}
       chatActive={p.chatActive ?? false}
       designActive={p.designActive ?? false}
+      agentsActive={p.spaceSelection?.kind === "agents-studio" || p.spaceSelection?.kind === "agent"}
+      companyActive={p.spaceSelection?.kind === "company-studio" || p.spaceSelection?.kind === "company"}
       inboxUnseen={p.inboxUnseen ?? false}
       phoneMenus={phoneMenus(p)}
     />
@@ -568,6 +572,10 @@ function CompactRailSlot({ p }: { p: Props }) {
       chatActive={p.chatActive ?? false}
       onOpenDesign={p.onOpenDesign}
       designActive={p.designActive ?? false}
+      onOpenAgents={p.onOpenSpace ? () => p.onOpenSpace?.({ kind: "agents-studio" }) : undefined}
+      agentsActive={p.spaceSelection?.kind === "agents-studio" || p.spaceSelection?.kind === "agent"}
+      onOpenCompany={p.onOpenSpace ? () => p.onOpenSpace?.({ kind: "company-studio" }) : undefined}
+      companyActive={p.spaceSelection?.kind === "company-studio" || p.spaceSelection?.kind === "company"}
       onOpenSettings={p.onOpenSettings}
       onTogglePanel={p.onToggleProjectRail}
       onLeaveActive={p.onGoBack}
