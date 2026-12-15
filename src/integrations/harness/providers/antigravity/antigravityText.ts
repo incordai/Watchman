@@ -85,9 +85,10 @@ function safeVisionFilename(rawName: string, mimeType: string, idx: number): str
 
 async function prepareAgyVisionFiles(
   images: readonly Attachment[] | undefined,
-): Promise<{ addDirs: string[]; promptPrefix: string }> {
-  if (!images || images.length === 0) return { addDirs: [], promptPrefix: "" };
+): Promise<{ addDirs: string[]; promptPrefix: string; tempPaths: string[] }> {
+  if (!images || images.length === 0) return { addDirs: [], promptPrefix: "", tempPaths: [] };
   const resolved: Array<{ path: string; name: string }> = [];
+  const tempPaths: string[] = [];
   const dirs = new Set<string>();
 
   for (let i = 0; i < images.length; i++) {
@@ -100,6 +101,7 @@ async function prepareAgyVisionFiles(
           filename,
           dataBase64: img.data,
         });
+        if (filePath) tempPaths.push(filePath);
       } catch {
         // Ignore single frame write error; continue with remaining frames.
       }
@@ -111,7 +113,7 @@ async function prepareAgyVisionFiles(
     }
   }
 
-  if (resolved.length === 0) return { addDirs: [], promptPrefix: "" };
+  if (resolved.length === 0) return { addDirs: [], promptPrefix: "", tempPaths };
   appLog(
     "chat.antigravity.vision",
     `frames=${resolved.length} names=${resolved.map((r) => r.name).join(",")}`,
@@ -123,7 +125,7 @@ async function prepareAgyVisionFiles(
     "",
   ].join("\n");
 
-  return { addDirs: [...dirs], promptPrefix };
+  return { addDirs: [...dirs], promptPrefix, tempPaths };
 }
 
 /**
@@ -309,8 +311,10 @@ export async function runAntigravityTextPrompt(input: TextPromptInput): Promise<
       input.timeoutMs ?? REQUEST_TIMEOUT_MS,
     );
   });
+  let tempVisionPaths: string[] = [];
   try {
     const vision = await prepareAgyVisionFiles(input.attachments);
+    tempVisionPaths = vision.tempPaths;
     // Every reply runs in agy's own home (or the isolated profile when an
     // account is chosen), where its sign-in is (the owner on the Mac, 2026-11-17:
     // a home of its own lost agy's login). A Chat page reply still reaches only
@@ -335,6 +339,9 @@ export async function runAntigravityTextPrompt(input: TextPromptInput): Promise<
     running.delete(childId);
     unwatchChild(childId);
     await killChild(childId).catch(() => undefined);
+    if (tempVisionPaths.length > 0 && isTauri()) {
+      void invoke("live_vision_cleanup", { paths: tempVisionPaths }).catch(() => undefined);
+    }
   }
 }
 

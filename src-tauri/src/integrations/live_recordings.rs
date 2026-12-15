@@ -142,6 +142,48 @@ pub(crate) fn live_vision_save_frame(
     Ok(full.to_string_lossy().into_owned())
 }
 
+/// Deletes temporary live camera/screen vision frames strictly inside `<temp>/watchman-live-vision`.
+/// Passing `None` or an empty list sweeps all temporary frames in that folder (used on Live close).
+#[tauri::command]
+pub(crate) fn live_vision_cleanup(paths: Option<Vec<String>>) -> Result<u32, String> {
+    let dir = std::env::temp_dir().join(VISION_TEMP_FOLDER);
+    if !dir.exists() {
+        return Ok(0);
+    }
+    let canonical_dir =
+        fs::canonicalize(&dir).map_err(|e| format!("Failed to resolve live vision folder: {e}"))?;
+    let mut removed: u32 = 0;
+
+    match paths {
+        Some(list) if !list.is_empty() => {
+            for raw in list {
+                let candidate = Path::new(raw.trim());
+                let Ok(canon) = fs::canonicalize(candidate) else {
+                    continue;
+                };
+                if canon.parent() == Some(canonical_dir.as_path())
+                    && canon.is_file()
+                    && fs::remove_file(&canon).is_ok()
+                {
+                    removed += 1;
+                }
+            }
+        }
+        _ => {
+            if let Ok(entries) = fs::read_dir(&canonical_dir) {
+                for entry in entries.flatten() {
+                    let path = entry.path();
+                    if path.is_file() && fs::remove_file(&path).is_ok() {
+                        removed += 1;
+                    }
+                }
+            }
+        }
+    }
+
+    Ok(removed)
+}
+
 #[tauri::command]
 pub(crate) fn live_recording_dir() -> Result<String, String> {
     let dir = ensure_recordings_dir()?;
@@ -253,6 +295,8 @@ mod tests {
         let path = PathBuf::from(&saved);
         assert!(path.exists());
         assert_eq!(fs::read(&path).unwrap(), b"\xff\xd8\xff\xd9");
-        let _ = fs::remove_file(&path);
+        let removed = live_vision_cleanup(Some(vec![saved])).unwrap();
+        assert_eq!(removed, 1);
+        assert!(!path.exists());
     }
 }

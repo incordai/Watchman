@@ -379,3 +379,78 @@ export async function decodeAndIngestMeetingForUma(params: {
   params.onProgress?.("Decoded & saved to Uma memory", 100);
   return report;
 }
+
+const APPEARANCE_OBSERVATION_RE =
+  /\b(?:wearing|wear|shirt|t-?shirt|hoodie|jacket|sweater|dress|hat|cap|glasses|beard|hair|mustache|look|looking|smile|smiling|holding|showing|room|desk|background|behind you|outfit|color|blue|black|white|red|green|grey|gray|yellow|pink)\b/i;
+
+/**
+ * Persists Uma's real-time Live visual observations (how the user looks, what
+ * they are wearing, what they showed or were doing on camera) into Inmem Agent
+ * DNA (`topic:live_session`) & AI KB so normal non-Live chats remember and can
+ * naturally reference or ask about it — zero extra LLM tokens.
+ */
+export async function recordUmaLiveVisualObservation(params: {
+  userText: string;
+  umaReply: string;
+  hasCamera: boolean;
+  activeWindowLabel?: string;
+  inmemOrigin?: string;
+}): Promise<void> {
+  const cleanReply = params.umaReply
+    .replace(/^Topic:\s*[^\n]*\n*/i, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (cleanReply.length < 16) return;
+
+  const cleanUser = params.userText.replace(/\s+/g, " ").trim().slice(0, 220);
+  const stamp = new Date().toISOString();
+  const dateLabel = stamp.slice(0, 10);
+  const snippet = cleanReply.slice(0, 420);
+  const hasAppearance = params.hasCamera && APPEARANCE_OBSERVATION_RE.test(cleanReply);
+  const windowNote = params.activeWindowLabel ? ` Shared window: ${params.activeWindowLabel}.` : "";
+
+  const dnaValue = `[${dateLabel} Uma Live${params.hasCamera ? " camera" : ""}] User said: "${cleanUser}". Uma observed: ${snippet}${windowNote}`;
+
+  await engineRequest(
+    "/v1/memory/dna/ai/refine",
+    {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        id: hasAppearance ? "uma_live_appearance_latest" : "uma_live_session_latest",
+        category: "topic:live_session",
+        key: hasAppearance ? "live_camera_appearance_and_outfit" : "live_session_observation",
+        value: dnaValue,
+        confidence: 0.9,
+      }),
+    },
+    params.inmemOrigin,
+  ).catch(() => undefined);
+
+  await engineRequest(
+    "/v1/memory/dna/ai/kb/ingest",
+    {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        title: `Uma Live Visual Memory (${dateLabel})`,
+        content: [
+          `# Uma Live Observation — ${stamp}`,
+          `Camera active: ${params.hasCamera ? "yes" : "no"}`,
+          ...(params.activeWindowLabel ? [`Shared window: ${params.activeWindowLabel}`] : []),
+          `User: ${cleanUser}`,
+          `Uma visual observation: ${snippet}`,
+        ].join("\n"),
+        category: "topic:live_session",
+        tags: [
+          "uma_live",
+          "visual_memory",
+          ...(params.hasCamera ? ["live_camera", "appearance", "outfit"] : []),
+          ...(params.activeWindowLabel ? ["screen_share"] : []),
+        ],
+        source: `watchman-live:visual:${dateLabel}`,
+      }),
+    },
+    params.inmemOrigin,
+  ).catch(() => undefined);
+}

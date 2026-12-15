@@ -16,10 +16,12 @@ import {
   buildDecodedMeetingReport,
   encodeWav16BitMono,
   ingestMeetingReportIntoInmem,
+  recordUmaLiveVisualObservation,
   resampleMonoPcm,
   transcribeWavChunkWithInmem,
 } from "./umaMeetingDecoder";
 import { canStartLiveSession, missingRequiredLivePermissions } from "./livePermissions";
+import { applyHangDeformation, createJellyDeform, impulseJellyDrag, isJellyActive, stepJellyDeform } from "./hangJellyPhysics";
 import { FrameChunker } from "./liveMoqAudio";
 import {
   captureUmaLiveVisionFrames,
@@ -296,5 +298,49 @@ describe("Uma Live single-Uma & auto-listening voice bridge", () => {
     expect(frames).toHaveLength(2);
     expect(frames[0]!.length).toBe(960);
     expect(frames[1]!.length).toBe(960);
+  });
+
+  it("saves Uma Live camera appearance & outfit observations to Agent DNA and AI KB for normal chat recall", async () => {
+    const calls: Array<{ url: string; body: Record<string, unknown> }> = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) => {
+        calls.push({ url, body: JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown> });
+        return new Response(JSON.stringify({ ok: true }), { status: 200 });
+      }),
+    );
+
+    await recordUmaLiveVisualObservation({
+      userText: "How do I look today?",
+      umaReply: "You are wearing a clean black hoodie and glasses at your desk, looking sharp!",
+      hasCamera: true,
+      inmemOrigin: "http://127.0.0.1:9180",
+    });
+
+    expect(calls).toHaveLength(2);
+    expect(calls[0]!.url).toBe("http://127.0.0.1:9180/v1/memory/dna/ai/refine");
+    expect(calls[0]!.body.category).toBe("topic:live_session");
+    expect(calls[0]!.body.key).toBe("live_camera_appearance_and_outfit");
+    expect(String(calls[0]!.body.value)).toContain("black hoodie");
+
+    expect(calls[1]!.url).toBe("http://127.0.0.1:9180/v1/memory/dna/ai/kb/ingest");
+    expect(calls[1]!.body.tags).toEqual(expect.arrayContaining(["uma_live", "live_camera", "appearance", "outfit"]));
+  });
+
+  it("applies hang.live jelly deformation on drag and oscillates back to rest on release", () => {
+    const deform = createJellyDeform();
+    expect(isJellyActive(deform)).toBe(false);
+
+    impulseJellyDrag(deform, 24, -12, 0.25, 0.25);
+    expect(isJellyActive(deform)).toBe(true);
+
+    const nearGrab = applyHangDeformation(0.25, 0.25, 300, 220, deform);
+    const farCorner = applyHangDeformation(1.0, 1.0, 300, 220, deform);
+    // Grab point pulls forward (+x) while far corner lags behind (-x), producing elastic jelly bend!
+    expect(nearGrab.x).toBeGreaterThan(0.25 * 300);
+    expect(farCorner.x).toBeLessThan(1.0 * 300);
+
+    for (let i = 0; i < 60; i++) stepJellyDeform(deform, false);
+    expect(isJellyActive(deform)).toBe(false);
   });
 });

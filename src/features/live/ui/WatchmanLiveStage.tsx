@@ -17,6 +17,7 @@ import {
   Square,
   X,
 } from "../../../shared/ui/icons";
+import { invoke, isTauri } from "@tauri-apps/api/core";
 import { isWebClient } from "../../../platform/web/mode";
 import { appLog } from "../../../shared/appLog";
 import {
@@ -40,6 +41,16 @@ import {
   type RecorderState,
 } from "../model/meetingRecorder";
 import { drawUmaBlobTile, type UmaLiveState } from "../model/umaBlobRenderer";
+import {
+  createJellyDeform,
+  drawDeformedMedia,
+  impulseJellyDrag,
+  impulseJellyZoom,
+  isJellyActive,
+  stepJellyDeform,
+  traceDeformedRoundedRect,
+  type JellyDeformState,
+} from "../model/hangJellyPhysics";
 import { stopSpeaking } from "../../voice/model/speech";
 import { LiveMoqAudioEngine } from "../model/liveMoqAudio";
 import {
@@ -75,6 +86,7 @@ interface TilePhysics {
   h: number;
   scale: number;
   volume: number;
+  deform: JellyDeformState;
 }
 
 export interface WatchmanLiveStageProps {
@@ -290,6 +302,8 @@ export function WatchmanLiveStage({
   const [desktopScreenOn, setDesktopScreenOn] = useState(false);
   const [desktopWindows, setDesktopWindows] = useState<LiveDesktopWindow[]>([]);
   const [desktopWindowId, setDesktopWindowId] = useState<string>("");
+  const [screenPickerOpen, setScreenPickerOpen] = useState(false);
+  const [screenPickerLoading, setScreenPickerLoading] = useState(false);
   const [expanded, setExpanded] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
   const [mediaError, setMediaError] = useState<string | null>(null);
@@ -355,6 +369,7 @@ export function WatchmanLiveStage({
           h: UMA_TILE_SIZE,
           scale: 1,
           volume: 0.16,
+          deform: createJellyDeform(),
         },
       );
     }
@@ -390,6 +405,7 @@ export function WatchmanLiveStage({
               h: screenH,
               scale: 1,
               volume: 0,
+              deform: createJellyDeform(),
             },
       );
     }
@@ -417,6 +433,7 @@ export function WatchmanLiveStage({
         h: camH,
         scale: 1,
         volume: 0,
+        deform: createJellyDeform(),
       },
     );
 
@@ -440,6 +457,7 @@ export function WatchmanLiveStage({
             h: 158,
             scale: 1,
             volume: 0,
+            deform: createJellyDeform(),
           },
         );
       });
@@ -465,10 +483,9 @@ export function WatchmanLiveStage({
       try {
         if (listTicks % 4 === 0) {
           const wins = await listLiveDesktopWindows();
-          if (alive && wins.length > 0) {
+          if (alive) {
             const visible = wins.filter((w) => !/^watchman$/i.test(w.app.trim()));
-            const list = visible.length > 0 ? visible : wins;
-            setDesktopWindows(list);
+            setDesktopWindows(visible);
           }
         }
         listTicks += 1;
@@ -690,10 +707,12 @@ export function WatchmanLiveStage({
       drawHangBackground(ctx, w, h, timeSec);
 
       for (const tile of tilesRef.current) {
-        // Spring velocity damping for smooth jelly wobble on drag release.
+        const isDragging = dragRef.current?.id === tile.id;
+        // hang.live jelly physics step: underdamped spring wobble on drag + radial zoom bulge.
+        stepJellyDeform(tile.deform, isDragging);
         tile.vx *= 0.84;
         tile.vy *= 0.84;
-        if (!dragRef.current || dragRef.current.id !== tile.id) {
+        if (!isDragging) {
           tile.x = Math.max(12, Math.min(w - tile.w * tile.scale - 12, tile.x + tile.vx * 0.25));
           tile.y = Math.max(12, Math.min(h - tile.h * tile.scale - 58, tile.y + tile.vy * 0.25));
         }
@@ -717,16 +736,20 @@ export function WatchmanLiveStage({
         const tw = tile.w * tile.scale;
         const th = tile.h * tile.scale;
         const radius = 18;
-        const skewX = Math.max(-0.08, Math.min(0.08, tile.vx * 0.0028));
-        const skewY = Math.max(-0.08, Math.min(0.08, tile.vy * 0.0028));
+        const jelly = isJellyActive(tile.deform);
 
         ctx.save();
-        ctx.translate(tile.x + tw * 0.5, tile.y + th * 0.5);
-        ctx.transform(1, skewY, skewX, 1, 0, 0);
-        ctx.translate(-tw * 0.5, -th * 0.5);
+        ctx.translate(tile.x, tile.y);
 
         if (tile.kind === "uma") {
-          // Transparent liquid-glass Uma blob floats directly on the stage (no solid black box behind it).
+          // Apply subtle jelly stretch/skew to Uma's floating transparent glass blob when dragged.
+          if (jelly) {
+            const sx = Math.max(-0.22, Math.min(0.22, tile.deform.pullX / Math.max(1, tw) * 0.65));
+            const sy = Math.max(-0.22, Math.min(0.22, tile.deform.pullY / Math.max(1, th) * 0.65));
+            ctx.translate(tw * 0.5, th * 0.5);
+            ctx.transform(1 + Math.abs(sx) * 0.25, sy, sx, 1 + Math.abs(sy) * 0.25, 0, 0);
+            ctx.translate(-tw * 0.5, -th * 0.5);
+          }
           drawUmaBlobTile({
             ctx,
             x: 0,
@@ -741,19 +764,38 @@ export function WatchmanLiveStage({
           continue;
         }
 
-        // 1. Audio-reactive ripple ring (hang.live audio.frag aesthetic).
+        // 1. Audio-reactive ripple ring (hang.live audio.frag aesthetic — bends with jelly!).
         if (tile.volume > 0.03) {
-          drawAudioRippleRing(ctx, 0, 0, tw, th, radius, tile.volume, tile.accent, timeSec);
+          if (jelly) {
+            const expand = 4 + Math.min(1, tile.volume) * 10 + Math.sin(timeSec * 5.5) * tile.volume * 2.5;
+            ctx.save();
+            ctx.strokeStyle = tile.accent;
+            ctx.globalAlpha = 0.28 + Math.min(1, tile.volume) * 0.58;
+            ctx.lineWidth = 2.5 + tile.volume * 2.5;
+            traceDeformedRoundedRect(ctx, tw, th, radius, expand, tile.deform);
+            ctx.stroke();
+            ctx.restore();
+          } else {
+            drawAudioRippleRing(ctx, 0, 0, tw, th, radius, tile.volume, tile.accent, timeSec);
+          }
         }
 
-        // 2. Solid dark outer border (hang.live border.frag aesthetic).
+        // 2. Solid dark outer border (hang.live border.frag aesthetic — bends smoothly with jelly!).
         ctx.fillStyle = "#040406";
-        drawRoundedPath(ctx, -3, -3, tw + 6, th + 6, radius + 2);
+        if (jelly) {
+          traceDeformedRoundedRect(ctx, tw, th, radius, 4, tile.deform);
+        } else {
+          drawRoundedPath(ctx, -3, -3, tw + 6, th + 6, radius + 2);
+        }
         ctx.fill();
 
-        // 3. Rounded tile content clip.
+        // 3. Rounded tile content clip (curved jelly silhouette while wobbling!).
         ctx.save();
-        drawRoundedPath(ctx, 0, 0, tw, th, radius);
+        if (jelly) {
+          traceDeformedRoundedRect(ctx, tw, th, radius, 0, tile.deform);
+        } else {
+          drawRoundedPath(ctx, 0, 0, tw, th, radius);
+        }
         ctx.clip();
 
         if (
@@ -764,11 +806,24 @@ export function WatchmanLiveStage({
           camVideoRef.current.readyState >= 2 &&
           camVideoRef.current.videoWidth > 0
         ) {
-          ctx.save();
-          ctx.translate(tw, 0);
-          ctx.scale(-1, 1);
-          ctx.drawImage(camVideoRef.current, 0, 0, tw, th);
-          ctx.restore();
+          if (jelly) {
+            drawDeformedMedia(
+              ctx,
+              camVideoRef.current,
+              camVideoRef.current.videoWidth,
+              camVideoRef.current.videoHeight,
+              tw,
+              th,
+              tile.deform,
+              true,
+            );
+          } else {
+            ctx.save();
+            ctx.translate(tw, 0);
+            ctx.scale(-1, 1);
+            ctx.drawImage(camVideoRef.current, 0, 0, tw, th);
+            ctx.restore();
+          }
         } else if (
           tile.kind === "screen" &&
           screenOnRef.current &&
@@ -777,9 +832,35 @@ export function WatchmanLiveStage({
           screenVideoRef.current.readyState >= 2 &&
           screenVideoRef.current.videoWidth > 0
         ) {
-          ctx.drawImage(screenVideoRef.current, 0, 0, tw, th);
+          if (jelly) {
+            drawDeformedMedia(
+              ctx,
+              screenVideoRef.current,
+              screenVideoRef.current.videoWidth,
+              screenVideoRef.current.videoHeight,
+              tw,
+              th,
+              tile.deform,
+              false,
+            );
+          } else {
+            ctx.drawImage(screenVideoRef.current, 0, 0, tw, th);
+          }
         } else if (tile.kind === "screen" && desktopImageRef.current && desktopImageRef.current.complete && desktopImageRef.current.naturalWidth > 0) {
-          ctx.drawImage(desktopImageRef.current, 0, 0, tw, th);
+          if (jelly) {
+            drawDeformedMedia(
+              ctx,
+              desktopImageRef.current,
+              desktopImageRef.current.naturalWidth,
+              desktopImageRef.current.naturalHeight,
+              tw,
+              th,
+              tile.deform,
+              false,
+            );
+          } else {
+            ctx.drawImage(desktopImageRef.current, 0, 0, tw, th);
+          }
         } else {
           drawAvatarTile(
             ctx,
@@ -853,6 +934,9 @@ export function WatchmanLiveStage({
       if (micAnalyserRef.current) {
         void micAnalyserRef.current.ctx.close().catch(() => undefined);
         micAnalyserRef.current = null;
+      }
+      if (isTauri()) {
+        void invoke("live_vision_cleanup", { paths: null }).catch(() => undefined);
       }
     };
   }, []);
@@ -963,12 +1047,30 @@ export function WatchmanLiveStage({
     }
   };
 
+  const openDesktopScreenPicker = useCallback(async () => {
+    setScreenPickerOpen(true);
+    setScreenPickerLoading(true);
+    try {
+      const wins = await listLiveDesktopWindows();
+      // Exclude Watchman itself from the picker so sharing never creates a Watchman-inside-Watchman mirror.
+      const others = wins.filter((w) => !/^watchman$/i.test(w.app.trim()));
+      setDesktopWindows(others);
+    } catch {
+      setDesktopWindows([]);
+    } finally {
+      setScreenPickerLoading(false);
+    }
+  }, []);
+
+  const selectDesktopScreenTarget = useCallback((windowId: string) => {
+    setDesktopWindowId(windowId);
+    setDesktopScreenOn(true);
+    setScreenPickerOpen(false);
+  }, []);
+
   const toggleScreen = async () => {
     setMediaError(null);
-    if (!isWebClient()) {
-      setDesktopScreenOn((v) => !v);
-      return;
-    }
+    // Stop active screen share first (either native getDisplayMedia or desktop picker capture).
     if (screenOn) {
       screenStreamRef.current?.getTracks().forEach((t) => t.stop());
       screenStreamRef.current = null;
@@ -977,22 +1079,53 @@ export function WatchmanLiveStage({
       setScreenOn(false);
       return;
     }
-    try {
-      const stream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: true });
-      const video = screenVideoRef.current ?? document.createElement("video");
-      screenVideoRef.current = video;
-      await attachStreamToVideoElement(video, stream);
-      stream.getVideoTracks()[0]?.addEventListener("ended", () => {
-        screenStreamRef.current = null;
-        if (screenVideoRef.current) screenVideoRef.current.srcObject = null;
-        setScreenOn(false);
-      });
-      screenStreamRef.current = stream;
-      recorderRef.current?.addAudioStream("screen-audio", "Screen audio", stream);
-      setScreenOn(true);
-    } catch (err) {
-      setMediaError(err instanceof Error ? err.message : "Screen share cancelled");
+    if (desktopScreenOn) {
+      setDesktopScreenOn(false);
+      setDesktopWindowId("");
+      setScreenPickerOpen(false);
+      return;
     }
+
+    // Match hang.live: use native browser/OS getDisplayMedia screen & window picker wherever available
+    // (Web, Mobile, Windows WebView2). On macOS WKWebView where getDisplayMedia is unavailable, open
+    // our native-style Screen & Window Selection Picker modal so the user always chooses before sharing.
+    const isMacDesktop =
+      !isWebClient() &&
+      typeof navigator !== "undefined" &&
+      /mac/i.test(navigator.platform || navigator.userAgent || "");
+    const hasNativeDisplayPicker =
+      !isMacDesktop &&
+      typeof navigator !== "undefined" &&
+      typeof navigator.mediaDevices?.getDisplayMedia === "function";
+
+    if (hasNativeDisplayPicker) {
+      try {
+        const stream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: true });
+        const video = screenVideoRef.current ?? document.createElement("video");
+        screenVideoRef.current = video;
+        await attachStreamToVideoElement(video, stream);
+        stream.getVideoTracks()[0]?.addEventListener("ended", () => {
+          screenStreamRef.current = null;
+          if (screenVideoRef.current) screenVideoRef.current.srcObject = null;
+          setScreenOn(false);
+        });
+        screenStreamRef.current = stream;
+        recorderRef.current?.addAudioStream("screen-audio", "Screen audio", stream);
+        setScreenOn(true);
+        return;
+      } catch (err) {
+        const name = err instanceof DOMException ? err.name : "";
+        // User explicitly cancelled the OS picker -> stay off cleanly.
+        if (name === "AbortError" || name === "NotAllowedError") return;
+        // Fall through to the desktop window picker modal if getDisplayMedia isn't supported here.
+        if (isWebClient()) {
+          setMediaError(err instanceof Error ? err.message : "Screen share cancelled");
+          return;
+        }
+      }
+    }
+
+    await openDesktopScreenPicker();
   };
 
   const toggleRecording = async () => {
@@ -1110,10 +1243,15 @@ export function WatchmanLiveStage({
     const y = e.clientY - rect.top;
     const tile = tilesRef.current.find((t) => t.id === drag.id);
     if (!tile) return;
-    tile.vx = x - drag.lastX;
-    tile.vy = y - drag.lastY;
+    const dx = x - drag.lastX;
+    const dy = y - drag.lastY;
+    tile.vx = dx;
+    tile.vy = dy;
     tile.x = x - drag.ox;
     tile.y = y - drag.oy;
+    const tw = Math.max(1, tile.w * tile.scale);
+    const th = Math.max(1, tile.h * tile.scale);
+    impulseJellyDrag(tile.deform, dx, dy, drag.ox / tw, drag.oy / th);
     drag.lastX = x;
     drag.lastY = y;
   };
@@ -1129,8 +1267,12 @@ export function WatchmanLiveStage({
     const tile = hitTile(x, y);
     if (!tile) return;
     e.preventDefault();
-    const factor = e.deltaY < 0 ? 1.07 : 0.93;
+    const growing = e.deltaY < 0;
+    const factor = growing ? 1.07 : 0.93;
+    const tw = Math.max(1, tile.w * tile.scale);
+    const th = Math.max(1, tile.h * tile.scale);
     tile.scale = Math.max(0.6, Math.min(2.1, tile.scale * factor));
+    impulseJellyZoom(tile.deform, growing ? 0.55 : -0.55, (x - tile.x) / tw, (y - tile.y) / th);
   };
 
   const isRecording = recState === "recording" || recState === "paused";
@@ -1168,19 +1310,24 @@ export function WatchmanLiveStage({
           </span>
         ) : null}
         {desktopScreenOn && !isWebClient() ? (
-          <select
-            aria-label="Choose open window for Live view"
-            value={desktopWindowId}
-            onChange={(e) => setDesktopWindowId(e.target.value)}
-            className="max-w-[180px] truncate rounded border border-white/15 bg-black/80 px-1.5 py-0.5 text-[10.5px] text-white/85 outline-none hover:border-white/30"
+          <button
+            type="button"
+            onClick={() => void openDesktopScreenPicker()}
+            className="max-w-[180px] truncate rounded border border-white/15 bg-black/80 px-2 py-0.5 text-[10.5px] text-white/85 transition hover:border-white/35 hover:text-white"
+            title="Switch shared screen or window"
           >
-            <option value="">All Windows (Full Screen)</option>
-            {desktopWindows.map((w) => (
-              <option key={w.id} value={w.id}>
-                {formatDesktopWindowLabel(w)}
-              </option>
-            ))}
-          </select>
+            {desktopWindowId
+              ? formatDesktopWindowLabel(
+                  desktopWindows.find((w) => w.id === desktopWindowId) ?? {
+                    id: desktopWindowId,
+                    app: "Window",
+                    title: desktopWindowId,
+                    focused: false,
+                  },
+                )
+              : "Entire Screen"}
+            {" ▾"}
+          </button>
         ) : null}
       </div>
 
@@ -1232,6 +1379,92 @@ export function WatchmanLiveStage({
         onWheel={onWheel}
         className="block h-full w-full cursor-grab active:cursor-grabbing touch-none"
       />
+
+      {/* Screen & Window Selection Picker Modal (matches hang.live / OS getDisplayMedia picker on macOS WKWebView) */}
+      {screenPickerOpen ? (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Choose a screen or window to share"
+          className="pointer-events-auto absolute inset-0 z-30 flex items-center justify-center bg-black/65 p-3 backdrop-blur-md"
+          onClick={() => setScreenPickerOpen(false)}
+        >
+          <div
+            className="flex max-h-full w-full max-w-[460px] flex-col overflow-hidden rounded-xl border border-white/15 bg-[#0e1014]/95 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-white/10 px-3.5 py-2.5">
+              <div className="flex items-center gap-2 text-[12.5px] font-semibold text-white">
+                <Monitor className="h-4 w-4 text-sky-400" />
+                <span>Choose what to share</span>
+              </div>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => void openDesktopScreenPicker()}
+                  className="rounded-md border border-white/10 px-2 py-0.5 text-[11px] text-white/70 transition hover:bg-white/10 hover:text-white"
+                >
+                  Refresh
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setScreenPickerOpen(false)}
+                  aria-label="Cancel screen share"
+                  className="rounded-md p-1 text-white/60 transition hover:bg-white/10 hover:text-white"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            </div>
+
+            <div className="flex-1 space-y-2 overflow-y-auto p-3">
+              <button
+                type="button"
+                onClick={() => selectDesktopScreenTarget("")}
+                className="flex w-full items-center gap-2.5 rounded-lg border border-sky-400/25 bg-sky-500/10 px-3 py-2 text-left transition hover:border-sky-400/50 hover:bg-sky-500/20"
+              >
+                <Monitor className="h-4 w-4 shrink-0 text-sky-300" />
+                <div className="min-w-0 flex-1">
+                  <div className="text-[12px] font-medium text-white">Entire Screen</div>
+                  <div className="truncate text-[10.5px] text-white/55">Share your full display with Live</div>
+                </div>
+              </button>
+
+              <div className="pt-1 text-[10.5px] font-medium tracking-wide text-white/45 uppercase">
+                Open Windows
+              </div>
+
+              {screenPickerLoading ? (
+                <div className="rounded-lg border border-white/10 bg-white/[0.03] px-3 py-4 text-center text-[11.5px] text-white/55">
+                  Loading open windows…
+                </div>
+              ) : desktopWindows.length === 0 ? (
+                <div className="rounded-lg border border-white/10 bg-white/[0.03] px-3 py-4 text-center text-[11.5px] text-white/55">
+                  No other open windows detected. Open an app or choose Entire Screen above.
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+                  {desktopWindows.map((w) => (
+                    <button
+                      key={w.id}
+                      type="button"
+                      onClick={() => selectDesktopScreenTarget(w.id)}
+                      className="flex flex-col items-start rounded-lg border border-white/10 bg-white/[0.04] px-2.5 py-2 text-left transition hover:border-sky-400/45 hover:bg-white/[0.09]"
+                    >
+                      <span className="w-full truncate text-[11.5px] font-medium text-white">
+                        {w.app || "Window"}
+                      </span>
+                      <span className="w-full truncate text-[10.5px] text-white/55">
+                        {w.title || `Window ${w.id}`}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      ) : null}
 
       {/* Floating hang.live-style bottom controls bar */}
       <div className="pointer-events-none absolute inset-x-0 bottom-0 z-20 flex items-center justify-between gap-2 px-3 py-2.5">

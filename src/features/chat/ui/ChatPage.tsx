@@ -50,7 +50,7 @@ import { TeamChat } from "./TeamChat";
 import { Video } from "../../../shared/ui/icons";
 import { umaLiveRoomId } from "../../live/model/liveLinks";
 import { checkLivePermissions } from "../../live/model/livePermissions";
-import type { DecodedMeetingReport } from "../../live/model/umaMeetingDecoder";
+import { recordUmaLiveVisualObservation, type DecodedMeetingReport } from "../../live/model/umaMeetingDecoder";
 import {
   captureUmaLiveVisionFrames,
   isUmaLiveActive,
@@ -794,9 +794,21 @@ function useChatPageController(params: {
     const targetChat = opts?.targetChatId
       ? (access.load().chats.find((c) => c.id === opts.targetChatId) ?? activeChat)
       : activeChat;
-    const handleSettled = (info?: { chatId: string; aborted: boolean }) => {
+    let liveTurnHasCam = false;
+    let liveTurnActiveWindow: string | undefined;
+    const handleSettled = (info?: { chatId: string; aborted: boolean; replyText?: string }) => {
       dispatchingRef.current = false;
       if (personalAssistantEnabled) bumpFeedRefresh();
+      if (pageScope.chatWindow && isUmaLiveActive() && info && !info.aborted && info.replyText?.trim()) {
+        // Persist Uma's Live visual observations (appearance, outfit, what user showed/was doing)
+        // into Agent DNA & Inmem AI KB so normal chat remembers and can naturally ask about it!
+        void recordUmaLiveVisualObservation({
+          userText: raw,
+          umaReply: info.replyText,
+          hasCamera: liveTurnHasCam,
+          activeWindowLabel: liveTurnActiveWindow,
+        });
+      }
       onTurnSettled?.();
       if (info && !info.aborted) {
         window.setTimeout(() => drainNextQueued(info.chatId), 0);
@@ -829,9 +841,10 @@ function useChatPageController(params: {
       let soulOverride = "";
       const isComputerTask = isComputerUseRequest(raw);
       const umaLiveNow = pageScope.chatWindow && isUmaLiveActive();
-      // Real-time Uma Live Vision: whenever Uma Live is open, automatically attach the current
-      // live Camera ("me", #1 priority) + Shared Screen / Open Window(s) frame(s) — zero recording required!
-      let effectiveAttached: readonly Attachment[] = attached;
+      // Real-time Uma Live Vision: whenever Uma Live is open, send the live Camera ("me", #1 priority)
+      // + Shared Screen / Open Window frame(s) SILENTLY in the background (never shown as message attachments,
+      // and temporary frame files are deleted automatically as soon as the turn finishes!).
+      let liveBackgroundImages: Attachment[] | undefined;
       let liveVisionDirective = "";
       if (umaLiveNow) {
         const seesImages = chatSeesImages(harness);
@@ -841,7 +854,7 @@ function useChatPageController(params: {
         }).catch(() => null);
         if (snap) {
           if (seesImages && snap.frames.length > 0) {
-            const liveAttachments: Attachment[] = snap.frames.map((frame, idx) => ({
+            liveBackgroundImages = snap.frames.map((frame, idx) => ({
               id: `uma-live-frame-${Date.now()}-${idx}`,
               name: frame.name,
               mimeType: frame.mimeType,
@@ -849,9 +862,10 @@ function useChatPageController(params: {
               size: Math.round((frame.data.length * 3) / 4),
               data: frame.data,
             }));
-            effectiveAttached = [...attached, ...liveAttachments];
           }
           const hasCam = snap.frames.some((f) => f.name.includes("camera"));
+          liveTurnHasCam = hasCam;
+          liveTurnActiveWindow = snap.activeWindowLabel;
           appLog(
             "live.vision",
             `harness=${harness} seesImages=${seesImages} frames=${snap.frames.length} cam=${hasCam} names=${snap.frames.map((f) => f.name).join(",") || "none"}`,
@@ -923,7 +937,7 @@ function useChatPageController(params: {
         const kbExtra = [liveVisionDirective, soulOverride.trim(), kbWithHeader].filter(Boolean).join("\n\n") || undefined;
         const plainScope = kbExtra ? withExtraSystemContext(scope, kbExtra) : scope;
         const started = startChatTurn({
-          raw, attached: effectiveAttached, busy: opts?.bypassBusy ? false : busy, harness, model, modelSettings: state.modelSettings, activeChat: targetChat, scope: plainScope,
+          raw, attached, backgroundImages: liveBackgroundImages, busy: opts?.bypassBusy ? false : busy, harness, model, modelSettings: state.modelSettings, activeChat: targetChat, scope: plainScope,
           researchOn, whiteboardOn: wb.whiteboardOn, newChatWhiteboard: wb.newChatWhiteboard, transformPrompt,
           access, abortRef: abort, setActiveChatId, setNewChatWhiteboard: wb.setNewChatWhiteboard,
           setRunningChatId, setBusy, setLive, setResearchProgress,
@@ -961,7 +975,7 @@ function useChatPageController(params: {
         void pushResearchChatSignals([raw.slice(0, 400)]);
       }
       const started = startChatTurn({
-        raw, attached: effectiveAttached, busy: opts?.bypassBusy ? false : busy, harness, model, modelSettings: state.modelSettings, activeChat: targetChat, scope: turnScope,
+        raw, attached, backgroundImages: liveBackgroundImages, busy: opts?.bypassBusy ? false : busy, harness, model, modelSettings: state.modelSettings, activeChat: targetChat, scope: turnScope,
         researchOn, whiteboardOn: wb.whiteboardOn, newChatWhiteboard: wb.newChatWhiteboard,
         liveContext: assistant.liveContext, transformPrompt,
         access, abortRef: abort, setActiveChatId, setNewChatWhiteboard: wb.setNewChatWhiteboard,

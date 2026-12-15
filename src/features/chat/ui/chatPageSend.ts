@@ -291,10 +291,11 @@ function finalizeChatTurn(params: {
   access: ChatStoreAccess;
   clearAbort: () => void;
   aborted?: boolean;
+  replyText?: string;
   setLive: (next: { id: string; text: string } | null) => void;
   setBusy: (busy: boolean) => void;
   setResearchProgress: (next: ResearchProgress | null) => void;
-  onTurnSettled?: (info?: { chatId: string; aborted: boolean }) => void;
+  onTurnSettled?: (info?: { chatId: string; aborted: boolean; replyText?: string }) => void;
 }) {
   params.clearAbort();
   params.setLive(null);
@@ -307,7 +308,11 @@ function finalizeChatTurn(params: {
     params.access.reportStorage(params.access.commit((s) => updateChat(s, params.chatId, () => cleaned)));
     void saveChatToMemory(cleaned, params.scope, params.access);
   }
-  params.onTurnSettled?.({ chatId: params.chatId, aborted: Boolean(params.aborted) });
+  params.onTurnSettled?.({
+    chatId: params.chatId,
+    aborted: Boolean(params.aborted),
+    replyText: params.replyText,
+  });
 }
 
 async function runChatTurnAsync(params: {
@@ -317,6 +322,8 @@ async function runChatTurnAsync(params: {
   startedAt: number;
   text: string;
   attached: readonly Attachment[];
+  /** Ephemeral background vision frames (e.g. Uma Live camera/screen) sent to the model without rendering as user message attachments. */
+  backgroundImages?: readonly Attachment[];
   history: ChatMessage[];
   harness: ChatHarness;
   model: string;
@@ -333,9 +340,9 @@ async function runChatTurnAsync(params: {
   setBusy: (busy: boolean) => void;
   setResearchProgress: (next: ResearchProgress | null) => void;
   clearAbort: () => void;
-  onTurnSettled?: (info?: { chatId: string; aborted: boolean }) => void;
+  onTurnSettled?: (info?: { chatId: string; aborted: boolean; replyText?: string }) => void;
 }) {
-  const { chatId, userId, replyId, startedAt, text, attached, history, harness, model, modelSettings, scope, local, withResearch, withWhiteboard, liveContext, controller, transformPrompt, access, setLive, setBusy, setResearchProgress, clearAbort, onTurnSettled } =
+  const { chatId, userId, replyId, startedAt, text, attached, backgroundImages, history, harness, model, modelSettings, scope, local, withResearch, withWhiteboard, liveContext, controller, transformPrompt, access, setLive, setBusy, setResearchProgress, clearAbort, onTurnSettled } =
     params;
 
   const setReply = (next: string, visualCards?: typeof turn.visualCards) =>
@@ -349,8 +356,10 @@ async function runChatTurnAsync(params: {
     );
 
   const prepared = await prepareTurnInputs({ attached, harness, text, chatId, userId, local, scope, transformPrompt, access });
+  const allImages = backgroundImages?.length ? [...prepared.images, ...backgroundImages] : prepared.images;
   const turn = newReplyTurn();
   const hooks = createReplyTurnHooks({ chatId, replyId, access, setLive, setResearchProgress });
+  let finalReplyText = "";
 
   try {
     const said = await produceReply(
@@ -363,7 +372,7 @@ async function runChatTurnAsync(params: {
         text,
         asked: prepared.asked,
         history,
-        images: prepared.images,
+        images: allImages,
         memory: prepared.memory,
         topic: prepared.topic,
         withResearch,
@@ -374,6 +383,7 @@ async function runChatTurnAsync(params: {
       hooks,
       turn,
     );
+    finalReplyText = said;
     setReply(said, turn.visualCards);
     clearError(access.errorKey("reply"));
     if (!finishChatSpeech()) {
@@ -399,6 +409,7 @@ async function runChatTurnAsync(params: {
       access,
       clearAbort,
       aborted: controller.signal.aborted,
+      replyText: finalReplyText,
       setLive,
       setBusy,
       setResearchProgress,
@@ -410,6 +421,8 @@ async function runChatTurnAsync(params: {
 export function startChatTurn(params: {
   raw: string;
   attached: readonly Attachment[];
+  /** Ephemeral background vision frames (e.g. Uma Live camera/screen) sent silently without showing as message attachments. */
+  backgroundImages?: readonly Attachment[];
   busy: boolean;
   harness: ChatHarness;
   model: string;
@@ -429,7 +442,7 @@ export function startChatTurn(params: {
   setBusy: (busy: boolean) => void;
   setLive: (next: { id: string; text: string } | null) => void;
   setResearchProgress: (next: ResearchProgress | null) => void;
-  onTurnSettled?: (info?: { chatId: string; aborted: boolean }) => void;
+  onTurnSettled?: (info?: { chatId: string; aborted: boolean; replyText?: string }) => void;
 }): boolean {
   const text = params.raw.trim();
   // Guard synchronously on `abortRef.current` as well as React state `busy` so rapid double-Enter / double-click
@@ -485,6 +498,7 @@ export function startChatTurn(params: {
     startedAt: now,
     text,
     attached: params.attached,
+    backgroundImages: params.backgroundImages,
     history: chat.messages,
     harness: params.harness,
     model: params.model,
