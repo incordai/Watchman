@@ -9,6 +9,7 @@
 
 mod actions;
 mod agents;
+pub mod arena;
 // `browser.rs` checks an agent session's folder with `browser_tab::local_folder` too.
 pub(crate) mod browser_tab;
 mod chats;
