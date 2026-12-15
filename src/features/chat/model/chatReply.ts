@@ -82,6 +82,7 @@ import {
   syncChatDetectedRelationshipAndMedia,
 } from "./personalTools";
 import { buildChatVisualsFromTurn, type ChatVisualPayload } from "./chatCardsData";
+import { buildProactiveUmaTopicContext } from "./umaLearning";
 import { findMatchingCardAudio, isPlayCardSummaryRequest, toggleCardAudioPlayback } from "./cardAudio";
 import type { LiveSystemContext } from "./inagentClient";
 import type { ExplainMeta } from "../../explain/model/explainTool";
@@ -400,7 +401,7 @@ async function buildReplyPromptInput(params: {
     .join(" ")
     .slice(0, 360);
   const isPersonalChat = Boolean(req.scope.chatWindow || (req.scope.save && "userChat" in req.scope.save));
-  const [requestBlock, indexedDnaRes, coreDnaRes, personalContextData] = await Promise.all([
+  const [requestBlock, indexedDnaRes, coreDnaRes, personalContextData, proactiveUmaTopicBlock] = await Promise.all([
     chatRequestBlock(req.text || req.asked, req.scope.save),
     isPersonalChat && dnaLookupQuery.trim()
       ? queryScopedDna({
@@ -425,6 +426,9 @@ async function buildReplyPromptInput(params: {
           liveWeather: null,
         }))
       : Promise.resolve({ block: "", researchRows: [], liveWeather: null }),
+    isPersonalChat && dnaLookupQuery.trim()
+      ? buildProactiveUmaTopicContext(dnaLookupQuery, req.signal).catch(() => "")
+      : Promise.resolve(""),
     req.scope.chatWindow
       ? syncChatDetectedRelationshipAndMedia(req.text || req.asked, req.images.length > 0, req.signal).catch(() => false)
       : Promise.resolve(false),
@@ -461,14 +465,14 @@ async function buildReplyPromptInput(params: {
     const note = typeof d.reaction_note === "string" && d.reaction_note ? ` — ${d.reaction_note}` : "";
     indexedDnaLines.push(`- [${rec.table ?? "dna"}] ${signal.slice(0, 220)}${rx}${note}`);
   }
-  const instructionsWithIndexedDna = indexedDnaLines.length
-    ? [
-        req.scope.instructions?.trim(),
-        `Indexed DNA & past user reactions matching this topic/question:\n${indexedDnaLines.join("\n")}`,
-      ]
-        .filter(Boolean)
-        .join("\n\n")
-    : req.scope.instructions;
+  const instructionParts = [
+    req.scope.instructions?.trim(),
+    proactiveUmaTopicBlock.trim(),
+    indexedDnaLines.length
+      ? `Indexed DNA & past user reactions matching this topic/question:\n${indexedDnaLines.join("\n")}`
+      : "",
+  ].filter(Boolean);
+  const instructionsWithIndexedDna = instructionParts.length ? instructionParts.join("\n\n") : req.scope.instructions;
   const prompt = {
     history: req.history,
     message: req.asked,

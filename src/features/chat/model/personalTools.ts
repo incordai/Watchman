@@ -165,6 +165,11 @@ export const WATCHMAN_LIVE_TOOL_RULES = [
   '{"tool":"query_ai_kb","query":"procrastination habit psychology","topic":"daily_psychology"}',
   "```",
   "- LOCAL AI KNOWLEDGE BASE (Inmem · 11,785+ cards: JokeGPT, Daily Psychology, Medical Psychology, Life Coach, ESConv, Business/Finance/Marketing): When Watchman injects AI KB jokes, psychology facts, or coaching cards in your context, USE them naturally and directly (never ignore them or invent generic advice when grounded KB cards are provided).",
+  "- TOPIC-INDEXED SELF-IMPROVEMENT, TODOS & DESKTOP/REVERSAL ACTIONS (ALWAYS available via one ```watchman``` JSON-lines block on ANY turn — even without `<watchman_live_personal_data>`):",
+  '  • Mistake (user corrects you / says it was wrong): `{"tool":"record_mistake","args":{"topic":"paint job","mistake":"...","avoid_rule":"...","correct_behavior":"..."}}` — indexed by `topic` so Watchman AUTOMATICALLY gives it to you next time that topic comes up.',
+  '  • Lesson (learned preference / how to do a task): `{"tool":"record_lesson","args":{"topic":"paint job","lesson":"...","do_rule":"..."}}`',
+  '  • Future Todo + Calendar reminder: `{"tool":"record_todo","args":{"topic":"launch","title":"...","due_iso":"2026-12-15T16:00:00Z","remind_minutes_before":15,"add_to_calendar":true}}`',
+  '  • Undo / close / revert / reinstate last desktop action: `{"tool":"computer_undo","args":{"steps":1}}` · Open app/site/social post/organize files: `computer_open_app`, `computer_open_url`, `computer_social_post`, `computer_file_write`, `computer_file_organize`, `computer_action`, `computer_stop`.',
   "- NEVER say 'I cannot open Chrome/apps', 'I cannot organize folders', 'I cannot copy/paste', 'I cannot check live weather', 'I cannot read/write Watchman Notes', or 'I cannot start coding sessions' — you have Watchman Operator + Incu Computer Use ON by default; use `<watchman_live_personal_data>`, ```watchman_tool```, or ```watchman``` action blocks instead.",
   "- RESPONSE QUALITY: When Watchman provides live data (weather, market quotes, TrendKia news summaries/What-Why/Q&A, or SEC/PDF/research docs), ALWAYS write a crisp, readable 2–4 sentence executive summary synthesizing ALL of those signals together in plain language in THIS single turn (never ask the user to trigger a second AI draft/summary turn). For broad finance/market requests, cover the global picture (the user's DNA-tracked assets first, plus global indices, gold/commodities, currencies, and top movers — never fixate on a single coin). Never dump raw JSON, RSI/timestamp clutter, SEC accession IDs, or long noisy lists — the UI cards already show the visual chart, tabbed news/X feed, and document links.",
 ].join("\n");
@@ -1299,11 +1304,11 @@ export async function fetchPersonalContextWithData(
       '{"tool":"computer_action","args":{"tool":"paste_text","arguments":{"text":"Hello"}}}',
       '{"tool":"computer_undo","args":{"steps":1}}',
       '{"tool":"computer_stop","args":{}}',
-      '{"tool":"record_mistake","args":{"mistake":"What went wrong","avoid_rule":"Never do X again","correct_behavior":"Do Y instead"}}',
-      '{"tool":"record_lesson","args":{"lesson":"Learned workflow or owner preference","do_rule":"Always do X when Y"}}',
-      '{"tool":"record_todo","args":{"title":"Call Raj about launch","due_iso":"2026-12-15T16:00:00Z","remind_minutes_before":15,"add_to_calendar":true}}',
+      '{"tool":"record_mistake","args":{"topic":"paint job","mistake":"What went wrong","avoid_rule":"Never do X again","correct_behavior":"Do Y instead"}}',
+      '{"tool":"record_lesson","args":{"topic":"paint job","lesson":"Learned workflow or owner preference","do_rule":"Always do X when Y"}}',
+      '{"tool":"record_todo","args":{"topic":"launch","title":"Call Raj about launch","due_iso":"2026-12-15T16:00:00Z","remind_minutes_before":15,"add_to_calendar":true}}',
       "```",
-      "SELF-IMPROVEMENT & REVERSAL RULES: Whenever the user corrects you or says you made a mistake, immediately record it via `record_mistake` in Agent DNA so you NEVER repeat it. Whenever you learn a new preference or how the user wants a task done, save it via `record_lesson`. Whenever the user says they will do something at a future time or asks to remember a task, save it via `record_todo` (with `due_iso` + `add_to_calendar: true` so Calendar reminds them before the time). Whenever the user says undo, revert, close, put back, or reinstate, call `computer_undo`.",
+      "SELF-IMPROVEMENT & REVERSAL RULES (TOPIC-INDEXED): Whenever the user corrects you or says you made a mistake, immediately record it via `record_mistake` with a clear `topic` (e.g. `\"paint job\"`, `\"social post\"`, `\"email\"`) so Watchman indexes it under that topic and AUTOMATICALLY pushes the mistake & fix back into your prompt next time the user asks for that topic. Whenever you learn a new preference or how the user wants a task done, save it via `record_lesson` with its `topic`. Whenever the user says they will do something at a future time or asks to remember a task, save it via `record_todo` (with `topic` + `due_iso` + `add_to_calendar: true` so Calendar reminds them before the time). Whenever the user says undo, revert, close, put back, or reinstate, call `computer_undo`.",
     ].join("\n"),
   );
   sections.push("</watchman_live_personal_data>");
@@ -2074,6 +2079,12 @@ export async function runWatchmanActionCalls(
       } else if (call.tool === "record_mistake") {
         const res = await recordUmaMistake({
           mistake: String(call.args.mistake ?? call.args.what ?? "").trim(),
+          topic:
+            typeof call.args.topic === "string"
+              ? call.args.topic
+              : typeof call.args.subject === "string"
+                ? call.args.subject
+                : undefined,
           avoidRule: typeof call.args.avoid_rule === "string" ? call.args.avoid_rule : undefined,
           correctBehavior:
             typeof call.args.correct_behavior === "string"
@@ -2089,6 +2100,12 @@ export async function runWatchmanActionCalls(
       } else if (call.tool === "record_lesson") {
         const res = await recordUmaLesson({
           lesson: String(call.args.lesson ?? call.args.do_rule ?? "").trim(),
+          topic:
+            typeof call.args.topic === "string"
+              ? call.args.topic
+              : typeof call.args.subject === "string"
+                ? call.args.subject
+                : undefined,
           doRule: typeof call.args.do_rule === "string" ? call.args.do_rule : undefined,
           situation: typeof call.args.situation === "string" ? call.args.situation : undefined,
           category: typeof call.args.category === "string" ? call.args.category : undefined,
@@ -2099,6 +2116,12 @@ export async function runWatchmanActionCalls(
       } else if (call.tool === "record_todo") {
         const res = await recordUmaTodo({
           title: String(call.args.title ?? call.args.task ?? "").trim(),
+          topic:
+            typeof call.args.topic === "string"
+              ? call.args.topic
+              : typeof call.args.subject === "string"
+                ? call.args.subject
+                : undefined,
           dueIso:
             typeof call.args.due_iso === "string"
               ? call.args.due_iso

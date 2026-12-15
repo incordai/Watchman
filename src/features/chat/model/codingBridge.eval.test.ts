@@ -20,6 +20,7 @@ import {
   runWatchmanLiveToolCalls,
 } from "./personalTools";
 import { setIncuTestDriver } from "./incuClient";
+import { buildProactiveUmaTopicContext, normalizeUmaTopic } from "./umaLearning";
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
@@ -508,7 +509,7 @@ describe("Uma Coding Bridge + Shared Station RAM Memory (eval)", () => {
     }
   });
 
-  it("records mistakes, lessons, and calendar-synced todos into Uma Agent DNA", async () => {
+  it("records topic-indexed mistakes, lessons, and calendar-synced todos into Agent DNA + AI KB + Personal DNA", async () => {
     const requests: Array<{ url: string; method: string; body: Record<string, unknown> }> = [];
     vi.stubGlobal(
       "fetch",
@@ -518,7 +519,12 @@ describe("Uma Coding Bridge + Shared Station RAM Memory (eval)", () => {
         const body = init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : {};
         requests.push({ url, method, body });
         if (url.includes("/v1/memory/dna/ai/refine")) {
-          return json({ id: "ex-uma-1", category: body.category ?? "uma_mistakes" });
+          return json({
+            exemplar: {
+              id: String(body.id ?? "uma_topic_test"),
+              category: String(body.category ?? "topic:general"),
+            },
+          });
         }
         return json({ ok: true });
       }),
@@ -528,9 +534,9 @@ describe("Uma Coding Bridge + Shared Station RAM Memory (eval)", () => {
       extractWatchmanActionCalls(
         [
           "```watchman",
-          '{"tool":"record_mistake","args":{"mistake":"Opened wrong browser","avoid_rule":"Never open Safari when Chrome requested","correct_behavior":"Use Google Chrome"}}',
-          '{"tool":"record_lesson","args":{"lesson":"Owner prefers concise bullet points","do_rule":"Reply in 3 bullets max"}}',
-          '{"tool":"record_todo","args":{"title":"Call Raj about launch","due_iso":"2026-12-15T16:00:00Z","remind_minutes_before":15}}',
+          '{"tool":"record_mistake","args":{"topic":"paint job","mistake":"Drew messy thick sketch lines","avoid_rule":"Never use thick default brush for sketches","correct_behavior":"Switch to thin pencil tool first"}}',
+          '{"tool":"record_lesson","args":{"topic":"paint job","lesson":"Use canvas grid before sketching","do_rule":"Enable canvas grid before starting any paint sketch"}}',
+          '{"tool":"record_todo","args":{"topic":"launch","title":"Call Raj about launch","due_iso":"2026-12-15T16:00:00Z","remind_minutes_before":15}}',
           "```",
         ].join("\n"),
       ).calls,
@@ -542,14 +548,125 @@ describe("Uma Coding Bridge + Shared Station RAM Memory (eval)", () => {
       "watchman.record_lesson",
       "watchman.record_todo",
     ]);
+
+    // 1. Agent DNA exemplars grouped cleanly under `topic:paint-job`
     const refines = requests.filter((r) => r.url.includes("/v1/memory/dna/ai/refine"));
     expect(refines).toHaveLength(2);
-    expect(refines[0]!.body.add_avoid_rules).toEqual(["Never open Safari when Chrome requested"]);
-    expect(refines[0]!.body.add_do_rules).toEqual(["Use Google Chrome"]);
-    expect(refines[1]!.body.add_do_rules).toEqual(["Reply in 3 bullets max"]);
-    const todoPut = requests.find((r) => r.url.includes("uma.todo%3Acall-raj-about-launch"));
+    expect(refines[0]!.body.id).toBe("uma_topic_paint_job");
+    expect(refines[0]!.body.category).toBe("topic:paint-job");
+    expect(refines[0]!.body.add_avoid_rules).toEqual(["[paint job] Never use thick default brush for sketches"]);
+    expect(refines[0]!.body.add_do_rules).toEqual(["[paint job] Switch to thin pencil tool first"]);
+    expect(refines[1]!.body.id).toBe("uma_topic_paint_job");
+    expect(refines[1]!.body.add_do_rules).toEqual(["[paint job] Enable canvas grid before starting any paint sketch"]);
+
+    // 2. AI KB Tantivy topic index ingested for mistake, lesson, and todo
+    const kbIngests = requests.filter((r) => r.url.includes("/v1/memory/dna/ai/kb/ingest"));
+    expect(kbIngests).toHaveLength(3);
+    const mistakeCard = (kbIngests[0]!.body.cards as Array<Record<string, unknown>>)[0]!;
+    expect(mistakeCard.source).toBe("uma_mistake");
+    expect(mistakeCard.topic).toBe("paint job");
+    expect(mistakeCard.topic_links).toContain("paint job");
+
+    // 3. Personal DNA topic-tagged todo entry
+    const todoPut = requests.find((r) => r.url.includes("uma.todo%3Alaunch%3Acall-raj-about-launch"));
     expect(todoPut).toBeDefined();
+    expect(String(todoPut!.body.value)).toContain("[topic:launch]");
     expect(String(todoPut!.body.value)).toContain("[TODO] Call Raj about launch");
     expect(String(todoPut!.body.value)).toContain("remind 15m before");
+  });
+
+  it("proactively pushes topic-matched mistakes, lessons & due-soon todos WITHOUT agent search", async () => {
+    expect(normalizeUmaTopic("Paint Job")).toEqual({
+      label: "paint job",
+      slug: "paint-job",
+      tokens: ["paint", "job"],
+    });
+    expect(normalizeUmaTopic(undefined, "Created a messy sketch in Paint").tokens).toContain("paint");
+
+    const now = Date.parse("2026-12-15T12:00:00Z");
+    const sampleIdentity = [
+      {
+        field_id: "uma.mistake:paint-job:thick-brush",
+        group: "agent_mistakes",
+        value: "[topic:paint job] Mistake: Used thick brush | Avoid: Never use thick default brush | Fix: Use thin pencil tool",
+        confidence: 0.98,
+        locked_by_owner: false,
+        sources: [],
+        created_at: "2026-12-15T10:00:00Z",
+        updated_at: "2026-12-15T10:00:00Z",
+      },
+      {
+        field_id: "uma.lesson:paint-job:enable-grid",
+        group: "agent_lessons",
+        value: "[topic:paint job] Lesson: Enable canvas grid before starting any paint sketch",
+        confidence: 0.98,
+        locked_by_owner: false,
+        sources: [],
+        created_at: "2026-12-15T10:05:00Z",
+        updated_at: "2026-12-15T10:05:00Z",
+      },
+      {
+        field_id: "uma.todo:launch:call-raj",
+        group: "plans",
+        value: "[topic:launch] [TODO] Call Raj about launch · Due: 2026-12-15T16:00:00Z (remind 15m before)",
+        confidence: 0.98,
+        locked_by_owner: false,
+        sources: [],
+        created_at: "2026-12-15T10:00:00Z",
+        updated_at: "2026-12-15T10:00:00Z",
+      },
+      {
+        field_id: "uma.todo:vacation:book-flight",
+        group: "plans",
+        value: "[topic:vacation] [TODO] Book flight to Tokyo · Due: 2027-02-01T10:00:00Z (remind 60m before)",
+        confidence: 0.98,
+        locked_by_owner: false,
+        sources: [],
+        created_at: "2026-12-15T10:00:00Z",
+        updated_at: "2026-12-15T10:00:00Z",
+      },
+    ];
+
+    // Next time user asks to sketch in paint -> paint job mistakes & lessons are GIVEN automatically
+    const paintCtx = await buildProactiveUmaTopicContext("create a sketch on paint", undefined, {
+      queryAiDna: async () => [
+        {
+          id: "uma_topic_paint_job",
+          category: "topic:paint-job",
+          situation: "Topic: paint job. Sketching in Paint app",
+          mood_cue: "",
+          relationship_tier: "",
+          channel: "chat",
+          persona_role: "assistant",
+          do_rules: ["[paint job] Switch to thin pencil tool first"],
+          avoid_rules: ["[paint job] Never use thick default brush for sketches"],
+          example_responses: [],
+          source: "owner_refined",
+          version: 1,
+          updated_at: "2026-12-15T10:00:00Z",
+        },
+      ],
+      queryAiKb: async () => [],
+      fetchDnaIdentity: async () => sampleIdentity,
+      nowMs: () => now,
+    });
+
+    expect(paintCtx).toContain("TOPIC: paint job · MISTAKE — NEVER REPEAT");
+    expect(paintCtx).toContain("Never use thick default brush");
+    expect(paintCtx).toContain("TOPIC: paint job · LESSON — FOLLOW");
+    expect(paintCtx).toContain("Enable canvas grid");
+    // Due-soon launch todo (4h away) is surfaced, far-future vacation todo is NOT injected
+    expect(paintCtx).toContain("DUE-SOON TODO");
+    expect(paintCtx).toContain("Call Raj about launch");
+    expect(paintCtx).not.toContain("Book flight to Tokyo");
+
+    // Unrelated query with no due-soon todos returns empty string (zero prompt bloat)
+    const unrelated = await buildProactiveUmaTopicContext("what is the quadratic formula?", undefined, {
+      queryAiDna: async () => [],
+      queryAiKb: async () => [],
+      fetchDnaIdentity: async () => sampleIdentity.filter((r) => !r.field_id.includes("call-raj")),
+      nowMs: () => now,
+    });
+    expect(unrelated).toBe("");
   });
 });
