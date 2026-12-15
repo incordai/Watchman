@@ -5,6 +5,10 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ENGINE_API } from "../../../config/engineApi";
+import { Camera, Check, Share } from "../../../shared/ui/icons";
+import { teamLiveShareUrl } from "../../live/model/liveLinks";
+import type { DecodedMeetingReport } from "../../live/model/umaMeetingDecoder";
+import { WatchmanLiveStage } from "../../live/ui/WatchmanLiveStage";
 import { fetchTeamMemberEmails, MEMORY_ENGINE_ORIGIN } from "../../memory/model/memoryEngine";
 import { clearError, reasonText, reportError } from "../../notifications/model/errorNotices";
 import { DEFAULT_RUNTIME_MODE, type HarnessId } from "../../sessions/model/session";
@@ -63,6 +67,9 @@ export function TeamChat({
   const [bindings, setBindings] = useState<Bindings | null>(null);
   const [emails, setEmails] = useState<Record<string, string>>({});
   const [sending, setSending] = useState(false);
+  const [liveOpen, setLiveOpen] = useState(false);
+  const [copiedLink, setCopiedLink] = useState(false);
+  const [decodedNotice, setDecodedNotice] = useState<string | null>(null);
 
   const loadThread = useCallback(() => {
     fetchTeamMessages().then(
@@ -102,6 +109,39 @@ export function TeamChat({
   const sendingRef = useRef(false);
   const blocks = useMemo(() => teamTranscript(messages, bindings?.nodeId ?? "", emails), [messages, bindings, emails]);
   const reach = bindings ? teamReach(bindings) : null;
+  const activeBinding = useMemo(
+    () => bindings?.bindings.find((b) => !b.removed) ?? null,
+    [bindings],
+  );
+  const activeTeamId = activeBinding?.teamId || bindings?.nodeId || "local";
+  const localLabel = (bindings?.memberId && emails[bindings.memberId]) || "You";
+  const teammateTiles = useMemo(
+    () =>
+      Object.entries(emails)
+        .filter(([id]) => id !== bindings?.memberId)
+        .map(([id, label]) => ({ id, label })),
+    [emails, bindings?.memberId],
+  );
+
+  const copyTeamLiveLink = async () => {
+    const url = teamLiveShareUrl(activeTeamId);
+    try {
+      await navigator.clipboard.writeText(url);
+      setCopiedLink(true);
+      window.setTimeout(() => setCopiedLink(false), 2000);
+    } catch {
+      // Clipboard unavailable.
+    }
+  };
+
+  const handleMeetingDecoded = useCallback((report: DecodedMeetingReport) => {
+    setDecodedNotice(
+      `Uma decoded & saved meeting (${report.topics.slice(0, 3).join(", ") || report.roomId}${
+        report.actionItems.length ? ` · ${report.actionItems.length} action item(s)` : ""
+      })`,
+    );
+    window.setTimeout(() => setDecodedNotice(null), 6000);
+  }, []);
 
   const dispatchTeamMessage = useCallback(
     (text: string) => {
@@ -154,6 +194,54 @@ export function TeamChat({
 
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+      <div className="flex shrink-0 items-center justify-between gap-2 border-b border-stroke/40 px-4 py-2">
+        <div className="flex min-w-0 items-center gap-2 text-[12px] text-content/75">
+          <span className="truncate font-medium text-content">
+            {activeBinding?.project || "Team Live Room"}
+          </span>
+          <span className="truncate font-mono text-[11px] text-content/45">{activeTeamId}</span>
+        </div>
+        <div className="flex shrink-0 items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => void copyTeamLiveLink()}
+            className="flex items-center gap-1.5 rounded-lg border border-stroke/60 px-2.5 py-1 text-[11.5px] font-medium text-content/75 transition hover:bg-content/[0.06] hover:text-content"
+            title={`Copy team live join link (${teamLiveShareUrl(activeTeamId)})`}
+          >
+            {copiedLink ? <Check className="h-3.5 w-3.5 text-emerald-500" /> : <Share className="h-3.5 w-3.5" />}
+            <span>{copiedLink ? "Link copied" : "Share Link"}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setLiveOpen((v) => !v)}
+            data-team-live-toggle="true"
+            className={`flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11.5px] font-medium transition ${
+              liveOpen
+                ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-400"
+                : "border-stroke/60 text-content/85 hover:bg-content/[0.06]"
+            }`}
+          >
+            <Camera className="h-3.5 w-3.5" />
+            <span>{liveOpen ? "Hide Live" : "Live Video"}</span>
+          </button>
+        </div>
+      </div>
+      {liveOpen ? (
+        <div className="shrink-0 px-3 pt-2">
+          <WatchmanLiveStage
+            mode="team"
+            roomId={activeTeamId}
+            title={activeBinding?.project ? `${activeBinding.project} · ${activeTeamId}` : `Team · ${activeTeamId}`}
+            localLabel={localLabel}
+            teammates={teammateTiles}
+            onMeetingDecoded={handleMeetingDecoded}
+            onClose={() => setLiveOpen(false)}
+          />
+        </div>
+      ) : null}
+      {decodedNotice ? (
+        <p className="shrink-0 px-4 pt-1.5 text-[11.5px] text-emerald-400">{decodedNotice}</p>
+      ) : null}
       <div className="min-h-0 flex-1">
         {blocks.length ? (
           <AgentTranscript

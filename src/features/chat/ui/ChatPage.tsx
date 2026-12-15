@@ -47,6 +47,11 @@ import {
 import { ADD_TO_CHAT_EVENT, acknowledgeQuoteRequest, type AddToChatRequest, type QuoteRequest } from "../../sessions/model/quoteDraft";
 import { ProxyChat } from "../../automations/ui/builtin/ConsoleChat";
 import { TeamChat } from "./TeamChat";
+import { Camera } from "../../../shared/ui/icons";
+import { umaLiveRoomId } from "../../live/model/liveLinks";
+import type { DecodedMeetingReport } from "../../live/model/umaMeetingDecoder";
+import { WatchmanLiveStage } from "../../live/ui/WatchmanLiveStage";
+import { speechLevel, subscribeSpeaking } from "../../voice/model/speech";
 import { ProfileCard } from "../../profile/ui/ProfileForm";
 import { profileCardShown } from "../model/profileCardShown";
 import { useUserProfile } from "../../profile/ui/ProfilePage";
@@ -1389,11 +1394,62 @@ function ChatMainSection(props: {
     onSettingsChange: ctl.assistant.setSettings,
     onSyncComplete: ctl.bumpFeedRefresh,
   });
+  const [umaLiveOpen, setUmaLiveOpen] = useState(false);
+  const [umaSpeaking, setUmaSpeaking] = useState(false);
+  const [umaDecodedNotice, setUmaDecodedNotice] = useState<string | null>(null);
+  useEffect(() => subscribeSpeaking(setUmaSpeaking), []);
+  const handleUmaMeetingDecoded = useCallback((report: DecodedMeetingReport) => {
+    setUmaDecodedNotice(
+      `Decoded & saved to Uma memory (${report.topics.slice(0, 3).join(", ") || "session"}${
+        report.actionItems.length ? ` · ${report.actionItems.length} action item(s)` : ""
+      })`,
+    );
+    window.setTimeout(() => setUmaDecodedNotice(null), 6000);
+  }, []);
+  const umaToolbarControls = ctl.scope.chatWindow ? (
+    <>
+      {assistantDock.toolbarIcons}
+      <button
+        type="button"
+        data-uma-live-toggle="true"
+        onClick={() => setUmaLiveOpen((v) => !v)}
+        aria-label={umaLiveOpen ? "Close Uma live video" : "Open Uma live video"}
+        title={umaLiveOpen ? "Close Uma live spatial stage" : "Open Uma live spatial stage (blob + video + record)"}
+        className={`flex h-7 items-center gap-1 rounded-lg px-2 text-[11.5px] font-medium transition ${
+          umaLiveOpen
+            ? "bg-accent/20 text-accent"
+            : "text-content/65 hover:bg-content/[0.06] hover:text-content"
+        }`}
+      >
+        <Camera className="h-3.5 w-3.5" />
+        <span>Live</span>
+      </button>
+    </>
+  ) : (
+    assistantDock.toolbarIcons
+  );
   return (
     <section
       className={`min-h-0 min-w-0 flex-1 flex-col overflow-hidden ${(ctl.scope.chatWindow && ctl.tabCtl.target) || ctl.browsing ? "hidden" : "flex"}`}
       aria-label="Conversation"
     >
+      {umaLiveOpen && ctl.scope.chatWindow ? (
+        <div className="shrink-0 px-3 pt-2">
+          <WatchmanLiveStage
+            mode="uma"
+            roomId={umaLiveRoomId(ctl.activeChat?.id)}
+            title={`${ctl.assistant.settings.assistant_name || "Uma"} · Live`}
+            localLabel={ctl.assistant.ownerName || "You"}
+            umaState={ctl.busy ? "thinking" : umaSpeaking ? "speaking" : "idle"}
+            umaAudioLevel={umaSpeaking ? Math.max(0.35, speechLevel()) : 0.14}
+            onMeetingDecoded={handleUmaMeetingDecoded}
+            onClose={() => setUmaLiveOpen(false)}
+          />
+        </div>
+      ) : null}
+      {umaDecodedNotice ? (
+        <p className="shrink-0 px-4 pt-1.5 text-[11.5px] text-emerald-400">{umaDecodedNotice}</p>
+      ) : null}
       <div data-chat-view-area className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
         <ChatTranscriptArea
           hasActiveChat={Boolean(ctl.activeChat)}
@@ -1450,7 +1506,7 @@ function ChatMainSection(props: {
         ctl={ctl}
         plusMenu={props.plusMenu}
         plusChip={props.plusChip}
-        toolbarAfterPlus={assistantDock.toolbarIcons}
+        toolbarAfterPlus={umaToolbarControls}
         composerTop={props.composerTop}
         renderComposer={props.renderComposer}
         onDraftChange={props.onDraftChange}

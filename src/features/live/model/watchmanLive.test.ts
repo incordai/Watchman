@@ -1,0 +1,132 @@
+// Copyright (c) 2026-2027 Incord Ai.
+// https://incord.ai
+//
+// SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
+import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  buildWatchmanLiveEmbedUrl,
+  parseLiveShareUrl,
+  teamLiveRoomId,
+  teamLiveShareUrl,
+  umaLiveRoomId,
+} from "./liveLinks";
+import { buildRecordingFilename, formatRecordingDuration } from "./meetingRecorder";
+import {
+  buildDecodedMeetingReport,
+  encodeWav16BitMono,
+  ingestMeetingReportIntoInmem,
+  resampleMonoPcm,
+} from "./umaMeetingDecoder";
+
+describe("Watchman Live room & share links", () => {
+  it("uses teamId directly as the room slug and shareable join URL", () => {
+    expect(teamLiveRoomId("team_Alpha 42")).toBe("team-team_alpha-42");
+    const url = teamLiveShareUrl("team-prod-9", "https://live.incord.ai");
+    expect(url).toBe("https://live.incord.ai/team/team-prod-9");
+    expect(parseLiveShareUrl(url)).toEqual({ mode: "team", roomSlug: "team-prod-9" });
+  });
+
+  it("builds Uma live room IDs and auto-join embed URLs with inmem origin", () => {
+    expect(umaLiveRoomId("chat_123")).toBe("uma-chat_123");
+    const embed = buildWatchmanLiveEmbedUrl({
+      mode: "uma",
+      roomSlug: "chat_123",
+      inmemOrigin: "http://127.0.0.1:18789",
+      origin: "https://live.incord.ai",
+    });
+    expect(embed).toBe(
+      "https://live.incord.ai/uma/chat_123?autojoin=1&embed=1&inmem=http%3A%2F%2F127.0.0.1%3A18789",
+    );
+    expect(parseLiveShareUrl(embed)).toEqual({ mode: "uma", roomSlug: "chat_123" });
+  });
+});
+
+describe("Meeting recording helpers", () => {
+  it("formats recording durations cleanly", () => {
+    expect(formatRecordingDuration(0)).toBe("00:00");
+    expect(formatRecordingDuration(65_000)).toBe("01:05");
+    expect(formatRecordingDuration(3_661_000)).toBe("01:01:01");
+  });
+
+  it("builds safe sortable filenames for team and uma recordings", () => {
+    const stamp = Date.UTC(2026, 11, 15, 12, 30, 5);
+    expect(buildRecordingFilename("Team Alpha/1", "team", stamp)).toBe(
+      "watchman-team-team-alpha-1-2026-12-15T12-30-05.webm",
+    );
+    expect(buildRecordingFilename("personal", "uma", stamp)).toBe(
+      "watchman-uma-personal-2026-12-15T12-30-05.webm",
+    );
+  });
+});
+
+describe("Uma meeting audio decoder & memory ingestion", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("resamples 48 kHz PCM to 16 kHz and writes a valid 16-bit mono RIFF WAV header", () => {
+    const samples48k = new Float32Array(4800);
+    for (let i = 0; i < samples48k.length; i++) {
+      samples48k[i] = Math.sin((i / 48000) * Math.PI * 2 * 440) * 0.5;
+    }
+    const pcm16k = resampleMonoPcm(samples48k, 48_000, 16_000);
+    expect(pcm16k.length).toBe(1600);
+
+    const wav = encodeWav16BitMono(pcm16k, 16_000);
+    const view = new DataView(wav);
+    const ascii = (start: number, len: number) =>
+      Array.from({ length: len }, (_, i) => String.fromCharCode(view.getUint8(start + i))).join("");
+
+    expect(ascii(0, 4)).toBe("RIFF");
+    expect(ascii(8, 4)).toBe("WAVE");
+    expect(ascii(12, 4)).toBe("fmt ");
+    expect(view.getUint16(20, true)).toBe(1); // PCM
+    expect(view.getUint16(22, true)).toBe(1); // mono
+    expect(view.getUint32(24, true)).toBe(16_000);
+    expect(view.getUint16(34, true)).toBe(16); // 16-bit
+    expect(ascii(36, 4)).toBe("data");
+    expect(view.getUint32(40, true)).toBe(1600 * 2);
+  });
+
+  it("extracts topics, action items, decisions, and speaker transcript and ingests into Inmem", async () => {
+    const report = buildDecodedMeetingReport(
+      [
+        {
+          startSec: 12,
+          endSec: 28,
+          speaker: "Ravikash",
+          text: "We need to deploy the MoQ relay on the VPS and fix the team invite link.",
+        },
+        {
+          startSec: 30,
+          endSec: 45,
+          speaker: "Uma",
+          text: "Agreed, we decided to use teamId as the live share link and save recordings locally.",
+        },
+      ],
+      {
+        roomId: "team-core",
+        mode: "team",
+        recordedAt: 1797337800000,
+        durationMs: 120_000,
+        speakers: ["Ravikash", "Uma"],
+      },
+    );
+
+    expect(report.speakers).toEqual(["Ravikash", "Uma"]);
+    expect(report.transcript).toContain("[00:12] Ravikash:");
+    expect(report.transcript).toContain("[00:30] Uma:");
+    expect(report.actionItems.length).toBeGreaterThan(0);
+    expect(report.decisions.length).toBeGreaterThan(0);
+    expect(report.topics.length).toBeGreaterThan(0);
+
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({ ok: true }), { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await ingestMeetingReportIntoInmem(report, "http://127.0.0.1:18789");
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(String(fetchMock.mock.calls[0]?.[0])).toBe("http://127.0.0.1:18789/v1/memory/dna/ai/kb/ingest");
+    expect(String(fetchMock.mock.calls[1]?.[0])).toBe("http://127.0.0.1:18789/v1/memory/dna/ai/refine");
+  });
+});
