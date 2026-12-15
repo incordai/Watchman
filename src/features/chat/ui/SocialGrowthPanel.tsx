@@ -4,6 +4,7 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
 import { useCallback, useEffect, useState } from "react";
+import { openLink } from "../../browser/model/openLink";
 import {
   ChartBreakoutSquare,
   Clock,
@@ -537,8 +538,10 @@ export function SocialGrowthPanel({ onClose, onSyncComplete }: SocialGrowthPanel
                       {p.url ? (
                         <a
                           href={p.url}
-                          target="_blank"
-                          rel="noreferrer"
+                          onClick={(event) => {
+                            event.preventDefault();
+                            void openLink(p.url);
+                          }}
                           className="text-accent hover:underline"
                         >
                           Open
@@ -639,8 +642,10 @@ export function SocialGrowthPanel({ onClose, onSyncComplete }: SocialGrowthPanel
                       </div>
                       <a
                         href={op.url}
-                        target="_blank"
-                        rel="noreferrer"
+                        onClick={(event) => {
+                          event.preventDefault();
+                          void openLink(op.url);
+                        }}
                         className="text-[10px] text-accent hover:underline"
                       >
                         Open thread

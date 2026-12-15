@@ -19,6 +19,7 @@ import {
   runWatchmanActionCalls,
   runWatchmanLiveToolCalls,
 } from "./personalTools";
+import { setIncuTestDriver } from "./incuClient";
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
@@ -382,5 +383,173 @@ describe("Uma Coding Bridge + Shared Station RAM Memory (eval)", () => {
     expect(moveFolderSpy).toHaveBeenCalledWith(
       expect.objectContaining({ cwd: "D:/Projects/watchman", sessionId: "sess-watchman", newFolderName: "Research" }),
     );
+  });
+
+  it("drives Incu computer-use reads, social browser post prep, folder organization, and instant stop from Uma", async () => {
+    const incuCalls: Array<{ tool: string; args: Record<string, unknown> }> = [];
+    const stopSpy = vi.fn(async () => true);
+    setIncuTestDriver(async (tool, args) => {
+      incuCalls.push({ tool, args });
+      return {
+        ok: true,
+        content: [{ type: "text", text: JSON.stringify({ ok: true, tool, echo: args }) }],
+      };
+    }, stopSpy);
+
+    try {
+      const readBlock = [
+        "```watchman_tool",
+        '{"tool":"computer_list_apps","query":"chrome"}',
+        '{"tool":"computer_clipboard_get"}',
+        '{"tool":"computer_file_list","path":"Downloads"}',
+        "```",
+      ].join("\n");
+      const readRes = await runWatchmanLiveToolCalls(extractWatchmanLiveToolCalls(readBlock).calls);
+      expect(readRes.failed).toEqual([]);
+      expect(readRes.toolResultsBlock).toContain("Installed System Apps");
+      expect(readRes.toolResultsBlock).toContain("System Clipboard");
+      expect(readRes.toolResultsBlock).toContain("Folder Contents (Downloads)");
+
+      const actionBlock = [
+        "Opening Chrome and preparing your X post.",
+        "```watchman",
+        '{"tool":"computer_open_url","args":{"site":"google","query":"BTC price","browser":"Google Chrome"}}',
+        '{"tool":"computer_social_post","args":{"platform":"x","text":"Watchman v1.1 is live!","image_path":"Desktop/demo.png","browser":"Google Chrome"}}',
+        '{"tool":"computer_file_organize","args":{"mode":"sort_by_type","folder":"Downloads","dry_run":false}}',
+        '{"tool":"computer_file_write","args":{"path":"Desktop/todo.md","content":"# Todo"}}',
+        '{"tool":"computer_stop","args":{}}',
+        "```",
+      ].join("\n");
+      const actionRes = await runWatchmanActionCalls(extractWatchmanActionCalls(actionBlock).calls);
+      expect(actionRes.failed).toEqual([]);
+      expect(actionRes.executed).toEqual([
+        "watchman.computer_open_url",
+        "watchman.computer_social_post",
+        "watchman.computer_file_organize",
+        "watchman.computer_file_write",
+        "watchman.computer_stop",
+      ]);
+      expect(incuCalls.some((c) => c.tool === "open_url" && c.args.site === "x_post")).toBe(true);
+      expect(incuCalls.some((c) => c.tool === "clipboard_set" && c.args.text === "Watchman v1.1 is live!")).toBe(true);
+      expect(incuCalls.some((c) => c.tool === "file_open" && c.args.path === "Desktop/demo.png")).toBe(true);
+      expect(incuCalls.some((c) => c.tool === "file_organize" && c.args.mode === "sort_by_type")).toBe(true);
+      expect(stopSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      setIncuTestDriver(null);
+    }
+  });
+
+  it("reverses file moves, restores clipboard & overwritten files, and closes opened tabs via computer_undo", async () => {
+    const calls: Array<{ tool: string; args: Record<string, unknown> }> = [];
+    setIncuTestDriver(async (tool, args) => {
+      calls.push({ tool, args });
+      if (tool === "clipboard_get") {
+        return { ok: true, content: [{ type: "text", text: JSON.stringify({ text: "OLD_CLIP" }) }] };
+      }
+      if (tool === "file_read") {
+        return { ok: true, content: [{ type: "text", text: JSON.stringify({ content: "OLD_DOC" }) }] };
+      }
+      if (tool === "file_organize" && args.mode === "sort_by_type") {
+        return {
+          ok: true,
+          content: [
+            {
+              type: "text",
+              text: JSON.stringify({
+                ok: true,
+                mode: "sort_by_type",
+                folder: "/Users/me/Downloads",
+                moves: [{ file: "a.pdf", to: "/Users/me/Downloads/Documents/a.pdf" }],
+              }),
+            },
+          ],
+        };
+      }
+      return { ok: true, content: [{ type: "text", text: JSON.stringify({ ok: true }) }] };
+    });
+
+    try {
+      const doRes = await runWatchmanActionCalls(
+        extractWatchmanActionCalls(
+          [
+            "```watchman",
+            '{"tool":"computer_clipboard_set","args":{"text":"NEW_CLIP"}}',
+            '{"tool":"computer_file_write","args":{"path":"Desktop/note.md","content":"NEW_DOC"}}',
+            '{"tool":"computer_file_organize","args":{"mode":"sort_by_type","folder":"Downloads"}}',
+            '{"tool":"computer_open_url","args":{"site":"x"}}',
+            "```",
+          ].join("\n"),
+        ).calls,
+      );
+      expect(doRes.failed).toEqual([]);
+
+      const undoRes = await runWatchmanActionCalls(
+        extractWatchmanActionCalls('```watchman\n{"tool":"computer_undo","args":{"steps":4}}\n```').calls,
+      );
+      expect(undoRes.failed).toEqual([]);
+      // 1. Closed opened browser tab
+      expect(calls.some((c) => c.tool === "key")).toBe(true);
+      // 2. Reinstated moved file back to Downloads
+      expect(
+        calls.some(
+          (c) =>
+            c.tool === "file_organize" &&
+            c.args.mode === "move" &&
+            c.args.source === "/Users/me/Downloads/Documents/a.pdf" &&
+            c.args.destination === "/Users/me/Downloads/a.pdf",
+        ),
+      ).toBe(true);
+      // 3. Restored prior file contents
+      expect(calls.some((c) => c.tool === "file_write" && c.args.content === "OLD_DOC")).toBe(true);
+      // 4. Restored prior clipboard text
+      expect(calls.some((c) => c.tool === "clipboard_set" && c.args.text === "OLD_CLIP")).toBe(true);
+    } finally {
+      setIncuTestDriver(null);
+    }
+  });
+
+  it("records mistakes, lessons, and calendar-synced todos into Uma Agent DNA", async () => {
+    const requests: Array<{ url: string; method: string; body: Record<string, unknown> }> = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const method = init?.method ?? "GET";
+        const body = init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : {};
+        requests.push({ url, method, body });
+        if (url.includes("/v1/memory/dna/ai/refine")) {
+          return json({ id: "ex-uma-1", category: body.category ?? "uma_mistakes" });
+        }
+        return json({ ok: true });
+      }),
+    );
+
+    const res = await runWatchmanActionCalls(
+      extractWatchmanActionCalls(
+        [
+          "```watchman",
+          '{"tool":"record_mistake","args":{"mistake":"Opened wrong browser","avoid_rule":"Never open Safari when Chrome requested","correct_behavior":"Use Google Chrome"}}',
+          '{"tool":"record_lesson","args":{"lesson":"Owner prefers concise bullet points","do_rule":"Reply in 3 bullets max"}}',
+          '{"tool":"record_todo","args":{"title":"Call Raj about launch","due_iso":"2026-12-15T16:00:00Z","remind_minutes_before":15}}',
+          "```",
+        ].join("\n"),
+      ).calls,
+    );
+
+    expect(res.failed).toEqual([]);
+    expect(res.executed).toEqual([
+      "watchman.record_mistake",
+      "watchman.record_lesson",
+      "watchman.record_todo",
+    ]);
+    const refines = requests.filter((r) => r.url.includes("/v1/memory/dna/ai/refine"));
+    expect(refines).toHaveLength(2);
+    expect(refines[0]!.body.add_avoid_rules).toEqual(["Never open Safari when Chrome requested"]);
+    expect(refines[0]!.body.add_do_rules).toEqual(["Use Google Chrome"]);
+    expect(refines[1]!.body.add_do_rules).toEqual(["Reply in 3 bullets max"]);
+    const todoPut = requests.find((r) => r.url.includes("uma.todo%3Acall-raj-about-launch"));
+    expect(todoPut).toBeDefined();
+    expect(String(todoPut!.body.value)).toContain("[TODO] Call Raj about launch");
+    expect(String(todoPut!.body.value)).toContain("remind 15m before");
   });
 });

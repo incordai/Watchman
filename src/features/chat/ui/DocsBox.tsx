@@ -4,6 +4,7 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
 import { File } from "../../../shared/ui/icons";
+import { openLink } from "../../browser/model/openLink";
 import type { DocCardItem } from "../model/chatCardsData";
 import { SiteFavicon } from "./NewsBox";
 
@@ -72,8 +73,10 @@ export function DocsBox({
               {doc.url ? (
                 <a
                   href={doc.url}
-                  target="_blank"
-                  rel="noreferrer"
+                  onClick={(event) => {
+                    event.preventDefault();
+                    void openLink(doc.url!);
+                  }}
                   className="mt-0.5 block truncate text-[12px] font-medium text-content hover:underline"
                   title={doc.title}
                 >

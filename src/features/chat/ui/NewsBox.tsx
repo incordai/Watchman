@@ -4,6 +4,7 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
 import { useMemo, useState } from "react";
+import { openLink } from "../../browser/model/openLink";
 import type { NewsCardItem, NewsQaItem, NewsSentiment } from "../model/chatCardsData";
 
 export interface NewsBoxProps {
@@ -420,8 +421,10 @@ export function NewsBox({
                 {item.url ? (
                   <a
                     href={item.url}
-                    target="_blank"
-                    rel="noreferrer"
+                    onClick={(event) => {
+                      event.preventDefault();
+                      void openLink(item.url!);
+                    }}
                     className="block break-words text-[12.5px] font-semibold leading-snug text-content hover:underline"
                   >
                     {item.title}

@@ -86,6 +86,8 @@ mod inbrowse_plugin;
 mod inbrowse_service;
 #[path = "agents/incode_settings.rs"]
 mod incode_settings;
+#[path = "agents/incu_service.rs"]
+mod incu_service;
 #[path = "agents/inmetric_service.rs"]
 mod inmetric_service;
 #[path = "agents/insi_errors.rs"]
@@ -290,6 +292,7 @@ pub fn run() {
         .manage(insi_errors::InsiErrorsHost::new())
         .manage(inagent_service::InagentHost::new())
         .manage(inbrowse_service::InbrowseHost::new())
+        .manage(incu_service::IncuHost::new())
         .setup(app_setup::setup_app)
         .on_menu_event(|app, event| {
             menu::dispatch(app, event.id().as_ref());

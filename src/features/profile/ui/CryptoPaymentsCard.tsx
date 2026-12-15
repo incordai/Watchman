@@ -4,6 +4,7 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
 import { useCallback, useEffect, useState } from "react";
+import { openLink } from "../../browser/model/openLink";
 import { PrivateText, SecretInput } from "../../../shared/ui/PrivateText";
 import { QrCode } from "../../../shared/ui/QrCode";
 import { Plus, Trash2 } from "../../../shared/ui/icons";
@@ -722,8 +723,10 @@ export function CryptoPaymentsCard({ onChanged }: { onChanged?: () => void }) {
                         <div className="mt-1 text-[10px]">
                           <a
                             href={req.explorer_url || `${meta.explorerTxPrefix}${req.tx_hash}`}
-                            target="_blank"
-                            rel="noreferrer"
+                            onClick={(event) => {
+                              event.preventDefault();
+                              void openLink(req.explorer_url || `${meta.explorerTxPrefix}${req.tx_hash}`);
+                            }}
                             className="font-mono text-accent underline"
                           >
                             tx: {shortAddress(req.tx_hash)}

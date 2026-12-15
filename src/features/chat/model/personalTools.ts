@@ -63,6 +63,21 @@ import {
   startCodingSessionFromUma,
   writeNoteForUma,
 } from "./codingBridge";
+import {
+  callIncuReversible,
+  callIncuTool,
+  listUmaReversals,
+  prepareSocialBrowserPost,
+  pushUmaReversal,
+  stopIncuComputerUse,
+  undoLastUmaActions,
+} from "./incuClient";
+import {
+  listUmaAgentMemory,
+  recordUmaLesson,
+  recordUmaMistake,
+  recordUmaTodo,
+} from "./umaLearning";
 import { fetchAiKbJoke, queryAiKb } from "../../dna/model/dnaEngine";
 import { appLog } from "../../../shared/appLog";
 
@@ -97,6 +112,14 @@ export interface WatchmanLiveToolCall {
     | "notes_read"
     | "worktrees_list"
     | "folders_list"
+    | "computer_list_apps"
+    | "computer_windows"
+    | "computer_ui_tree"
+    | "computer_clipboard_get"
+    | "computer_file_list"
+    | "computer_file_read"
+    | "computer_routine_match"
+    | "agent_memory_list"
     | "get_joke"
     | "query_ai_kb";
   args: Record<string, unknown>;
@@ -111,10 +134,10 @@ export interface WatchmanLiveToolRunResult {
 }
 
 export const WATCHMAN_LIVE_TOOL_RULES = [
-  "LIVE CHAT & WATCHMAN OPERATOR TOOLS (zero-token local HTTP — ON BY DEFAULT for Uma on EVERY turn):",
-  "You have default Watchman Operator access across ALL projects (Notes, Coding Sessions, Models, Git Worktrees, Session Folders) PLUS real-time personal tools (weather, global market quotes/charts via Yahoo Finance/Inveda, live news, web search, calendar, inbox, and AI KB).",
+  "LIVE CHAT, WATCHMAN OPERATOR & INCU COMPUTER-USE TOOLS (zero-token local HTTP — ON BY DEFAULT for Uma on EVERY voice & chat turn):",
+  "You have default Watchman Operator access across ALL projects (Notes, Coding Sessions, Models, Git Worktrees, Session Folders), FULL Incu Computer Use (search/open system apps, open Chrome/Safari + 30+ famous social/productivity sites, copy/paste clipboard, read/write/open/organize Desktop/Downloads/Documents folders, drive accessibility UI elements & 0-token routines), PLUS real-time personal tools (weather, global market quotes/charts via Yahoo Finance/Inveda, live news, web search, calendar, inbox, and AI KB).",
   "- If `<watchman_live_personal_data>` below ALREADY contains the live weather, market quote, calendar, or inbox data needed to answer, answer directly from it right now — do NOT call another tool.",
-  "- If you need live data or Watchman Operator reads (notes, models, session history, worktrees, folders, weather in another city, stock/crypto quotes, live news, web search, calendar, or inbox), reply ONLY with one ```watchman_tool``` JSON-lines block (Watchman runs it locally and returns the exact data on the next turn):",
+  "- If you need live data, Watchman Operator reads, or Incu desktop inspection (installed apps, open windows, UI tree, clipboard, user folders/files, saved routines, notes, models, session history, worktrees, folders, weather, quotes, news, web search, calendar, or inbox), reply ONLY with one ```watchman_tool``` JSON-lines block (Watchman runs it locally and returns the exact data on the next turn):",
   "```watchman_tool",
   '{"tool":"get_weather","location":"Delhi"}',
   '{"tool":"market_quote","query":"Reliance Industries NSE","symbol":"RELIANCE.NS","category":"equity"}',
@@ -130,11 +153,19 @@ export const WATCHMAN_LIVE_TOOL_RULES = [
   '{"tool":"notes_read","id":"<note-id-or-title>"}',
   '{"tool":"worktrees_list","project":"watchman"}',
   '{"tool":"folders_list","project":"watchman"}',
+  '{"tool":"computer_list_apps","query":"chrome"}',
+  '{"tool":"computer_windows"}',
+  '{"tool":"computer_ui_tree","window":"<optional-window-id>","depth":8}',
+  '{"tool":"computer_clipboard_get"}',
+  '{"tool":"computer_file_list","path":"Downloads","limit":60}',
+  '{"tool":"computer_file_read","path":"Documents/notes.md"}',
+  '{"tool":"computer_routine_match","phrase":"open chrome and search"}',
+  '{"tool":"agent_memory_list"}',
   '{"tool":"get_joke"}',
   '{"tool":"query_ai_kb","query":"procrastination habit psychology","topic":"daily_psychology"}',
   "```",
   "- LOCAL AI KNOWLEDGE BASE (Inmem · 11,785+ cards: JokeGPT, Daily Psychology, Medical Psychology, Life Coach, ESConv, Business/Finance/Marketing): When Watchman injects AI KB jokes, psychology facts, or coaching cards in your context, USE them naturally and directly (never ignore them or invent generic advice when grounded KB cards are provided).",
-  "- NEVER say 'I cannot check live weather', 'I do not have real-time market/news access', 'I cannot read/write Watchman Notes', or 'I cannot start coding sessions' — you have Watchman Operator access by default; use `<watchman_live_personal_data>`, ```watchman_tool```, or ```watchman``` action blocks instead.",
+  "- NEVER say 'I cannot open Chrome/apps', 'I cannot organize folders', 'I cannot copy/paste', 'I cannot check live weather', 'I cannot read/write Watchman Notes', or 'I cannot start coding sessions' — you have Watchman Operator + Incu Computer Use ON by default; use `<watchman_live_personal_data>`, ```watchman_tool```, or ```watchman``` action blocks instead.",
   "- RESPONSE QUALITY: When Watchman provides live data (weather, market quotes, TrendKia news summaries/What-Why/Q&A, or SEC/PDF/research docs), ALWAYS write a crisp, readable 2–4 sentence executive summary synthesizing ALL of those signals together in plain language in THIS single turn (never ask the user to trigger a second AI draft/summary turn). For broad finance/market requests, cover the global picture (the user's DNA-tracked assets first, plus global indices, gold/commodities, currencies, and top movers — never fixate on a single coin). Never dump raw JSON, RSI/timestamp clutter, SEC accession IDs, or long noisy lists — the UI cards already show the visual chart, tabbed news/X feed, and document links.",
 ].join("\n");
 
@@ -156,7 +187,20 @@ export interface WatchmanActionCall {
     | "sessions_start"
     | "notes_write"
     | "worktrees_create"
-    | "folders_move";
+    | "folders_move"
+    | "computer_open_app"
+    | "computer_open_url"
+    | "computer_clipboard_set"
+    | "computer_file_open"
+    | "computer_file_write"
+    | "computer_file_organize"
+    | "computer_action"
+    | "computer_social_post"
+    | "computer_undo"
+    | "computer_stop"
+    | "record_mistake"
+    | "record_lesson"
+    | "record_todo";
   args: Record<string, unknown>;
 }
 
@@ -1218,9 +1262,18 @@ export async function fetchPersonalContextWithData(
     sections.push(codingSnapshot.text);
   }
 
+  const recentReversals = listUmaReversals(4);
+  if (recentReversals.length > 0) {
+    sections.push(
+      `Recent Reversible Uma Actions (if the user says undo/revert/close/reinstate, call computer_undo):\n${recentReversals
+        .map((r, idx) => `${idx + 1}. [${r.kind}] ${r.label}`)
+        .join("\n")}`,
+    );
+  }
+
   sections.push(
     [
-      "If the user asks to sync their inbox/calendar, draft or send a reply/social post, clean up emails, create a calendar event, save/remove a tracked interest, update a contact's relationship/media-sharing rule, or perform Watchman Operator actions (start/send/draft coding sessions, create/update Notes, create git worktrees, organize session folders), include ONE fenced ```watchman``` JSON-lines block (executed via Watchman's fast local HTTP API and stripped before display). For `draft_reply`, ALWAYS write the exact finished, ready-to-send message inside `draft_text` (zero extra tokens — NEVER put a prompt instruction inside `draft_text`!):",
+      "If the user asks to sync their inbox/calendar, draft or send a reply/social post, clean up emails, create a calendar event, save/remove a tracked interest, update a contact's relationship/media-sharing rule, perform Watchman Operator actions (start/send/draft coding sessions, create/update Notes, create git worktrees, organize session folders), OR perform Incu Computer-Use desktop/browser actions (open apps, open Chrome/Safari + famous social/productivity sites like x/x_post/linkedin/instagram/facebook/youtube/youtube_studio/reddit/tiktok/threads/gmail/google_docs_new/notion/canva/github/google/maps/amazon, copy/paste clipboard, open/write docs, organize Downloads/Desktop folders, drive desktop UI, prepare social posts with images, or stop computer use), include ONE fenced ```watchman``` JSON-lines block (executed via Watchman's fast local HTTP API and stripped before display). For `draft_reply`, ALWAYS write the exact finished, ready-to-send message inside `draft_text` (zero extra tokens — NEVER put a prompt instruction inside `draft_text`!):",
       "```watchman",
       '{"tool":"sync_inbox","args":{}}',
       '{"tool":"draft_reply","args":{"platform":"whatsapp","contact_name":"Marjorie","target":"Marjorie","is_reply":true,"draft_text":"<exact finished ready-to-send message>"}}',
@@ -1236,7 +1289,21 @@ export async function fetchPersonalContextWithData(
       '{"tool":"notes_write","args":{"title":"Sprint Plan","body":"Markdown note body","tags":["work"]}}',
       '{"tool":"worktrees_create","args":{"project":"watchman","branch":"feat/my-branch","base":"HEAD"}}',
       '{"tool":"folders_move","args":{"project":"watchman","session_id":"<id>","new_folder_name":"Research"}}',
+      '{"tool":"computer_open_app","args":{"name":"Google Chrome","wait_ms":600}}',
+      '{"tool":"computer_open_url","args":{"site":"google","query":"BTC price today","browser":"Google Chrome"}}',
+      '{"tool":"computer_social_post","args":{"platform":"x","text":"<exact post caption>","image_path":"Desktop/chart.png","browser":"Google Chrome"}}',
+      '{"tool":"computer_clipboard_set","args":{"text":"<text to copy>"}}',
+      '{"tool":"computer_file_open","args":{"path":"Documents/proposal.pdf"}}',
+      '{"tool":"computer_file_write","args":{"path":"Desktop/summary.md","content":"# Summary\\n..."}}',
+      '{"tool":"computer_file_organize","args":{"mode":"sort_by_type","folder":"Downloads","dry_run":false}}',
+      '{"tool":"computer_action","args":{"tool":"paste_text","arguments":{"text":"Hello"}}}',
+      '{"tool":"computer_undo","args":{"steps":1}}',
+      '{"tool":"computer_stop","args":{}}',
+      '{"tool":"record_mistake","args":{"mistake":"What went wrong","avoid_rule":"Never do X again","correct_behavior":"Do Y instead"}}',
+      '{"tool":"record_lesson","args":{"lesson":"Learned workflow or owner preference","do_rule":"Always do X when Y"}}',
+      '{"tool":"record_todo","args":{"title":"Call Raj about launch","due_iso":"2026-12-15T16:00:00Z","remind_minutes_before":15,"add_to_calendar":true}}',
       "```",
+      "SELF-IMPROVEMENT & REVERSAL RULES: Whenever the user corrects you or says you made a mistake, immediately record it via `record_mistake` in Agent DNA so you NEVER repeat it. Whenever you learn a new preference or how the user wants a task done, save it via `record_lesson`. Whenever the user says they will do something at a future time or asks to remember a task, save it via `record_todo` (with `due_iso` + `add_to_calendar: true` so Calendar reminds them before the time). Whenever the user says undo, revert, close, put back, or reinstate, call `computer_undo`.",
     ].join("\n"),
   );
   sections.push("</watchman_live_personal_data>");
@@ -1271,6 +1338,14 @@ const ALLOWED_LIVE_TOOLS = new Set<WatchmanLiveToolCall["tool"]>([
   "notes_read",
   "worktrees_list",
   "folders_list",
+  "computer_list_apps",
+  "computer_windows",
+  "computer_ui_tree",
+  "computer_clipboard_get",
+  "computer_file_list",
+  "computer_file_read",
+  "computer_routine_match",
+  "agent_memory_list",
   "get_joke",
   "query_ai_kb",
 ]);
@@ -1520,6 +1595,54 @@ export async function runWatchmanLiveToolCalls(
               : `Session Folders for ${res.name}: none yet.`,
           );
         }
+      } else if (call.tool === "computer_list_apps") {
+        const res = await callIncuTool("list_apps", {
+          ...(typeof call.args.query === "string" ? { query: call.args.query } : {}),
+          ...(typeof call.args.limit === "number" ? { limit: call.args.limit } : {}),
+        });
+        if (!res.ok) throw new Error(res.text);
+        blocks.push(`Installed System Apps (Incu):\n${res.text.slice(0, 3000)}`);
+      } else if (call.tool === "computer_windows") {
+        const res = await callIncuTool("list_windows", {});
+        if (!res.ok) throw new Error(res.text);
+        blocks.push(`Open Desktop Windows (Incu):\n${res.text.slice(0, 3000)}`);
+      } else if (call.tool === "computer_ui_tree") {
+        const res = await callIncuTool("ui_tree", {
+          ...(typeof call.args.window === "string" ? { window: call.args.window } : {}),
+          ...(typeof call.args.depth === "number" ? { depth: call.args.depth } : { depth: 8 }),
+        });
+        if (!res.ok) throw new Error(res.text);
+        blocks.push(`Desktop UI Tree (Incu):\n${res.text.slice(0, 4000)}`);
+      } else if (call.tool === "computer_clipboard_get") {
+        const res = await callIncuTool("clipboard_get", {});
+        if (!res.ok) throw new Error(res.text);
+        blocks.push(`System Clipboard (Incu):\n${res.text.slice(0, 3000)}`);
+      } else if (call.tool === "computer_file_list") {
+        const path = String(call.args.path ?? "Downloads").trim();
+        const res = await callIncuTool("file_list", {
+          path,
+          ...(typeof call.args.limit === "number" ? { limit: call.args.limit } : {}),
+        });
+        if (!res.ok) throw new Error(res.text);
+        blocks.push(`Folder Contents (${path}):\n${res.text.slice(0, 3500)}`);
+      } else if (call.tool === "computer_file_read") {
+        const path = String(call.args.path ?? "").trim();
+        if (!path) throw new Error("computer_file_read requires path");
+        const res = await callIncuTool("file_read", {
+          path,
+          ...(typeof call.args.max_chars === "number" ? { max_chars: call.args.max_chars } : {}),
+        });
+        if (!res.ok) throw new Error(res.text);
+        blocks.push(`File Content (${path}):\n${res.text.slice(0, 4000)}`);
+      } else if (call.tool === "computer_routine_match") {
+        const phrase = String(call.args.phrase ?? "").trim();
+        if (!phrase) throw new Error("computer_routine_match requires phrase");
+        const res = await callIncuTool("routine_match", { phrase });
+        if (!res.ok) throw new Error(res.text);
+        blocks.push(`Matching Desktop Routine:\n${res.text.slice(0, 2000)}`);
+      } else if (call.tool === "agent_memory_list") {
+        const summary = await listUmaAgentMemory(opts.signal);
+        blocks.push(summary);
       } else if (call.tool === "get_joke") {
         const seed = typeof call.args.seed === "string" ? call.args.seed : String(Date.now());
         const res = await fetchAiKbJoke(seed, opts.signal);
@@ -1586,6 +1709,19 @@ const ALLOWED_ACTIONS = new Set<WatchmanActionCall["tool"]>([
   "notes_write",
   "worktrees_create",
   "folders_move",
+  "computer_open_app",
+  "computer_open_url",
+  "computer_clipboard_set",
+  "computer_file_open",
+  "computer_file_write",
+  "computer_file_organize",
+  "computer_action",
+  "computer_social_post",
+  "computer_undo",
+  "computer_stop",
+  "record_mistake",
+  "record_lesson",
+  "record_todo",
 ]);
 
 function parseActionObj(raw: unknown): WatchmanActionCall | null {
@@ -1795,8 +1931,10 @@ export async function runWatchmanActionCalls(
         const tags = Array.isArray(call.args.tags)
           ? call.args.tags.map((t) => String(t ?? "").trim()).filter(Boolean)
           : undefined;
+        const noteId = typeof call.args.id === "string" ? call.args.id.trim() : undefined;
+        const prevNote = noteId ? await readNoteForUma(noteId).catch(() => null) : null;
         const res = await writeNoteForUma({
-          id: typeof call.args.id === "string" ? call.args.id : undefined,
+          id: noteId,
           title: typeof call.args.title === "string" ? call.args.title : undefined,
           body: typeof call.args.body === "string" ? call.args.body : undefined,
           tags,
@@ -1804,6 +1942,26 @@ export async function runWatchmanActionCalls(
           signal: opts.signal,
         });
         if (!res.ok) throw new Error(res.detail);
+        if (prevNote) {
+          pushUmaReversal({
+            kind: "note_write",
+            label: `Edited note "${prevNote.title}"`,
+            atMs: Date.now(),
+            id: prevNote.id,
+            previousTitle: prevNote.title,
+            previousBody: prevNote.body,
+            previousTags: prevNote.tags,
+            restore: async () => {
+              const r = await writeNoteForUma({
+                id: prevNote.id,
+                title: prevNote.title,
+                body: prevNote.body,
+                tags: prevNote.tags,
+              });
+              return { ok: r.ok, detail: r.detail };
+            },
+          });
+        }
       } else if (call.tool === "worktrees_create") {
         const branch = String(call.args.branch ?? "").trim();
         const res = await createWorktreeForUma({
@@ -1833,6 +1991,126 @@ export async function runWatchmanActionCalls(
               : typeof call.args.newFolderName === "string"
                 ? call.args.newFolderName
                 : undefined,
+          signal: opts.signal,
+        });
+        if (!res.ok) throw new Error(res.detail);
+      } else if (call.tool === "computer_open_app") {
+        const name = String(call.args.name ?? call.args.app ?? "").trim();
+        if (!name) throw new Error("computer_open_app requires name");
+        const res = await callIncuReversible("open_app", {
+          name,
+          ...(typeof call.args.wait_ms === "number" ? { wait_ms: call.args.wait_ms } : {}),
+        });
+        if (!res.ok) throw new Error(res.text);
+      } else if (call.tool === "computer_open_url") {
+        const res = await callIncuReversible("open_url", {
+          ...(typeof call.args.url === "string" ? { url: call.args.url } : {}),
+          ...(typeof call.args.site === "string" ? { site: call.args.site } : {}),
+          ...(typeof call.args.query === "string" ? { query: call.args.query } : {}),
+          ...(typeof call.args.browser === "string" ? { browser: call.args.browser } : {}),
+        });
+        if (!res.ok) throw new Error(res.text);
+      } else if (call.tool === "computer_clipboard_set") {
+        const text = String(call.args.text ?? "");
+        const res = await callIncuReversible("clipboard_set", { text });
+        if (!res.ok) throw new Error(res.text);
+      } else if (call.tool === "computer_file_open") {
+        const path = String(call.args.path ?? "").trim();
+        if (!path) throw new Error("computer_file_open requires path");
+        const res = await callIncuReversible("file_open", {
+          path,
+          ...(typeof call.args.app === "string" ? { app: call.args.app } : {}),
+        });
+        if (!res.ok) throw new Error(res.text);
+      } else if (call.tool === "computer_file_write") {
+        const path = String(call.args.path ?? "").trim();
+        if (!path) throw new Error("computer_file_write requires path");
+        const content = String(call.args.content ?? "");
+        const res = await callIncuReversible("file_write", {
+          path,
+          content,
+          append: call.args.append === true,
+        });
+        if (!res.ok) throw new Error(res.text);
+      } else if (call.tool === "computer_file_organize") {
+        const mode = String(call.args.mode ?? "").trim();
+        if (!mode) throw new Error("computer_file_organize requires mode");
+        const res = await callIncuReversible("file_organize", {
+          mode,
+          ...(typeof call.args.folder === "string" ? { folder: call.args.folder } : {}),
+          ...(typeof call.args.source === "string" ? { source: call.args.source } : {}),
+          ...(typeof call.args.destination === "string" ? { destination: call.args.destination } : {}),
+          dry_run: call.args.dry_run === true,
+        });
+        if (!res.ok) throw new Error(res.text);
+      } else if (call.tool === "computer_action") {
+        const incuTool = String(call.args.tool ?? call.args.action ?? "").trim();
+        if (!incuTool) throw new Error("computer_action requires tool");
+        const incuArgs =
+          call.args.arguments && typeof call.args.arguments === "object" && !Array.isArray(call.args.arguments)
+            ? (call.args.arguments as Record<string, unknown>)
+            : {};
+        const res = await callIncuTool(incuTool, incuArgs);
+        if (!res.ok) throw new Error(res.text);
+      } else if (call.tool === "computer_social_post") {
+        const res = await prepareSocialBrowserPost({
+          platform: String(call.args.platform ?? "x"),
+          text: String(call.args.text ?? call.args.caption ?? ""),
+          imagePath:
+            typeof call.args.image_path === "string"
+              ? call.args.image_path
+              : typeof call.args.imagePath === "string"
+                ? call.args.imagePath
+                : undefined,
+          browser: typeof call.args.browser === "string" ? call.args.browser : undefined,
+        });
+        if (!res.ok) throw new Error(res.detail);
+      } else if (call.tool === "computer_undo") {
+        const steps = typeof call.args.steps === "number" ? call.args.steps : 1;
+        const undone = await undoLastUmaActions(steps);
+        if (!undone.ok) throw new Error(undone.errors.join("; ") || "Nothing to undo");
+      } else if (call.tool === "computer_stop") {
+        await stopIncuComputerUse();
+      } else if (call.tool === "record_mistake") {
+        const res = await recordUmaMistake({
+          mistake: String(call.args.mistake ?? call.args.what ?? "").trim(),
+          avoidRule: typeof call.args.avoid_rule === "string" ? call.args.avoid_rule : undefined,
+          correctBehavior:
+            typeof call.args.correct_behavior === "string"
+              ? call.args.correct_behavior
+              : typeof call.args.fix === "string"
+                ? call.args.fix
+                : undefined,
+          situation: typeof call.args.situation === "string" ? call.args.situation : undefined,
+          category: typeof call.args.category === "string" ? call.args.category : undefined,
+          signal: opts.signal,
+        });
+        if (!res.ok) throw new Error(res.detail);
+      } else if (call.tool === "record_lesson") {
+        const res = await recordUmaLesson({
+          lesson: String(call.args.lesson ?? call.args.do_rule ?? "").trim(),
+          doRule: typeof call.args.do_rule === "string" ? call.args.do_rule : undefined,
+          situation: typeof call.args.situation === "string" ? call.args.situation : undefined,
+          category: typeof call.args.category === "string" ? call.args.category : undefined,
+          example: typeof call.args.example === "string" ? call.args.example : undefined,
+          signal: opts.signal,
+        });
+        if (!res.ok) throw new Error(res.detail);
+      } else if (call.tool === "record_todo") {
+        const res = await recordUmaTodo({
+          title: String(call.args.title ?? call.args.task ?? "").trim(),
+          dueIso:
+            typeof call.args.due_iso === "string"
+              ? call.args.due_iso
+              : typeof call.args.due === "string"
+                ? call.args.due
+                : undefined,
+          remindMinutesBefore:
+            typeof call.args.remind_minutes_before === "number"
+              ? call.args.remind_minutes_before
+              : undefined,
+          notes: typeof call.args.notes === "string" ? call.args.notes : undefined,
+          addToCalendar: call.args.add_to_calendar !== false,
           signal: opts.signal,
         });
         if (!res.ok) throw new Error(res.detail);

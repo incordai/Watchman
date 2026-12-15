@@ -4,6 +4,7 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { openLink } from "../../browser/model/openLink";
 import {
   CONNECTOR_BRAND_META,
   ConnectorBrandIcon,
@@ -393,8 +394,10 @@ function CardMediaStrip({
           <a
             key={url}
             href={url}
-            target="_blank"
-            rel="noreferrer"
+            onClick={(event) => {
+              event.preventDefault();
+              void openLink(url);
+            }}
             className="inline-flex items-center gap-1.5 rounded border border-stroke bg-content/[0.04] px-2 py-1 text-[11px] text-content/75 hover:bg-content/[0.08]"
           >
             <ImagePlus className="h-3.5 w-3.5 shrink-0 text-accent" aria-hidden="true" />
@@ -405,8 +408,10 @@ function CardMediaStrip({
           <a
             key={url}
             href={url}
-            target="_blank"
-            rel="noreferrer"
+            onClick={(event) => {
+              event.preventDefault();
+              void openLink(url);
+            }}
             className="group relative block overflow-hidden rounded border border-stroke bg-content/[0.03]"
             title={url}
           >
