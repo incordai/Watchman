@@ -177,6 +177,10 @@ it("carries newly bridged mobile parity commands (git_commit, mcp_source_latest,
   void internals.invoke("mcp_source_latest", { url: "https://trendkia.com/mcp", limit: 5 });
   void internals.invoke("inmetric_snapshot");
   void internals.invoke("control_enable", { sessionId: "s1", cwd: "/repo" });
+  void internals.invoke("incu_status");
+  void internals.invoke("incu_ensure");
+  void internals.invoke("incu_call", { tool: "list_windows", arguments: {} });
+  void internals.invoke("incu_stop");
   await flush();
   const methods = socket.sent.map((frame) => (frame as { method?: string }).method);
   expect(methods).toEqual([
@@ -184,6 +188,10 @@ it("carries newly bridged mobile parity commands (git_commit, mcp_source_latest,
     "mcp.sourceLatest",
     "inmetric.snapshot",
     "orchestration.enable",
+    "incu.status",
+    "incu.ensure",
+    "incu.call",
+    "incu.stop",
   ]);
   expect(onUnsupported).not.toHaveBeenCalled();
 });

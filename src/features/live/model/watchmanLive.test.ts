@@ -17,6 +17,7 @@ import {
   encodeWav16BitMono,
   ingestMeetingReportIntoInmem,
   resampleMonoPcm,
+  transcribeWavChunkWithInmem,
 } from "./umaMeetingDecoder";
 
 describe("Watchman Live room & share links", () => {
@@ -128,5 +129,18 @@ describe("Uma meeting audio decoder & memory ingestion", () => {
     expect(fetchMock).toHaveBeenCalledTimes(2);
     expect(String(fetchMock.mock.calls[0]?.[0])).toBe("http://127.0.0.1:18789/v1/memory/dna/ai/kb/ingest");
     expect(String(fetchMock.mock.calls[1]?.[0])).toBe("http://127.0.0.1:18789/v1/memory/dna/ai/refine");
+  });
+
+  it("posts 16 kHz WAV chunks to inmem's /v1/memory/stt/transcribe route", async () => {
+    const fetchMock = vi.fn(
+      async () => new Response(JSON.stringify({ text: "Deploy live room to phone" }), { status: 200 }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const wav = new Blob([encodeWav16BitMono(new Float32Array(160), 16_000)], { type: "audio/wav" });
+    const text = await transcribeWavChunkWithInmem(wav, "http://127.0.0.1:18789");
+    expect(text).toBe("Deploy live room to phone");
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(String(fetchMock.mock.calls[0]?.[0])).toBe("http://127.0.0.1:18789/v1/memory/stt/transcribe");
   });
 });

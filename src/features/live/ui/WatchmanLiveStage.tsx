@@ -650,7 +650,6 @@ export function WatchmanLiveStage({
           recordedAt: result.startedAt,
           durationMs: result.durationMs,
           speakers: result.speakers.length ? result.speakers : [localLabel, ...(mode === "uma" ? ["Uma"] : [])],
-          inmemOrigin: MEMORY_ENGINE_ORIGIN,
           onProgress: (step) => setDecodeStatus(step),
         });
         onMeetingDecoded?.(report);
@@ -735,7 +734,7 @@ export function WatchmanLiveStage({
       ref={containerRef}
       data-watchman-live-stage={mode}
       className={`relative w-full overflow-hidden rounded-xl border border-white/10 bg-[#060608] text-white select-none ${
-        expanded ? "h-[72vh]" : "h-[360px]"
+        expanded ? "h-[72vh]" : "h-[270px] sm:h-[360px]"
       }`}
     >
       {/* Top-left subtle room identity badge */}
@@ -805,34 +804,34 @@ export function WatchmanLiveStage({
               type="button"
               onClick={() => void toggleMic()}
               aria-label={micOn ? "Mute microphone" : "Enable microphone"}
-              className={`flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-[11.5px] font-medium transition ${
+              className={`flex items-center gap-1.5 rounded-md px-2 py-1.5 text-[11.5px] font-medium transition sm:px-2.5 ${
                 micOn ? "bg-emerald-500/20 text-emerald-300" : "text-white/75 hover:bg-white/10 hover:text-white"
               }`}
             >
               {micOn ? <Mic className="h-3.5 w-3.5" /> : <MicOff className="h-3.5 w-3.5" />}
-              <span>Mic</span>
+              <span className="hidden sm:inline">Mic</span>
             </button>
             <button
               type="button"
               onClick={() => void toggleCamera()}
               aria-label={camOn ? "Turn off camera" : "Turn on camera"}
-              className={`flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-[11.5px] font-medium transition ${
+              className={`flex items-center gap-1.5 rounded-md px-2 py-1.5 text-[11.5px] font-medium transition sm:px-2.5 ${
                 camOn ? "bg-emerald-500/20 text-emerald-300" : "text-white/75 hover:bg-white/10 hover:text-white"
               }`}
             >
               <Camera className="h-3.5 w-3.5" />
-              <span>Camera</span>
+              <span className="hidden sm:inline">Camera</span>
             </button>
             <button
               type="button"
               onClick={() => void toggleScreen()}
               aria-label={screenOn ? "Stop sharing screen" : "Share screen"}
-              className={`flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-[11.5px] font-medium transition ${
+              className={`flex items-center gap-1.5 rounded-md px-2 py-1.5 text-[11.5px] font-medium transition sm:px-2.5 ${
                 screenOn ? "bg-sky-500/20 text-sky-300" : "text-white/75 hover:bg-white/10 hover:text-white"
               }`}
             >
               <Monitor className="h-3.5 w-3.5" />
-              <span>Screen</span>
+              <span className="hidden sm:inline">Screen</span>
             </button>
           </div>
 

@@ -334,6 +334,26 @@ pub fn all() -> Vec<Method> {
             calendar_create_event,
         ),
         method(
+            "incu.status",
+            "Read Incu desktop computer-use service status.",
+            incu_status_rpc,
+        ),
+        write_method(
+            "incu.ensure",
+            "Ensure the Incu computer-use service is running.",
+            incu_ensure_rpc,
+        ),
+        write_method(
+            "incu.call",
+            "Invoke an Incu computer-use tool on the Watchman host: {tool, arguments?}.",
+            incu_call_rpc,
+        ),
+        write_method(
+            "incu.stop",
+            "Stop any running Incu computer-use action immediately.",
+            incu_stop_rpc,
+        ),
+        method(
             "sessionCapture.get",
             "Read session capture settings from desktop store.",
             session_capture_get,
@@ -364,6 +384,83 @@ pub fn all() -> Vec<Method> {
 
 fn failed(error: impl ToString) -> RpcError {
     RpcError::new(ErrorCode::Internal, error.to_string())
+}
+
+// ── Incu Computer Use (`incu_service`) — works in Desktop AND Headless server ──
+
+fn incu_status_rpc(
+    host: &dyn Host,
+    _: NoParams,
+) -> Result<crate::incu_service::IncuStatus, RpcError> {
+    if let Ok(app_handle) = app(host) {
+        return Ok(crate::incu_service::incu_status(app_handle.clone()));
+    }
+    Ok(crate::incu_service::IncuStatus {
+        running: crate::incu_service::health_ok(),
+        origin: crate::incu_service::DEFAULT_ORIGIN.to_string(),
+        managed: false,
+        incu_found: crate::incu_service::health_ok(),
+        error: None,
+    })
+}
+
+fn incu_ensure_rpc(
+    host: &dyn Host,
+    _: NoParams,
+) -> Result<crate::incu_service::IncuStatus, RpcError> {
+    if let Ok(app_handle) = app(host) {
+        return crate::incu_service::ensure_running(app_handle).map_err(failed);
+    }
+    let running = crate::incu_service::health_ok();
+    Ok(crate::incu_service::IncuStatus {
+        running,
+        origin: crate::incu_service::DEFAULT_ORIGIN.to_string(),
+        managed: false,
+        incu_found: running,
+        error: if running {
+            None
+        } else {
+            Some("Incu HTTP service is not running on this headless host.".to_string())
+        },
+    })
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct IncuCallParams {
+    tool: String,
+    #[serde(default)]
+    arguments: Option<Value>,
+}
+
+fn incu_call_rpc(host: &dyn Host, params: IncuCallParams) -> Result<Value, RpcError> {
+    if let Ok(app_handle) = app(host) {
+        let status = crate::incu_service::ensure_running(app_handle).map_err(failed)?;
+        if !status.running {
+            return Err(failed(status.error.unwrap_or_else(|| {
+                "Incu computer-use service is not running.".to_string()
+            })));
+        }
+    } else if !crate::incu_service::health_ok() {
+        return Err(failed(
+            "Incu computer-use service is not running on this headless host.",
+        ));
+    }
+    crate::incu_service::call_incu_http(
+        params.tool.trim(),
+        params.arguments.unwrap_or_else(|| json!({})),
+    )
+    .map_err(failed)
+}
+
+fn incu_stop_rpc(host: &dyn Host, _: NoParams) -> Result<bool, RpcError> {
+    crate::incu_service::stop_incu_http();
+    if let Ok(app_handle) = app(host) {
+        if let Some(incu_host) = app_handle.try_state::<crate::incu_service::IncuHost>() {
+            incu_host.stop();
+        }
+    }
+    Ok(true)
 }
 
 // ── Personal Assistant (`inagent`) ───────────────────────────────────────────

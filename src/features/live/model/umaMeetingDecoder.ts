@@ -3,14 +3,14 @@
 //
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
-import { MEMORY_ENGINE_ORIGIN } from "../../memory/model/memoryEngine";
+import { fetchEngine } from "../../memory/model/memoryEngine";
 import type { WatchmanLiveMode } from "./liveLinks";
 
 /**
  * Watchman Live — Uma Meeting Audio Decoder & Memory Ingestion Engine.
  *
  * Decodes recorded WebM/audio meetings into 16 kHz mono 16-bit PCM WAV slices,
- * transcribes each slice through local `inmem` (`POST /v1/speech`), extracts
+ * transcribes each slice through `inmem` (`POST /v1/memory/stt/transcribe`), extracts
  * topics, action items, and decisions, and ingests the meeting into Uma's
  * topic-indexed Agent DNA & AI Knowledge Base so Uma recalls every call.
  */
@@ -242,27 +242,42 @@ export function buildDecodedMeetingReport(
   };
 }
 
-/** Transcribes a single 16 kHz mono WAV chunk via local `inmem` (`POST /v1/speech`). */
+async function engineRequest(
+  path: string,
+  init: RequestInit,
+  explicitOrigin?: string,
+): Promise<Response> {
+  if (explicitOrigin && explicitOrigin.trim()) {
+    const base = explicitOrigin.trim().replace(/\/+$/, "");
+    return fetch(`${base}${path}`, init);
+  }
+  return fetchEngine(path, init);
+}
+
+/** Transcribes a single 16 kHz mono WAV chunk via `inmem` (`POST /v1/memory/stt/transcribe`), works on Desktop, Headless, and Mobile PWA. */
 export async function transcribeWavChunkWithInmem(
   wav: Blob,
-  inmemOrigin: string = MEMORY_ENGINE_ORIGIN,
+  inmemOrigin?: string,
 ): Promise<string> {
-  const base = inmemOrigin.replace(/\/+$/, "");
-  const form = new FormData();
-  form.append("file", wav, "meeting-chunk.wav");
-
-  const res = await fetch(`${base}/v1/speech`, { method: "POST", body: form });
+  const res = await engineRequest(
+    "/v1/memory/stt/transcribe",
+    {
+      method: "POST",
+      headers: { "content-type": "audio/wav" },
+      body: wav,
+    },
+    inmemOrigin,
+  );
   if (!res.ok) throw new Error(`Inmem STT failed (${res.status})`);
   const body = (await res.json()) as { text?: string; transcript?: string };
   return (body.text ?? body.transcript ?? "").trim();
 }
 
-/** Persists a decoded meeting report into Inmem AI KB + Uma's topic-indexed Agent DNA. */
+/** Persists a decoded meeting report into Inmem AI KB + Uma's topic-indexed Agent DNA (Desktop, Headless, and Mobile PWA). */
 export async function ingestMeetingReportIntoInmem(
   report: DecodedMeetingReport,
-  inmemOrigin: string = MEMORY_ENGINE_ORIGIN,
+  inmemOrigin?: string,
 ): Promise<void> {
-  const base = inmemOrigin.replace(/\/+$/, "");
   const primaryTopic = report.topics[0] ?? (report.mode === "team" ? `team_${report.roomId}` : "uma_live");
   const topicSlug = primaryTopic.toLowerCase().replace(/[^a-z0-9]+/g, "_").slice(0, 40) || "meeting";
 
@@ -279,29 +294,37 @@ export async function ingestMeetingReportIntoInmem(
     ...(report.transcript ? ["", "## Transcript", report.transcript] : []),
   ].join("\n");
 
-  await fetch(`${base}/v1/memory/dna/ai/kb/ingest`, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({
-      title: `${report.mode === "team" ? "Team Meeting" : "Uma Live"}: ${report.roomId}`,
-      content: fullContent,
-      category: `topic:${topicSlug}`,
-      tags: ["meeting", report.mode, `room:${report.roomId}`, ...report.topics],
-      source: `watchman-live:${report.id}`,
-    }),
-  }).catch(() => undefined);
+  await engineRequest(
+    "/v1/memory/dna/ai/kb/ingest",
+    {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        title: `${report.mode === "team" ? "Team Meeting" : "Uma Live"}: ${report.roomId}`,
+        content: fullContent,
+        category: `topic:${topicSlug}`,
+        tags: ["meeting", report.mode, `room:${report.roomId}`, ...report.topics],
+        source: `watchman-live:${report.id}`,
+      }),
+    },
+    inmemOrigin,
+  ).catch(() => undefined);
 
-  await fetch(`${base}/v1/memory/dna/ai/refine`, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({
-      id: report.id,
-      category: `topic:${topicSlug}`,
-      key: `meeting_${report.roomId}`,
-      value: `${report.summary}${report.actionItems.length ? ` Action items: ${report.actionItems.slice(0, 3).join("; ")}` : ""}`,
-      confidence: 0.92,
-    }),
-  }).catch(() => undefined);
+  await engineRequest(
+    "/v1/memory/dna/ai/refine",
+    {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        id: report.id,
+        category: `topic:${topicSlug}`,
+        key: `meeting_${report.roomId}`,
+        value: `${report.summary}${report.actionItems.length ? ` Action items: ${report.actionItems.slice(0, 3).join("; ")}` : ""}`,
+        confidence: 0.92,
+      }),
+    },
+    inmemOrigin,
+  ).catch(() => undefined);
 }
 
 /** Decodes a recorded meeting blob into 16 kHz WAV, transcribes via `inmem`, and saves to Uma's memory. */
@@ -316,7 +339,7 @@ export async function decodeAndIngestMeetingForUma(params: {
   existingSegments?: TranscriptSegment[];
   onProgress?: (step: string, percent: number) => void;
 }): Promise<DecodedMeetingReport> {
-  const origin = params.inmemOrigin ?? MEMORY_ENGINE_ORIGIN;
+  const origin = params.inmemOrigin;
   const segments: TranscriptSegment[] = [...(params.existingSegments ?? [])];
 
   if (segments.length === 0) {

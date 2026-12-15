@@ -12,7 +12,9 @@ import {
   getIncuSession,
   isComputerUseRequest,
   setIncuTestDriver,
+  setWatchmanBrowserTestDriver,
   tryFastIncuPlan,
+  WATCHMAN_BROWSER_NAME,
 } from "./incuClient";
 import {
   clearPrewarmCacheForTests,
@@ -233,5 +235,70 @@ describe("chained FIFO Incu pipeline, quiet computer-use mode, Haru prewarm & VA
     // Adding an appointment still delegates to LLM + writable create_calendar_event!
     const cal = await tryFastIncuPlan("open calendar and add an appointment tomorrow at 3pm");
     expect(cal.matched).toBe(false);
+  });
+
+  it("opens Watchman Browser directly inside Incu, reuses its tab for follow-ups, drives it via Operator Mode, and closes it on undo", async () => {
+    const events: Array<{ op: string; args: unknown[] }> = [];
+    setWatchmanBrowserTestDriver({
+      open: async (url) => {
+        events.push({ op: "open", args: [url] });
+        return "wm-tab-1";
+      },
+      tabs: async () => [{ id: "wm-tab-1", url: "https://www.youtube.com/", title: "YouTube", active: true }],
+      read: async (id) => {
+        events.push({ op: "read", args: [id] });
+        return { title: "YouTube", text: "Inception Trailer", controls: [{ ref: 1, text: "Play" }] };
+      },
+      act: async (id, action, target, text) => {
+        events.push({ op: "act", args: [id, action, target, text] });
+        return "clicked Play";
+      },
+      navigate: async (id, url) => {
+        events.push({ op: "navigate", args: [id, url] });
+      },
+      reload: async (id) => {
+        events.push({ op: "reload", args: [id] });
+        return "reloaded";
+      },
+      close: async (id) => {
+        events.push({ op: "close", args: [id] });
+      },
+    });
+
+    // 1. "open watchman browser" opens Watchman's built-in browser directly
+    const openHome = await tryFastIncuPlan("open watchman browser");
+    expect(openHome.matched).toBe(true);
+    expect(openHome.ok).toBe(true);
+    expect(openHome.toolsUsed).toEqual(["watchman.browser_open"]);
+    expect(getIncuSession().activeBrowser).toBe(WATCHMAN_BROWSER_NAME);
+    expect(getIncuSession().activeBrowserTabId).toBe("wm-tab-1");
+    expect(formatIncuSessionBlock()).toContain('watchman_browser_tab_id="wm-tab-1"');
+
+    // 2. Follow-up site search navigates the SAME Watchman Browser tab via Operator Mode!
+    const searchYt = await tryFastIncuPlan("open youtube search inception");
+    expect(searchYt.matched).toBe(true);
+    expect(searchYt.ok).toBe(true);
+    expect(events[1]).toEqual({
+      op: "navigate",
+      args: ["wm-tab-1", "https://www.youtube.com/results?search_query=inception"],
+    });
+
+    // 3. Operator Mode DOM read & click automatically target wm-tab-1
+    const pageRead = await callIncuTool("watchman_browser_read", {});
+    expect(pageRead.ok).toBe(true);
+    expect(pageRead.text).toContain("Inception Trailer");
+
+    const clicked = await callIncuTool("watchman_browser_act", { action: "click", text: "Play" });
+    expect(clicked.ok).toBe(true);
+    expect(events.at(-1)).toEqual({
+      op: "act",
+      args: ["wm-tab-1", "click", { text: "Play" }, undefined],
+    });
+
+    // 4. Saying "close that" closes the exact Watchman Browser tab via browser_tab_close
+    const undone = await tryFastIncuPlan("close that");
+    expect(undone.matched).toBe(true);
+    expect(undone.ok).toBe(true);
+    expect(events.at(-1)).toEqual({ op: "close", args: ["wm-tab-1"] });
   });
 });

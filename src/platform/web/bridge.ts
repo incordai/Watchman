@@ -455,6 +455,16 @@ export const ROUTES: Record<string, Route> = {
       notes: args.notes ?? null,
     }),
   },
+  incu_status: { method: "incu.status" },
+  incu_ensure: { method: "incu.ensure" },
+  incu_call: {
+    method: "incu.call",
+    params: (args) => ({
+      tool: args.tool,
+      arguments: args.arguments ?? {},
+    }),
+  },
+  incu_stop: { method: "incu.stop" },
   session_capture_settings_get: { method: "sessionCapture.get" },
   session_capture_settings_set: { method: "sessionCapture.set", params: pick("settings") },
   research_engine_sync: {

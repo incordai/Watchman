@@ -239,7 +239,7 @@ pub(crate) fn ensure_running(app: &AppHandle) -> Result<IncuStatus, String> {
     })
 }
 
-fn call_incu_http(tool: &str, arguments: Value) -> Result<Value, String> {
+pub(crate) fn call_incu_http(tool: &str, arguments: Value) -> Result<Value, String> {
     let url = format!("{DEFAULT_ORIGIN}/v1/call");
     let body = json!({ "tool": tool, "arguments": arguments }).to_string();
     match ureq::post(&url)
@@ -308,11 +308,15 @@ pub(crate) async fn incu_call(
     .map_err(|e| format!("incu_call join error: {e}"))?
 }
 
+pub(crate) fn stop_incu_http() {
+    let url = format!("{DEFAULT_ORIGIN}/v1/stop");
+    let _ = ureq::post(&url).timeout(Duration::from_millis(800)).call();
+}
+
 #[tauri::command]
 pub(crate) async fn incu_stop(app: AppHandle) -> Result<bool, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let url = format!("{DEFAULT_ORIGIN}/v1/stop");
-        let _ = ureq::post(&url).timeout(Duration::from_millis(800)).call();
+        stop_incu_http();
         if let Some(host) = app.try_state::<IncuHost>() {
             host.stop();
         }

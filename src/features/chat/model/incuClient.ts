@@ -14,6 +14,9 @@
  */
 
 import { invoke } from "@tauri-apps/api/core";
+import { isWebClient } from "../../../platform/web/mode";
+import { openInBrowserTab } from "../../browser/model/browserTabs";
+import { loadOpenLinksInWatchman } from "../../settings/model/displayPrefs";
 import { normalizeAccentText } from "./accentNormalizer";
 
 export interface IncuCallResponse {
@@ -58,6 +61,13 @@ export type UmaReversalEntry =
       previousText: string;
     }
   | {
+      kind: "watchman_browser_tab";
+      label: string;
+      atMs: number;
+      tabId: string | null;
+      target: string;
+    }
+  | {
       kind: "opened_window";
       label: string;
       atMs: number;
@@ -84,6 +94,7 @@ const INCU_SESSION_TTL_MS = 5 * 60_000;
 export interface IncuSessionState {
   activeApp: string | null;
   activeBrowser: string | null;
+  activeBrowserTabId: string | null;
   activeSite: string | null;
   activeWindowId: string | null;
   activeWindowTitle: string | null;
@@ -96,6 +107,7 @@ export interface IncuSessionState {
 let incuSession: IncuSessionState = {
   activeApp: null,
   activeBrowser: null,
+  activeBrowserTabId: null,
   activeSite: null,
   activeWindowId: null,
   activeWindowTitle: null,
@@ -117,7 +129,13 @@ export function enqueueIncuWork<T>(fn: () => Promise<T>): Promise<T> {
   return next;
 }
 
+export const WATCHMAN_BROWSER_NAME = "Watchman Browser";
+
 const KNOWN_BROWSERS: ReadonlyArray<readonly [RegExp, string]> = [
+  [
+    /\b(?:watchman(?:\s+inbuilt|\s+built[- ]?in)?\s+browser|inbuilt\s+browser|built[- ]?in\s+browser|our\s+browser|internal\s+browser)\b/i,
+    WATCHMAN_BROWSER_NAME,
+  ],
   [/\b(?:google\s+)?chrome\b/i, "Google Chrome"],
   [/\bsafari\b/i, "Safari"],
   [/\bbrave(?:\s+browser)?\b/i, "Brave Browser"],
@@ -131,6 +149,82 @@ function detectBrowserName(raw: string): string | null {
     if (re.test(raw)) return canonical;
   }
   return null;
+}
+
+export function isWatchmanBrowserTarget(raw: unknown): boolean {
+  if (typeof raw !== "string") return false;
+  const norm = raw.trim().toLowerCase().replace(/[_-]+/g, " ");
+  return (
+    norm === "watchman browser" ||
+    norm === "watchman inbuilt browser" ||
+    norm === "watchman built in browser" ||
+    norm === "inbuilt browser" ||
+    norm === "built in browser" ||
+    norm === "internal browser" ||
+    norm === "our browser"
+  );
+}
+
+interface WatchmanSiteSpec {
+  host: string;
+  path: string;
+  searchPath?: string;
+}
+
+const WATCHMAN_SITE_SPECS: Record<string, WatchmanSiteSpec> = {
+  youtube: { host: "www.youtube.com", path: "/", searchPath: "/results?search_query={q}" },
+  youtube_studio: { host: "studio.youtube.com", path: "/" },
+  google: { host: "www.google.com", path: "/", searchPath: "/search?q={q}" },
+  google_docs: { host: "docs.google.com", path: "/" },
+  google_docs_new: { host: "docs.new", path: "/" },
+  google_sheets: { host: "sheets.google.com", path: "/" },
+  google_drive: { host: "drive.google.com", path: "/" },
+  google_calendar: { host: "calendar.google.com", path: "/" },
+  maps: { host: "www.google.com", path: "/maps", searchPath: "/maps/search/{q}" },
+  x: { host: "x.com", path: "/home", searchPath: "/search?q={q}" },
+  twitter: { host: "x.com", path: "/home", searchPath: "/search?q={q}" },
+  x_post: { host: "x.com", path: "/compose/post" },
+  linkedin: { host: "www.linkedin.com", path: "/feed/", searchPath: "/search/results/all/?keywords={q}" },
+  instagram: { host: "www.instagram.com", path: "/" },
+  facebook: { host: "www.facebook.com", path: "/", searchPath: "/search/top?q={q}" },
+  reddit: { host: "www.reddit.com", path: "/", searchPath: "/search/?q={q}" },
+  reddit_post: { host: "www.reddit.com", path: "/submit" },
+  tiktok: { host: "www.tiktok.com", path: "/", searchPath: "/search?q={q}" },
+  tiktok_upload: { host: "www.tiktok.com", path: "/tiktokstudio/upload" },
+  threads: { host: "www.threads.net", path: "/", searchPath: "/search?q={q}" },
+  pinterest: { host: "www.pinterest.com", path: "/", searchPath: "/search/pins/?q={q}" },
+  whatsapp: { host: "web.whatsapp.com", path: "/" },
+  telegram: { host: "web.telegram.org", path: "/" },
+  discord: { host: "discord.com", path: "/app" },
+  gmail: { host: "mail.google.com", path: "/", searchPath: "/mail/u/0/#search/{q}" },
+  github: { host: "github.com", path: "/", searchPath: "/search?q={q}" },
+  notion: { host: "www.notion.so", path: "/" },
+  canva: { host: "www.canva.com", path: "/" },
+  figma: { host: "www.figma.com", path: "/" },
+  amazon: { host: "www.amazon.com", path: "/", searchPath: "/s?k={q}" },
+  chatgpt: { host: "chatgpt.com", path: "/" },
+  claude: { host: "claude.ai", path: "/" },
+};
+
+/** Resolves `{ url?, site?, query? }` into a clean `https://` address for Watchman Browser. */
+export function resolveWatchmanBrowserUrl(args: Record<string, unknown>): string {
+  const rawUrl = typeof args.url === "string" ? args.url.trim() : "";
+  if (rawUrl) {
+    if (/^https?:\/\//i.test(rawUrl)) return rawUrl;
+    if (/^[a-z0-9.-]+\.[a-z]{2,}(?:\/.*)?$/i.test(rawUrl)) return `https://${rawUrl}`;
+  }
+  const siteKey = typeof args.site === "string" ? args.site.trim().toLowerCase().replace(/\s+/g, "_") : "";
+  const query = typeof args.query === "string" ? args.query.trim() : "";
+  const spec = WATCHMAN_SITE_SPECS[siteKey];
+  if (spec) {
+    const path =
+      query && spec.searchPath ? spec.searchPath.replace("{q}", encodeURIComponent(query)) : spec.path;
+    return `https://${spec.host}${path}`;
+  }
+  if (query) {
+    return `https://${WATCHMAN_SITE_SPECS.google.host}/search?q=${encodeURIComponent(query)}`;
+  }
+  return "";
 }
 
 const SEARCHABLE_SITES = new Set([
@@ -154,6 +248,7 @@ export function getIncuSession(now = Date.now()): IncuSessionState {
     incuSession = {
       activeApp: null,
       activeBrowser: null,
+      activeBrowserTabId: null,
       activeSite: null,
       activeWindowId: null,
       activeWindowTitle: null,
@@ -174,6 +269,7 @@ export function resetIncuSession(): void {
   incuSession = {
     activeApp: null,
     activeBrowser: null,
+    activeBrowserTabId: null,
     activeSite: null,
     activeWindowId: null,
     activeWindowTitle: null,
@@ -289,6 +385,7 @@ export function formatIncuSessionBlock(now = Date.now()): string {
   if (!s.lastActionAt) return "";
   const parts: string[] = [];
   if (s.activeBrowser) parts.push(`browser="${s.activeBrowser}"`);
+  if (s.activeBrowserTabId) parts.push(`watchman_browser_tab_id="${s.activeBrowserTabId}"`);
   if (s.activeSite) parts.push(`site="${s.activeSite}"`);
   if (s.activeApp && s.activeApp !== s.activeBrowser) parts.push(`app="${s.activeApp}"`);
   if (s.activeWindowId) parts.push(`window_id="${s.activeWindowId}"`);
@@ -391,6 +488,219 @@ async function refreshIncuWindowId(preferredApp?: string | null): Promise<string
 let testOverrideCaller: IncuCaller | null = null;
 let testOverrideStopper: (() => Promise<boolean>) | null = null;
 
+export interface WatchmanBrowserOperatorDriver {
+  open(url: string): Promise<string | null>;
+  tabs(): Promise<Array<{ id: string; url?: string; title?: string; active?: boolean }>>;
+  read(id: string): Promise<unknown>;
+  act(
+    id: string,
+    action: "click" | "type",
+    target: Record<string, unknown>,
+    text?: string,
+  ): Promise<string>;
+  navigate(id: string, url: string): Promise<void>;
+  reload(id: string): Promise<string>;
+  close(id: string): Promise<void>;
+}
+
+let testWatchmanBrowserDriver: WatchmanBrowserOperatorDriver | null = null;
+
+/** Test hook for Watchman Browser Operator mode without a live Tauri webview. */
+export function setWatchmanBrowserTestDriver(driver: WatchmanBrowserOperatorDriver | null): void {
+  testWatchmanBrowserDriver = driver;
+}
+
+function getWatchmanBrowserDriver(): WatchmanBrowserOperatorDriver {
+  if (testWatchmanBrowserDriver) return testWatchmanBrowserDriver;
+  return {
+    open: (url) => openInBrowserTab(url),
+    tabs: () =>
+      invoke<Array<{ id: string; url?: string; title?: string; active?: boolean }>>("browser_agent_tabs"),
+    read: (id) => invoke<unknown>("browser_agent_read", { id }),
+    act: (id, action, target, text) =>
+      invoke<string>("browser_agent_act", {
+        id,
+        action,
+        target,
+        ...(typeof text === "string" ? { text } : {}),
+      }),
+    navigate: (id, url) => invoke<void>("browser_agent_navigate", { id, url }),
+    reload: (id) => invoke<string>("browser_agent_reload", { id }),
+    close: (id) => invoke<void>("browser_tab_close", { id }),
+  };
+}
+
+const WATCHMAN_OPERATOR_BROWSER_TOOLS = new Set([
+  "watchman_browser_open",
+  "watchman_browser_tabs",
+  "watchman_browser_read",
+  "watchman_browser_act",
+  "watchman_browser_navigate",
+  "watchman_browser_reload",
+  "watchman_browser_close",
+  "browser_open",
+  "browser_tabs",
+  "browser_read",
+  "browser_act",
+  "browser_click",
+  "browser_type",
+  "browser_navigate",
+  "browser_reload",
+  "browser_close",
+]);
+
+async function resolveWatchmanBrowserTabId(
+  driver: WatchmanBrowserOperatorDriver,
+  explicitTab?: unknown,
+): Promise<string | null> {
+  if (typeof explicitTab === "string" && explicitTab.trim()) return explicitTab.trim();
+  if (incuSession.activeBrowserTabId) return incuSession.activeBrowserTabId;
+  try {
+    const tabs = await driver.tabs();
+    const chosen = tabs.find((t) => t.active) ?? tabs[0];
+    if (chosen?.id) {
+      incuSession.activeBrowserTabId = chosen.id;
+      return chosen.id;
+    }
+  } catch {
+    // Ignore when no tabs exist yet.
+  }
+  return null;
+}
+
+async function runWatchmanBrowserOperatorTool(
+  tool: string,
+  args: Record<string, unknown>,
+): Promise<{ ok: boolean; text: string; raw: IncuCallResponse }> {
+  const driver = getWatchmanBrowserDriver();
+  const makeOk = (payload: unknown): { ok: boolean; text: string; raw: IncuCallResponse } => {
+    const text = typeof payload === "string" ? payload : JSON.stringify(payload);
+    return { ok: true, text, raw: { ok: true, content: [{ type: "text", text }] } };
+  };
+  const makeErr = (msg: string): { ok: boolean; text: string; raw: IncuCallResponse } => ({
+    ok: false,
+    text: msg,
+    raw: { ok: false, isError: true, error: msg },
+  });
+
+  try {
+    const canonical = tool.replace(/^watchman_/, "");
+    if (canonical === "browser_open") {
+      const url = resolveWatchmanBrowserUrl(args);
+      const reuseTab = args.new_tab !== true && Boolean(url) && incuSession.activeBrowserTabId;
+      let tabId: string | null = null;
+      if (reuseTab && incuSession.activeBrowserTabId) {
+        try {
+          await driver.navigate(incuSession.activeBrowserTabId, url);
+          tabId = incuSession.activeBrowserTabId;
+        } catch {
+          tabId = await driver.open(url);
+        }
+      } else {
+        tabId = await driver.open(url);
+      }
+      incuSession.lastActionAt = Date.now();
+      incuSession.activeBrowser = WATCHMAN_BROWSER_NAME;
+      incuSession.activeApp = WATCHMAN_BROWSER_NAME;
+      if (tabId) incuSession.activeBrowserTabId = tabId;
+      if (typeof args.site === "string" && args.site.trim()) {
+        incuSession.activeSite = args.site.trim().toLowerCase();
+      }
+      if (url) incuSession.lastUrl = url;
+      return makeOk({ opened: true, browser: WATCHMAN_BROWSER_NAME, tabId, url: url || "about:home" });
+    }
+
+    if (canonical === "browser_tabs") {
+      const tabs = await driver.tabs();
+      return makeOk({ browser: WATCHMAN_BROWSER_NAME, tabs });
+    }
+
+    if (canonical === "browser_read") {
+      const tabId = await resolveWatchmanBrowserTabId(driver, args.tab ?? args.id);
+      if (!tabId) return makeErr("No Watchman Browser tab is open yet. Open a URL in Watchman Browser first.");
+      const read = await driver.read(tabId);
+      incuSession.lastActionAt = Date.now();
+      incuSession.activeBrowser = WATCHMAN_BROWSER_NAME;
+      incuSession.activeBrowserTabId = tabId;
+      return makeOk(read);
+    }
+
+    if (canonical === "browser_navigate") {
+      const url = resolveWatchmanBrowserUrl(args);
+      if (!url) return makeErr("browser_navigate requires a url or site.");
+      const tabId = await resolveWatchmanBrowserTabId(driver, args.tab ?? args.id);
+      if (tabId) {
+        await driver.navigate(tabId, url);
+        incuSession.lastActionAt = Date.now();
+        incuSession.activeBrowser = WATCHMAN_BROWSER_NAME;
+        incuSession.activeBrowserTabId = tabId;
+        incuSession.lastUrl = url;
+        return makeOk({ navigated: true, browser: WATCHMAN_BROWSER_NAME, tabId, url });
+      }
+      const openedId = await driver.open(url);
+      incuSession.lastActionAt = Date.now();
+      incuSession.activeBrowser = WATCHMAN_BROWSER_NAME;
+      if (openedId) incuSession.activeBrowserTabId = openedId;
+      incuSession.lastUrl = url;
+      return makeOk({ opened: true, browser: WATCHMAN_BROWSER_NAME, tabId: openedId, url });
+    }
+
+    if (canonical === "browser_reload") {
+      const tabId = await resolveWatchmanBrowserTabId(driver, args.tab ?? args.id);
+      if (!tabId) return makeErr("No Watchman Browser tab is open to reload.");
+      const out = await driver.reload(tabId);
+      return makeOk({ reloaded: true, tabId, result: out });
+    }
+
+    if (canonical === "browser_close") {
+      const tabId = await resolveWatchmanBrowserTabId(driver, args.tab ?? args.id);
+      if (!tabId) return makeErr("No Watchman Browser tab is open to close.");
+      await driver.close(tabId);
+      if (incuSession.activeBrowserTabId === tabId) incuSession.activeBrowserTabId = null;
+      return makeOk({ closed: true, tabId });
+    }
+
+    if (canonical === "browser_act" || canonical === "browser_click" || canonical === "browser_type") {
+      const tabId = await resolveWatchmanBrowserTabId(driver, args.tab ?? args.id);
+      if (!tabId) return makeErr("No Watchman Browser tab is open. Open a page in Watchman Browser first.");
+      const action: "click" | "type" =
+        canonical === "browser_type" || String(args.action ?? "").toLowerCase() === "type" ? "type" : "click";
+      const target: Record<string, unknown> = {};
+      if (typeof args.ref === "number") target.ref = args.ref;
+      else if (typeof args.number === "number") target.ref = args.number;
+      if (typeof args.selector === "string" && args.selector.trim()) target.selector = args.selector.trim();
+      if (typeof args.role === "string" && args.role.trim()) target.role = args.role.trim();
+      if (typeof args.name === "string" && args.name.trim()) target.name = args.name.trim();
+      const targetText =
+        action === "type"
+          ? typeof args.find === "string"
+            ? args.find.trim()
+            : typeof args.field === "string"
+              ? args.field.trim()
+              : ""
+          : typeof args.text === "string"
+            ? args.text.trim()
+            : typeof args.label === "string"
+              ? args.label.trim()
+              : "";
+      if (targetText) target.text = targetText;
+      const typedValue =
+        action === "type"
+          ? String(args.value ?? args.text ?? "")
+          : undefined;
+      const result = await driver.act(tabId, action, target, typedValue);
+      incuSession.lastActionAt = Date.now();
+      incuSession.activeBrowser = WATCHMAN_BROWSER_NAME;
+      incuSession.activeBrowserTabId = tabId;
+      return makeOk({ ok: true, action, tabId, result });
+    }
+
+    return makeErr(`Unsupported Watchman Browser operator tool '${tool}'.`);
+  } catch (err) {
+    return makeErr(err instanceof Error ? err.message : String(err));
+  }
+}
+
 /** Test hook for unit tests without a live Tauri backend. */
 export function setIncuTestDriver(
   caller: IncuCaller | null,
@@ -399,6 +709,7 @@ export function setIncuTestDriver(
   testOverrideCaller = caller;
   testOverrideStopper = stopper;
   if (caller === null) {
+    testWatchmanBrowserDriver = null;
     reversalStack.length = 0;
     resetIncuSession();
     incuQueueTail = Promise.resolve();
@@ -445,12 +756,33 @@ async function callIncuToolRaw(
   // Carry forward active browser & searchable site automatically when omitted in follow-up calls
   const effectiveArgs: Record<string, unknown> = { ...argumentsObj };
   const sess = getIncuSession();
+
+  // Direct Watchman Browser Operator Mode tools (DOM read/click/type/navigate/tabs inside Watchman's own browser)
+  if (WATCHMAN_OPERATOR_BROWSER_TOOLS.has(tool)) {
+    return runWatchmanBrowserOperatorTool(tool, effectiveArgs);
+  }
+
+  // Opening Watchman's own built-in browser ("open Watchman browser") routes directly into Watchman Browser tabs!
+  if (tool === "open_app" && isWatchmanBrowserTarget(effectiveArgs.name)) {
+    return runWatchmanBrowserOperatorTool("browser_open", { url: "" });
+  }
+
   if (tool === "open_url") {
     if (!effectiveArgs.browser && sess.activeBrowser) {
       effectiveArgs.browser = sess.activeBrowser;
     }
     if (!effectiveArgs.site && !effectiveArgs.url && effectiveArgs.query && sess.activeSite && SEARCHABLE_SITES.has(sess.activeSite)) {
       effectiveArgs.site = sess.activeSite;
+    }
+
+    const explicitBrowser = typeof effectiveArgs.browser === "string" ? effectiveArgs.browser.trim() : "";
+    const defaultToWatchmanBrowser =
+      !explicitBrowser &&
+      !testOverrideCaller &&
+      !isWebClient() &&
+      loadOpenLinksInWatchman();
+    if (isWatchmanBrowserTarget(explicitBrowser) || defaultToWatchmanBrowser) {
+      return runWatchmanBrowserOperatorTool("browser_open", effectiveArgs);
     }
   }
 
@@ -596,14 +928,39 @@ export async function callIncuReversible(
       } catch {
         // Non-JSON response: skip manifest recording.
       }
-    } else if (tool === "open_url") {
+    } else if (tool === "open_url" || tool === "watchman_browser_open" || tool === "browser_open") {
       const label = String(argumentsObj.site ?? argumentsObj.url ?? argumentsObj.query ?? "web page");
+      if (incuSession.activeBrowser === WATCHMAN_BROWSER_NAME) {
+        let tabId = incuSession.activeBrowserTabId;
+        try {
+          const parsed = JSON.parse(res.text) as { tabId?: string | null };
+          if (typeof parsed.tabId === "string" && parsed.tabId) tabId = parsed.tabId;
+        } catch {
+          // Keep activeBrowserTabId.
+        }
+        pushUmaReversal({
+          kind: "watchman_browser_tab",
+          label: `Opened ${label} in Watchman Browser`,
+          atMs: now,
+          tabId,
+          target: label,
+        });
+      } else {
+        pushUmaReversal({
+          kind: "opened_window",
+          label: `Opened ${label} in browser`,
+          atMs: now,
+          isBrowserTab: true,
+          target: label,
+        });
+      }
+    } else if (tool === "open_app" && isWatchmanBrowserTarget(argumentsObj.name)) {
       pushUmaReversal({
-        kind: "opened_window",
-        label: `Opened ${label} in browser`,
+        kind: "watchman_browser_tab",
+        label: "Opened Watchman Browser",
         atMs: now,
-        isBrowserTab: true,
-        target: label,
+        tabId: incuSession.activeBrowserTabId,
+        target: WATCHMAN_BROWSER_NAME,
       });
     } else if (tool === "open_app" || tool === "file_open") {
       const label = String(argumentsObj.name ?? argumentsObj.path ?? "app");
@@ -674,6 +1031,14 @@ export async function undoLastUmaActions(steps = 1): Promise<{
       const back = await callIncuTool("clipboard_set", { text: entry.previousText });
       if (back.ok) reverted.push("Restored previous clipboard text");
       else errors.push(`Could not restore clipboard: ${back.text}`);
+    } else if (entry.kind === "watchman_browser_tab") {
+      if (entry.tabId) {
+        const closed = await callIncuTool("browser_close", { id: entry.tabId });
+        if (closed.ok) reverted.push(`Closed Watchman Browser tab "${entry.target}"`);
+        else errors.push(`Could not close Watchman Browser tab "${entry.target}": ${closed.text}`);
+      } else {
+        reverted.push(`Closed Watchman Browser "${entry.target}"`);
+      }
     } else if (entry.kind === "opened_window") {
       const keys = entry.isBrowserTab
         ? isMac
@@ -791,6 +1156,10 @@ const SITE_KEYWORDS: ReadonlyArray<readonly [RegExp, string, string]> = [
 ];
 
 const SIMPLE_DESKTOP_APPS: ReadonlyArray<readonly [RegExp, string]> = [
+  [
+    /\b(?:watchman(?:\s+inbuilt|\s+built[- ]?in)?\s+browser|inbuilt\s+browser|built[- ]?in\s+browser|our\s+browser|internal\s+browser)\b/i,
+    WATCHMAN_BROWSER_NAME,
+  ],
   [/\b(?:google\s+)?chrome(?:\s+browser)?\b/i, "Google Chrome"],
   [/\bsafari(?:\s+browser)?\b/i, "Safari"],
   [/\bbrave(?:\s+browser)?\b/i, "Brave Browser"],
@@ -867,7 +1236,10 @@ export function isComputerUseRequest(raw: string): boolean {
 
 function cleanSearchQuery(raw: string): string {
   return raw
-    .replace(/\b(?:in|on)\s+(?:google\s+chrome|chrome|safari|brave|firefox|arc|edge|browser|same\s+chrome|same\s+browser|youtube|google|twitter|x|reddit|github|amazon|maps|linkedin|instagram|facebook|tiktok)\b/gi, " ")
+    .replace(
+      /\b(?:in|on)\s+(?:watchman(?:\s+inbuilt|\s+built[- ]?in)?\s+browser|inbuilt\s+browser|built[- ]?in\s+browser|google\s+chrome|chrome|safari|brave|firefox|arc|edge|browser|same\s+chrome|same\s+browser|youtube|google|twitter|x|reddit|github|amazon|maps|linkedin|instagram|facebook|tiktok)\b/gi,
+      " ",
+    )
     .replace(/^[\s,.:;-]+|[\s,.:;!?-]+$/g, "")
     .replace(/\s+/g, " ")
     .trim();
@@ -1063,7 +1435,16 @@ export async function tryFastIncuPlan(raw: string): Promise<FastIncuResult> {
     return { matched: true, ok: res.ok, reply, toolsUsed: ["incu.open_url"] };
   }
 
-  // 4c. Plain app launch ("open Chrome", "open Safari", "open Finder", "open Notes app", "open Spotify")
+  // 4c. Plain app launch ("open Watchman browser", "open browser", "open Chrome", "open Safari", "open Finder", "open Notes app", "open Spotify")
+  if (/^(?:please\s+|can\s+you\s+)?(?:open|launch)\s+(?:the\s+|my\s+)?browser[.!?]*$/i.test(norm)) {
+    const res = await callIncuReversible("open_app", { name: WATCHMAN_BROWSER_NAME });
+    return {
+      matched: true,
+      ok: res.ok,
+      reply: res.ok ? "Opened Watchman Browser." : `Could not open Watchman Browser: ${res.text}`,
+      toolsUsed: ["watchman.browser_open"],
+    };
+  }
   if (/^(?:please\s+|can\s+you\s+)?(?:open|launch)\s+/i.test(norm)) {
     for (const [re, appName] of SIMPLE_DESKTOP_APPS) {
       if (re.test(norm)) {
@@ -1072,7 +1453,7 @@ export async function tryFastIncuPlan(raw: string): Promise<FastIncuResult> {
           matched: true,
           ok: res.ok,
           reply: res.ok ? `Opened ${appName}.` : `Could not open ${appName}: ${res.text}`,
-          toolsUsed: ["incu.open_app"],
+          toolsUsed: [appName === WATCHMAN_BROWSER_NAME ? "watchman.browser_open" : "incu.open_app"],
         };
       }
     }

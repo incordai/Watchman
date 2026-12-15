@@ -197,6 +197,10 @@ export interface WatchmanActionCall {
     | "folders_move"
     | "computer_open_app"
     | "computer_open_url"
+    | "watchman_browser_open"
+    | "watchman_browser_read"
+    | "watchman_browser_act"
+    | "watchman_browser_tabs"
     | "computer_clipboard_set"
     | "computer_file_open"
     | "computer_file_write"
@@ -1296,9 +1300,13 @@ export async function fetchPersonalContextWithData(
       '{"tool":"notes_write","args":{"title":"Sprint Plan","body":"Markdown note body","tags":["work"]}}',
       '{"tool":"worktrees_create","args":{"project":"watchman","branch":"feat/my-branch","base":"HEAD"}}',
       '{"tool":"folders_move","args":{"project":"watchman","session_id":"<id>","new_folder_name":"Research"}}',
-      '{"tool":"computer_open_app","args":{"name":"Google Chrome","wait_ms":600}}',
-      '{"tool":"computer_open_url","args":{"site":"google","query":"BTC price today","browser":"Google Chrome"}}',
-      '{"tool":"computer_social_post","args":{"platform":"x","text":"<exact post caption>","image_path":"Desktop/chart.png","browser":"Google Chrome"}}',
+      '{"tool":"computer_open_app","args":{"name":"Watchman Browser"}}',
+      '{"tool":"computer_open_url","args":{"site":"youtube","query":"BTC analysis","browser":"Watchman Browser"}}',
+      '{"tool":"watchman_browser_open","args":{"site":"google","query":"BTC price today"}}',
+      '{"tool":"watchman_browser_read","args":{}}',
+      '{"tool":"watchman_browser_act","args":{"action":"click","text":"Sign in"}}',
+      '{"tool":"watchman_browser_tabs","args":{}}',
+      '{"tool":"computer_social_post","args":{"platform":"x","text":"<exact post caption>","image_path":"Desktop/chart.png","browser":"Watchman Browser"}}',
       '{"tool":"computer_clipboard_set","args":{"text":"<text to copy>"}}',
       '{"tool":"computer_file_open","args":{"path":"Documents/proposal.pdf"}}',
       '{"tool":"computer_file_write","args":{"path":"Desktop/summary.md","content":"# Summary\\n..."}}',
@@ -1718,6 +1726,10 @@ const ALLOWED_ACTIONS = new Set<WatchmanActionCall["tool"]>([
   "folders_move",
   "computer_open_app",
   "computer_open_url",
+  "watchman_browser_open",
+  "watchman_browser_read",
+  "watchman_browser_act",
+  "watchman_browser_tabs",
   "computer_clipboard_set",
   "computer_file_open",
   "computer_file_write",
@@ -2016,6 +2028,18 @@ export async function runWatchmanActionCalls(
           ...(typeof call.args.query === "string" ? { query: call.args.query } : {}),
           ...(typeof call.args.browser === "string" ? { browser: call.args.browser } : {}),
         });
+        if (!res.ok) throw new Error(res.text);
+      } else if (call.tool === "watchman_browser_open") {
+        const res = await callIncuReversible("watchman_browser_open", call.args);
+        if (!res.ok) throw new Error(res.text);
+      } else if (call.tool === "watchman_browser_read") {
+        const res = await callIncuTool("watchman_browser_read", call.args);
+        if (!res.ok) throw new Error(res.text);
+      } else if (call.tool === "watchman_browser_act") {
+        const res = await callIncuTool("watchman_browser_act", call.args);
+        if (!res.ok) throw new Error(res.text);
+      } else if (call.tool === "watchman_browser_tabs") {
+        const res = await callIncuTool("watchman_browser_tabs", call.args);
         if (!res.ok) throw new Error(res.text);
       } else if (call.tool === "computer_clipboard_set") {
         const text = String(call.args.text ?? "");
