@@ -23,7 +23,7 @@ export interface IncuCallResponse {
   ok?: boolean;
   isError?: boolean;
   error?: string;
-  content?: Array<{ type?: string; text?: string }>;
+  content?: Array<{ type?: string; text?: string; data?: string; mimeType?: string }>;
 }
 
 export interface IncuStatus {
@@ -1058,6 +1058,55 @@ export async function undoLastUmaActions(steps = 1): Promise<{
   }
 
   return { ok: errors.length === 0 && reverted.length > 0, reverted, errors };
+}
+
+export interface LiveDesktopWindow {
+  id: string;
+  app: string;
+  title: string;
+  focused: boolean;
+}
+
+/** Lists currently open desktop windows via `incu` for Live Window sharing & AI vision. */
+export async function listLiveDesktopWindows(): Promise<LiveDesktopWindow[]> {
+  try {
+    const res = await callIncuTool("list_windows", {});
+    if (!res.ok) return [];
+    const parsed = parseIncuWindowList(res.text);
+    return parsed.filter((w) => w.id && (w.app || w.title));
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Captures a single live JPEG/PNG frame of a specific open window (or full primary display
+ * when `windowId` is omitted) via `incu` (`screenshot`) — used for Live Tab preview & real-time Uma Vision.
+ */
+export async function captureLiveDesktopFrame(
+  windowId?: string,
+  maxEdge = 1280,
+): Promise<{ data: string; mimeType: "image/jpeg" | "image/png"; textMeta: string } | null> {
+  try {
+    const res = await callIncuTool("screenshot", {
+      format: "jpeg",
+      max_edge: maxEdge,
+      ...(windowId && windowId.trim() ? { window: windowId.trim() } : {}),
+    });
+    if (!res.ok || !Array.isArray(res.raw?.content)) return null;
+    const imgBlock = res.raw.content.find(
+      (c) => c?.type === "image" && typeof c.data === "string" && c.data.length > 0,
+    );
+    if (!imgBlock?.data) return null;
+    const mimeType = imgBlock.mimeType === "image/png" ? "image/png" : "image/jpeg";
+    return {
+      data: imgBlock.data,
+      mimeType,
+      textMeta: res.text,
+    };
+  } catch {
+    return null;
+  }
 }
 
 /** Instant voice kill switch: stops any running `incu` desktop action/watch immediately. */

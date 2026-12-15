@@ -3,6 +3,8 @@
 //
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
+import { invoke } from "@tauri-apps/api/core";
+import { isWebClient } from "../../../platform/web/mode";
 import type { WatchmanLiveMode } from "./liveLinks";
 
 /**
@@ -35,6 +37,8 @@ export interface MeetingRecorderOptions {
   videoBitsPerSecond?: number;
   audioBitsPerSecond?: number;
   onStateChange?: (state: RecorderState, elapsedMs: number) => void;
+  /** Called on every 1-second recorded chunk so Desktop can stream straight to disk (Zoom-style crash/close safety). */
+  onChunk?: (chunk: Blob) => void;
 }
 
 const MIME_CANDIDATES = [
@@ -42,6 +46,8 @@ const MIME_CANDIDATES = [
   "video/webm;codecs=vp8,opus",
   "video/webm;codecs=h264,opus",
   "video/webm",
+  "video/mp4;codecs=avc1.42E01E,mp4a.40.2",
+  "video/mp4",
 ];
 
 /** Picks the best supported MediaRecorder MIME type in the current WebView/browser. */
@@ -66,7 +72,12 @@ export function formatRecordingDuration(ms: number): string {
 }
 
 /** Builds a safe, sortable filename for a recorded meeting. */
-export function buildRecordingFilename(roomId: string, mode: WatchmanLiveMode, startedAt: number): string {
+export function buildRecordingFilename(
+  roomId: string,
+  mode: WatchmanLiveMode,
+  startedAt: number,
+  mimeType = "video/webm",
+): string {
   const slug =
     roomId
       .trim()
@@ -75,7 +86,48 @@ export function buildRecordingFilename(roomId: string, mode: WatchmanLiveMode, s
       .replace(/^-+|-+$/g, "")
       .slice(0, 48) || "room";
   const stamp = new Date(startedAt).toISOString().replace(/[:.]/g, "-").slice(0, 19);
-  return `watchman-${mode}-${slug}-${stamp}.webm`;
+  const ext = mimeType.toLowerCase().includes("mp4") ? "mp4" : "webm";
+  return `watchman-${mode}-${slug}-${stamp}.${ext}`;
+}
+
+async function blobToBase64(blob: Blob): Promise<string> {
+  const buf = await blob.arrayBuffer();
+  const bytes = new Uint8Array(buf);
+  const chunkSize = 0x8000;
+  let binary = "";
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
+  }
+  return btoa(binary);
+}
+
+/**
+ * Starts a native disk recording file inside `~/Movies/Watchman Live` (macOS)
+ * or `%USERPROFILE%\Videos\Watchman Live` (Windows). Returns null on Web/Mobile PWA.
+ */
+export async function startWatchmanLiveDiskFile(filename: string): Promise<string | null> {
+  if (isWebClient()) return null;
+  try {
+    return await invoke<string>("live_recording_start", { filename });
+  } catch {
+    return null;
+  }
+}
+
+/** Appends a recorded video chunk straight to disk inside the `Watchman Live` folder. */
+export async function appendWatchmanLiveDiskChunk(path: string, chunk: Blob): Promise<number> {
+  const chunkBase64 = await blobToBase64(chunk);
+  return invoke<number>("live_recording_append", { path, chunkBase64 });
+}
+
+/** Short human-friendly display path (e.g. `Movies/Watchman Live/watchman-uma-...webm`). */
+export function shortRecordingPath(fullPath: string): string {
+  const normalized = fullPath.replace(/\\/g, "/");
+  const idx = normalized.lastIndexOf("/Movies/");
+  if (idx >= 0) return normalized.slice(idx + 1);
+  const vIdx = normalized.lastIndexOf("/Videos/");
+  if (vIdx >= 0) return normalized.slice(vIdx + 1);
+  return normalized.split("/").slice(-2).join("/");
 }
 
 /** Triggers a download of a finished meeting recording. */
@@ -93,7 +145,8 @@ export function downloadRecording(result: RecordingResult): void {
 
 interface AttachedSource {
   label: string;
-  source: MediaStreamAudioSourceNode;
+  node: AudioNode;
+  ownedStreamSource?: MediaStreamAudioSourceNode;
 }
 
 export class MeetingRecorder {
@@ -104,6 +157,7 @@ export class MeetingRecorder {
   #videoBitsPerSecond: number;
   #audioBitsPerSecond: number;
   #onStateChange?: (state: RecorderState, elapsedMs: number) => void;
+  #onChunk?: (chunk: Blob) => void;
 
   #audioCtx?: AudioContext;
   #mixDest?: MediaStreamAudioDestinationNode;
@@ -115,6 +169,8 @@ export class MeetingRecorder {
   #canvasStream?: MediaStream;
   #state: RecorderState = "idle";
   #startedAt = 0;
+  #currentFilename = "";
+  #currentMimeType = "video/webm";
   #accumulatedMs = 0;
   #resumedAt = 0;
   #tickTimer?: ReturnType<typeof setInterval>;
@@ -127,6 +183,11 @@ export class MeetingRecorder {
     this.#videoBitsPerSecond = options.videoBitsPerSecond ?? 2_500_000;
     this.#audioBitsPerSecond = options.audioBitsPerSecond ?? 128_000;
     this.#onStateChange = options.onStateChange;
+    this.#onChunk = options.onChunk;
+  }
+
+  get currentFilename(): string {
+    return this.#currentFilename;
   }
 
   get state(): RecorderState {
@@ -157,7 +218,28 @@ export class MeetingRecorder {
     const { ctx, dest } = this.#ensureAudioMix();
     const source = ctx.createMediaStreamSource(stream);
     source.connect(dest);
-    this.#sources.set(id, { label, source });
+    this.#sources.set(id, { label, node: source, ownedStreamSource: source });
+    if (label.trim()) this.#speakers.add(label.trim());
+  }
+
+  /**
+   * Connects an existing WebAudio AudioNode (e.g. `LiveMoqAudioEngine.mixNode` or
+   * a hang.live `WatchBroadcast.audio.root`) into the recording mix, bridging across
+   * AudioContexts when needed.
+   */
+  addAudioNode(id: string, label: string, node: AudioNode): void {
+    this.removeAudioSource(id);
+    const { ctx, dest } = this.#ensureAudioMix();
+    if (node.context === ctx) {
+      node.connect(dest);
+      this.#sources.set(id, { label, node });
+    } else if (node.context instanceof AudioContext) {
+      const bridge = node.context.createMediaStreamDestination();
+      node.connect(bridge);
+      const source = ctx.createMediaStreamSource(bridge.stream);
+      source.connect(dest);
+      this.#sources.set(id, { label, node: bridge, ownedStreamSource: source });
+    }
     if (label.trim()) this.#speakers.add(label.trim());
   }
 
@@ -166,7 +248,14 @@ export class MeetingRecorder {
     if (!existing) return;
     this.#sources.delete(id);
     try {
-      existing.source.disconnect();
+      existing.ownedStreamSource?.disconnect();
+    } catch {
+      // Ignore teardown disconnect errors.
+    }
+    try {
+      if (this.#mixDest && existing.node !== existing.ownedStreamSource) {
+        existing.node.disconnect(this.#mixDest);
+      }
     } catch {
       // Ignore teardown disconnect errors.
     }
@@ -199,12 +288,22 @@ export class MeetingRecorder {
     });
 
     this.#chunks = [];
+    this.#startedAt = Date.now();
+    this.#currentMimeType = recorder.mimeType || mimeType;
+    this.#currentFilename = buildRecordingFilename(
+      this.#roomId,
+      this.#mode,
+      this.#startedAt,
+      this.#currentMimeType,
+    );
     recorder.ondataavailable = (ev) => {
-      if (ev.data && ev.data.size > 0) this.#chunks.push(ev.data);
+      if (ev.data && ev.data.size > 0) {
+        this.#chunks.push(ev.data);
+        this.#onChunk?.(ev.data);
+      }
     };
 
     this.#recorder = recorder;
-    this.#startedAt = Date.now();
     this.#resumedAt = this.#startedAt;
     this.#accumulatedMs = 0;
     this.#setState("recording");
@@ -263,7 +362,7 @@ export class MeetingRecorder {
       endedAt,
       roomId: this.#roomId,
       mode: this.#mode,
-      filename: buildRecordingFilename(this.#roomId, this.#mode, this.#startedAt),
+      filename: this.#currentFilename || buildRecordingFilename(this.#roomId, this.#mode, this.#startedAt, mimeType),
       speakers: [...this.#speakers],
     };
 

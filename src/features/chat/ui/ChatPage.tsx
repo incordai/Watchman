@@ -51,7 +51,13 @@ import { Video } from "../../../shared/ui/icons";
 import { umaLiveRoomId } from "../../live/model/liveLinks";
 import { checkLivePermissions } from "../../live/model/livePermissions";
 import type { DecodedMeetingReport } from "../../live/model/umaMeetingDecoder";
-import { startUmaLiveVoice, stopUmaLiveVoice } from "../../live/model/umaLiveVoiceBridge";
+import {
+  captureUmaLiveVisionFrames,
+  isUmaLiveActive,
+  setUmaLiveActive,
+  stopUmaLiveVoice,
+} from "../../live/model/umaLiveVoiceBridge";
+import { chatSeesImages } from "../model/chatFiles";
 import { LivePermissionsGate } from "../../live/ui/LivePermissionsGate";
 import { WatchmanLiveStage } from "../../live/ui/WatchmanLiveStage";
 import type { PermissionEntry } from "../../permissions/model/permissions";
@@ -93,7 +99,11 @@ import {
   updateQueuedChatMessage,
   type QueuedChatMessage,
 } from "../model/chatQueue";
-import { consumePrewarmedKb, prewarmQueuedTurn } from "../model/haruQueuePrewarm";
+import {
+  consumePrewarmedKb,
+  prewarmQueuedTurn,
+  stripDnaCuriosityForComputerUse,
+} from "../model/haruQueuePrewarm";
 import { isComputerUseRequest } from "../model/incuClient";
 import { DocsBox } from "./DocsBox";
 import { NewsBox } from "./NewsBox";
@@ -818,7 +828,51 @@ function useChatPageController(params: {
       let kbRagBlock = "";
       let soulOverride = "";
       const isComputerTask = isComputerUseRequest(raw);
-      if (raw.trim().length >= 2 && !isComputerTask) {
+      const umaLiveNow = pageScope.chatWindow && isUmaLiveActive();
+      // Real-time Uma Live Vision: whenever Uma Live is open, automatically attach the current
+      // live Camera ("me", #1 priority) + Shared Screen / Open Window(s) frame(s) — zero recording required!
+      let effectiveAttached: readonly Attachment[] = attached;
+      let liveVisionDirective = "";
+      if (umaLiveNow) {
+        const seesImages = chatSeesImages(harness);
+        const snap = await captureUmaLiveVisionFrames({
+          includeWindowText: !seesImages,
+          timeoutMs: 2500,
+        }).catch(() => null);
+        if (snap) {
+          if (seesImages && snap.frames.length > 0) {
+            const liveAttachments: Attachment[] = snap.frames.map((frame, idx) => ({
+              id: `uma-live-frame-${Date.now()}-${idx}`,
+              name: frame.name,
+              mimeType: frame.mimeType,
+              kind: "image",
+              size: Math.round((frame.data.length * 3) / 4),
+              data: frame.data,
+            }));
+            effectiveAttached = [...attached, ...liveAttachments];
+          }
+          const hasCam = snap.frames.some((f) => f.name.includes("camera"));
+          const lines: string[] = [
+            "UMA LIVE CAMERA & SCREEN VISION IS ACTIVE RIGHT NOW (zero recording needed — you can see live):",
+            hasCam
+              ? "- PRIMARY FOCUS IS THE LIVE CAMERA OF THE USER (live-camera-me.jpg): give your full attention to real visual details of the user live right now — confirm you can see them, notice what they look like, what they are wearing, their expression/posture, what they are doing, what they are holding or showing to the camera, and their surroundings."
+              : "- Live screen/window view is active right now.",
+            "- If BOTH the user's live camera AND a shared screen/open window are attached, inspect BOTH and respond accurately to whichever the user is talking about or showing.",
+            "- STAY 100% FOCUSED ON THIS LIVE MOMENT: do NOT drift into unrelated topics, old chat topics, daily briefs, or DNA questions. Never say you cannot see the camera or ask the user to record a video first.",
+          ];
+          if (snap.activeWindowLabel) lines.push(`- Live screen/window view: ${snap.activeWindowLabel}`);
+          if (snap.openWindowsSummary) lines.push(`- All open desktop windows: ${snap.openWindowsSummary}`);
+          if (seesImages && snap.frames.length > 0) {
+            lines.push(
+              `- Attached live frame(s) in order: ${snap.frames.map((f) => `${f.name} (${f.label})`).join(" | ")}.`,
+            );
+          } else if (snap.windowTextContext) {
+            lines.push(`- Live visible window UI/text snapshot:\n${snap.windowTextContext}`);
+          }
+          liveVisionDirective = lines.join("\n");
+        }
+      }
+      if (raw.trim().length >= 2 && !isComputerTask && !umaLiveNow) {
         try {
           const ragController = new AbortController();
           const ragTimer = window.setTimeout(() => ragController.abort(), 3000);
@@ -862,10 +916,10 @@ function useChatPageController(params: {
         const kbWithHeader = kbRagBlock.trim()
           ? `Local Incord AI Knowledge Base (Inmem · 11,785+ hybrid-RAG cards across Business, Marketing, Finance, Organizational Behavior, Goal Planning, Social Reasoning, Daily Psychology, Life Coach, Medical Psychology, JokeGPT, ESConv, and VentSet — queried locally per turn with zero MCP):\n${kbRagBlock.trim()}`
           : "";
-        const kbExtra = [soulOverride.trim(), kbWithHeader].filter(Boolean).join("\n\n") || undefined;
+        const kbExtra = [liveVisionDirective, soulOverride.trim(), kbWithHeader].filter(Boolean).join("\n\n") || undefined;
         const plainScope = kbExtra ? withExtraSystemContext(scope, kbExtra) : scope;
         const started = startChatTurn({
-          raw, attached, busy: opts?.bypassBusy ? false : busy, harness, model, modelSettings: state.modelSettings, activeChat: targetChat, scope: plainScope,
+          raw, attached: effectiveAttached, busy: opts?.bypassBusy ? false : busy, harness, model, modelSettings: state.modelSettings, activeChat: targetChat, scope: plainScope,
           researchOn, whiteboardOn: wb.whiteboardOn, newChatWhiteboard: wb.newChatWhiteboard, transformPrompt,
           access, abortRef: abort, setActiveChatId, setNewChatWhiteboard: wb.setNewChatWhiteboard,
           setRunningChatId, setBusy, setLive, setResearchProgress,
@@ -874,7 +928,10 @@ function useChatPageController(params: {
         if (!started) dispatchingRef.current = false;
         return;
       }
-      const routedSystemContext = assistant.classifyMessage(raw, undefined, kbRagBlock, soulOverride);
+      const rawRoutedContext = assistant.classifyMessage(raw, undefined, kbRagBlock, soulOverride);
+      const routedSystemContext = umaLiveNow
+        ? stripDnaCuriosityForComputerUse(rawRoutedContext)
+        : rawRoutedContext;
       const draftCmd = detectOutboundDraftCommand(raw);
       // Zero-extra-token drafting: instead of firing a second separate LLM call to Inagent,
       // have the Chat AI already answering this turn write the finished ready-to-send message
@@ -891,14 +948,16 @@ function useChatPageController(params: {
           ].join("\n")
         : "";
       const mergedExtra =
-        [extraSystemContext?.trim(), routedSystemContext, draftDirective].filter(Boolean).join("\n\n") || undefined;
+        [liveVisionDirective, extraSystemContext?.trim(), routedSystemContext, draftDirective]
+          .filter(Boolean)
+          .join("\n\n") || undefined;
       const turnScope = withExtraSystemContext(withGroupMemory(pageScope, state), mergedExtra);
       // Cross-check Reddit communities (`r/...`) or websites shared in chat with the Personal Research Template.
       if (/(?:\br\/[a-z0-9_]{2,32}\b|https?:\/\/)/i.test(raw)) {
         void pushResearchChatSignals([raw.slice(0, 400)]);
       }
       const started = startChatTurn({
-        raw, attached, busy: opts?.bypassBusy ? false : busy, harness, model, modelSettings: state.modelSettings, activeChat: targetChat, scope: turnScope,
+        raw, attached: effectiveAttached, busy: opts?.bypassBusy ? false : busy, harness, model, modelSettings: state.modelSettings, activeChat: targetChat, scope: turnScope,
         researchOn, whiteboardOn: wb.whiteboardOn, newChatWhiteboard: wb.newChatWhiteboard,
         liveContext: assistant.liveContext, transformPrompt,
         access, abortRef: abort, setActiveChatId, setNewChatWhiteboard: wb.setNewChatWhiteboard,
@@ -1412,8 +1471,8 @@ function ChatMainSection(props: {
 
   const openUmaLiveNow = useCallback(() => {
     setUmaLiveGateEntries(null);
+    setUmaLiveActive(true);
     setUmaLiveOpen(true);
-    startUmaLiveVoice();
   }, []);
 
   const toggleUmaLive = useCallback(async () => {

@@ -14,6 +14,8 @@
  *    open so ONLY ONE Uma renders (zero duplicate VRM in VRAM).
  */
 
+import type { Capture, OpenCapture } from "../../voice/model/dictation";
+
 export interface ChatVoiceBridgeControls {
   open: () => void;
   end: () => void;
@@ -23,8 +25,26 @@ export interface ChatVoiceBridgeControls {
   micLevel: () => number;
 }
 
+export interface LiveVisionFrame {
+  name: string;
+  mimeType: "image/jpeg" | "image/png";
+  data: string;
+  label: string;
+}
+
+export interface LiveVisionSnapshot {
+  frames: LiveVisionFrame[];
+  activeWindowLabel?: string;
+  openWindowsSummary?: string;
+  windowTextContext?: string;
+}
+
+export type LiveVisionProvider = (opts?: { includeWindowText?: boolean }) => Promise<LiveVisionSnapshot | null>;
+
 let umaLiveActive = false;
 let chatVoiceControls: ChatVoiceBridgeControls | null = null;
+let liveVisionProvider: LiveVisionProvider | null = null;
+let liveDecodedAudioOpen: OpenCapture | null = null;
 let pendingAutoStart = false;
 let stateVersion = 0;
 
@@ -69,6 +89,36 @@ export function registerChatVoiceControls(controls: ChatVoiceBridgeControls | nu
       controls.toggleMute();
     }
   }
+}
+
+/** Marks Uma Live active/inactive (suppresses duplicate 3D VRM immediately before stage audio attaches). */
+export function setUmaLiveActive(active: boolean): void {
+  if (umaLiveActive === active) return;
+  umaLiveActive = active;
+  emitActive();
+  notifyUmaLiveVoiceState();
+}
+
+/**
+ * Registers the hang.live / MoQ decoded audio tap (`LiveMoqAudioEngine.openDecodedCapture`)
+ * so `VoiceButton` / `Dictation` consumes decoded MoQ audio instead of opening a raw STT mic.
+ */
+export function registerLiveDecodedAudioCapture(open: OpenCapture | null): void {
+  liveDecodedAudioOpen = open;
+  notifyUmaLiveVoiceState();
+}
+
+/** True when Live's MoQ/hang.live decoded audio pipeline is active and ready to feed Uma. */
+export function hasLiveDecodedAudioSource(): boolean {
+  return liveDecodedAudioOpen !== null;
+}
+
+/** Subscribes to decoded 16 kHz PCM samples from Live's MoQ/hang.live audio decoder. */
+export function openUmaLiveDecodedAudio(onSamples: (samples: Float32Array) => void): Promise<Capture> {
+  if (!liveDecodedAudioOpen) {
+    return Promise.reject(new Error("Live MoQ audio decoder is not active"));
+  }
+  return liveDecodedAudioOpen(onSamples);
 }
 
 /** Enters Uma Live mode: hides floating 3D VRM and auto-starts hands-free Uma voice. */
@@ -125,10 +175,37 @@ export function readUmaLiveMicLevel(): number {
   return chatVoiceControls ? chatVoiceControls.micLevel() : 0;
 }
 
+/** Registers the live screen/window/camera frame capturer owned by `WatchmanLiveStage`. */
+export function registerLiveVisionProvider(provider: LiveVisionProvider | null): void {
+  liveVisionProvider = provider;
+}
+
+/**
+ * Captures the current live open-window/screen & camera frames for Uma Vision
+ * immediately on each live turn — zero recording required.
+ */
+export async function captureUmaLiveVisionFrames(opts?: {
+  includeWindowText?: boolean;
+  timeoutMs?: number;
+}): Promise<LiveVisionSnapshot | null> {
+  if (!umaLiveActive || !liveVisionProvider) return null;
+  const timeoutMs = opts?.timeoutMs ?? 2500;
+  try {
+    return await Promise.race([
+      liveVisionProvider({ includeWindowText: opts?.includeWindowText }),
+      new Promise<null>((resolve) => window.setTimeout(() => resolve(null), timeoutMs)),
+    ]);
+  } catch {
+    return null;
+  }
+}
+
 /** Resets bridge state between unit tests. */
 export function resetUmaLiveVoiceBridgeForTests(): void {
   umaLiveActive = false;
   chatVoiceControls = null;
+  liveVisionProvider = null;
+  liveDecodedAudioOpen = null;
   pendingAutoStart = false;
   stateVersion = 0;
   activeListeners.clear();

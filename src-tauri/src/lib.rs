@@ -200,6 +200,8 @@ mod lan;
 mod linear;
 #[path = "integrations/link_preview.rs"]
 mod link_preview;
+#[path = "integrations/live_recordings.rs"]
+mod live_recordings;
 #[path = "integrations/oauth_loopback.rs"]
 mod oauth_loopback;
 #[path = "integrations/pi_usage.rs"]

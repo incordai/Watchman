@@ -18,27 +18,39 @@ import {
   X,
 } from "../../../shared/ui/icons";
 import { isWebClient } from "../../../platform/web/mode";
-import { openPermissionSettings, requestPermission, type PermissionKind } from "../../permissions/model/permissions";
-import { MEMORY_ENGINE_ORIGIN } from "../../memory/model/memoryEngine";
 import {
-  buildWatchmanLiveEmbedUrl,
+  callIncuTool,
+  captureLiveDesktopFrame,
+  listLiveDesktopWindows,
+  type LiveDesktopWindow,
+} from "../../chat/model/incuClient";
+import { openPermissionSettings, requestPermission, type PermissionKind } from "../../permissions/model/permissions";
+import {
   teamLiveShareUrl,
   type WatchmanLiveMode,
 } from "../model/liveLinks";
 import {
+  appendWatchmanLiveDiskChunk,
   downloadRecording,
   formatRecordingDuration,
   MeetingRecorder,
+  shortRecordingPath,
+  startWatchmanLiveDiskFile,
   type RecorderState,
 } from "../model/meetingRecorder";
 import { drawUmaBlobTile, type UmaLiveState } from "../model/umaBlobRenderer";
 import { stopSpeaking } from "../../voice/model/speech";
+import { LiveMoqAudioEngine } from "../model/liveMoqAudio";
 import {
   isUmaLiveMicOn,
   readUmaLiveMicLevel,
+  registerLiveDecodedAudioCapture,
+  registerLiveVisionProvider,
+  startUmaLiveVoice,
   subscribeUmaLiveVoiceState,
   toggleUmaLiveMic,
   umaLiveVoiceStateVersion,
+  type LiveVisionFrame,
 } from "../model/umaLiveVoiceBridge";
 import { decodeAndIngestMeetingForUma, type DecodedMeetingReport } from "../model/umaMeetingDecoder";
 
@@ -87,6 +99,33 @@ export interface WatchmanLiveStageProps {
 const DEFAULT_TILE_W = 248;
 const DEFAULT_TILE_H = 186;
 const UMA_TILE_SIZE = 228;
+const DESKTOP_CAPTURE_POLL_MS = 1200;
+
+function snapshotVideoElementJpeg(video: HTMLVideoElement | null, maxEdge: number): string | null {
+  if (!video || video.readyState < 2 || !video.videoWidth || !video.videoHeight) return null;
+  const scale = Math.min(1, maxEdge / Math.max(video.videoWidth, video.videoHeight));
+  const w = Math.max(1, Math.round(video.videoWidth * scale));
+  const h = Math.max(1, Math.round(video.videoHeight * scale));
+  const canvas = document.createElement("canvas");
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return null;
+  ctx.drawImage(video, 0, 0, w, h);
+  const dataUrl = canvas.toDataURL("image/jpeg", 0.82);
+  const comma = dataUrl.indexOf(",");
+  return comma >= 0 ? dataUrl.slice(comma + 1) : null;
+}
+
+function formatDesktopWindowLabel(w: LiveDesktopWindow): string {
+  const title = w.title.trim();
+  const app = w.app.trim();
+  if (app && title && title.toLowerCase() !== app.toLowerCase()) {
+    const short = title.length > 34 ? `${title.slice(0, 34)}…` : title;
+    return `${app} — ${short}`;
+  }
+  return app || title || `Window ${w.id}`;
+}
 
 function drawHangBackground(ctx: CanvasRenderingContext2D, width: number, height: number, timeSec: number): void {
   ctx.fillStyle = "#060608";
@@ -228,8 +267,10 @@ export function WatchmanLiveStage({
         : umaState;
   const [camOn, setCamOn] = useState(false);
   const [screenOn, setScreenOn] = useState(false);
+  const [desktopScreenOn, setDesktopScreenOn] = useState(() => mode === "uma" && !isWebClient());
+  const [desktopWindows, setDesktopWindows] = useState<LiveDesktopWindow[]>([]);
+  const [desktopWindowId, setDesktopWindowId] = useState<string>("");
   const [expanded, setExpanded] = useState(false);
-  const [relayView, setRelayView] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
   const [mediaError, setMediaError] = useState<string | null>(null);
   const [blockedPermission, setBlockedPermission] = useState<PermissionKind | null>(null);
@@ -239,12 +280,28 @@ export function WatchmanLiveStage({
   const [decodeStatus, setDecodeStatus] = useState<string | null>(null);
 
   const micStreamRef = useRef<MediaStream | null>(null);
+  const recMicStreamRef = useRef<MediaStream | null>(null);
   const camStreamRef = useRef<MediaStream | null>(null);
   const screenStreamRef = useRef<MediaStream | null>(null);
   const camVideoRef = useRef<HTMLVideoElement | null>(null);
   const screenVideoRef = useRef<HTMLVideoElement | null>(null);
+  const desktopImageRef = useRef<HTMLImageElement | null>(null);
+  const latestDesktopFrameRef = useRef<{ data: string; mimeType: "image/jpeg" | "image/png" } | null>(null);
+  const desktopWindowIdRef = useRef(desktopWindowId);
+  const desktopWindowsRef = useRef(desktopWindows);
+  const desktopScreenOnRef = useRef(desktopScreenOn);
+  const camOnRef = useRef(camOn);
+  const screenOnRef = useRef(screenOn);
+  desktopWindowIdRef.current = desktopWindowId;
+  desktopWindowsRef.current = desktopWindows;
+  desktopScreenOnRef.current = desktopScreenOn;
+  camOnRef.current = camOn;
+  screenOnRef.current = screenOn;
   const micAnalyserRef = useRef<{ ctx: AudioContext; analyser: AnalyserNode; buf: Uint8Array } | null>(null);
+  const liveAudioRef = useRef<LiveMoqAudioEngine | null>(null);
   const recorderRef = useRef<MeetingRecorder | null>(null);
+  const diskRecordingPathRef = useRef<string | null>(null);
+  const diskWriteQueueRef = useRef<Promise<unknown>>(Promise.resolve());
 
   const tilesRef = useRef<TilePhysics[]>([]);
   const dragRef = useRef<{ id: string; ox: number; oy: number; lastX: number; lastY: number } | null>(null);
@@ -254,11 +311,6 @@ export function WatchmanLiveStage({
   umaLevelRef.current = umaAudioLevel;
 
   const shareUrl = mode === "team" ? teamLiveShareUrl(roomId) : "";
-  const embedUrl = buildWatchmanLiveEmbedUrl({
-    mode,
-    roomSlug: roomId,
-    inmemOrigin: MEMORY_ENGINE_ORIGIN,
-  });
 
   // Synchronize tile list whenever mode, screen share, or teammates change.
   useEffect(() => {
@@ -303,22 +355,33 @@ export function WatchmanLiveStage({
       },
     );
 
-    if (screenOn) {
+    const showingScreen = screenOn || desktopScreenOn;
+    const selectedWin = desktopWindows.find((w) => w.id === desktopWindowId);
+    const screenTileLabel = selectedWin
+      ? formatDesktopWindowLabel(selectedWin)
+      : desktopScreenOn
+        ? "Live Screen"
+        : "Shared screen";
+
+    if (showingScreen) {
+      const prev = existing.get("screen");
       next.push(
-        existing.get("screen") ?? {
-          id: "screen",
-          label: "Shared screen",
-          kind: "screen",
-          accent: "#38bdf8",
-          x: Math.max(24, stageW * 0.5 - 160),
-          y: Math.max(20, stageH * 0.16),
-          vx: 0,
-          vy: 0,
-          w: 320,
-          h: 200,
-          scale: 1,
-          volume: 0,
-        },
+        prev
+          ? { ...prev, label: screenTileLabel }
+          : {
+              id: "screen",
+              label: screenTileLabel,
+              kind: "screen",
+              accent: "#38bdf8",
+              x: Math.max(24, stageW * 0.5 - 170),
+              y: Math.max(44, stageH * 0.15),
+              vx: 0,
+              vy: 0,
+              w: 340,
+              h: 214,
+              scale: 1,
+              volume: 0,
+            },
       );
     }
 
@@ -348,24 +411,196 @@ export function WatchmanLiveStage({
     }
 
     tilesRef.current = next;
-  }, [mode, localLabel, screenOn, teammates]);
+  }, [mode, localLabel, screenOn, desktopScreenOn, desktopWindowId, desktopWindows, teammates]);
 
-  // Listen for Uma decoded reports if user switches to embedded MoQ relay iframe.
+  // Live Desktop Open Window / Screen preview poller via `incu` (works inside macOS WKWebView & Windows).
   useEffect(() => {
-    const onMessage = (ev: MessageEvent) => {
-      const data = ev.data as { type?: string; report?: DecodedMeetingReport } | null;
-      if (data?.type === "watchman-live:uma-decoded" && data.report) {
-        setDecodeStatus("Decoded & saved to Uma memory");
-        onMeetingDecoded?.(data.report);
+    if (!desktopScreenOn || isWebClient()) {
+      desktopImageRef.current = null;
+      latestDesktopFrameRef.current = null;
+      return;
+    }
+    let alive = true;
+    let inFlight = false;
+    let listTicks = 0;
+
+    const tick = async () => {
+      if (!alive || inFlight) return;
+      inFlight = true;
+      try {
+        if (listTicks % 4 === 0) {
+          const wins = await listLiveDesktopWindows();
+          if (alive && wins.length > 0) {
+            const visible = wins.filter((w) => !/^watchman$/i.test(w.app.trim()));
+            const list = visible.length > 0 ? visible : wins;
+            setDesktopWindows(list);
+          }
+        }
+        listTicks += 1;
+        const shot = await captureLiveDesktopFrame(desktopWindowIdRef.current || undefined, 1280);
+        if (!alive || !shot) return;
+        latestDesktopFrameRef.current = { data: shot.data, mimeType: shot.mimeType };
+        const img = new Image();
+        img.onload = () => {
+          if (alive) desktopImageRef.current = img;
+        };
+        img.src = `data:${shot.mimeType};base64,${shot.data}`;
+      } catch {
+        // Keep last good frame if a single capture tick fails.
+      } finally {
+        inFlight = false;
       }
     };
-    window.addEventListener("message", onMessage);
-    return () => window.removeEventListener("message", onMessage);
-  }, [onMeetingDecoded]);
+
+    void tick();
+    const timer = window.setInterval(() => void tick(), DESKTOP_CAPTURE_POLL_MS);
+    return () => {
+      alive = false;
+      window.clearInterval(timer);
+    };
+  }, [desktopScreenOn, desktopWindowId]);
+
+  // Auto-turn on Camera ("me") by default when entering Uma Live so Uma sees the user immediately!
+  const autoCamStartedRef = useRef(false);
+  useEffect(() => {
+    if (mode !== "uma" || autoCamStartedRef.current) return;
+    autoCamStartedRef.current = true;
+    if (!navigator.mediaDevices?.getUserMedia) return;
+    let cancelled = false;
+    void (async () => {
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({
+          video: { width: { ideal: 960 }, height: { ideal: 720 }, facingMode: "user" },
+        });
+        if (cancelled) {
+          stream.getTracks().forEach((t) => t.stop());
+          return;
+        }
+        const video = document.createElement("video");
+        video.srcObject = stream;
+        video.muted = true;
+        video.playsInline = true;
+        await video.play();
+        if (cancelled) {
+          stream.getTracks().forEach((t) => t.stop());
+          return;
+        }
+        camStreamRef.current = stream;
+        camVideoRef.current = video;
+        setCamOn(true);
+      } catch {
+        // Fail-soft if camera isn't granted yet; user can tap Camera button to prompt/open settings.
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [mode]);
+
+  // Register real-time Live Vision frame provider for Uma (zero recording required!).
+  // PRIORITY ORDER:
+  // 1. Live Camera ("me") FIRST — main priority in Uma Live (appearance, outfit, expression, what user is showing/doing).
+  // 2. Live Shared Screen / Open Desktop Window(s) — BOTH camera + screen sent together when screen share is active!
+  useEffect(() => {
+    if (mode !== "uma") return;
+    registerLiveVisionProvider(async (opts) => {
+      const frames: LiveVisionFrame[] = [];
+      let activeWindowLabel: string | undefined;
+
+      // 1. PRIMARY PRIORITY: Live Camera ("me") whenever webcam is active
+      if (camOnRef.current && camVideoRef.current) {
+        const camB64 = snapshotVideoElementJpeg(camVideoRef.current, 1024);
+        if (camB64) {
+          frames.push({
+            name: "live-camera-me.jpg",
+            mimeType: "image/jpeg",
+            data: camB64,
+            label: "PRIMARY LIVE CAMERA (user live on camera: look at how they look, what they are wearing, what they are doing or showing)",
+          });
+        }
+      }
+
+      // 2. Live Shared Screen (browser getDisplayMedia) — included alongside Camera!
+      if (screenOnRef.current && screenVideoRef.current) {
+        const b64 = snapshotVideoElementJpeg(screenVideoRef.current, 1280);
+        if (b64) {
+          frames.push({
+            name: "live-shared-screen.jpg",
+            mimeType: "image/jpeg",
+            data: b64,
+            label: "Live shared screen",
+          });
+          activeWindowLabel = "Shared screen";
+        }
+      }
+
+      // 3. Live Desktop Open Window / Full Screen via `incu` — included alongside Camera when screen is on!
+      if (!isWebClient() && (desktopScreenOnRef.current || !screenOnRef.current)) {
+        const targetId = desktopWindowIdRef.current || undefined;
+        const fresh = await captureLiveDesktopFrame(targetId, 1280).catch(() => null);
+        const frame = fresh
+          ? { data: fresh.data, mimeType: fresh.mimeType }
+          : latestDesktopFrameRef.current;
+        const matched = desktopWindowsRef.current.find((w) => w.id === targetId);
+        activeWindowLabel = matched ? formatDesktopWindowLabel(matched) : "All open windows (Full Screen)";
+        if (frame) {
+          frames.push({
+            name: "live-open-window.jpg",
+            mimeType: frame.mimeType,
+            data: frame.data,
+            label: `Live screen/window: ${activeWindowLabel}`,
+          });
+        }
+      }
+
+      const openWindowsSummary = desktopWindowsRef.current.length
+        ? desktopWindowsRef.current
+            .slice(0, 8)
+            .map((w) => formatDesktopWindowLabel(w))
+            .join(" · ")
+        : undefined;
+
+      // For non-vision / local models, also read accessibility UI tree text from the open window
+      let windowTextContext: string | undefined;
+      if (opts?.includeWindowText && !isWebClient()) {
+        const targetId = desktopWindowIdRef.current || desktopWindowsRef.current[0]?.id;
+        if (targetId) {
+          const tree = await callIncuTool("ui_tree", { window: targetId }).catch(() => null);
+          if (tree?.ok && tree.text.trim()) {
+            windowTextContext = tree.text.trim().slice(0, 2400);
+          }
+        }
+      }
+
+      return { frames, activeWindowLabel, openWindowsSummary, windowTextContext };
+    });
+    return () => registerLiveVisionProvider(null);
+  }, [mode]);
+
+  // Uma Live: own the single hang.live / MoQ audio decoder pipeline FIRST, register
+  // its decoded PCM tap with umaLiveVoiceBridge, and THEN start hands-free Uma voice
+  // so Dictation receives decoded MoQ audio instead of opening a separate raw STT mic.
+  useEffect(() => {
+    if (mode !== "uma") return;
+    const engine = new LiveMoqAudioEngine();
+    liveAudioRef.current = engine;
+    registerLiveDecodedAudioCapture(engine.openDecodedCapture);
+    startUmaLiveVoice();
+    return () => {
+      registerLiveDecodedAudioCapture(null);
+      engine.close();
+      if (liveAudioRef.current === engine) liveAudioRef.current = null;
+    };
+  }, [mode]);
+
+  // Keep Live MoQ audio mute synchronized with Uma Live's mic toggle.
+  useEffect(() => {
+    if (mode !== "uma") return;
+    liveAudioRef.current?.setMuted(!effectiveMicOn);
+  }, [mode, effectiveMicOn]);
 
   // Spatial canvas animation loop (60fps jelly physics + audio ripples + Uma blob).
   useEffect(() => {
-    if (relayView) return;
     const canvas = canvasRef.current;
     const container = containerRef.current;
     if (!canvas || !container) return;
@@ -394,8 +629,8 @@ export function WatchmanLiveStage({
       const w = container.clientWidth || 720;
       const h = container.clientHeight || 360;
 
-      // Read live local mic level (shared VoiceButton mic in Uma Live, or local mic analyser in Team mode).
-      let localMicLevel = mode === "uma" ? readUmaLiveMicLevel() : 0;
+      // Read live local mic level from Live's MoQ/hang.live audio decoder bus (or Team mic analyser).
+      let localMicLevel = mode === "uma" ? Math.max(readUmaLiveMicLevel(), liveAudioRef.current?.readLevel() ?? 0) : 0;
       const micA = micAnalyserRef.current;
       if (micA) {
         micA.analyser.getByteTimeDomainData(micA.buf);
@@ -445,6 +680,22 @@ export function WatchmanLiveStage({
         ctx.transform(1, skewY, skewX, 1, 0, 0);
         ctx.translate(-tw * 0.5, -th * 0.5);
 
+        if (tile.kind === "uma") {
+          // Transparent liquid-glass Uma blob floats directly on the stage (no solid black box behind it).
+          drawUmaBlobTile({
+            ctx,
+            x: 0,
+            y: 0,
+            width: tw,
+            height: th,
+            timeSec,
+            audioLevel: tile.volume,
+            state: umaStateRef.current,
+          });
+          ctx.restore();
+          continue;
+        }
+
         // 1. Audio-reactive ripple ring (hang.live audio.frag aesthetic).
         if (tile.volume > 0.03) {
           drawAudioRippleRing(ctx, 0, 0, tw, th, radius, tile.volume, tile.accent, timeSec);
@@ -460,18 +711,7 @@ export function WatchmanLiveStage({
         drawRoundedPath(ctx, 0, 0, tw, th, radius);
         ctx.clip();
 
-        if (tile.kind === "uma") {
-          drawUmaBlobTile({
-            ctx,
-            x: 0,
-            y: 0,
-            width: tw,
-            height: th,
-            timeSec,
-            audioLevel: tile.volume,
-            state: umaStateRef.current,
-          });
-        } else if (tile.kind === "local" && camVideoRef.current && camVideoRef.current.readyState >= 2) {
+        if (tile.kind === "local" && camVideoRef.current && camVideoRef.current.readyState >= 2) {
           ctx.save();
           ctx.translate(tw, 0);
           ctx.scale(-1, 1);
@@ -479,6 +719,8 @@ export function WatchmanLiveStage({
           ctx.restore();
         } else if (tile.kind === "screen" && screenVideoRef.current && screenVideoRef.current.readyState >= 2) {
           ctx.drawImage(screenVideoRef.current, 0, 0, tw, th);
+        } else if (tile.kind === "screen" && desktopImageRef.current && desktopImageRef.current.complete && desktopImageRef.current.naturalWidth > 0) {
+          ctx.drawImage(desktopImageRef.current, 0, 0, tw, th);
         } else {
           drawAvatarTile(
             ctx,
@@ -493,7 +735,7 @@ export function WatchmanLiveStage({
         }
 
         // Bottom-left crisp name badge for video tiles.
-        if (tile.kind !== "uma" && (tile.kind === "screen" || (tile.kind === "local" && camOn))) {
+        if (tile.kind === "screen" || (tile.kind === "local" && camOn)) {
           ctx.fillStyle = "rgba(0, 0, 0, 0.58)";
           ctx.beginPath();
           ctx.roundRect(10, th - 30, Math.min(tw - 20, tile.label.length * 7.5 + 18), 22, 6);
@@ -517,14 +759,35 @@ export function WatchmanLiveStage({
       cancelAnimationFrame(raf);
       observer?.disconnect();
     };
-  }, [relayView, camOn]);
+  }, [camOn]);
 
-  // Teardown all streams, analyser, and recorder on unmount.
+  // Zoom-style safety: auto-flush & save any active recording on window close / page unload!
+  useEffect(() => {
+    const flushActiveRecording = () => {
+      const rec = recorderRef.current;
+      if (rec && (rec.state === "recording" || rec.state === "paused")) {
+        void rec.stop().catch(() => undefined);
+      }
+    };
+    window.addEventListener("beforeunload", flushActiveRecording);
+    window.addEventListener("pagehide", flushActiveRecording);
+    return () => {
+      window.removeEventListener("beforeunload", flushActiveRecording);
+      window.removeEventListener("pagehide", flushActiveRecording);
+    };
+  }, []);
+
+  // Teardown all streams, analyser, and recorder on unmount (flushing any active recording to Watchman Live folder).
   useEffect(() => {
     return () => {
-      recorderRef.current?.close();
+      const rec = recorderRef.current;
+      if (rec && (rec.state === "recording" || rec.state === "paused")) {
+        void rec.stop().finally(() => rec.close());
+      } else {
+        rec?.close();
+      }
       recorderRef.current = null;
-      for (const ref of [micStreamRef, camStreamRef, screenStreamRef]) {
+      for (const ref of [micStreamRef, recMicStreamRef, camStreamRef, screenStreamRef]) {
         ref.current?.getTracks().forEach((t) => t.stop());
         ref.current = null;
       }
@@ -547,8 +810,19 @@ export function WatchmanLiveStage({
         setRecState(state);
         setRecElapsedMs(elapsed);
       },
+      onChunk: (chunk) => {
+        diskWriteQueueRef.current = diskWriteQueueRef.current.then(async () => {
+          const path = diskRecordingPathRef.current;
+          if (!path) return;
+          await appendWatchmanLiveDiskChunk(path, chunk).catch(() => undefined);
+        });
+      },
     });
-    if (micStreamRef.current) rec.addAudioStream("local-mic", localLabel, micStreamRef.current);
+    if (liveAudioRef.current?.mixNode) {
+      rec.addAudioNode("live-moq-bus", localLabel, liveAudioRef.current.mixNode);
+    } else if (micStreamRef.current) {
+      rec.addAudioStream("local-mic", localLabel, micStreamRef.current);
+    }
     if (screenStreamRef.current) rec.addAudioStream("screen-audio", "Screen audio", screenStreamRef.current);
     recorderRef.current = rec;
     return rec;
@@ -633,6 +907,10 @@ export function WatchmanLiveStage({
 
   const toggleScreen = async () => {
     setMediaError(null);
+    if (!isWebClient()) {
+      setDesktopScreenOn((v) => !v);
+      return;
+    }
     if (screenOn) {
       screenStreamRef.current?.getTracks().forEach((t) => t.stop());
       screenStreamRef.current = null;
@@ -670,7 +948,30 @@ export function WatchmanLiveStage({
     if (recState === "idle") {
       try {
         setDecodeStatus(null);
+        // Zoom-style full meeting recording: tap Live's existing MoQ audio bus (no duplicate mic open).
+        if (liveAudioRef.current?.mixNode) {
+          rec.addAudioNode("live-moq-bus", localLabel, liveAudioRef.current.mixNode);
+        } else if (!micStreamRef.current && !recMicStreamRef.current && navigator.mediaDevices?.getUserMedia) {
+          const recAudio = await navigator.mediaDevices
+            .getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } })
+            .catch(() => null);
+          if (recAudio) {
+            recMicStreamRef.current = recAudio;
+            rec.addAudioStream("rec-mic", localLabel, recAudio);
+          }
+        }
+        diskRecordingPathRef.current = null;
+        diskWriteQueueRef.current = Promise.resolve();
         rec.start();
+        // Open native file in ~/Movies/Watchman Live (macOS) or Videos\Watchman Live (Windows) and stream chunks live!
+        const filename = rec.currentFilename;
+        if (filename) {
+          diskWriteQueueRef.current = startWatchmanLiveDiskFile(filename)
+            .then((savedPath) => {
+              diskRecordingPathRef.current = savedPath;
+            })
+            .catch(() => undefined);
+        }
       } catch (err) {
         setMediaError(err instanceof Error ? err.message : "Could not start recording");
       }
@@ -679,25 +980,32 @@ export function WatchmanLiveStage({
 
     if (recState === "recording" || recState === "paused") {
       const result = await rec.stop();
-      if (!result) return;
-      downloadRecording(result);
-      setDecodeStatus("Decoding audio for Uma…");
-      try {
-        const report = await decodeAndIngestMeetingForUma({
-          blob: result.blob,
-          roomId: result.roomId,
-          mode: result.mode,
-          recordedAt: result.startedAt,
-          durationMs: result.durationMs,
-          speakers: result.speakers.length ? result.speakers : [localLabel, ...(mode === "uma" ? ["Uma"] : [])],
-          onProgress: (step) => setDecodeStatus(step),
-        });
-        onMeetingDecoded?.(report);
-        window.setTimeout(() => setDecodeStatus(null), 5000);
-      } catch (err) {
-        setDecodeStatus(err instanceof Error ? `Saved video · ${err.message}` : "Saved video");
-        window.setTimeout(() => setDecodeStatus(null), 4500);
+      await diskWriteQueueRef.current.catch(() => undefined);
+      const savedPath = diskRecordingPathRef.current;
+      diskRecordingPathRef.current = null;
+      if (recMicStreamRef.current) {
+        rec.removeAudioSource("rec-mic");
+        recMicStreamRef.current.getTracks().forEach((t) => t.stop());
+        recMicStreamRef.current = null;
       }
+      if (!result) return;
+      if (savedPath) {
+        setDecodeStatus(`Saved to ${shortRecordingPath(savedPath)}`);
+      } else {
+        downloadRecording(result);
+        setDecodeStatus(`Saved ${result.filename}`);
+      }
+      void decodeAndIngestMeetingForUma({
+        blob: result.blob,
+        roomId: result.roomId,
+        mode: result.mode,
+        recordedAt: result.startedAt,
+        durationMs: result.durationMs,
+        speakers: result.speakers.length ? result.speakers : [localLabel, ...(mode === "uma" ? ["Uma"] : [])],
+      })
+        .then((report) => onMeetingDecoded?.(report))
+        .catch(() => undefined);
+      window.setTimeout(() => setDecodeStatus(null), 5500);
     }
   };
 
@@ -772,6 +1080,16 @@ export function WatchmanLiveStage({
 
   const isRecording = recState === "recording" || recState === "paused";
 
+  const handleCloseStage = async () => {
+    const rec = recorderRef.current;
+    if (rec && (rec.state === "recording" || rec.state === "paused")) {
+      await rec.stop().catch(() => null);
+      await diskWriteQueueRef.current.catch(() => undefined);
+      diskRecordingPathRef.current = null;
+    }
+    onClose();
+  };
+
   return (
     <div
       ref={containerRef}
@@ -780,21 +1098,34 @@ export function WatchmanLiveStage({
         expanded ? "h-[72vh]" : "h-[270px] sm:h-[360px]"
       }`}
     >
-      {/* Top-left subtle room identity badge */}
-      <div className="pointer-events-auto absolute top-3 left-3 z-20 flex items-center gap-2 rounded-lg border border-white/10 bg-black/65 px-2.5 py-1.5 text-[11.5px] backdrop-blur-md">
-        <span className="h-2 w-2 rounded-full bg-emerald-400" />
+      {/* Top-left subtle room identity badge + Live Open Window selector */}
+      <div className="pointer-events-auto absolute top-3 left-3 z-20 flex max-w-[75%] flex-wrap items-center gap-2 rounded-lg border border-white/10 bg-black/65 px-2.5 py-1.5 text-[11.5px] backdrop-blur-md">
+        <span className="h-2 w-2 shrink-0 rounded-full bg-emerald-400" />
         <span className="font-medium text-white/90">
           {title || (mode === "team" ? `Team · ${roomId}` : "Uma Live")}
         </span>
-        {mode === "team" ? (
-          <button
-            type="button"
-            onClick={() => setRelayView((v) => !v)}
-            className="ml-1 rounded border border-white/15 px-1.5 py-0.5 text-[10.5px] text-white/75 hover:bg-white/10 hover:text-white"
-            title="Switch between local spatial stage and live MoQ relay room"
+        {mode === "uma" && (desktopScreenOn || screenOn || camOn) ? (
+          <span
+            data-live-vision-badge="true"
+            className="rounded bg-emerald-500/20 px-1.5 py-0.5 text-[10px] font-medium text-emerald-300"
           >
-            {relayView ? "Local Stage" : "MoQ Relay"}
-          </button>
+            AI Vision On
+          </span>
+        ) : null}
+        {desktopScreenOn && !isWebClient() ? (
+          <select
+            aria-label="Choose open window for Live view"
+            value={desktopWindowId}
+            onChange={(e) => setDesktopWindowId(e.target.value)}
+            className="max-w-[180px] truncate rounded border border-white/15 bg-black/80 px-1.5 py-0.5 text-[10.5px] text-white/85 outline-none hover:border-white/30"
+          >
+            <option value="">All Windows (Full Screen)</option>
+            {desktopWindows.map((w) => (
+              <option key={w.id} value={w.id}>
+                {formatDesktopWindowLabel(w)}
+              </option>
+            ))}
+          </select>
         ) : null}
       </div>
 
@@ -810,7 +1141,7 @@ export function WatchmanLiveStage({
         </button>
         <button
           type="button"
-          onClick={onClose}
+          onClick={() => void handleCloseStage()}
           aria-label="Close live video"
           className="rounded-lg border border-white/10 bg-black/65 p-1.5 text-white/75 backdrop-blur-md hover:bg-red-500/25 hover:text-red-300"
         >
@@ -818,29 +1149,19 @@ export function WatchmanLiveStage({
         </button>
       </div>
 
-      {/* Spatial Canvas OR MoQ Relay Embed */}
-      {relayView ? (
-        <iframe
-          src={embedUrl}
-          title={mode === "team" ? `Watchman Live Team ${roomId}` : "Watchman Live Uma"}
-          allow="camera; microphone; display-capture; autoplay; fullscreen"
-          className="h-full w-full border-0 bg-[#060608]"
-        />
-      ) : (
-        <canvas
-          ref={canvasRef}
-          onPointerDown={onPointerDown}
-          onPointerMove={onPointerMove}
-          onPointerUp={onPointerUp}
-          onPointerCancel={onPointerUp}
-          onWheel={onWheel}
-          className="block h-full w-full cursor-grab active:cursor-grabbing touch-none"
-        />
-      )}
+      {/* Spatial Canvas */}
+      <canvas
+        ref={canvasRef}
+        onPointerDown={onPointerDown}
+        onPointerMove={onPointerMove}
+        onPointerUp={onPointerUp}
+        onPointerCancel={onPointerUp}
+        onWheel={onWheel}
+        className="block h-full w-full cursor-grab active:cursor-grabbing touch-none"
+      />
 
       {/* Floating hang.live-style bottom controls bar */}
-      {!relayView ? (
-        <div className="pointer-events-none absolute inset-x-0 bottom-0 z-20 flex items-center justify-between gap-2 px-3 py-2.5">
+      <div className="pointer-events-none absolute inset-x-0 bottom-0 z-20 flex items-center justify-between gap-2 px-3 py-2.5">
           {/* Left: Mic, Camera, Screen */}
           <div className="pointer-events-auto flex items-center gap-1.5 rounded-lg border border-white/10 bg-black/70 p-1 backdrop-blur-md">
             <button
@@ -868,9 +1189,9 @@ export function WatchmanLiveStage({
             <button
               type="button"
               onClick={() => void toggleScreen()}
-              aria-label={screenOn ? "Stop sharing screen" : "Share screen"}
+              aria-label={screenOn || desktopScreenOn ? "Stop sharing screen" : "Share open window or screen"}
               className={`flex items-center gap-1.5 rounded-md px-2 py-1.5 text-[11.5px] font-medium transition sm:px-2.5 ${
-                screenOn ? "bg-sky-500/20 text-sky-300" : "text-white/75 hover:bg-white/10 hover:text-white"
+                screenOn || desktopScreenOn ? "bg-sky-500/20 text-sky-300" : "text-white/75 hover:bg-white/10 hover:text-white"
               }`}
             >
               <Monitor className="h-3.5 w-3.5" />
@@ -905,13 +1226,13 @@ export function WatchmanLiveStage({
             <button
               type="button"
               onClick={() => void toggleRecording()}
-              aria-label={isRecording ? "Stop recording and decode for Uma" : "Record meeting"}
+              aria-label={isRecording ? "Stop meeting recording" : "Record full meeting"}
               className={`flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-[11.5px] font-medium transition ${
                 isRecording
                   ? "bg-red-500/25 text-red-300"
                   : "text-white/80 hover:bg-white/10 hover:text-white"
               }`}
-              title={isRecording ? "Stop recording, download video & decode audio for Uma memory" : "Record meeting & decode audio for Uma"}
+              title={isRecording ? "Stop and save recording into Watchman Live folder" : "Record full meeting into Watchman Live folder (Movies / Videos)"}
             >
               {isRecording ? (
                 <Square className="h-3.5 w-3.5 fill-current text-red-400" />
@@ -935,7 +1256,6 @@ export function WatchmanLiveStage({
             ) : null}
           </div>
         </div>
-      ) : null}
     </div>
   );
 }

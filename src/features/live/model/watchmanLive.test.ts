@@ -20,11 +20,17 @@ import {
   transcribeWavChunkWithInmem,
 } from "./umaMeetingDecoder";
 import { canStartLiveSession, missingRequiredLivePermissions } from "./livePermissions";
+import { FrameChunker } from "./liveMoqAudio";
 import {
+  captureUmaLiveVisionFrames,
+  hasLiveDecodedAudioSource,
   isUmaLiveActive,
   isUmaLiveMicOn,
+  openUmaLiveDecodedAudio,
   readUmaLiveMicLevel,
   registerChatVoiceControls,
+  registerLiveDecodedAudioCapture,
+  registerLiveVisionProvider,
   resetUmaLiveVoiceBridgeForTests,
   startUmaLiveVoice,
   stopUmaLiveVoice,
@@ -232,5 +238,63 @@ describe("Uma Live single-Uma & auto-listening voice bridge", () => {
     stopUmaLiveVoice();
     expect(isUmaLiveActive()).toBe(false);
     expect(end).toHaveBeenCalledTimes(1);
+  });
+
+  it("captures live open-window and camera frames immediately during Uma Live without requiring recording", async () => {
+    registerLiveVisionProvider(async () => ({
+      frames: [
+        { name: "live-open-window.jpg", mimeType: "image/jpeg", data: "AAAA", label: "Google Chrome — YouTube" },
+      ],
+      activeWindowLabel: "Google Chrome — YouTube",
+      openWindowsSummary: "Google Chrome — YouTube · Visual Studio Code",
+    }));
+
+    // Closed -> returns null
+    await expect(captureUmaLiveVisionFrames()).resolves.toBeNull();
+
+    // Open Uma Live -> returns live window snapshot immediately with zero recording!
+    startUmaLiveVoice();
+    const snap = await captureUmaLiveVisionFrames();
+    expect(snap?.activeWindowLabel).toBe("Google Chrome — YouTube");
+    expect(snap?.frames).toHaveLength(1);
+    expect(snap?.frames[0]?.data).toBe("AAAA");
+
+    stopUmaLiveVoice();
+    await expect(captureUmaLiveVisionFrames()).resolves.toBeNull();
+  });
+
+  it("routes Uma Live voice through the hang.live / MoQ decoded audio tap instead of direct raw mic", async () => {
+    const received: Float32Array[] = [];
+    let stopped = false;
+
+    expect(hasLiveDecodedAudioSource()).toBe(false);
+    registerLiveDecodedAudioCapture(async (onSamples) => {
+      onSamples(new Float32Array([0.1, 0.2, 0.3]));
+      return {
+        stop() {
+          stopped = true;
+        },
+      };
+    });
+
+    expect(hasLiveDecodedAudioSource()).toBe(true);
+    const capture = await openUmaLiveDecodedAudio((samples) => received.push(samples));
+    expect(received).toHaveLength(1);
+    expect(Array.from(received[0]!)).toEqual([0.10000000149011612, 0.20000000298023224, 0.30000001192092896]);
+    capture.stop();
+    expect(stopped).toBe(true);
+  });
+
+  it("chunks arbitrary WebAudio worklet PCM blocks into exact 20ms Opus MoQ frames", () => {
+    const chunker = new FrameChunker(960);
+    const frames: Float32Array[] = [];
+    // Push 128-sample WebAudio render quanta (16 * 128 = 2048 -> two full 960-sample Opus frames + 128 remainder)
+    for (let i = 0; i < 16; i++) {
+      const quantum = new Float32Array(128).fill(i + 1);
+      chunker.push(quantum, (frame) => frames.push(frame));
+    }
+    expect(frames).toHaveLength(2);
+    expect(frames[0]!.length).toBe(960);
+    expect(frames[1]!.length).toBe(960);
   });
 });

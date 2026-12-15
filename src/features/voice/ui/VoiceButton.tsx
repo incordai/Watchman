@@ -9,7 +9,7 @@ import { Popover } from "../../../shared/ui/Popover";
 import { Switch } from "../../memory/ui/Switch";
 import { isWebClient } from "../../../platform/web/mode";
 import { windowIsServing } from "../../../platform/tauri/serving";
-import { Dictation, spokenSend, type DictationState } from "../model/dictation";
+import { Dictation, openMicrophone, spokenSend, type DictationState, type OpenCapture } from "../model/dictation";
 import { speechUnavailableText } from "../model/modelDownloads";
 import { languageCode, type VoiceStatus } from "../model/voiceEngine";
 import {
@@ -39,8 +39,10 @@ import {
   type VoiceScope,
 } from "../model/voiceSurface";
 import {
+  hasLiveDecodedAudioSource,
   isUmaLiveActive,
   notifyUmaLiveVoiceState,
+  openUmaLiveDecodedAudio,
   registerChatVoiceControls,
   subscribeUmaLiveActive,
 } from "../../live/model/umaLiveVoiceBridge";
@@ -395,6 +397,13 @@ function handleDictationText(text: string, deps: DictationFlowDeps) {
   deps.armSend();
 }
 
+const openVoiceOrLiveDecodedAudio: OpenCapture = (onSamples) => {
+  if (isUmaLiveActive() && hasLiveDecodedAudioSource()) {
+    return openUmaLiveDecodedAudio(onSamples);
+  }
+  return openMicrophone(onSamples);
+};
+
 function createVoiceDictation(deps: DictationFlowDeps): Dictation {
   return new Dictation(
     {
@@ -429,7 +438,7 @@ function createVoiceDictation(deps: DictationFlowDeps): Dictation {
       commandWords: () => deps.voiceModeRef.current && deps.autoRef.current,
     },
     () => languageCode(dictationLanguage()),
-    undefined,
+    openVoiceOrLiveDecodedAudio,
     undefined,
     () => deps.cwdRef.current,
   );

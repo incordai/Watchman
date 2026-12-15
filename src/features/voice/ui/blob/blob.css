@@ -37,9 +37,9 @@
   width: var(--aura, 250px);
   height: var(--aura, 250px);
   transform: translate(-50%, -50%);
-  background: radial-gradient(circle at 50% 50%, rgba(var(--ac), .5) 0%, rgba(var(--ac), .16) 46%, transparent 72%);
-  filter: blur(26px);
-  opacity: .75;
+  background: radial-gradient(circle at 50% 50%, rgba(var(--ac), .32) 0%, rgba(var(--ac), .10) 46%, transparent 72%);
+  filter: blur(22px);
+  opacity: .72;
   z-index: 5;
   animation: incord-blob-morph 9s ease-in-out infinite, incord-blob-breathe 5s ease-in-out infinite alternate;
 }
@@ -50,18 +50,40 @@
   top: 40%;
   width: var(--size, 190px);
   height: var(--size, 190px);
-  /* Round of its own: the morph animation only reshapes it, so a device that
-     asks for less motion still sees a blob, not a square. */
-  border-radius: 50%;
+  /* Liquid-glass transparent drop matching Watchman's Voice Help blob (.vh-blob). */
+  border-radius: 42% 58% 55% 45% / 48% 42% 58% 52%;
   transform: translate(-50%, -50%);
   z-index: 20;
-  background: radial-gradient(circle at 33% 26%, var(--c1) 0%, var(--c2) 44%, var(--c3) 100%);
+  background: radial-gradient(
+    120% 120% at 30% 22%,
+    rgb(255 255 255 / 0.30),
+    rgb(255 255 255 / 0.05) 45%,
+    rgba(var(--ac), 0.28) 100%
+  );
+  -webkit-backdrop-filter: blur(10px) saturate(180%);
+  backdrop-filter: blur(10px) saturate(180%);
+  border: 1px solid rgb(255 255 255 / 0.26);
   box-shadow:
-    inset -16px -20px 40px rgba(0, 0, 0, .42),
-    inset 12px 14px 26px rgba(255, 255, 255, .28),
-    0 14px 30px rgba(0, 0, 0, .2);
+    inset 0 1px 1px rgb(255 255 255 / 0.55),
+    inset 0 -8px 16px rgba(var(--ac), 0.34),
+    0 10px 24px -8px rgb(0 0 0 / 0.55),
+    0 0 20px -4px rgba(var(--ac), 0.55);
   animation: incord-blob-morph 9s ease-in-out infinite, incord-blob-bob 6s ease-in-out infinite;
-  transition: background .4s ease;
+  transition: background .4s ease, border-color .2s ease;
+}
+
+.incord-blob-body::before {
+  content: "";
+  position: absolute;
+  left: 18%;
+  top: 14%;
+  width: 34%;
+  height: 22%;
+  border-radius: 50%;
+  background: rgb(255 255 255 / 0.52);
+  filter: blur(2px);
+  transform: rotate(-28deg);
+  pointer-events: none;
 }
 
 /* The tempo IS the state: thinking is slower than writing, running thumps,
