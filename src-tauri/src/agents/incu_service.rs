@@ -155,24 +155,44 @@ pub(crate) fn ensure_running(app: &AppHandle) -> Result<IncuStatus, String> {
         }
     }
 
+    let log_path = std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .map(|h| PathBuf::from(h).join(".incord").join("incu.log"));
+    let stderr_cfg = log_path
+        .as_ref()
+        .and_then(|p| {
+            if let Some(parent) = p.parent() {
+                let _ = std::fs::create_dir_all(parent);
+            }
+            std::fs::OpenOptions::new()
+                .create(true)
+                .write(true)
+                .truncate(true)
+                .open(p)
+                .ok()
+        })
+        .map(Stdio::from)
+        .unwrap_or_else(Stdio::null);
+
     let mut cmd = Command::new(&bin);
     cmd.args(["http", "--addr", DEFAULT_ADDR])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::null());
+        .stderr(stderr_cfg);
     crate::hide_window_console(&mut cmd);
 
-    let child = cmd
+    let mut child = cmd
         .spawn()
         .map_err(|e| format!("could not start {}: {e}", bin.display()))?;
-    if let Some(state) = host {
-        if let Ok(mut guard) = state.child.lock() {
-            *guard = Some(child);
-        }
-    }
 
-    for _ in 0..15 {
+    let mut exited_early: Option<String> = None;
+    for _ in 0..25 {
         if health_ok() {
+            if let Some(state) = host {
+                if let Ok(mut guard) = state.child.lock() {
+                    *guard = Some(child);
+                }
+            }
             return Ok(IncuStatus {
                 running: true,
                 origin: DEFAULT_ORIGIN.to_string(),
@@ -181,7 +201,33 @@ pub(crate) fn ensure_running(app: &AppHandle) -> Result<IncuStatus, String> {
                 error: None,
             });
         }
+        if let Ok(Some(status)) = child.try_wait() {
+            let detail = log_path
+                .as_ref()
+                .and_then(|p| std::fs::read_to_string(p).ok())
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| format!("exited with {status}"));
+            exited_early = Some(detail);
+            break;
+        }
         thread::sleep(Duration::from_millis(120));
+    }
+
+    if let Some(detail) = exited_early {
+        return Ok(IncuStatus {
+            running: false,
+            origin: DEFAULT_ORIGIN.to_string(),
+            managed: false,
+            incu_found: true,
+            error: Some(format!("Incu computer-use stopped on startup: {detail}")),
+        });
+    }
+
+    if let Some(state) = host {
+        if let Ok(mut guard) = state.child.lock() {
+            *guard = Some(child);
+        }
     }
 
     Ok(IncuStatus {
