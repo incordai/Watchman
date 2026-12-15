@@ -274,8 +274,16 @@ pub fn discover_cli_models(agent: &str) -> Vec<String> {
                 if ln.is_empty() || ln.to_ascii_lowercase().starts_with("fetching") {
                     continue;
                 }
-                if let Some(slug) = ln.split('\t').next().and_then(|s| s.split_whitespace().next()) {
-                    if slug.len() >= 3 && slug.chars().all(|c| c.is_ascii_alphanumeric() || "-_.:/".contains(c)) {
+                if let Some(slug) = ln
+                    .split('\t')
+                    .next()
+                    .and_then(|s| s.split_whitespace().next())
+                {
+                    if slug.len() >= 3
+                        && slug
+                            .chars()
+                            .all(|c| c.is_ascii_alphanumeric() || "-_.:/".contains(c))
+                    {
                         push_unique(slug);
                     }
                 }
@@ -307,7 +315,10 @@ pub fn discover_cli_models(agent: &str) -> Vec<String> {
                 let mut ranked: Vec<(i64, String)> = arr
                     .iter()
                     .filter_map(|m| {
-                        let vis = m.get("visibility").and_then(Value::as_str).unwrap_or("list");
+                        let vis = m
+                            .get("visibility")
+                            .and_then(Value::as_str)
+                            .unwrap_or("list");
                         if vis != "list" && !vis.is_empty() {
                             return None;
                         }
@@ -494,7 +505,10 @@ pub fn parse_agent_jsonl_line(
         }
         return Some((
             "TOKEN",
-            format!("result · turns={} · ${:.4}", metrics.turns, metrics.cost_usd),
+            format!(
+                "result · turns={} · ${:.4}",
+                metrics.turns, metrics.cost_usd
+            ),
         ));
     }
     None
@@ -520,7 +534,11 @@ pub fn parse_test_counts(output: &str, exit_code: i32) -> (u32, u32) {
             return (p, p + f);
         }
     }
-    if exit_code == 0 { (1, 1) } else { (0, 1) }
+    if exit_code == 0 {
+        (1, 1)
+    } else {
+        (0, 1)
+    }
 }
 
 fn sha256_hex(bytes: &[u8]) -> String {
@@ -856,7 +874,9 @@ pub fn run(args: &[String], out: &mut dyn Write) -> i32 {
         Ok(c) => c,
         Err(e) => {
             let _ = ws.send(Message::Text(
-                json!({"t": "log", "tag": "ERR", "text": e}).to_string().into(),
+                json!({"t": "log", "tag": "ERR", "text": e})
+                    .to_string()
+                    .into(),
             ));
             let _ = writeln!(out, "[WATCHMAN-ARENA] {e}");
             return EXIT_FAILED;
