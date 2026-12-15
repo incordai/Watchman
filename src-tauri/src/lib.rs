@@ -202,6 +202,8 @@ mod linear;
 mod link_preview;
 #[path = "integrations/live_recordings.rs"]
 mod live_recordings;
+#[path = "integrations/live_screen.rs"]
+mod live_screen;
 #[path = "integrations/oauth_loopback.rs"]
 mod oauth_loopback;
 #[path = "integrations/pi_usage.rs"]

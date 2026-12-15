@@ -36,7 +36,6 @@
     "cloud": "https://api.incord.ai",
     "site": "https://incord.ai",
     "pair_page": "https://watchman.incord.ai/",
-    "live": "https://live.incord.ai",
     "trusted_origins": ["https://watchman.incord.ai", "https://live.incord.ai"],
     "push_contact": "mailto:owner@incord.ai"
   },
@@ -328,6 +327,7 @@
     }
   },
   "watchman": {
+    "live_origin": "https://live.incord.ai",
     "mailpit": {
       "$comment": "The mail server on this machine behind an agent's email.new {\"via\":\"local\"} (the owner, 2026-11-22; src-tauri/src/agent_email/local.rs). Mailpit takes every message sent to its SMTP port and keeps it; both doors are bound to 127.0.0.1 only, so nothing leaves the machine. `http_address`: its web API, `smtp_address`: where the app under test sends its mail (host:port, no TLS, no login), `domain`: the test domain an inbox's address is made on (a reserved one: no mail to it ever leaves). `release_url`: where scripts/stage-mailpit.mjs downloads the pinned release (the tag and each file's SHA-256 are recorded in scripts/stage-mailpit-lib.mjs); `binary`: the program's name beside Watchman, which agent_email/local_server.rs starts bound to the two addresses above.",
       "http_address": "http://127.0.0.1:8025",

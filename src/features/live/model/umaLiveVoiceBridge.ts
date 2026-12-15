@@ -15,6 +15,12 @@
  */
 
 import type { Capture, OpenCapture } from "../../voice/model/dictation";
+import {
+  formatRecentMeetingContext,
+  saveLiveMeetingToWatchmanNotes,
+  type LiveMeetingSessionState,
+  type UmaMeetingVoiceMode,
+} from "./liveMeetingNotes";
 
 export interface ChatVoiceBridgeControls {
   open: () => void;
@@ -47,6 +53,12 @@ let liveVisionProvider: LiveVisionProvider | null = null;
 let liveDecodedAudioOpen: OpenCapture | null = null;
 let pendingAutoStart = false;
 let stateVersion = 0;
+
+// ── Public Meeting + Silent / Talk-on-Demand + Auto-Saved Meeting Note state ──
+let meetingSession: LiveMeetingSessionState | null = null;
+let meetingAutoSaveTimer: number | null = null;
+let meetingNoteSavedCount = 0;
+let meetingLastSavedTitle: string | null = null;
 
 const activeListeners = new Set<() => void>();
 const voiceStateListeners = new Set<() => void>();
@@ -202,6 +214,13 @@ export async function captureUmaLiveVisionFrames(opts?: {
 
 /** Resets bridge state between unit tests. */
 export function resetUmaLiveVoiceBridgeForTests(): void {
+  if (meetingAutoSaveTimer !== null && typeof window !== "undefined") {
+    window.clearTimeout(meetingAutoSaveTimer);
+  }
+  meetingAutoSaveTimer = null;
+  meetingSession = null;
+  meetingNoteSavedCount = 0;
+  meetingLastSavedTitle = null;
   umaLiveActive = false;
   chatVoiceControls = null;
   liveVisionProvider = null;
@@ -210,4 +229,149 @@ export function resetUmaLiveVoiceBridgeForTests(): void {
   stateVersion = 0;
   activeListeners.clear();
   voiceStateListeners.clear();
+}
+
+// ── Public Meeting Scribe, Silent / On-Demand Mode & Auto-Saved Watchman Notes ─
+
+function scheduleMeetingNoteAutoSave(): void {
+  if (typeof window === "undefined") return;
+  if (meetingAutoSaveTimer !== null) window.clearTimeout(meetingAutoSaveTimer);
+  meetingAutoSaveTimer = window.setTimeout(() => {
+    meetingAutoSaveTimer = null;
+    void saveUmaMeetingNoteNow({ ingestMemory: false });
+  }, 4500);
+}
+
+export function initUmaLiveMeetingSession(opts: {
+  roomId: string;
+  title?: string;
+  shareUrl?: string;
+  hostLabel?: string;
+}): void {
+  if (meetingAutoSaveTimer !== null && typeof window !== "undefined") {
+    window.clearTimeout(meetingAutoSaveTimer);
+    meetingAutoSaveTimer = null;
+  }
+  const host = opts.hostLabel?.trim() || "You";
+  meetingSession = {
+    noteId: `uma-meeting-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+    roomId: opts.roomId,
+    title: opts.title?.trim() || "Live Meeting",
+    startedAt: Date.now(),
+    mode: "talk",
+    isPublic: false,
+    shareUrl: opts.shareUrl,
+    participants: [host],
+    utterances: [],
+  };
+  meetingNoteSavedCount = 0;
+  meetingLastSavedTitle = null;
+  notifyUmaLiveVoiceState();
+}
+
+export function getUmaMeetingVoiceMode(): UmaMeetingVoiceMode {
+  return meetingSession?.mode ?? "talk";
+}
+
+export function setUmaMeetingVoiceMode(mode: UmaMeetingVoiceMode): void {
+  if (!meetingSession) {
+    initUmaLiveMeetingSession({ roomId: "uma-personal" });
+  }
+  if (!meetingSession || meetingSession.mode === mode) return;
+  meetingSession.mode = mode;
+  notifyUmaLiveVoiceState();
+}
+
+export function isUmaMeetingPublic(): boolean {
+  return meetingSession?.isPublic === true;
+}
+
+export function enableUmaPublicMeeting(shareUrl?: string): void {
+  if (!meetingSession) {
+    initUmaLiveMeetingSession({ roomId: "uma-meeting", shareUrl });
+  }
+  if (!meetingSession) return;
+  meetingSession.isPublic = true;
+  if (shareUrl) meetingSession.shareUrl = shareUrl;
+  // When sharing a public meeting link, default to "on_demand" (never interrupt guests unless asked)
+  // while preserving "silent" if the host already chose Silent mode.
+  if (meetingSession.mode === "talk") {
+    meetingSession.mode = "on_demand";
+  }
+  notifyUmaLiveVoiceState();
+}
+
+export function getUmaMeetingTitle(): string {
+  return meetingSession?.title ?? "Live Meeting";
+}
+
+export function setUmaMeetingTitle(title: string): void {
+  if (!meetingSession) return;
+  meetingSession.title = title.slice(0, 120);
+  notifyUmaLiveVoiceState();
+  if (meetingSession.utterances.length > 0) {
+    scheduleMeetingNoteAutoSave();
+  }
+}
+
+export function getUmaMeetingUtteranceCount(): number {
+  return meetingSession?.utterances.length ?? 0;
+}
+
+export function getUmaMeetingNoteSavedStatus(): { count: number; title: string | null } {
+  return { count: meetingNoteSavedCount, title: meetingLastSavedTitle };
+}
+
+export function recordUmaMeetingUtterance(speaker: string, text: string): void {
+  const clean = text.trim();
+  if (!clean) return;
+  if (!meetingSession) {
+    initUmaLiveMeetingSession({ roomId: "uma-meeting", hostLabel: speaker });
+  }
+  if (!meetingSession) return;
+  const who = speaker.trim() || "Participant";
+  if (!meetingSession.participants.includes(who)) {
+    meetingSession.participants.push(who);
+  }
+  meetingSession.utterances.push({
+    atMs: Date.now(),
+    speaker: who,
+    text: clean,
+  });
+  notifyUmaLiveVoiceState();
+  scheduleMeetingNoteAutoSave();
+}
+
+export function getUmaMeetingPromptContext(): string {
+  if (!meetingSession || meetingSession.utterances.length === 0) return "";
+  return formatRecentMeetingContext(meetingSession);
+}
+
+export async function saveUmaMeetingNoteNow(opts?: {
+  ingestMemory?: boolean;
+}): Promise<{ saved: boolean; title: string | null; utterances: number }> {
+  if (meetingAutoSaveTimer !== null && typeof window !== "undefined") {
+    window.clearTimeout(meetingAutoSaveTimer);
+    meetingAutoSaveTimer = null;
+  }
+  if (!meetingSession || meetingSession.utterances.length === 0) {
+    return { saved: false, title: null, utterances: 0 };
+  }
+  const snap: LiveMeetingSessionState = {
+    ...meetingSession,
+    endedAt: Date.now(),
+    participants: [...meetingSession.participants],
+    utterances: [...meetingSession.utterances],
+  };
+  const res = await saveLiveMeetingToWatchmanNotes(snap, {
+    ingestMemory: opts?.ingestMemory === true,
+  });
+  meetingNoteSavedCount = snap.utterances.length;
+  meetingLastSavedTitle = res.title;
+  notifyUmaLiveVoiceState();
+  return {
+    saved: Boolean(res.note),
+    title: res.title,
+    utterances: snap.utterances.length,
+  };
 }

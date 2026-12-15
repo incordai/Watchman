@@ -48,12 +48,17 @@ import { ADD_TO_CHAT_EVENT, acknowledgeQuoteRequest, type AddToChatRequest, type
 import { ProxyChat } from "../../automations/ui/builtin/ConsoleChat";
 import { TeamChat } from "./TeamChat";
 import { LiveBroadcastIcon } from "../../live/ui/LiveBroadcastIcon";
-import { umaLiveRoomId } from "../../live/model/liveLinks";
+import { umaLiveRoomId, umaLiveShareUrl } from "../../live/model/liveLinks";
 import { checkLivePermissions } from "../../live/model/livePermissions";
+import { isAddressedToUma, saveDecodedReportToWatchmanNotes } from "../../live/model/liveMeetingNotes";
 import { recordUmaLiveVisualObservation, type DecodedMeetingReport } from "../../live/model/umaMeetingDecoder";
 import {
   captureUmaLiveVisionFrames,
+  getUmaMeetingPromptContext,
+  getUmaMeetingVoiceMode,
   isUmaLiveActive,
+  isUmaMeetingPublic,
+  recordUmaMeetingUtterance,
   setUmaLiveActive,
   stopUmaLiveVoice,
 } from "../../live/model/umaLiveVoiceBridge";
@@ -811,6 +816,9 @@ function useChatPageController(params: {
       dispatchingRef.current = false;
       if (personalAssistantEnabled) bumpFeedRefresh();
       if (pageScope.chatWindow && isUmaLiveActive() && info && !info.aborted && info.replyText?.trim()) {
+        if (getUmaMeetingVoiceMode() === "on_demand" || isUmaMeetingPublic()) {
+          recordUmaMeetingUtterance(assistant.settings.assistant_name || "Uma", info.replyText);
+        }
         // Persist Uma's Live visual observations (appearance, outfit, what user showed/was doing)
         // into Agent DNA & Inmem AI KB so normal chat remembers and can naturally ask about it!
         void recordUmaLiveVisualObservation({
@@ -841,6 +849,32 @@ function useChatPageController(params: {
         appLog("chat.repeat", `zero_tokens=true chars=${lastAssistant.length}`);
         void repeatLastReplyAloud(lastAssistant, CHAT_VOICE_SCOPE);
         return true;
+      }
+    }
+    // Public Meeting & Silent / Talk-on-Demand routing when Uma Live is open:
+    // - "silent": STT-only scribe — record every spoken line into Watchman Notes, never speak or call LLM.
+    // - "on_demand": record every spoken line into Watchman Notes, and only invoke Uma when someone
+    //   addresses Uma by name or asks for Uma's opinion/question.
+    const liveMeetingActive = pageScope.chatWindow && isUmaLiveActive();
+    const liveMeetingMode = liveMeetingActive ? getUmaMeetingVoiceMode() : "talk";
+    const liveMeetingPublic = liveMeetingActive && isUmaMeetingPublic();
+    if (liveMeetingActive && raw.trim()) {
+      const speakerName = assistant.ownerName?.trim() || "You";
+      if (liveMeetingMode === "silent" && attached.length === 0) {
+        recordUmaMeetingUtterance(speakerName, raw);
+        appLog("live.meeting", `mode=silent captured_chars=${raw.trim().length}`);
+        return true;
+      }
+      if (liveMeetingMode === "on_demand") {
+        recordUmaMeetingUtterance(speakerName, raw);
+        const addressed = isAddressedToUma(raw, assistant.settings.assistant_name || "Uma");
+        if (!addressed && attached.length === 0) {
+          appLog("live.meeting", `mode=on_demand silent_logged_chars=${raw.trim().length}`);
+          return true;
+        }
+        appLog("live.meeting", `mode=on_demand addressed_uma=true chars=${raw.trim().length}`);
+      } else if (liveMeetingPublic) {
+        recordUmaMeetingUtterance(speakerName, raw);
       }
     }
     dispatchingRef.current = true;
@@ -976,8 +1010,12 @@ function useChatPageController(params: {
             "```",
           ].join("\n")
         : "";
+      const meetingContextDirective =
+        umaLiveNow && (liveMeetingMode === "on_demand" || liveMeetingPublic)
+          ? getUmaMeetingPromptContext()
+          : "";
       const mergedExtra =
-        [liveVisionDirective, extraSystemContext?.trim(), routedSystemContext, draftDirective]
+        [liveVisionDirective, meetingContextDirective, extraSystemContext?.trim(), routedSystemContext, draftDirective]
           .filter(Boolean)
           .join("\n\n") || undefined;
       const turnScope = withExtraSystemContext(withGroupMemory(pageScope, state), mergedExtra);
@@ -1517,14 +1555,19 @@ function ChatMainSection(props: {
     openUmaLiveNow();
   }, [umaLiveOpen, closeUmaLive, openUmaLiveNow]);
 
-  const handleUmaMeetingDecoded = useCallback((report: DecodedMeetingReport) => {
-    setUmaDecodedNotice(
-      `Decoded & saved to Uma memory (${report.topics.slice(0, 3).join(", ") || "session"}${
-        report.actionItems.length ? ` · ${report.actionItems.length} action item(s)` : ""
-      })`,
-    );
-    window.setTimeout(() => setUmaDecodedNotice(null), 6000);
-  }, []);
+  const handleUmaMeetingDecoded = useCallback(
+    (report: DecodedMeetingReport) => {
+      const shareLink = isUmaMeetingPublic() ? umaLiveShareUrl(report.roomId) : undefined;
+      void saveDecodedReportToWatchmanNotes(report, ctl.activeChat?.title || undefined, shareLink);
+      setUmaDecodedNotice(
+        `Saved to Watchman Notes & Uma memory (${report.topics.slice(0, 3).join(", ") || "meeting"}${
+          report.actionItems.length ? ` · ${report.actionItems.length} action item(s)` : ""
+        })`,
+      );
+      window.setTimeout(() => setUmaDecodedNotice(null), 6000);
+    },
+    [ctl.activeChat?.title],
+  );
   const umaLiveAction = ctl.scope.chatWindow ? (
     <button
       type="button"

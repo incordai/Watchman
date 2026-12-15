@@ -21,16 +21,18 @@ import { invoke, isTauri } from "@tauri-apps/api/core";
 import { isWebClient } from "../../../platform/web/mode";
 import { appLog } from "../../../shared/appLog";
 import {
-  callIncuTool,
-  captureLiveDesktopFrame,
-  listLiveDesktopWindows,
-  type LiveDesktopWindow,
-} from "../../chat/model/incuClient";
+  captureNativeLiveScreenFrame,
+  formatLiveScreenSourceLabel,
+  listNativeLiveScreenSources,
+  type LiveScreenSource,
+} from "../model/liveScreenSources";
 import { openPermissionSettings, requestPermission, type PermissionKind } from "../../permissions/model/permissions";
 import {
   teamLiveShareUrl,
+  umaLiveShareUrl,
   type WatchmanLiveMode,
 } from "../model/liveLinks";
+import type { UmaMeetingVoiceMode } from "../model/liveMeetingNotes";
 import {
   appendWatchmanLiveDiskChunk,
   downloadRecording,
@@ -54,10 +56,20 @@ import {
 import { stopSpeaking } from "../../voice/model/speech";
 import { LiveMoqAudioEngine } from "../model/liveMoqAudio";
 import {
+  enableUmaPublicMeeting,
+  getUmaMeetingNoteSavedStatus,
+  getUmaMeetingTitle,
+  getUmaMeetingUtteranceCount,
+  getUmaMeetingVoiceMode,
+  initUmaLiveMeetingSession,
   isUmaLiveMicOn,
+  isUmaMeetingPublic,
   readUmaLiveMicLevel,
   registerLiveDecodedAudioCapture,
   registerLiveVisionProvider,
+  saveUmaMeetingNoteNow,
+  setUmaMeetingTitle,
+  setUmaMeetingVoiceMode,
   startUmaLiveVoice,
   subscribeUmaLiveVoiceState,
   toggleUmaLiveMic,
@@ -147,16 +159,6 @@ function snapshotVideoElementJpeg(video: HTMLVideoElement | null, maxEdge: numbe
   const dataUrl = canvas.toDataURL("image/jpeg", 0.82);
   const comma = dataUrl.indexOf(",");
   return comma >= 0 ? dataUrl.slice(comma + 1) : null;
-}
-
-function formatDesktopWindowLabel(w: LiveDesktopWindow): string {
-  const title = w.title.trim();
-  const app = w.app.trim();
-  if (app && title && title.toLowerCase() !== app.toLowerCase()) {
-    const short = title.length > 34 ? `${title.slice(0, 34)}…` : title;
-    return `${app} — ${short}`;
-  }
-  return app || title || `Window ${w.id}`;
 }
 
 function drawHangBackground(ctx: CanvasRenderingContext2D, width: number, height: number, timeSec: number): void {
@@ -300,10 +302,11 @@ export function WatchmanLiveStage({
   const [camOn, setCamOn] = useState(false);
   const [screenOn, setScreenOn] = useState(false);
   const [desktopScreenOn, setDesktopScreenOn] = useState(false);
-  const [desktopWindows, setDesktopWindows] = useState<LiveDesktopWindow[]>([]);
-  const [desktopWindowId, setDesktopWindowId] = useState<string>("");
+  const [desktopSources, setDesktopSources] = useState<LiveScreenSource[]>([]);
+  const [desktopSourceId, setDesktopSourceId] = useState<string>("");
   const [screenPickerOpen, setScreenPickerOpen] = useState(false);
   const [screenPickerLoading, setScreenPickerLoading] = useState(false);
+  const [screenPickerTab, setScreenPickerTab] = useState<"window" | "display">("window");
   const [expanded, setExpanded] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
   const [mediaError, setMediaError] = useState<string | null>(null);
@@ -312,6 +315,13 @@ export function WatchmanLiveStage({
   const [recState, setRecState] = useState<RecorderState>("idle");
   const [recElapsedMs, setRecElapsedMs] = useState(0);
   const [decodeStatus, setDecodeStatus] = useState<string | null>(null);
+  const [noteSavedFlash, setNoteSavedFlash] = useState(false);
+
+  const umaMeetingMode: UmaMeetingVoiceMode = mode === "uma" ? getUmaMeetingVoiceMode() : "talk";
+  const umaPublicMeeting = mode === "uma" ? isUmaMeetingPublic() : false;
+  const umaMeetingTitle = mode === "uma" ? getUmaMeetingTitle() : "";
+  const umaUtteranceCount = mode === "uma" ? getUmaMeetingUtteranceCount() : 0;
+  const umaNoteSaved = mode === "uma" ? getUmaMeetingNoteSavedStatus() : { count: 0, title: null };
 
   const micStreamRef = useRef<MediaStream | null>(null);
   const recMicStreamRef = useRef<MediaStream | null>(null);
@@ -321,13 +331,13 @@ export function WatchmanLiveStage({
   const screenVideoRef = useRef<HTMLVideoElement | null>(null);
   const desktopImageRef = useRef<HTMLImageElement | null>(null);
   const latestDesktopFrameRef = useRef<{ data: string; mimeType: "image/jpeg" | "image/png" } | null>(null);
-  const desktopWindowIdRef = useRef(desktopWindowId);
-  const desktopWindowsRef = useRef(desktopWindows);
+  const desktopSourceIdRef = useRef(desktopSourceId);
+  const desktopSourcesRef = useRef(desktopSources);
   const desktopScreenOnRef = useRef(desktopScreenOn);
   const camOnRef = useRef(camOn);
   const screenOnRef = useRef(screenOn);
-  desktopWindowIdRef.current = desktopWindowId;
-  desktopWindowsRef.current = desktopWindows;
+  desktopSourceIdRef.current = desktopSourceId;
+  desktopSourcesRef.current = desktopSources;
   desktopScreenOnRef.current = desktopScreenOn;
   camOnRef.current = camOn;
   screenOnRef.current = screenOn;
@@ -344,7 +354,7 @@ export function WatchmanLiveStage({
   umaStateRef.current = effectiveUmaState;
   umaLevelRef.current = umaAudioLevel;
 
-  const shareUrl = mode === "team" ? teamLiveShareUrl(roomId) : "";
+  const shareUrl = mode === "team" ? teamLiveShareUrl(roomId) : umaLiveShareUrl(roomId);
 
   // Synchronize tile list whenever mode, screen share, or teammates change.
   useEffect(() => {
@@ -374,9 +384,9 @@ export function WatchmanLiveStage({
       );
     }
 
-    const selectedWin = desktopWindows.find((w) => w.id === desktopWindowId);
-    const screenTileLabel = selectedWin
-      ? formatDesktopWindowLabel(selectedWin)
+    const selectedSrc = desktopSources.find((s) => s.id === desktopSourceId);
+    const screenTileLabel = selectedSrc
+      ? formatLiveScreenSourceLabel(selectedSrc)
       : desktopScreenOn
         ? "Live Screen"
         : "Shared screen";
@@ -464,9 +474,10 @@ export function WatchmanLiveStage({
     }
 
     tilesRef.current = next;
-  }, [mode, localLabel, screenOn, desktopScreenOn, desktopWindowId, desktopWindows, teammates]);
+  }, [mode, localLabel, screenOn, desktopScreenOn, desktopSourceId, desktopSources, teammates]);
 
-  // Live Desktop Open Window / Screen preview poller via `incu` (works inside macOS WKWebView & Windows).
+  // Live Desktop Open Window / Screen preview poller via Watchman's own native capture backend
+  // (zero incu spawn, zero duplicate macOS Dock icon, captures occluded windows directly by CGWindowID).
   useEffect(() => {
     if (!desktopScreenOn || isWebClient()) {
       desktopImageRef.current = null;
@@ -481,15 +492,21 @@ export function WatchmanLiveStage({
       if (!alive || inFlight) return;
       inFlight = true;
       try {
-        if (listTicks % 4 === 0) {
-          const wins = await listLiveDesktopWindows();
-          if (alive) {
-            const visible = wins.filter((w) => !/^watchman$/i.test(w.app.trim()));
-            setDesktopWindows(visible);
+        if (listTicks % 6 === 0) {
+          const sources = await listNativeLiveScreenSources(false);
+          if (alive && sources.length > 0) {
+            setDesktopSources((prev) =>
+              sources.map((nextItem) => {
+                const old = prev.find((p) => p.id === nextItem.id);
+                return old?.thumbnailDataUrl && !nextItem.thumbnailDataUrl
+                  ? { ...nextItem, thumbnailDataUrl: old.thumbnailDataUrl }
+                  : nextItem;
+              }),
+            );
           }
         }
         listTicks += 1;
-        const shot = await captureLiveDesktopFrame(desktopWindowIdRef.current || undefined, 1280);
+        const shot = await captureNativeLiveScreenFrame(desktopSourceIdRef.current || "display:1", 1280);
         if (!alive || !shot) return;
         latestDesktopFrameRef.current = { data: shot.data, mimeType: shot.mimeType };
         const img = new Image();
@@ -510,7 +527,7 @@ export function WatchmanLiveStage({
       alive = false;
       window.clearInterval(timer);
     };
-  }, [desktopScreenOn, desktopWindowId]);
+  }, [desktopScreenOn, desktopSourceId]);
 
   // Auto-turn on Camera ("me") by default when entering Uma Live so Uma sees the user immediately!
   // Uses the DOM-mounted `<video ref={camVideoRef}>` element so macOS WKWebView always decodes live frames.
@@ -565,7 +582,7 @@ export function WatchmanLiveStage({
   // 2. Live Shared Screen / Open Desktop Window(s) — BOTH camera + screen sent together when screen share is active!
   useEffect(() => {
     if (mode !== "uma") return;
-    registerLiveVisionProvider(async (opts) => {
+    registerLiveVisionProvider(async () => {
       const frames: LiveVisionFrame[] = [];
       let activeWindowLabel: string | undefined;
 
@@ -596,15 +613,15 @@ export function WatchmanLiveStage({
         }
       }
 
-      // 3. Live Desktop Open Window / Full Screen via `incu` — included alongside Camera when screen is on!
-      if (!isWebClient() && (desktopScreenOnRef.current || !screenOnRef.current)) {
-        const targetId = desktopWindowIdRef.current || undefined;
-        const fresh = await captureLiveDesktopFrame(targetId, 1280).catch(() => null);
+      // 3. Live Desktop Open Window / Full Screen — ONLY when the user explicitly turned Screen Share ON!
+      if (!isWebClient() && desktopScreenOnRef.current) {
+        const targetId = desktopSourceIdRef.current || "display:1";
+        const fresh = await captureNativeLiveScreenFrame(targetId, 1280).catch(() => null);
         const frame = fresh
           ? { data: fresh.data, mimeType: fresh.mimeType }
           : latestDesktopFrameRef.current;
-        const matched = desktopWindowsRef.current.find((w) => w.id === targetId);
-        activeWindowLabel = matched ? formatDesktopWindowLabel(matched) : "All open windows (Full Screen)";
+        const matched = desktopSourcesRef.current.find((s) => s.id === targetId);
+        activeWindowLabel = matched ? formatLiveScreenSourceLabel(matched) : "Entire Screen";
         if (frame) {
           frames.push({
             name: "live-open-window.jpg",
@@ -615,45 +632,41 @@ export function WatchmanLiveStage({
         }
       }
 
-      const openWindowsSummary = desktopWindowsRef.current.length
-        ? desktopWindowsRef.current
-            .slice(0, 8)
-            .map((w) => formatDesktopWindowLabel(w))
-            .join(" · ")
-        : undefined;
+      const openWindowsSummary =
+        desktopScreenOnRef.current && desktopSourcesRef.current.length
+          ? desktopSourcesRef.current
+              .filter((s) => s.kind === "window")
+              .slice(0, 8)
+              .map((s) => formatLiveScreenSourceLabel(s))
+              .join(" · ") || undefined
+          : undefined;
 
-      // For non-vision / local models, also read accessibility UI tree text from the open window
-      let windowTextContext: string | undefined;
-      if (opts?.includeWindowText && !isWebClient()) {
-        const targetId = desktopWindowIdRef.current || desktopWindowsRef.current[0]?.id;
-        if (targetId) {
-          const tree = await callIncuTool("ui_tree", { window: targetId }).catch(() => null);
-          if (tree?.ok && tree.text.trim()) {
-            windowTextContext = tree.text.trim().slice(0, 2400);
-          }
-        }
-      }
-
-      return { frames, activeWindowLabel, openWindowsSummary, windowTextContext };
+      return { frames, activeWindowLabel, openWindowsSummary };
     });
     return () => registerLiveVisionProvider(null);
   }, [mode]);
 
-  // Uma Live: own the single hang.live / MoQ audio decoder pipeline FIRST, register
-  // its decoded PCM tap with umaLiveVoiceBridge, and THEN start hands-free Uma voice
-  // so Dictation receives decoded MoQ audio instead of opening a separate raw STT mic.
+  // Uma Live: own the single hang.live / MoQ audio decoder pipeline FIRST, initialize the
+  // structured Meeting Notes session, register the decoded PCM tap, and start hands-free voice.
   useEffect(() => {
     if (mode !== "uma") return;
+    initUmaLiveMeetingSession({
+      roomId,
+      title: title && !/·\s*Live$/i.test(title) ? title : "Live Meeting",
+      shareUrl: umaLiveShareUrl(roomId),
+      hostLabel: localLabel,
+    });
     const engine = new LiveMoqAudioEngine();
     liveAudioRef.current = engine;
     registerLiveDecodedAudioCapture(engine.openDecodedCapture);
     startUmaLiveVoice();
     return () => {
+      void saveUmaMeetingNoteNow({ ingestMemory: true }).catch(() => undefined);
       registerLiveDecodedAudioCapture(null);
       engine.close();
       if (liveAudioRef.current === engine) liveAudioRef.current = null;
     };
-  }, [mode]);
+  }, [mode, roomId, title, localLabel]);
 
   // Keep Live MoQ audio mute synchronized with Uma Live's mic toggle.
   useEffect(() => {
@@ -1051,19 +1064,24 @@ export function WatchmanLiveStage({
     setScreenPickerOpen(true);
     setScreenPickerLoading(true);
     try {
-      const wins = await listLiveDesktopWindows();
-      // Exclude Watchman itself from the picker so sharing never creates a Watchman-inside-Watchman mirror.
-      const others = wins.filter((w) => !/^watchman$/i.test(w.app.trim()));
-      setDesktopWindows(others);
+      const sources = await listNativeLiveScreenSources(true);
+      setDesktopSources(sources);
+      const hasWindows = sources.some((s) => s.kind === "window");
+      setScreenPickerTab(hasWindows ? "window" : "display");
+      appLog(
+        "live.screen",
+        `picker_loaded displays=${sources.filter((s) => s.kind === "display").length} windows=${sources.filter((s) => s.kind === "window").length}`,
+      );
     } catch {
-      setDesktopWindows([]);
+      setDesktopSources([]);
+      setScreenPickerTab("display");
     } finally {
       setScreenPickerLoading(false);
     }
   }, []);
 
-  const selectDesktopScreenTarget = useCallback((windowId: string) => {
-    setDesktopWindowId(windowId);
+  const selectDesktopScreenTarget = useCallback((sourceId: string) => {
+    setDesktopSourceId(sourceId || "display:1");
     setDesktopScreenOn(true);
     setScreenPickerOpen(false);
   }, []);
@@ -1081,7 +1099,7 @@ export function WatchmanLiveStage({
     }
     if (desktopScreenOn) {
       setDesktopScreenOn(false);
-      setDesktopWindowId("");
+      setDesktopSourceId("");
       setScreenPickerOpen(false);
       return;
     }
@@ -1201,10 +1219,27 @@ export function WatchmanLiveStage({
     if (!shareUrl) return;
     try {
       await navigator.clipboard.writeText(shareUrl);
+      if (mode === "uma") {
+        enableUmaPublicMeeting(shareUrl);
+        setDecodeStatus("Public meeting link copied — Uma listens & saves Notes (On Demand)");
+        window.setTimeout(() => setDecodeStatus(null), 4500);
+      }
       setCopiedLink(true);
       window.setTimeout(() => setCopiedLink(false), 2000);
     } catch {
-      setMediaError("Could not copy team link to clipboard");
+      setMediaError("Could not copy meeting link to clipboard");
+    }
+  };
+
+  const handleSaveMeetingNote = async () => {
+    const res = await saveUmaMeetingNoteNow({ ingestMemory: true }).catch(() => null);
+    if (res?.title) {
+      setNoteSavedFlash(true);
+      setDecodeStatus(`Saved note: ${res.title}`);
+      window.setTimeout(() => {
+        setNoteSavedFlash(false);
+        setDecodeStatus(null);
+      }, 4000);
     }
   };
 
@@ -1278,6 +1313,9 @@ export function WatchmanLiveStage({
   const isRecording = recState === "recording" || recState === "paused";
 
   const handleCloseStage = async () => {
+    if (mode === "uma") {
+      await saveUmaMeetingNoteNow({ ingestMemory: true }).catch(() => undefined);
+    }
     const rec = recorderRef.current;
     if (rec && (rec.state === "recording" || rec.state === "paused")) {
       await rec.stop().catch(() => null);
@@ -1295,13 +1333,39 @@ export function WatchmanLiveStage({
         expanded ? "h-[72vh]" : "h-[270px] sm:h-[360px]"
       }`}
     >
-      {/* Top-left subtle room identity badge + Live Open Window selector */}
-      <div className="pointer-events-auto absolute top-3 left-3 z-20 flex max-w-[75%] flex-wrap items-center gap-2 rounded-lg border border-white/10 bg-black/65 px-2.5 py-1.5 text-[11.5px] backdrop-blur-md">
+      {/* Top-left subtle room identity badge + editable meeting title + Live Open Window selector */}
+      <div className="pointer-events-auto absolute top-3 left-3 z-20 flex max-w-[78%] flex-wrap items-center gap-2 rounded-lg border border-white/10 bg-black/65 px-2.5 py-1.5 text-[11.5px] backdrop-blur-md">
         <span className="h-2 w-2 shrink-0 rounded-full bg-emerald-400" />
-        <span className="font-medium text-white/90">
-          {title || (mode === "team" ? `Team · ${roomId}` : "Uma Live")}
-        </span>
-        {mode === "uma" && (desktopScreenOn || screenOn || camOn) ? (
+        {mode === "uma" && (umaPublicMeeting || umaMeetingMode !== "talk") ? (
+          <input
+            type="text"
+            value={umaMeetingTitle}
+            onChange={(e) => setUmaMeetingTitle(e.target.value)}
+            aria-label="Meeting title"
+            placeholder="Meeting title"
+            className="w-[155px] rounded border border-white/15 bg-black/60 px-1.5 py-0.5 text-[11.5px] font-medium text-white/95 outline-none focus:border-sky-400/60"
+          />
+        ) : (
+          <span className="font-medium text-white/90">
+            {title || (mode === "team" ? `Team · ${roomId}` : "Uma Live")}
+          </span>
+        )}
+        {mode === "uma" && umaPublicMeeting ? (
+          <span className="rounded bg-sky-500/20 px-1.5 py-0.5 text-[10px] font-medium text-sky-300">
+            Public Meeting
+          </span>
+        ) : null}
+        {mode === "uma" && umaUtteranceCount > 0 ? (
+          <button
+            type="button"
+            onClick={() => void handleSaveMeetingNote()}
+            title={umaNoteSaved.title ? `Synced to Notes: ${umaNoteSaved.title}` : "Save meeting points to Watchman Notes"}
+            className="rounded bg-emerald-500/20 px-1.5 py-0.5 text-[10px] font-medium text-emerald-300 transition hover:bg-emerald-500/30"
+          >
+            {noteSavedFlash ? "Note Saved" : `${umaUtteranceCount} pt${umaUtteranceCount === 1 ? "" : "s"} · Notes`}
+          </button>
+        ) : null}
+        {mode === "uma" && (desktopScreenOn || screenOn || camOn) && umaMeetingMode === "talk" ? (
           <span
             data-live-vision-badge="true"
             className="rounded bg-emerald-500/20 px-1.5 py-0.5 text-[10px] font-medium text-emerald-300"
@@ -1313,16 +1377,16 @@ export function WatchmanLiveStage({
           <button
             type="button"
             onClick={() => void openDesktopScreenPicker()}
-            className="max-w-[180px] truncate rounded border border-white/15 bg-black/80 px-2 py-0.5 text-[10.5px] text-white/85 transition hover:border-white/35 hover:text-white"
+            className="max-w-[200px] truncate rounded border border-white/15 bg-black/80 px-2 py-0.5 text-[10.5px] text-white/85 transition hover:border-white/35 hover:text-white"
             title="Switch shared screen or window"
           >
-            {desktopWindowId
-              ? formatDesktopWindowLabel(
-                  desktopWindows.find((w) => w.id === desktopWindowId) ?? {
-                    id: desktopWindowId,
-                    app: "Window",
-                    title: desktopWindowId,
-                    focused: false,
+            {desktopSourceId
+              ? formatLiveScreenSourceLabel(
+                  desktopSources.find((s) => s.id === desktopSourceId) ?? {
+                    id: desktopSourceId,
+                    kind: desktopSourceId.startsWith("display:") ? "display" : "window",
+                    app: desktopSourceId.startsWith("display:") ? "Entire Screen" : "Window",
+                    title: desktopSourceId,
                   },
                 )
               : "Entire Screen"}
@@ -1380,17 +1444,17 @@ export function WatchmanLiveStage({
         className="block h-full w-full cursor-grab active:cursor-grabbing touch-none"
       />
 
-      {/* Screen & Window Selection Picker Modal (matches hang.live / OS getDisplayMedia picker on macOS WKWebView) */}
+      {/* Screen & Window Selection Picker Modal (matches hang.live / Chrome getDisplayMedia visual thumbnail picker) */}
       {screenPickerOpen ? (
         <div
           role="dialog"
           aria-modal="true"
           aria-label="Choose a screen or window to share"
-          className="pointer-events-auto absolute inset-0 z-30 flex items-center justify-center bg-black/65 p-3 backdrop-blur-md"
+          className="pointer-events-auto absolute inset-0 z-30 flex items-center justify-center bg-black/70 p-3 backdrop-blur-md"
           onClick={() => setScreenPickerOpen(false)}
         >
           <div
-            className="flex max-h-full w-full max-w-[460px] flex-col overflow-hidden rounded-xl border border-white/15 bg-[#0e1014]/95 shadow-2xl"
+            className="flex max-h-full w-full max-w-[540px] flex-col overflow-hidden rounded-xl border border-white/15 bg-[#0e1014]/95 shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between border-b border-white/10 px-3.5 py-2.5">
@@ -1417,49 +1481,132 @@ export function WatchmanLiveStage({
               </div>
             </div>
 
-            <div className="flex-1 space-y-2 overflow-y-auto p-3">
-              <button
-                type="button"
-                onClick={() => selectDesktopScreenTarget("")}
-                className="flex w-full items-center gap-2.5 rounded-lg border border-sky-400/25 bg-sky-500/10 px-3 py-2 text-left transition hover:border-sky-400/50 hover:bg-sky-500/20"
-              >
-                <Monitor className="h-4 w-4 shrink-0 text-sky-300" />
-                <div className="min-w-0 flex-1">
-                  <div className="text-[12px] font-medium text-white">Entire Screen</div>
-                  <div className="truncate text-[10.5px] text-white/55">Share your full display with Live</div>
-                </div>
-              </button>
+            {/* Chrome / hang.live-style Window vs Entire Screen tabs */}
+            <div className="flex items-center gap-1 border-b border-white/10 px-3.5 pt-2">
+              {(["window", "display"] as const).map((tab) => {
+                const count =
+                  tab === "window"
+                    ? desktopSources.filter((s) => s.kind === "window").length
+                    : Math.max(1, desktopSources.filter((s) => s.kind === "display").length);
+                const active = screenPickerTab === tab;
+                return (
+                  <button
+                    key={tab}
+                    type="button"
+                    onClick={() => setScreenPickerTab(tab)}
+                    className={`border-b-2 px-3 py-1.5 text-[11.5px] font-medium transition ${
+                      active
+                        ? "border-sky-400 text-white"
+                        : "border-transparent text-white/55 hover:text-white/85"
+                    }`}
+                  >
+                    {tab === "window" ? `Window (${count})` : `Entire Screen (${count})`}
+                  </button>
+                );
+              })}
+            </div>
 
-              <div className="pt-1 text-[10.5px] font-medium tracking-wide text-white/45 uppercase">
-                Open Windows
-              </div>
-
+            <div className="flex-1 overflow-y-auto p-3">
               {screenPickerLoading ? (
-                <div className="rounded-lg border border-white/10 bg-white/[0.03] px-3 py-4 text-center text-[11.5px] text-white/55">
-                  Loading open windows…
+                <div className="rounded-lg border border-white/10 bg-white/[0.03] px-3 py-6 text-center text-[11.5px] text-white/55">
+                  Scanning open windows and screens…
                 </div>
-              ) : desktopWindows.length === 0 ? (
-                <div className="rounded-lg border border-white/10 bg-white/[0.03] px-3 py-4 text-center text-[11.5px] text-white/55">
-                  No other open windows detected. Open an app or choose Entire Screen above.
-                </div>
+              ) : screenPickerTab === "window" ? (
+                (() => {
+                  const windows = desktopSources.filter((s) => s.kind === "window");
+                  if (windows.length === 0) {
+                    return (
+                      <div className="rounded-lg border border-white/10 bg-white/[0.03] px-3 py-5 text-center text-[11.5px] text-white/60">
+                        <div>No other open app windows detected on your desktop.</div>
+                        <button
+                          type="button"
+                          onClick={() => setScreenPickerTab("display")}
+                          className="mt-2 rounded-md border border-sky-400/35 bg-sky-500/15 px-3 py-1 text-[11px] font-medium text-sky-200 transition hover:bg-sky-500/25"
+                        >
+                          Switch to Entire Screen
+                        </button>
+                      </div>
+                    );
+                  }
+                  return (
+                    <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
+                      {windows.map((w) => (
+                        <button
+                          key={w.id}
+                          type="button"
+                          onClick={() => selectDesktopScreenTarget(w.id)}
+                          className="group flex flex-col overflow-hidden rounded-lg border border-white/10 bg-white/[0.04] text-left transition hover:border-sky-400/60 hover:bg-white/[0.09]"
+                        >
+                          <div className="relative aspect-[16/10] w-full overflow-hidden bg-black/70">
+                            {w.thumbnailDataUrl ? (
+                              <img
+                                src={w.thumbnailDataUrl}
+                                alt={formatLiveScreenSourceLabel(w)}
+                                className="h-full w-full object-cover transition duration-200 group-hover:scale-[1.03]"
+                              />
+                            ) : (
+                              <div className="flex h-full w-full items-center justify-center text-white/30">
+                                <Monitor className="h-6 w-6" />
+                              </div>
+                            )}
+                          </div>
+                          <div className="px-2 py-1.5">
+                            <div className="truncate text-[11.5px] font-medium text-white">{w.app || "Window"}</div>
+                            <div className="truncate text-[10px] text-white/55">{w.title || w.id}</div>
+                          </div>
+                        </button>
+                      ))}
+                    </div>
+                  );
+                })()
               ) : (
-                <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
-                  {desktopWindows.map((w) => (
-                    <button
-                      key={w.id}
-                      type="button"
-                      onClick={() => selectDesktopScreenTarget(w.id)}
-                      className="flex flex-col items-start rounded-lg border border-white/10 bg-white/[0.04] px-2.5 py-2 text-left transition hover:border-sky-400/45 hover:bg-white/[0.09]"
-                    >
-                      <span className="w-full truncate text-[11.5px] font-medium text-white">
-                        {w.app || "Window"}
-                      </span>
-                      <span className="w-full truncate text-[10.5px] text-white/55">
-                        {w.title || `Window ${w.id}`}
-                      </span>
-                    </button>
-                  ))}
-                </div>
+                (() => {
+                  const displays = desktopSources.filter((s) => s.kind === "display");
+                  const list: LiveScreenSource[] =
+                    displays.length > 0
+                      ? displays
+                      : [
+                          {
+                            id: "display:1",
+                            kind: "display",
+                            app: "Entire Screen",
+                            title: "Share your full display",
+                            width: 0,
+                            height: 0,
+                            onScreen: true,
+                          },
+                        ];
+                  return (
+                    <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                      {list.map((d) => (
+                        <button
+                          key={d.id}
+                          type="button"
+                          onClick={() => selectDesktopScreenTarget(d.id)}
+                          className="group flex flex-col overflow-hidden rounded-lg border border-sky-400/25 bg-sky-500/[0.08] text-left transition hover:border-sky-400/65 hover:bg-sky-500/[0.16]"
+                        >
+                          <div className="relative aspect-[16/10] w-full overflow-hidden bg-black/70">
+                            {d.thumbnailDataUrl ? (
+                              <img
+                                src={d.thumbnailDataUrl}
+                                alt={d.app}
+                                className="h-full w-full object-cover transition duration-200 group-hover:scale-[1.03]"
+                              />
+                            ) : (
+                              <div className="flex h-full w-full items-center justify-center text-sky-300/60">
+                                <Monitor className="h-7 w-7" />
+                              </div>
+                            )}
+                          </div>
+                          <div className="px-2.5 py-1.5">
+                            <div className="truncate text-[12px] font-medium text-white">{d.app}</div>
+                            <div className="truncate text-[10.5px] text-white/55">{d.title}</div>
+                          </div>
+                        </button>
+                      ))}
+                    </div>
+                  );
+                })()
               )}
             </div>
           </div>
@@ -1527,8 +1674,61 @@ export function WatchmanLiveStage({
             </div>
           ) : null}
 
-          {/* Right: Record + Decode for Uma & Team Share Link */}
+          {/* Right: Uma Meeting Mode (Silent / On Demand / Live), Record & Public Share Link */}
           <div className="pointer-events-auto flex items-center gap-1.5 rounded-lg border border-white/10 bg-black/70 p-1 backdrop-blur-md">
+            {mode === "uma" ? (
+              <div
+                role="group"
+                aria-label="Uma meeting voice mode"
+                className="flex items-center rounded-md border border-white/10 bg-white/[0.04] p-0.5"
+              >
+                {(
+                  [
+                    {
+                      id: "silent" as const,
+                      label: "Silent",
+                      tip: "STT & Notes only — Uma listens to all speakers, captures main points into Notes, and never speaks",
+                    },
+                    {
+                      id: "on_demand" as const,
+                      label: "On Demand",
+                      tip: "Meeting assist — Uma captures Notes and only talks when someone asks Uma a question or opinion",
+                    },
+                    {
+                      id: "talk" as const,
+                      label: "Talk",
+                      tip: "1:1 Live conversation — Uma replies directly to everything you say",
+                    },
+                  ] as const
+                ).map((opt) => {
+                  const active = umaMeetingMode === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => {
+                        setUmaMeetingVoiceMode(opt.id);
+                        if (opt.id === "silent") stopSpeaking();
+                      }}
+                      title={opt.tip}
+                      aria-pressed={active}
+                      className={`rounded px-2 py-1 text-[10.5px] font-medium transition ${
+                        active
+                          ? opt.id === "silent"
+                            ? "bg-amber-500/25 text-amber-200"
+                            : opt.id === "on_demand"
+                              ? "bg-sky-500/25 text-sky-200"
+                              : "bg-emerald-500/25 text-emerald-200"
+                          : "text-white/60 hover:text-white"
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
+              </div>
+            ) : null}
+
             <button
               type="button"
               onClick={() => void toggleRecording()}
@@ -1548,18 +1748,20 @@ export function WatchmanLiveStage({
               <span>{isRecording ? `REC ${formatRecordingDuration(recElapsedMs)}` : "Record"}</span>
             </button>
 
-            {mode === "team" ? (
-              <button
-                type="button"
-                onClick={() => void copyShareLink()}
-                aria-label="Copy team live share link"
-                className="flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-[11.5px] font-medium text-white/80 transition hover:bg-white/10 hover:text-white"
-                title={`Copy join link: ${shareUrl}`}
-              >
-                {copiedLink ? <Check className="h-3.5 w-3.5 text-emerald-400" /> : <Share className="h-3.5 w-3.5" />}
-                <span>{copiedLink ? "Copied" : "Team Link"}</span>
-              </button>
-            ) : null}
+            <button
+              type="button"
+              onClick={() => void copyShareLink()}
+              aria-label={mode === "team" ? "Copy team live share link" : "Copy public meeting share link"}
+              className={`flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-[11.5px] font-medium transition ${
+                umaPublicMeeting
+                  ? "bg-sky-500/20 text-sky-200 hover:bg-sky-500/30"
+                  : "text-white/80 hover:bg-white/10 hover:text-white"
+              }`}
+              title={`Copy public join link: ${shareUrl}`}
+            >
+              {copiedLink ? <Check className="h-3.5 w-3.5 text-emerald-400" /> : <Share className="h-3.5 w-3.5" />}
+              <span>{copiedLink ? "Copied" : mode === "team" ? "Team Link" : "Share Link"}</span>
+            </button>
           </div>
         </div>
     </div>

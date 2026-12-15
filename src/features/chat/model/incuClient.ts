@@ -293,13 +293,54 @@ interface ParsedIncuWindow {
   focused: boolean;
 }
 
+/** Extracts leading JSON array/object from `incu` text output even when followed by an untrusted-data footer. */
+function extractLeadingJsonPayload(trimmed: string): string | null {
+  const startArr = trimmed.indexOf("[");
+  const startObj = trimmed.indexOf("{");
+  const start =
+    startArr >= 0 && (startObj < 0 || startArr < startObj)
+      ? startArr
+      : startObj;
+  if (start < 0) return null;
+  const open = trimmed[start];
+  const close = open === "[" ? "]" : "}";
+  let depth = 0;
+  let inString = false;
+  let escaped = false;
+  for (let i = start; i < trimmed.length; i += 1) {
+    const ch = trimmed[i];
+    if (inString) {
+      if (escaped) {
+        escaped = false;
+      } else if (ch === "\\") {
+        escaped = true;
+      } else if (ch === "\"") {
+        inString = false;
+      }
+      continue;
+    }
+    if (ch === "\"") {
+      inString = true;
+    } else if (ch === open) {
+      depth += 1;
+    } else if (ch === close) {
+      depth -= 1;
+      if (depth === 0) {
+        return trimmed.slice(start, i + 1);
+      }
+    }
+  }
+  return null;
+}
+
 /** Extracts window records from `incu` `list_windows` JSON or formatted text output. */
 export function parseIncuWindowList(text: string): ParsedIncuWindow[] {
   const out: ParsedIncuWindow[] = [];
   const trimmed = text.trim();
   if (!trimmed) return out;
+  const jsonCandidate = extractLeadingJsonPayload(trimmed) ?? trimmed;
   try {
-    const parsed = JSON.parse(trimmed) as unknown;
+    const parsed = JSON.parse(jsonCandidate) as unknown;
     const rows = Array.isArray(parsed)
       ? parsed
       : parsed && typeof parsed === "object" && Array.isArray((parsed as { windows?: unknown[] }).windows)

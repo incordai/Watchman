@@ -513,6 +513,8 @@ macro_rules! app_invoke_handler {
             live_recordings::live_recording_append,
             live_recordings::live_vision_save_frame,
             live_recordings::live_vision_cleanup,
+            live_screen::live_list_screen_sources,
+            live_screen::live_capture_screen_source,
             app_log::app_log,
             install_stamp::install_stamp,
             project_logo::save_project_logo,

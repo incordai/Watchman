@@ -10,11 +10,11 @@
  * teammate opens the exact same spatial room inside Watchman or on the web.
  */
 
-import { hosts } from "../../../../src-tauri/memory-engine.json";
+import { hosts, watchman } from "../../../../src-tauri/memory-engine.json";
 
 export type WatchmanLiveMode = "team" | "uma";
 
-const DEFAULT_LIVE_ORIGIN = (hosts.live || hosts.pair_page).replace(/\/+$/, "");
+const DEFAULT_LIVE_ORIGIN = (watchman.live_origin || hosts.pair_page).replace(/\/+$/, "");
 const LIVE_ORIGIN_KEY = "watchman:live:origin";
 
 /** Reads the configured Watchman Live origin (defaults to `https://live.incord.ai`). */
@@ -69,6 +69,12 @@ export function teamLiveShareUrl(teamId: string, origin = getWatchmanLiveOrigin(
 /** Builds the canonical room ID for an Uma live spatial session. */
 export function umaLiveRoomId(chatId?: string | null): string {
   return `uma-${sanitizeLiveRoomSlug(chatId ?? "personal", "personal")}`;
+}
+
+/** Builds the public shareable meeting join link for an Uma Live meeting room. */
+export function umaLiveShareUrl(roomId: string, origin = getWatchmanLiveOrigin()): string {
+  const slug = sanitizeLiveRoomSlug(roomId.replace(/^uma-/i, ""), "meeting");
+  return `${origin.replace(/\/+$/, "")}/uma/${encodeURIComponent(slug)}`;
 }
 
 /** Builds an embeddable Watchman Live URL (auto-join + local inmem origin for Uma decode). */

@@ -407,6 +407,23 @@ fn the_shipped_file_holds_incords_own_addresses_and_an_override_changes_one() {
             "hosts.{key}"
         );
     }
+    // Inmem deserializes setup-sources.json `hosts` strictly (deny_unknown_fields):
+    // any extra key here causes Inmem to reject setup-sources.json and return 503 on /v1/link/pair/start.
+    let host_keys: Vec<&str> = hosts
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(String::as_str)
+        .collect();
+    for key in &host_keys {
+        assert!(
+            matches!(
+                *key,
+                "cloud" | "site" | "pair_page" | "trusted_origins" | "push_contact"
+            ),
+            "unknown key `{key}` in hosts breaks Inmem setup-sources.json (put Watchman-only URLs under `watchman`)"
+        );
+    }
     let contact = hosts["push_contact"].as_str().unwrap();
     assert!(
         contact.starts_with("mailto:") || contact.starts_with("https://"),
