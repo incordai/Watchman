@@ -807,23 +807,18 @@ type VoiceButtonTriggersProps = {
 };
 
 function VoiceHoldStatus({ holdLabel, transcribing }: { holdLabel: string | null; transcribing: boolean }) {
+  // Visual status lives purely on the Mic / Waves / Live icons (color, pulse, spinner, dot) —
+  // never clutter chat input boxes with floating status text; keep screen-reader status only.
   if (holdLabel) {
     return (
-      <span
-        role="status"
-        data-send-light-label=""
-        className="pointer-events-none absolute right-full mr-2 max-w-[40vw] truncate whitespace-nowrap text-[11px] text-red-600 dark:text-red-400"
-      >
+      <span role="status" data-send-light-label="" className="sr-only">
         {holdLabel}
       </span>
     );
   }
   if (!transcribing) return null;
   return (
-    <span
-      role="status"
-      className="pointer-events-none absolute right-full mr-2 max-w-[40vw] truncate whitespace-nowrap text-[11px] text-content/45"
-    >
+    <span role="status" className="sr-only">
       Writing what you said…
     </span>
   );

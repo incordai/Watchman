@@ -341,6 +341,7 @@ export async function inagentHttp(
   path: string,
   payload?: unknown,
   signal?: AbortSignal,
+  timeoutMs: number = DEFAULT_TIMEOUT_MS,
 ): Promise<InagentResult<unknown>> {
   const normalizedPath = path.startsWith("/") ? path : `/${path}`;
   const bodyText =
@@ -371,7 +372,7 @@ export async function inagentHttp(
     return { ok: false, status: 0, error: "Inagent service unreachable", offline: true };
   }
 
-  const { signal: combinedSignal, cleanup } = combineSignals(signal);
+  const { signal: combinedSignal, cleanup } = combineSignals(signal, timeoutMs);
   try {
     const response = await fetch(`${INAGENT_ORIGIN}${normalizedPath}`, {
       method,
@@ -1021,6 +1022,7 @@ export async function triggerDailyBriefing(
     "/v1/personal/briefing/daily",
     { kind, date, force },
     signal,
+    45_000,
   );
   if (!res.ok) return res;
   const obj = asRecord(res.data);

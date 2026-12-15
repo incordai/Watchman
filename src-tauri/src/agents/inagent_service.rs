@@ -26,6 +26,7 @@ pub(crate) const DEFAULT_ADDR: &str = "127.0.0.1:9186";
 pub(crate) const DEFAULT_ORIGIN: &str = "http://127.0.0.1:9186";
 const INAGENT_BIN_ENV: &str = "INAGENT_BIN";
 const INAGENT_HTTP_TIMEOUT: Duration = Duration::from_secs(10);
+const INAGENT_LONG_HTTP_TIMEOUT: Duration = Duration::from_secs(45);
 const OWNER_PUSH_TIMEOUT: Duration = Duration::from_secs(5);
 const MAX_HTTP_BODY_BYTES: u64 = 4 * 1024 * 1024;
 
@@ -505,6 +506,18 @@ fn finish_ureq(result: Result<ureq::Response, ureq::Error>) -> Result<InagentHtt
     }
 }
 
+fn timeout_for_path(path: &str) -> Duration {
+    if path.starts_with("/v1/personal/briefing/")
+        || path.starts_with("/v1/personal/research/")
+        || path.starts_with("/v1/personal/scheduler/trigger")
+        || path.starts_with("/v1/personal/collect/run")
+    {
+        INAGENT_LONG_HTTP_TIMEOUT
+    } else {
+        INAGENT_HTTP_TIMEOUT
+    }
+}
+
 pub(crate) fn inagent_http_sync(
     origin: &str,
     method: &str,
@@ -514,7 +527,7 @@ pub(crate) fn inagent_http_sync(
     let method = normalize_http_method(method)?;
     let url = resolve_local_url(origin, path)?;
     let req = ureq::request(method, &url)
-        .timeout(INAGENT_HTTP_TIMEOUT)
+        .timeout(timeout_for_path(path))
         .set("Accept", "application/json");
     let result = match body {
         Some(payload) => req

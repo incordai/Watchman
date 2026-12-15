@@ -47,7 +47,7 @@ import {
 import { ADD_TO_CHAT_EVENT, acknowledgeQuoteRequest, type AddToChatRequest, type QuoteRequest } from "../../sessions/model/quoteDraft";
 import { ProxyChat } from "../../automations/ui/builtin/ConsoleChat";
 import { TeamChat } from "./TeamChat";
-import { Video } from "../../../shared/ui/icons";
+import { LiveBroadcastIcon } from "../../live/ui/LiveBroadcastIcon";
 import { umaLiveRoomId } from "../../live/model/liveLinks";
 import { checkLivePermissions } from "../../live/model/livePermissions";
 import { recordUmaLiveVisualObservation, type DecodedMeetingReport } from "../../live/model/umaMeetingDecoder";
@@ -650,7 +650,9 @@ function useChatPageController(params: {
 
   // Learn the owner's real morning app-open time (05:00-11:30) and trigger the
   // 4 fixed daily greeting slots (Morning, Afternoon, Evening, Night) once per day per slot.
+  // Only mark a slot completed AFTER Inagent confirms success so boot/timeout hiccups retry cleanly.
   const dailyBriefingCheckedRef = useRef<string>("");
+  const dailyBriefingInFlightRef = useRef<string>("");
   useEffect(() => {
     if (!personalAssistantEnabled || !assistant.settingsLoaded) return;
     const checkSlot = () => {
@@ -658,8 +660,8 @@ function useChatPageController(params: {
       const todayKey = localDateKey(now);
       const slot = currentGreetingSlot(now);
       const slotKey = `${todayKey}:${slot}`;
-      if (dailyBriefingCheckedRef.current === slotKey) return;
-      dailyBriefingCheckedRef.current = slotKey;
+      if (dailyBriefingCheckedRef.current === slotKey || dailyBriefingInFlightRef.current === slotKey) return;
+      dailyBriefingInFlightRef.current = slotKey;
 
       if (slot === "morning") {
         const learned = computeLearnedMorningTime(assistant.settings.morning_briefing_time, now);
@@ -672,9 +674,18 @@ function useChatPageController(params: {
           });
         }
       }
-      void triggerDailyBriefing(slot, todayKey).then((res) => {
-        if (res.ok && res.data.created) bumpFeedRefresh();
-      });
+      void triggerDailyBriefing(slot, todayKey)
+        .then((res) => {
+          if (res.ok) {
+            dailyBriefingCheckedRef.current = slotKey;
+            if (res.data.created) bumpFeedRefresh();
+          }
+        })
+        .finally(() => {
+          if (dailyBriefingInFlightRef.current === slotKey) {
+            dailyBriefingInFlightRef.current = "";
+          }
+        });
     };
     checkSlot();
     const timer = window.setInterval(checkSlot, 60_000);
@@ -1524,10 +1535,10 @@ function ChatMainSection(props: {
       aria-pressed={umaLiveOpen}
       title={umaLiveOpen ? "Close Uma live video" : "Start Uma live video call"}
       className={`relative grid size-7 shrink-0 place-items-center rounded-md transition-colors ${
-        umaLiveOpen ? "text-accent" : "text-content hover:bg-content/10"
+        umaLiveOpen ? "text-red-500 motion-safe:animate-pulse" : "text-content hover:bg-content/10"
       }`}
     >
-      <Video className="size-[18px]" strokeWidth={2} />
+      <LiveBroadcastIcon className="size-[18px]" />
     </button>
   ) : null;
   return (

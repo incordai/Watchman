@@ -5,7 +5,8 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ENGINE_API } from "../../../config/engineApi";
-import { Check, Link2, Video } from "../../../shared/ui/icons";
+import { Check, Link2 } from "../../../shared/ui/icons";
+import { LiveBroadcastIcon } from "../../live/ui/LiveBroadcastIcon";
 import { teamLiveShareUrl } from "../../live/model/liveLinks";
 import { checkLivePermissions } from "../../live/model/livePermissions";
 import type { DecodedMeetingReport } from "../../live/model/umaMeetingDecoder";
@@ -233,10 +234,10 @@ export function TeamChat({
         aria-pressed={liveOpen}
         title={liveOpen ? "Close team live video" : "Start team live video call"}
         className={`relative grid size-7 shrink-0 place-items-center rounded-md transition-colors ${
-          liveOpen ? "text-accent" : "text-content hover:bg-content/10"
+          liveOpen ? "text-red-500 motion-safe:animate-pulse" : "text-content hover:bg-content/10"
         }`}
       >
-        <Video className="size-[18px]" strokeWidth={2} />
+        <LiveBroadcastIcon className="size-[18px]" />
       </button>
     </>
   );
