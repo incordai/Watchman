@@ -138,12 +138,12 @@ function NoteEditorActions({
   onDelete: () => void;
 }) {
   return (
-    <div className="flex flex-wrap items-center gap-2 pt-1">
+    <div className="flex flex-wrap items-center gap-2.5 pt-1">
       <button
         type="button"
         disabled={!canAddToChat}
         onClick={onAddToChat}
-        className="btn btn-primary btn-sm"
+        className="btn btn-primary btn-sm shrink-0 whitespace-nowrap !px-3.5"
       >
         Add to chat
       </button>
@@ -151,10 +151,10 @@ function NoteEditorActions({
       <button
         type="button"
         onClick={onDelete}
-        className="inline-flex items-center gap-1.5 rounded-md px-3 h-7 text-[12px] text-content/70 hover:bg-content/10 hover:text-red-400"
+        className="btn btn-ghost btn-sm shrink-0 whitespace-nowrap !px-3.5 text-content/75 hover:text-red-400"
       >
-        <Trash2 className="size-3.5" strokeWidth={1.75} />
-        Delete
+        <Trash2 className="size-3.5 shrink-0" strokeWidth={1.75} />
+        <span>Delete</span>
       </button>
     </div>
   );

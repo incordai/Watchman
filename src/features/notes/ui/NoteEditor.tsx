@@ -84,9 +84,9 @@ function NoteEditor({
   return (
     <div
       ref={lockOverscroll}
-      className="min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-none"
+      className="min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-none"
     >
-      <div className="mx-auto flex w-full max-w-5xl flex-col gap-5 px-8 py-8">
+      <div className="mx-auto flex w-full max-w-5xl min-w-0 flex-col gap-5 px-5 py-6 sm:px-8 sm:py-8">
         <NoteEditorHeader
           note={note}
           shown={save}

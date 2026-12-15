@@ -23,11 +23,11 @@ export function NoteSource({
   autoFocus?: boolean;
 }) {
   const lines = value.split("\n");
-  const gutterWidth = `calc(${Math.max(String(lines.length).length, 2)}ch + 0.75rem)`;
-  const textOffset = `calc(${gutterWidth} + 0.75rem)`;
+  const gutterWidth = `calc(${Math.max(String(lines.length).length, 2)}ch + 1rem)`;
+  const textOffset = `calc(${gutterWidth} + 0.875rem)`;
 
   return (
-    <div className="relative min-h-[448px]">
+    <div className="relative min-h-[420px] min-w-0">
       <NoteSourceLines lines={lines} gutterWidth={gutterWidth} />
       <div
         aria-hidden
@@ -41,7 +41,7 @@ export function NoteSource({
         onChange={(event) => onChange(event.target.value)}
         spellCheck={false}
         placeholder="Write markdown…"
-        className="markdown-source-field absolute inset-0 h-full w-full resize-none overflow-hidden border-0 bg-transparent py-0 pr-0 font-mono text-[13px] leading-5 whitespace-pre-wrap wrap-break-word outline-none"
+        className="markdown-source-field absolute inset-0 h-full w-full resize-none overflow-hidden border-0 bg-transparent py-0 pr-2 font-mono text-[13px] leading-5 whitespace-pre-wrap wrap-break-word outline-none"
         style={{ paddingLeft: textOffset }}
       />
     </div>
@@ -69,11 +69,11 @@ function NoteSourceLines({
     >
       {lines.map((line, index) => (
         <Fragment key={index}>
-          <div className="select-none pr-2 text-right tabular-nums whitespace-nowrap text-content/40">
+          <div className="select-none pl-1 pr-2.5 text-right tabular-nums whitespace-nowrap text-content/40">
             {index + 1}
           </div>
-          <div className="min-h-5 min-w-0 pl-3 whitespace-pre-wrap wrap-break-word">
-            {line ? <MarkdownSourceHighlight text={line} /> : " "}
+          <div className="min-h-5 min-w-0 pl-3.5 pr-2 whitespace-pre-wrap wrap-break-word">
+            {line ? <MarkdownSourceHighlight text={line} /> : "\u00A0"}
           </div>
         </Fragment>
       ))}

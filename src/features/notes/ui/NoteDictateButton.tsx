@@ -64,16 +64,16 @@ export function NoteDictateButton({ onStart, onText }: { onStart: () => void; on
         onStart();
         voice.start();
       }}
-      className={`inline-flex items-center gap-1.5 rounded-md px-3 h-7 text-[12px] hover:bg-content/10 ${
-        listening ? "text-red-400" : "text-content/70 hover:text-content"
+      className={`btn btn-ghost btn-sm shrink-0 whitespace-nowrap !px-3.5 ${
+        listening ? "text-red-400" : "text-content/75 hover:text-content"
       }`}
     >
       {state === "transcribing" ? (
-        <LoaderCircle className="size-3.5 animate-spin" strokeWidth={1.75} />
+        <LoaderCircle className="size-3.5 shrink-0 animate-spin" strokeWidth={1.75} />
       ) : (
-        <Mic className="size-3.5" strokeWidth={1.75} />
+        <Mic className="size-3.5 shrink-0" strokeWidth={1.75} />
       )}
-      {listening ? "Stop" : "Dictate"}
+      <span>{listening ? "Stop" : "Dictate"}</span>
     </button>
   );
 }

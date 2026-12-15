@@ -29,7 +29,7 @@ export function NoteModeTabs({
     <div
       role="tablist"
       aria-label="Note sections"
-      className="flex h-9 items-stretch gap-4 border-b border-stroke"
+      className="flex min-w-0 items-center gap-2 border-b border-stroke pb-2.5"
     >
       <NoteDetailTab
         label="Preview"
@@ -46,7 +46,7 @@ export function NoteModeTabs({
 }
 
 /**
- * One tab of `NoteModeTabs`, underlined when selected.
+ * One tab of `NoteModeTabs`, padded cleanly so its active glass edge never clips text.
  * Called by `NoteModeTabs`; calls nothing.
  */
 function NoteDetailTab({
@@ -64,14 +64,13 @@ function NoteDetailTab({
       role="tab"
       aria-selected={selected}
       onClick={onSelect}
-      className={`relative flex h-9 items-center text-[12px] leading-none ${
-        selected ? "text-content" : "text-content/50 hover:text-content"
+      className={`relative inline-flex h-8 shrink-0 items-center justify-center rounded-md px-3.5 text-[12px] font-medium leading-none whitespace-nowrap transition-colors ${
+        selected
+          ? "bg-content/10 text-content"
+          : "border border-transparent text-content/55 hover:bg-content/5 hover:text-content"
       }`}
     >
       {label}
-      {selected ? (
-        <span className="absolute inset-x-0 bottom-0 h-0.5 bg-content" />
-      ) : null}
     </button>
   );
 }
@@ -109,8 +108,8 @@ export function NoteEditorBody({
     <div
       ref={dropZoneRef}
       aria-busy={imageBusy}
-      className={`relative min-h-[448px] rounded-lg border transition-colors ${
-        imageDrag ? "border-accent/60 bg-accent/5" : "border-transparent"
+      className={`relative min-h-[448px] min-w-0 overflow-x-auto rounded-lg border px-4 py-3.5 sm:px-5 sm:py-4 transition-colors ${
+        imageDrag ? "border-accent/60 bg-accent/5" : "border-stroke/60 bg-content/[0.015]"
       }`}
       onDragOver={dragHandlers.onDragOver}
       onDragLeave={dragHandlers.onDragLeave}
