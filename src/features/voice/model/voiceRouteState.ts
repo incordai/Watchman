@@ -6,7 +6,6 @@
 import { ENGINE_API } from "../../../config/engineApi";
 import { fetchEngine } from "../../memory/model/memoryEngine";
 import { appLog } from "../../../shared/appLog";
-import { stopSpeaking } from "./speech";
 
 export type VoiceRouteKind = "local" | "vps";
 export type VoiceDivertDirection = "vps-to-local" | "local-to-vps";
@@ -114,7 +113,8 @@ function parsePctHeader(headers: Headers, name: string): number | null {
  * `x-voice-fallback-reason`, `x-ram-pct`, `x-cpu-pct`, `x-gpu-pct`) and triggers
  * the transparent Computer <-> Server divert flow whenever a route switch occurs.
  */
-export function observeVoiceResponseHeaders(headers: Headers): void {
+export function observeVoiceResponseHeaders(headers?: Headers | null): void {
+  if (!headers || typeof headers.get !== "function") return;
   const rawRoute = headers.get("x-voice-route");
   const nextRoute: VoiceRouteKind = rawRoute === "vps" ? "vps" : rawRoute === "local" ? "local" : snapshot.route;
   const ramPct = parsePctHeader(headers, "x-ram-pct") ?? snapshot.metrics.ramPct;
@@ -158,6 +158,13 @@ export interface WarmupPoller {
   stopSpeech: () => void;
 }
 
+let stopSpeechHandler: () => void = () => undefined;
+
+/** Registered by `speech.ts` at module load so we never introduce a circular import. */
+export function registerVoiceStopHandler(handler: () => void): void {
+  stopSpeechHandler = handler;
+}
+
 const defaultPoller: WarmupPoller = {
   async pollLocalStatus() {
     const [sttResp, ttsResp] = await Promise.all([
@@ -172,7 +179,7 @@ const defaultPoller: WarmupPoller = {
     };
   },
   sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
-  stopSpeech: () => stopSpeaking(),
+  stopSpeech: () => stopSpeechHandler(),
 };
 
 let poller: WarmupPoller = defaultPoller;

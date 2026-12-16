@@ -18,6 +18,7 @@
 import { appLog } from "../../../shared/appLog";
 import { sayableText, sentences } from "./speakable";
 import { ENGINE_SAMPLE_RATE, EngineSpeakError, synthesize, synthesizeStream, type EngineLane } from "./engineSpeech";
+import { registerVoiceStopHandler } from "./voiceRouteState";
 import { tellSpeechOutcome, type SpeechResult } from "./speechOutcome";
 import type { VoiceSource } from "./voicePreferences";
 
@@ -33,6 +34,7 @@ let activeSuspend: (() => void) | null = null;
 /** The words being said: a command heard meanwhile that is among them is this voice coming back (voiceCommands.ts). */
 let sayingNow = "";
 export const wordsBeingSaid = () => (speaking ? sayingNow : "");
+registerVoiceStopHandler(() => stopSpeaking());
 /** How long what the voice said counts as something the microphone may hear back (`saidRecently`). */
 export const SAID_KEPT_MS = 30_000;
 /** What the voice said, each line with when it started: hands-free drops a phrase that is this voice heard back. */
