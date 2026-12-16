@@ -3,11 +3,12 @@
 //
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
-//! Pure-Rust local wake-word detection & personal wake-word training powered by `rustpotter`.
+//! Pure-Rust local wake-word, voice-command, and `incu` shortcut spotter powered by `rustpotter`.
 //!
-//! Stores user-trained `.rpw` wakeword references under `~/.incord/wakewords/<slug>.rpw`
-//! (and also loads any `.rpw` model placed there). Runs entirely offline on 16 kHz mono
-//! signed-16 little-endian PCM clips with <2% CPU and ZERO idle STT calls.
+//! Stores user-trained `.rpw` acoustic references under `~/.incord/wakewords/<slug>.rpw`
+//! alongside `~/.incord/wakewords/manifest.json` mapping each slug to its category
+//! (`wake` | `voice_cmd` | `incu_shortcut`) and canonical command phrase.
+//! Runs entirely offline on 16 kHz mono signed-16 little-endian PCM clips (<5 ms, 0 STT calls).
 
 use std::collections::HashMap;
 use std::fs;
@@ -19,16 +20,36 @@ use rustpotter::{
     Endianness, Rustpotter, RustpotterConfig, SampleFormat, ScoreMode, WakewordRef,
     WakewordRefBuildFromBuffers, WakewordSave,
 };
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 const SAMPLE_RATE: u32 = 16_000;
-const DEFAULT_THRESHOLD: f32 = 0.50;
+const DEFAULT_WAKE_THRESHOLD: f32 = 0.50;
+const DEFAULT_CMD_THRESHOLD: f32 = 0.54;
+const SENSITIVE_CMD_MIN_THRESHOLD: f32 = 0.62;
 const DEFAULT_MIN_SCORES: usize = 4;
 const DEFAULT_MFCC_SIZE: u16 = 16;
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub(crate) struct WakeModelMeta {
+    pub slug: String,
+    pub label: String,
+    pub phrase: String,
+    pub category: String,
+    pub threshold: f32,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+struct WakeManifest {
+    #[serde(default)]
+    models: HashMap<String, WakeModelMeta>,
+}
 
 struct WakeEngineState {
     detector: Option<Rustpotter>,
     loaded_models: Vec<String>,
+    models: Vec<WakeModelMeta>,
+    meta_by_slug: HashMap<String, WakeModelMeta>,
+    meta_by_label: HashMap<String, WakeModelMeta>,
     threshold: f32,
     samples_per_frame: usize,
     bytes_per_frame: usize,
@@ -39,7 +60,10 @@ impl Default for WakeEngineState {
         Self {
             detector: None,
             loaded_models: Vec::new(),
-            threshold: DEFAULT_THRESHOLD,
+            models: Vec::new(),
+            meta_by_slug: HashMap::new(),
+            meta_by_label: HashMap::new(),
+            threshold: DEFAULT_WAKE_THRESHOLD,
             samples_per_frame: 480,
             bytes_per_frame: 960,
         }
@@ -56,6 +80,7 @@ pub(crate) struct WakeRustpotterStatus {
     pub available: bool,
     pub active: bool,
     pub loaded_models: Vec<String>,
+    pub models: Vec<WakeModelMeta>,
     pub wakewords_dir: String,
     pub sample_rate: u32,
     pub samples_per_frame: usize,
@@ -65,7 +90,10 @@ pub(crate) struct WakeRustpotterStatus {
 #[derive(Debug, Clone, Serialize)]
 pub(crate) struct WakeRustpotterCheckResult {
     pub detected: bool,
+    pub slug: Option<String>,
     pub name: Option<String>,
+    pub phrase: Option<String>,
+    pub category: Option<String>,
     pub score: f32,
     pub avg_score: f32,
     pub matched_at_ms: u32,
@@ -84,6 +112,35 @@ fn wakewords_dir() -> PathBuf {
         .or_else(|_| std::env::var("USERPROFILE"))
         .unwrap_or_else(|_| ".".to_string());
     PathBuf::from(home).join(".incord").join("wakewords")
+}
+
+fn normalize_category(raw: Option<&str>) -> String {
+    match raw.map(str::trim).unwrap_or("").to_ascii_lowercase().as_str() {
+        "voice_cmd" | "voice_command" | "command" | "activity" => "voice_cmd".to_string(),
+        "incu_shortcut" | "incu" | "shortcut" | "desktop" => "incu_shortcut".to_string(),
+        _ => "wake".to_string(),
+    }
+}
+
+fn is_sensitive_permission_phrase(label: &str, phrase: &str) -> bool {
+    let combined = format!("{} {}", label, phrase).to_ascii_lowercase();
+    combined
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .any(|tok| matches!(tok, "approve" | "allow" | "deny" | "reject" | "dismiss"))
+}
+
+fn effective_threshold(category: &str, label: &str, phrase: &str, requested: Option<f32>) -> f32 {
+    let base = match requested {
+        Some(v) => v,
+        None if category == "wake" => DEFAULT_WAKE_THRESHOLD,
+        None => DEFAULT_CMD_THRESHOLD,
+    };
+    let clamped = base.clamp(0.35, 0.90);
+    if is_sensitive_permission_phrase(label, phrase) {
+        clamped.max(SENSITIVE_CMD_MIN_THRESHOLD)
+    } else {
+        clamped
+    }
 }
 
 fn slugify_name(name: &str) -> String {
@@ -107,6 +164,25 @@ fn slugify_name(name: &str) -> String {
     }
 }
 
+fn manifest_path(dir: &Path) -> PathBuf {
+    dir.join("manifest.json")
+}
+
+fn read_manifest(dir: &Path) -> WakeManifest {
+    let path = manifest_path(dir);
+    let Ok(raw) = fs::read_to_string(&path) else {
+        return WakeManifest::default();
+    };
+    serde_json::from_str(&raw).unwrap_or_default()
+}
+
+fn write_manifest(dir: &Path, manifest: &WakeManifest) -> Result<(), String> {
+    fs::create_dir_all(dir).map_err(|e| format!("failed creating wakewords dir: {e}"))?;
+    let json = serde_json::to_string_pretty(manifest)
+        .map_err(|e| format!("failed serializing wake manifest: {e}"))?;
+    fs::write(manifest_path(dir), json).map_err(|e| format!("failed writing wake manifest: {e}"))
+}
+
 /// Wraps raw 16 kHz mono signed-16 little-endian PCM bytes in a minimal standard RIFF/WAVE header
 /// so `rustpotter`'s WAV MFCC extractor can ingest recorded clips directly from memory.
 pub(crate) fn pcm16_le_to_wav(pcm_bytes: &[u8], sample_rate: u32) -> Vec<u8> {
@@ -119,13 +195,13 @@ pub(crate) fn pcm16_le_to_wav(pcm_bytes: &[u8], sample_rate: u32) -> Vec<u8> {
     wav.extend_from_slice(&chunk_size.to_le_bytes());
     wav.extend_from_slice(b"WAVE");
     wav.extend_from_slice(b"fmt ");
-    wav.extend_from_slice(&16u32.to_le_bytes()); // PCM fmt chunk size
-    wav.extend_from_slice(&1u16.to_le_bytes()); // PCM format
-    wav.extend_from_slice(&1u16.to_le_bytes()); // mono
+    wav.extend_from_slice(&16u32.to_le_bytes());
+    wav.extend_from_slice(&1u16.to_le_bytes());
+    wav.extend_from_slice(&1u16.to_le_bytes());
     wav.extend_from_slice(&sample_rate.to_le_bytes());
     wav.extend_from_slice(&byte_rate.to_le_bytes());
-    wav.extend_from_slice(&2u16.to_le_bytes()); // block align
-    wav.extend_from_slice(&16u16.to_le_bytes()); // bits per sample
+    wav.extend_from_slice(&2u16.to_le_bytes());
+    wav.extend_from_slice(&16u16.to_le_bytes());
     wav.extend_from_slice(b"data");
     wav.extend_from_slice(&data_size.to_le_bytes());
     wav.extend_from_slice(&pcm_bytes[..aligned_len]);
@@ -133,7 +209,7 @@ pub(crate) fn pcm16_le_to_wav(pcm_bytes: &[u8], sample_rate: u32) -> Vec<u8> {
 }
 
 fn build_detector_config(threshold: f32) -> RustpotterConfig {
-    let clamped = threshold.clamp(0.30, 0.90);
+    let clamped = threshold.clamp(0.35, 0.90);
     let mut cfg = RustpotterConfig::default();
     cfg.fmt.sample_rate = SAMPLE_RATE as usize;
     cfg.fmt.sample_format = SampleFormat::I16;
@@ -156,7 +232,11 @@ fn load_models_from_dir(dir: &Path, threshold: f32) -> Result<WakeEngineState, S
     let mut detector = Rustpotter::new(&cfg)?;
     let samples_per_frame = detector.get_samples_per_frame();
     let bytes_per_frame = detector.get_bytes_per_frame();
+    let manifest = read_manifest(dir);
     let mut loaded_models: Vec<String> = Vec::new();
+    let mut models: Vec<WakeModelMeta> = Vec::new();
+    let mut meta_by_slug: HashMap<String, WakeModelMeta> = HashMap::new();
+    let mut meta_by_label: HashMap<String, WakeModelMeta> = HashMap::new();
 
     if dir.is_dir() {
         let mut paths: Vec<PathBuf> = fs::read_dir(dir)
@@ -173,14 +253,27 @@ fn load_models_from_dir(dir: &Path, threshold: f32) -> Result<WakeEngineState, S
         paths.sort();
 
         for path in paths {
-            let key = path
+            let slug = path
                 .file_stem()
                 .and_then(|s| s.to_str())
                 .unwrap_or("wakeword")
                 .to_string();
             let path_str = path.to_string_lossy().to_string();
-            if detector.add_wakeword_from_file(&key, &path_str).is_ok() {
-                loaded_models.push(key);
+            if detector.add_wakeword_from_file(&slug, &path_str).is_ok() {
+                let meta = manifest.models.get(&slug).cloned().unwrap_or_else(|| {
+                    let fallback_label = slug.replace('-', " ");
+                    WakeModelMeta {
+                        slug: slug.clone(),
+                        label: fallback_label.clone(),
+                        phrase: fallback_label,
+                        category: "wake".to_string(),
+                        threshold: DEFAULT_WAKE_THRESHOLD,
+                    }
+                });
+                loaded_models.push(slug.clone());
+                meta_by_label.insert(meta.label.to_ascii_lowercase(), meta.clone());
+                meta_by_slug.insert(slug, meta.clone());
+                models.push(meta);
             }
         }
     }
@@ -189,7 +282,10 @@ fn load_models_from_dir(dir: &Path, threshold: f32) -> Result<WakeEngineState, S
     Ok(WakeEngineState {
         detector: if active { Some(detector) } else { None },
         loaded_models,
-        threshold: threshold.clamp(0.30, 0.90),
+        models,
+        meta_by_slug,
+        meta_by_label,
+        threshold: threshold.clamp(0.35, 0.90),
         samples_per_frame,
         bytes_per_frame,
     })
@@ -203,27 +299,65 @@ fn reload_engine_locked(state: &mut WakeEngineState, threshold: Option<f32>) -> 
     Ok(())
 }
 
-fn run_check_on_detector(
-    detector: &mut Rustpotter,
-    bytes_per_frame: usize,
+fn lookup_meta<'a>(state: &'a WakeEngineState, det_name: &str) -> Option<&'a WakeModelMeta> {
+    let slug_key = slugify_name(det_name);
+    state
+        .meta_by_slug
+        .get(det_name)
+        .or_else(|| state.meta_by_slug.get(&slug_key))
+        .or_else(|| state.meta_by_label.get(&det_name.trim().to_ascii_lowercase()))
+}
+
+fn run_check_on_state(
+    state: &mut WakeEngineState,
     pcm_bytes: &[u8],
+    allowed_categories: Option<&[String]>,
 ) -> WakeRustpotterCheckResult {
     let aligned_len = pcm_bytes.len() - (pcm_bytes.len() % 2);
     let clip_ms = ((aligned_len / 2) as u64 * 1000 / SAMPLE_RATE as u64) as u32;
-    if aligned_len < 640 || bytes_per_frame == 0 {
+
+    let matching_model_count = match allowed_categories {
+        Some(cats) if !cats.is_empty() => state
+            .models
+            .iter()
+            .filter(|m| cats.iter().any(|c| c.eq_ignore_ascii_case(&m.category)))
+            .count(),
+        _ => state.loaded_models.len(),
+    };
+
+    if matching_model_count == 0 || aligned_len < 640 || state.bytes_per_frame == 0 {
         return WakeRustpotterCheckResult {
             detected: false,
+            slug: None,
             name: None,
+            phrase: None,
+            category: None,
             score: 0.0,
             avg_score: 0.0,
             matched_at_ms: 0,
             clip_ms,
-            loaded_models: 1,
+            loaded_models: matching_model_count,
         };
     }
 
+    let bytes_per_frame = state.bytes_per_frame;
+    let Some(detector) = state.detector.as_mut() else {
+        return WakeRustpotterCheckResult {
+            detected: false,
+            slug: None,
+            name: None,
+            phrase: None,
+            category: None,
+            score: 0.0,
+            avg_score: 0.0,
+            matched_at_ms: 0,
+            clip_ms,
+            loaded_models: 0,
+        };
+    };
+
     detector.reset();
-    let mut best: Option<(String, f32, f32, u32)> = None;
+    let mut candidates: Vec<(String, f32, f32, u32)> = Vec::new();
     let mut offset = 0usize;
     let mut frame_idx = 0usize;
     let frame_ms = ((bytes_per_frame / 2) as f32 * 1000.0 / SAMPLE_RATE as f32).max(1.0);
@@ -239,51 +373,88 @@ fn run_check_on_detector(
         };
         if let Some(d) = det {
             let at_ms = ((frame_idx as f32) * frame_ms) as u32;
-            let replace = best
-                .as_ref()
-                .map(|(_, s, _, _)| d.score > *s)
-                .unwrap_or(true);
-            if replace {
-                best = Some((d.name, d.score, d.avg_score, at_ms));
-            }
+            candidates.push((d.name, d.score, d.avg_score, at_ms));
         }
         offset += bytes_per_frame;
         frame_idx += 1;
     }
 
-    // Flush trailing frames with silence so short crisp clips complete Rustpotter's countdown.
-    if best.is_none() {
+    if candidates.is_empty() {
         let silence = vec![0u8; bytes_per_frame];
         for _ in 0..8 {
             if let Some(d) = detector.process_bytes(&silence) {
-                let at_ms = clip_ms;
-                best = Some((d.name, d.score, d.avg_score, at_ms));
+                candidates.push((d.name, d.score, d.avg_score, clip_ms));
                 break;
             }
         }
     }
 
     detector.reset();
-    if let Some((name, score, avg_score, matched_at_ms)) = best {
+
+    let mut best: Option<(WakeModelMeta, f32, f32, u32)> = None;
+    for (det_name, score, avg_score, at_ms) in candidates {
+        let meta = lookup_meta(state, &det_name).cloned().unwrap_or_else(|| {
+            WakeModelMeta {
+                slug: slugify_name(&det_name),
+                label: det_name.clone(),
+                phrase: det_name.clone(),
+                category: "wake".to_string(),
+                threshold: DEFAULT_WAKE_THRESHOLD,
+            }
+        });
+        if let Some(cats) = allowed_categories {
+            if !cats.is_empty() && !cats.iter().any(|c| c.eq_ignore_ascii_case(&meta.category)) {
+                continue;
+            }
+        }
+        if score < meta.threshold {
+            continue;
+        }
+        let replace = best.as_ref().map(|(_, s, _, _)| score > *s).unwrap_or(true);
+        if replace {
+            best = Some((meta, score, avg_score, at_ms));
+        }
+    }
+
+    if let Some((meta, score, avg_score, matched_at_ms)) = best {
         WakeRustpotterCheckResult {
             detected: true,
-            name: Some(name),
+            slug: Some(meta.slug),
+            name: Some(meta.label),
+            phrase: Some(meta.phrase),
+            category: Some(meta.category),
             score,
             avg_score,
             matched_at_ms,
             clip_ms,
-            loaded_models: 1,
+            loaded_models: matching_model_count,
         }
     } else {
         WakeRustpotterCheckResult {
             detected: false,
+            slug: None,
             name: None,
+            phrase: None,
+            category: None,
             score: 0.0,
             avg_score: 0.0,
             matched_at_ms: 0,
             clip_ms,
-            loaded_models: 1,
+            loaded_models: matching_model_count,
         }
+    }
+}
+
+fn status_from_state(state: &WakeEngineState, dir: &Path) -> WakeRustpotterStatus {
+    WakeRustpotterStatus {
+        available: true,
+        active: state.detector.is_some() && !state.loaded_models.is_empty(),
+        loaded_models: state.loaded_models.clone(),
+        models: state.models.clone(),
+        wakewords_dir: dir.to_string_lossy().to_string(),
+        sample_rate: SAMPLE_RATE,
+        samples_per_frame: state.samples_per_frame,
+        threshold: state.threshold,
     }
 }
 
@@ -295,32 +466,35 @@ pub(crate) fn wake_rustpotter_status() -> Result<WakeRustpotterStatus, String> {
     if state.detector.is_none() {
         let _ = reload_engine_locked(&mut state, None);
     }
-    Ok(WakeRustpotterStatus {
-        available: true,
-        active: state.detector.is_some() && !state.loaded_models.is_empty(),
-        loaded_models: state.loaded_models.clone(),
-        wakewords_dir: wakewords_dir().to_string_lossy().to_string(),
-        sample_rate: SAMPLE_RATE,
-        samples_per_frame: state.samples_per_frame,
-        threshold: state.threshold,
-    })
+    Ok(status_from_state(&state, &wakewords_dir()))
 }
 
-/// Enroll a custom personal wake-word `.rpw` reference from 2..8 recorded 16 kHz mono PCM16
-/// base64 clips (or raw WAV base64 clips) and immediately activate it for 0-STT standby wake.
+/// Enroll a custom personal `.rpw` acoustic model for a wake word (`wake`), Watchman voice
+/// command (`voice_cmd`), or `incu` desktop/web shortcut (`incu_shortcut`) from 2..8 recorded
+/// 16 kHz mono PCM16 base64 clips and immediately activate it.
 #[tauri::command]
 pub(crate) fn wake_rustpotter_enroll(
     name: String,
     samples_pcm_b64: Vec<String>,
     threshold: Option<f32>,
+    category: Option<String>,
+    phrase: Option<String>,
 ) -> Result<WakeRustpotterStatus, String> {
     let clean_name = name.trim();
     if clean_name.is_empty() {
-        return Err("wake word name cannot be empty".into());
+        return Err("keyword name cannot be empty".into());
     }
     if samples_pcm_b64.len() < 2 {
-        return Err("record at least 2 samples to build a reliable wake word".into());
+        return Err("record at least 2 samples to build a reliable acoustic model".into());
     }
+
+    let cat = normalize_category(category.as_deref());
+    let canonical_phrase = phrase
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(clean_name)
+        .to_string();
 
     let mut wav_map: HashMap<String, Vec<u8>> = HashMap::new();
     for (idx, b64) in samples_pcm_b64.iter().take(8).enumerate() {
@@ -342,7 +516,7 @@ pub(crate) fn wake_rustpotter_enroll(
         wav_map.insert(format!("sample_{}.wav", idx + 1), wav);
     }
 
-    let th = threshold.unwrap_or(DEFAULT_THRESHOLD).clamp(0.30, 0.90);
+    let th = effective_threshold(&cat, clean_name, &canonical_phrase, threshold);
     let avg_th = (th * 0.50).clamp(0.15, 0.55);
     let wakeword_ref = WakewordRef::new_from_sample_buffers(
         clean_name.to_string(),
@@ -359,20 +533,25 @@ pub(crate) fn wake_rustpotter_enroll(
     let target_str = target.to_string_lossy().to_string();
     wakeword_ref.save_to_file(&target_str)?;
 
+    let mut manifest = read_manifest(&dir);
+    manifest.models.insert(
+        slug.clone(),
+        WakeModelMeta {
+            slug,
+            label: clean_name.to_string(),
+            phrase: canonical_phrase,
+            category: cat,
+            threshold: th,
+        },
+    );
+    write_manifest(&dir, &manifest)?;
+
     let mut state = engine_lock()
         .lock()
         .map_err(|_| "wake engine mutex poisoned".to_string())?;
-    reload_engine_locked(&mut state, Some(th))?;
+    reload_engine_locked(&mut state, None)?;
 
-    Ok(WakeRustpotterStatus {
-        available: true,
-        active: state.detector.is_some() && !state.loaded_models.is_empty(),
-        loaded_models: state.loaded_models.clone(),
-        wakewords_dir: dir.to_string_lossy().to_string(),
-        sample_rate: SAMPLE_RATE,
-        samples_per_frame: state.samples_per_frame,
-        threshold: state.threshold,
-    })
+    Ok(status_from_state(&state, &dir))
 }
 
 #[tauri::command]
@@ -383,27 +562,25 @@ pub(crate) fn wake_rustpotter_delete(name: String) -> Result<WakeRustpotterStatu
     if target.is_file() {
         fs::remove_file(&target).map_err(|e| format!("failed removing wakeword file: {e}"))?;
     }
+    let mut manifest = read_manifest(&dir);
+    if manifest.models.remove(&slug).is_some() {
+        let _ = write_manifest(&dir, &manifest);
+    }
     let mut state = engine_lock()
         .lock()
         .map_err(|_| "wake engine mutex poisoned".to_string())?;
     reload_engine_locked(&mut state, None)?;
-    Ok(WakeRustpotterStatus {
-        available: true,
-        active: state.detector.is_some() && !state.loaded_models.is_empty(),
-        loaded_models: state.loaded_models.clone(),
-        wakewords_dir: dir.to_string_lossy().to_string(),
-        sample_rate: SAMPLE_RATE,
-        samples_per_frame: state.samples_per_frame,
-        threshold: state.threshold,
-    })
+    Ok(status_from_state(&state, &dir))
 }
 
-/// Score a 16 kHz mono PCM16 base64 phrase clip against all loaded `.rpw` wakewords.
+/// Score a 16 kHz mono PCM16 base64 phrase clip against loaded `.rpw` models matching
+/// optional `categories` (`["wake"]`, `["wake", "voice_cmd"]`, `["wake", "voice_cmd", "incu_shortcut"]`).
 /// Runs entirely locally in Rust (<5 ms) without touching STT.
 #[tauri::command]
 pub(crate) fn wake_rustpotter_check(
     pcm_i16_b64: String,
     threshold: Option<f32>,
+    categories: Option<Vec<String>>,
 ) -> Result<WakeRustpotterCheckResult, String> {
     let raw = B64
         .decode(pcm_i16_b64.trim())
@@ -414,35 +591,20 @@ pub(crate) fn wake_rustpotter_check(
     if state.detector.is_none() || threshold.is_some_and(|t| (t - state.threshold).abs() > 0.01) {
         let _ = reload_engine_locked(&mut state, threshold);
     }
-    let loaded_count = state.loaded_models.len();
-    let bytes_per_frame = state.bytes_per_frame;
-    let Some(detector) = state.detector.as_mut() else {
-        return Ok(WakeRustpotterCheckResult {
-            detected: false,
-            name: None,
-            score: 0.0,
-            avg_score: 0.0,
-            matched_at_ms: 0,
-            clip_ms: ((raw.len() / 2) as u64 * 1000 / SAMPLE_RATE as u64) as u32,
-            loaded_models: 0,
-        });
-    };
-    let mut res = run_check_on_detector(detector, bytes_per_frame, &raw);
-    res.loaded_models = loaded_count;
-    Ok(res)
+    let cats_slice = categories.as_deref();
+    Ok(run_check_on_state(&mut state, &raw, cats_slice))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn synth_tone_pcm(freq_hz: f32, duration_ms: usize, amp: f32) -> Vec<u8> {
+    fn synth_tone_pcm(freq_hz: f32, mod_hz: f32, duration_ms: usize, amp: f32) -> Vec<u8> {
         let n = (SAMPLE_RATE as usize * duration_ms) / 1000;
         let mut out = Vec::with_capacity(n * 2);
         for i in 0..n {
             let t = i as f32 / SAMPLE_RATE as f32;
-            // Modulated chirp-like syllable envelope so MFCC features are distinct from silence.
-            let f = freq_hz * (1.0 + 0.35 * (2.0 * std::f32::consts::PI * 3.0 * t).sin());
+            let f = freq_hz * (1.0 + 0.35 * (2.0 * std::f32::consts::PI * mod_hz * t).sin());
             let env = (std::f32::consts::PI * (i as f32 / n as f32)).sin();
             let s = (2.0 * std::f32::consts::PI * f * t).sin() * env * amp;
             let v = (s.clamp(-1.0, 1.0) * i16::MAX as f32) as i16;
@@ -452,55 +614,93 @@ mod tests {
     }
 
     #[test]
-    fn builds_rpw_reference_detects_matching_audio_and_rejects_silence() {
+    fn supports_multi_category_manifest_and_strict_category_filtering() {
         let stamp = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let dir = std::env::temp_dir().join(format!("watchman-rustpotter-test-{stamp}"));
+        let dir = std::env::temp_dir().join(format!("watchman-rustpotter-cat-{stamp}"));
         fs::create_dir_all(&dir).unwrap();
 
-        let s1 = synth_tone_pcm(240.0, 700, 0.70);
-        let s2 = synth_tone_pcm(245.0, 720, 0.68);
-        let s3 = synth_tone_pcm(238.0, 690, 0.72);
+        // Save an `incu_shortcut` ("Open Chrome") ONLY — no `wake` model!
+        let s1 = synth_tone_pcm(240.0, 3.0, 700, 0.70);
+        let s2 = synth_tone_pcm(245.0, 3.1, 720, 0.68);
+        let s3 = synth_tone_pcm(238.0, 2.9, 690, 0.72);
         let mut map = HashMap::new();
         map.insert("s1.wav".into(), pcm16_le_to_wav(&s1, SAMPLE_RATE));
         map.insert("s2.wav".into(), pcm16_le_to_wav(&s2, SAMPLE_RATE));
         map.insert("s3.wav".into(), pcm16_le_to_wav(&s3, SAMPLE_RATE));
 
         let rpw = WakewordRef::new_from_sample_buffers(
-            "Hey Uma".into(),
+            "Open Chrome".into(),
             Some(0.45),
             Some(0.20),
             map,
             DEFAULT_MFCC_SIZE,
         )
         .unwrap();
-        let file_path = dir.join("hey-uma.rpw");
-        rpw.save_to_file(&file_path.to_string_lossy()).unwrap();
+        rpw.save_to_file(&dir.join("open-chrome.rpw").to_string_lossy())
+            .unwrap();
+
+        let mut manifest = WakeManifest::default();
+        manifest.models.insert(
+            "open-chrome".into(),
+            WakeModelMeta {
+                slug: "open-chrome".into(),
+                label: "Open Chrome".into(),
+                phrase: "open chrome".into(),
+                category: "incu_shortcut".into(),
+                threshold: 0.45,
+            },
+        );
+        write_manifest(&dir, &manifest).unwrap();
 
         let mut loaded = load_models_from_dir(&dir, 0.45).unwrap();
-        assert_eq!(loaded.loaded_models, vec!["hey-uma"]);
-        let det = loaded.detector.as_mut().expect("detector loaded");
+        assert_eq!(loaded.loaded_models, vec!["open-chrome"]);
 
-        // Matching clip detects cleanly
-        let hit = run_check_on_detector(det, loaded.bytes_per_frame, &s1);
-        assert!(hit.detected, "expected wake detection on matching clip: {hit:?}");
-        assert_eq!(hit.name.as_deref(), Some("Hey Uma"));
-        assert!(hit.score >= 0.45);
+        // 1. Standby checks ONLY ["wake"]: must report loaded_models=0 and NOT trigger on incu_shortcut!
+        let wake_only = run_check_on_state(&mut loaded, &s1, Some(&["wake".to_string()]));
+        assert!(!wake_only.detected);
+        assert_eq!(wake_only.loaded_models, 0);
 
-        // Pure silence never triggers a false wake
+        // 2. Active Hands-Free checks ["wake", "voice_cmd", "incu_shortcut"]: detects "open chrome"!
+        let active_hit = run_check_on_state(
+            &mut loaded,
+            &s1,
+            Some(&[
+                "wake".to_string(),
+                "voice_cmd".to_string(),
+                "incu_shortcut".to_string(),
+            ]),
+        );
+        assert!(active_hit.detected, "expected incu_shortcut detection: {active_hit:?}");
+        assert_eq!(active_hit.phrase.as_deref(), Some("open chrome"));
+        assert_eq!(active_hit.category.as_deref(), Some("incu_shortcut"));
+        assert_eq!(active_hit.loaded_models, 1);
+
+        // 3. Pure silence never triggers
         let silence = vec![0u8; (SAMPLE_RATE as usize) * 2];
-        let miss = run_check_on_detector(det, loaded.bytes_per_frame, &silence);
-        assert!(!miss.detected, "silence must not trigger wake: {miss:?}");
+        let miss = run_check_on_state(&mut loaded, &silence, Some(&["incu_shortcut".to_string()]));
+        assert!(!miss.detected);
 
         let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
+    fn enforces_higher_safety_threshold_for_approve_and_deny() {
+        assert!(effective_threshold("voice_cmd", "Approve", "approve", Some(0.45)) >= 0.62);
+        assert!(effective_threshold("voice_cmd", "Deny", "deny", None) >= 0.62);
+        assert_eq!(effective_threshold("wake", "Hey Uma", "Hey Uma", None), 0.50);
+        assert_eq!(
+            effective_threshold("incu_shortcut", "Open X.com", "open x.com", None),
+            0.54
+        );
+    }
+
+    #[test]
     fn slugifies_assistant_names_safely() {
         assert_eq!(slugify_name("Hey Uma"), "hey-uma");
-        assert_eq!(slugify_name("  Uma!  "), "uma");
+        assert_eq!(slugify_name("Open X.com"), "open-x-com");
         assert_eq!(slugify_name("???"), "uma");
     }
 }

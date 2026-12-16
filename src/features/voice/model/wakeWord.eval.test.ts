@@ -280,7 +280,10 @@ describe("wakeWord identity & pronunciation matching (eval)", () => {
     let detectNext = false;
     const checkRustpotter = vi.fn(async () => ({
       detected: detectNext,
+      slug: detectNext ? "hey-uma" : null,
       name: detectNext ? "Hey Uma" : null,
+      phrase: detectNext ? "Hey Uma" : null,
+      category: detectNext ? ("wake" as const) : null,
       score: detectNext ? 0.72 : 0,
       avg_score: detectNext ? 0.48 : 0,
       matched_at_ms: detectNext ? 350 : 0,

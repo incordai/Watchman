@@ -8,6 +8,7 @@ import { transcribePhrase, VoiceError } from "./voiceEngine";
 import { COMMAND_PROMPT, commandKeepWords, matchVoiceCommand } from "./voiceCommands";
 import { loadPersonalPhrases } from "./personalPhrases";
 import { loadWakeIdentity, matchWakeWord, wakeWordKeepWords, wakeWordPromptHint } from "./wakeWord";
+import { checkRustpotterWakeWord } from "./rustpotterWake";
 import { isFillerOnly } from "./voiceEcho";
 import { isWebClient } from "../../../platform/web/mode";
 import { appLog } from "../../../shared/appLog";
@@ -132,7 +133,12 @@ export interface DictationEvents {
   onHeard?: (text: string, ms: number) => void;
   /** Command mode only: a phrase of more speaking than `COMMAND_PHRASE_MS` was dropped unheard; its speaking time in ms. */
   onTooLong?: (speechMs: number) => void;
+  /** Optional test seam overriding local Rustpotter acoustic command matching. */
+  checkRustpotter?: typeof checkRustpotterWakeWord;
 }
+
+/** Max voiced duration (ms) eligible for standalone Rustpotter command/shortcut interception during active dictation. */
+const RUSTPOTTER_ACTIVE_MAX_SPEECH_MS = 1_850;
 
 /**
  * The longest speaking looked at for a command, ms (`Phrase.speechMs`: the
@@ -327,6 +333,21 @@ export class Dictation {
     this.queue = this.queue.then(async () => {
       try {
         if (this.failed || era !== this.era) return;
+        // Live sleep/stopped command mode (not TeachVoiceModal): check trained offline Rustpotter
+        // wake & activity commands first (<5 ms, 0 STT calls) before invoking STT.
+        if (!this.events.onHeard) {
+          const runRp = this.events.checkRustpotter ?? checkRustpotterWakeWord;
+          const rp = await runRp(pcm, { categories: ["wake", "voice_cmd"] }).catch(() => null);
+          if (this.failed || era !== this.era) return;
+          if (rp?.detected && rp.phrase) {
+            appLog(
+              "voice",
+              `rustpotter command matched "${rp.phrase}" (cat=${rp.category ?? "voice_cmd"}, score=${rp.score.toFixed(2)}, 0 STT)`,
+            );
+            this.events.onText(rp.phrase);
+            return;
+          }
+        }
         const wakeId = loadWakeIdentity();
         const keep = [...commandKeepWords(loadPersonalPhrases()), ...wakeWordKeepWords(wakeId)];
         const prompt = `${COMMAND_PROMPT} ${wakeWordPromptHint(wakeId)}`;
@@ -354,6 +375,24 @@ export class Dictation {
     this.queue = this.queue.then(async () => {
       try {
         if (this.failed || era !== this.era) return;
+        // In active hands-free mode, crisp standalone utterances (<= 1.85s) check trained offline
+        // Rustpotter voice commands & incu shortcuts (<5 ms, 0 STT) before calling STT, while
+        // longer dictated sentences flow straight to STT untouched.
+        if (this.events.commandWords?.() && phrase.speechMs <= RUSTPOTTER_ACTIVE_MAX_SPEECH_MS) {
+          const runRp = this.events.checkRustpotter ?? checkRustpotterWakeWord;
+          const rp = await runRp(pcm, {
+            categories: ["wake", "voice_cmd", "incu_shortcut"],
+          }).catch(() => null);
+          if (this.failed || era !== this.era) return;
+          if (rp?.detected && rp.phrase) {
+            appLog(
+              "voice",
+              `rustpotter active matched "${rp.phrase}" (cat=${rp.category ?? "voice_cmd"}, score=${rp.score.toFixed(2)}, 0 STT)`,
+            );
+            this.events.onText(rp.phrase);
+            return;
+          }
+        }
         let text = (await this.transcribe(pcm, this.language(), SEND_PROMPT, this.cwd(), this.keepWords())).trim();
         // A command or wake phrase ("Hey Uma" / "Hi Uma") is whole as heard: never run a duplicate
         // second STT pass (`hearInContext`) or drop it as lone-word noise.

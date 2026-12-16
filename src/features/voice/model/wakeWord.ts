@@ -584,7 +584,7 @@ export class WakeWordListener {
       const id = this.opts.identity?.() ?? loadWakeIdentity();
       const pcm = toPcm16(samples);
       const runRustpotter = this.opts.checkRustpotter ?? checkRustpotterWakeWord;
-      const rp = await runRustpotter(pcm).catch(() => null);
+      const rp = await runRustpotter(pcm, { categories: ["wake"] }).catch(() => null);
       if (!this.running || this.stopping) return;
 
       // When at least one local Rustpotter `.rpw` wake word is loaded, Rustpotter gates
