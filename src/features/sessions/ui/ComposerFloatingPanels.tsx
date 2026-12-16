@@ -459,6 +459,8 @@ type ComposerModelAndSendToolbarProps = {
   exitEditMode: () => void;
   insertDictation: (text: string) => void;
   submitCurrent: (spoken?: boolean, alternate?: boolean) => void;
+  readDraft?: () => string;
+  clearDraft?: () => void;
   onVoiceAside?: (text: string) => boolean;
   actionsBeforeVoice?: ReactNode;
   onStop?: () => void;
@@ -517,6 +519,8 @@ export function ComposerModelAndSendToolbar(props: ComposerModelAndSendToolbarPr
           busy={props.busy}
           onText={props.insertDictation}
           onSend={() => props.submitCurrent(true, false)}
+          readDraft={props.readDraft}
+          clearDraft={props.clearDraft}
           onAside={props.onVoiceAside}
         />
         <ComposerAction

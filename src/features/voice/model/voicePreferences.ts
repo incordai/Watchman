@@ -24,6 +24,8 @@ const NOTIFY_SPEECH_VOICE_KEY = "watchman.voice.notifySpeechVoice";
 const CLIP_SOUNDS_KEY = "watchman.voice.clipSounds";
 const LIVE_WORK_NARRATION_KEY = "watchman.voice.liveNarration";
 const WAKE_WORD_KEY = "watchman.voice.wakeWord";
+const NOISE_SUPPRESSION_KEY = "watchman.voice.noiseSuppression";
+const HARU_VOICE_FILTER_KEY = "watchman.voice.haruFilter";
 
 /** Who speaks replies: the Incord engine's voice, or this computer's own. */
 export type VoiceSource = "engine" | "system";
@@ -74,6 +76,10 @@ export interface VoicePreferences {
   liveWorkNarration: boolean;
   /** Local standby wake-word listener ("Hey Uma" / "Hi Uma" / "OK Uma") turns Hands-Free ON. On by default. */
   wakeWordEnabled: boolean;
+  /** Pure-Rust WebRTC (`sonora`) high-pass + noise suppression + AGC2 before Rustpotter and STT. On by default. */
+  noiseSuppression: boolean;
+  /** Local Haru side-conversation guard: holds phone calls / talking to others in the input box instead of auto-sending. On by default. */
+  haruVoiceFilter: boolean;
 }
 
 function read(key: string): string | null {
@@ -114,6 +120,8 @@ export function loadVoicePreferences(): VoicePreferences {
     clipSounds: read(CLIP_SOUNDS_KEY) !== "false",
     liveWorkNarration: read(LIVE_WORK_NARRATION_KEY) !== "false",
     wakeWordEnabled: read(WAKE_WORD_KEY) !== "false",
+    noiseSuppression: read(NOISE_SUPPRESSION_KEY) !== "false",
+    haruVoiceFilter: read(HARU_VOICE_FILTER_KEY) !== "false",
   };
 }
 
@@ -132,6 +140,8 @@ export const saveNotifySpeechVoice = (name: string) => write(NOTIFY_SPEECH_VOICE
 export const saveClipSounds = (on: boolean) => write(CLIP_SOUNDS_KEY, String(on));
 export const saveLiveWorkNarration = (on: boolean) => write(LIVE_WORK_NARRATION_KEY, String(on));
 export const saveWakeWordEnabled = (on: boolean) => write(WAKE_WORD_KEY, String(on));
+export const saveNoiseSuppression = (on: boolean) => write(NOISE_SUPPRESSION_KEY, String(on));
+export const saveHaruVoiceFilter = (on: boolean) => write(HARU_VOICE_FILTER_KEY, String(on));
 
 /** The language the model is told: the owner's choice, else the system's. */
 export const dictationLanguage = () =>

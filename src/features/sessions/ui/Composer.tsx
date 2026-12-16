@@ -12,6 +12,7 @@ import {
 } from "react";
 import { resizeComposer } from "../model/composerResize";
 import { stopSpeaking } from "../../voice/model/speech";
+import { recordUserVoiceContext } from "../../voice/model/haruVoiceFilter";
 import type { Attachment } from "../model/session";
 import { isImeComposition } from "../../../shared/lib/keyboard";
 import { ComposerRunner } from "./ComposerRunner";
@@ -130,6 +131,7 @@ function useComposerSubmitController(opts: {
       return;
     }
     stopSpeaking();
+    recordUserVoiceContext(value, props.voiceScope ?? props.sessionId ?? "composer");
     submitLockRef.current = true;
     void runCompleteComposerSubmit(value, spoken, alternate, {
       ref,
@@ -393,6 +395,16 @@ function ComposerActionBar({ p, c, refocus }: { p: ComposerProps; c: ComposerIns
         submitCurrent={(spoken = false, alternate = false) =>
           c.submit(c.ref.current?.value ?? "", spoken, alternate)
         }
+        readDraft={() => c.ref.current?.value ?? ""}
+        clearDraft={() => {
+          if (c.ref.current) {
+            c.ref.current.value = "";
+            c.ref.current.style.height = "auto";
+          }
+          c.setDraft("");
+          p.onDraftChange?.("");
+          c.syncHasValue("", c.att.attachmentsRef.current);
+        }}
         onVoiceAside={p.onVoiceAside} onStop={p.onStop}
         actionsBeforeVoice={p.actionsBeforeVoice}
         workingAgents={p.workingAgents} onStopAgents={p.onStopAgents}

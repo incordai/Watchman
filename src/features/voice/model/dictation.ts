@@ -9,6 +9,7 @@ import { COMMAND_PROMPT, commandKeepWords, matchVoiceCommand } from "./voiceComm
 import { loadPersonalPhrases } from "./personalPhrases";
 import { loadWakeIdentity, matchWakeWord, wakeWordKeepWords, wakeWordPromptHint } from "./wakeWord";
 import { checkRustpotterWakeWord } from "./rustpotterWake";
+import { denoiseVoicePcm } from "./sonoraAudio";
 import { isFillerOnly } from "./voiceEcho";
 import { isWebClient } from "../../../platform/web/mode";
 import { appLog } from "../../../shared/appLog";
@@ -135,6 +136,8 @@ export interface DictationEvents {
   onTooLong?: (speechMs: number) => void;
   /** Optional test seam overriding local Rustpotter acoustic command matching. */
   checkRustpotter?: typeof checkRustpotterWakeWord;
+  /** Optional test seam overriding local Sonora WebRTC audio denoising. */
+  denoisePcm?: typeof denoiseVoicePcm;
 }
 
 /** Max voiced duration (ms) eligible for standalone Rustpotter command/shortcut interception during active dictation. */
@@ -333,11 +336,17 @@ export class Dictation {
     this.queue = this.queue.then(async () => {
       try {
         if (this.failed || era !== this.era) return;
+        const runDenoise = this.events.denoisePcm ?? denoiseVoicePcm;
+        const cleaned = await runDenoise(pcm).catch(() => ({ pcm, denoised: false }));
+        if (this.failed || era !== this.era) return;
         // Live sleep/stopped command mode (not TeachVoiceModal): check trained offline Rustpotter
         // wake & activity commands first (<5 ms, 0 STT calls) before invoking STT.
         if (!this.events.onHeard) {
           const runRp = this.events.checkRustpotter ?? checkRustpotterWakeWord;
-          const rp = await runRp(pcm, { categories: ["wake", "voice_cmd"] }).catch(() => null);
+          const rp = await runRp(cleaned.pcm, {
+            categories: ["wake", "voice_cmd"],
+            ...(cleaned.denoised ? { skipDenoise: true } : {}),
+          }).catch(() => null);
           if (this.failed || era !== this.era) return;
           if (rp?.detected && rp.phrase) {
             appLog(
@@ -351,7 +360,7 @@ export class Dictation {
         const wakeId = loadWakeIdentity();
         const keep = [...commandKeepWords(loadPersonalPhrases()), ...wakeWordKeepWords(wakeId)];
         const prompt = `${COMMAND_PROMPT} ${wakeWordPromptHint(wakeId)}`;
-        const text = (await this.transcribe(pcm, this.language(), prompt, this.cwd(), keep)).trim();
+        const text = (await this.transcribe(cleaned.pcm, this.language(), prompt, this.cwd(), keep)).trim();
         if (this.failed || era !== this.era) return;
         this.events.onHeard?.(text, ms);
         const isWake = Boolean(matchWakeWord(text, { name: wakeId.name, pronunciations: wakeId.pronunciations, mode: "sleep" }));
@@ -375,13 +384,17 @@ export class Dictation {
     this.queue = this.queue.then(async () => {
       try {
         if (this.failed || era !== this.era) return;
+        const runDenoise = this.events.denoisePcm ?? denoiseVoicePcm;
+        const cleaned = await runDenoise(pcm).catch(() => ({ pcm, denoised: false }));
+        if (this.failed || era !== this.era) return;
         // In active hands-free mode, crisp standalone utterances (<= 1.85s) check trained offline
         // Rustpotter voice commands & incu shortcuts (<5 ms, 0 STT) before calling STT, while
         // longer dictated sentences flow straight to STT untouched.
         if (this.events.commandWords?.() && phrase.speechMs <= RUSTPOTTER_ACTIVE_MAX_SPEECH_MS) {
           const runRp = this.events.checkRustpotter ?? checkRustpotterWakeWord;
-          const rp = await runRp(pcm, {
+          const rp = await runRp(cleaned.pcm, {
             categories: ["wake", "voice_cmd", "incu_shortcut"],
+            ...(cleaned.denoised ? { skipDenoise: true } : {}),
           }).catch(() => null);
           if (this.failed || era !== this.era) return;
           if (rp?.detected && rp.phrase) {
@@ -393,7 +406,7 @@ export class Dictation {
             return;
           }
         }
-        let text = (await this.transcribe(pcm, this.language(), SEND_PROMPT, this.cwd(), this.keepWords())).trim();
+        let text = (await this.transcribe(cleaned.pcm, this.language(), SEND_PROMPT, this.cwd(), this.keepWords())).trim();
         // A command or wake phrase ("Hey Uma" / "Hi Uma") is whole as heard: never run a duplicate
         // second STT pass (`hearInContext`) or drop it as lone-word noise.
         const wakeId = loadWakeIdentity();

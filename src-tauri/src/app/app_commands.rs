@@ -524,6 +524,7 @@ macro_rules! app_invoke_handler {
             rustpotter_wake::wake_rustpotter_enroll,
             rustpotter_wake::wake_rustpotter_delete,
             rustpotter_wake::wake_rustpotter_check,
+            sonora_audio::voice_sonora_denoise,
             app_log::app_log,
             install_stamp::install_stamp,
             project_logo::save_project_logo,

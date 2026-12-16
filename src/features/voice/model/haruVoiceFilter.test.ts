@@ -1,0 +1,166 @@
+// Copyright (c) 2026-2027 Incord Ai.
+// https://incord.ai
+//
+// SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  clearUserVoiceContext,
+  evaluateVoiceInputForAutoSend,
+  getRecentUserVoiceContext,
+  recordUserVoiceContext,
+  type HaruClassification,
+} from "./haruVoiceFilter";
+
+describe("haruVoiceFilter", () => {
+  beforeEach(() => {
+    clearUserVoiceContext();
+  });
+
+  it("keeps a rolling window of the last 4 user commands per scope", () => {
+    recordUserVoiceContext("fix the login bug", "chat");
+    recordUserVoiceContext("run cargo test", "chat");
+    recordUserVoiceContext("check the harbor score", "chat");
+    recordUserVoiceContext("wire sonora noise suppression", "chat");
+    recordUserVoiceContext("push to github", "chat");
+    expect(getRecentUserVoiceContext("chat")).toEqual([
+      "run cargo test",
+      "check the harbor score",
+      "wire sonora noise suppression",
+      "push to github",
+    ]);
+  });
+
+  it("fast-allows direct assistant addresses, voice commands, and computer-use requests with 0 Haru calls", async () => {
+    const haru = vi.fn(async (): Promise<HaruClassification | null> => ({
+      addressedToAi: false,
+      reason: "side_conversation",
+    }));
+
+    const direct = await evaluateVoiceInputForAutoSend("Hey Uma, what time is it?", {
+      enabled: true,
+      classifyWithHaru: haru,
+    });
+    expect(direct.allow).toBe(true);
+    expect(direct.source).toBe("fast_allow");
+
+    const computerUse = await evaluateVoiceInputForAutoSend("open chrome and go to x.com", {
+      enabled: true,
+      classifyWithHaru: haru,
+    });
+    expect(computerUse.allow).toBe(true);
+    expect(computerUse.reason).toBe("computer_use");
+
+    const voiceCmd = await evaluateVoiceInputForAutoSend("stop listening", {
+      enabled: true,
+      classifyWithHaru: haru,
+    });
+    expect(voiceCmd.allow).toBe(true);
+    expect(voiceCmd.reason).toBe("voice_command");
+
+    expect(haru).not.toHaveBeenCalled();
+  });
+
+  it("fast-holds unmistakable phone calls and room side-conversations without disturbing the AI agent", async () => {
+    const recent = [
+      "check why the harbor test failed",
+      "fix the auditor rule in Inmem",
+      "rebuild watchman linux binary",
+    ];
+    const haru = vi.fn(async (): Promise<HaruClassification | null> => ({
+      addressedToAi: true,
+      reason: "on_topic",
+    }));
+
+    const phone = await evaluateVoiceInputForAutoSend("Hello? Yeah bro I'll call you back in ten minutes", {
+      enabled: true,
+      recentTurns: recent,
+      classifyWithHaru: haru,
+    });
+    expect(phone.allow).toBe(false);
+    expect(phone.reason).toBe("phone_call");
+    expect(phone.source).toBe("fast_hold");
+    expect(phone.label).toContain("phone call");
+
+    const room = await evaluateVoiceInputForAutoSend("Hey honey what's for dinner tonight", {
+      enabled: true,
+      recentTurns: recent,
+      classifyWithHaru: haru,
+    });
+    expect(room.allow).toBe(false);
+    expect(room.reason).toBe("side_conversation");
+    expect(room.source).toBe("fast_hold");
+    expect(haru).not.toHaveBeenCalled();
+  });
+
+  it("fast-allows on-topic follow-ups that overlap with the last 3-4 commands", async () => {
+    const recent = [
+      "check the sonora noise suppression crate",
+      "wire sonora into dictation and rustpotter",
+      "verify the audio denoiser attenuates background noise",
+    ];
+    const haru = vi.fn(async (): Promise<HaruClassification | null> => null);
+
+    const followUp = await evaluateVoiceInputForAutoSend("does sonora noise suppression keep speech clear?", {
+      enabled: true,
+      recentTurns: recent,
+      classifyWithHaru: haru,
+    });
+    expect(followUp.allow).toBe(true);
+    expect(followUp.source).toBe("lexical_overlap");
+    expect(haru).not.toHaveBeenCalled();
+  });
+
+  it("routes ambiguous off-topic speech to local Haru with the last 3-4 turns and holds when Haru flags side talk", async () => {
+    const recent = [
+      "check the Rustpotter threshold",
+      "deploy Watchman to the Mac",
+      "verify the mobile PWA live screen",
+    ];
+    const haru = vi.fn(async (_draft: string, turns: readonly string[]): Promise<HaruClassification | null> => {
+      expect(turns).toEqual(recent);
+      return { addressedToAi: false, reason: "side_conversation" };
+    });
+
+    const decision = await evaluateVoiceInputForAutoSend(
+      "yeah I left the keys near the stairs next to the blue jacket",
+      {
+        enabled: true,
+        recentTurns: recent,
+        classifyWithHaru: haru,
+      },
+    );
+    expect(haru).toHaveBeenCalledTimes(1);
+    expect(decision.allow).toBe(false);
+    expect(decision.source).toBe("haru");
+    expect(decision.reason).toBe("side_conversation");
+  });
+
+  it("allows legitimate new AI questions when Haru classifies addressedToAi=true", async () => {
+    const recent = ["fix the audio denoiser", "run vitest on voice"];
+    const haru = vi.fn(async (): Promise<HaruClassification | null> => ({
+      addressedToAi: true,
+      reason: "new_ai_request",
+    }));
+
+    const decision = await evaluateVoiceInputForAutoSend("what is the capital of Norway?", {
+      enabled: true,
+      recentTurns: recent,
+      classifyWithHaru: haru,
+    });
+    expect(haru).toHaveBeenCalledTimes(1);
+    expect(decision.allow).toBe(true);
+    expect(decision.reason).toBe("new_ai_request");
+  });
+
+  it("fails open cleanly when local Haru is offline or times out", async () => {
+    const haru = vi.fn(async (): Promise<HaruClassification | null> => null);
+    const decision = await evaluateVoiceInputForAutoSend("tell me something interesting about space", {
+      enabled: true,
+      recentTurns: ["check build logs"],
+      classifyWithHaru: haru,
+    });
+    expect(decision.allow).toBe(true);
+    expect(decision.source).toBe("haru_fallback");
+  });
+});

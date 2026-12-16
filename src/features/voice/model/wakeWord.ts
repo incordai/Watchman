@@ -13,6 +13,7 @@
 
 import { openMicrophone, type Capture, type OpenCapture } from "./dictation";
 import { checkRustpotterWakeWord } from "./rustpotterWake";
+import { denoiseVoicePcm } from "./sonoraAudio";
 import { transcribePhrase } from "./voiceEngine";
 import { DEFAULTS, PhraseSegmenter, isNonSpeech, toPcm16 } from "./voiceSegmenter";
 import { likeness, normalisePhrase } from "./voiceCommands";
@@ -499,6 +500,7 @@ export interface WakeWordListenerOptions {
   openCapture?: OpenCapture;
   transcribe?: typeof transcribePhrase;
   checkRustpotter?: typeof checkRustpotterWakeWord;
+  denoisePcm?: typeof denoiseVoicePcm;
 }
 
 /**
@@ -582,9 +584,16 @@ export class WakeWordListener {
     this.inFlight += 1;
     try {
       const id = this.opts.identity?.() ?? loadWakeIdentity();
-      const pcm = toPcm16(samples);
+      const rawPcm = toPcm16(samples);
+      const runDenoise = this.opts.denoisePcm ?? denoiseVoicePcm;
+      const cleaned = await runDenoise(rawPcm).catch(() => ({ pcm: rawPcm, denoised: false }));
+      if (!this.running || this.stopping) return;
+      const pcm = cleaned.pcm;
       const runRustpotter = this.opts.checkRustpotter ?? checkRustpotterWakeWord;
-      const rp = await runRustpotter(pcm, { categories: ["wake"] }).catch(() => null);
+      const rp = await runRustpotter(pcm, {
+        categories: ["wake"],
+        ...(cleaned.denoised ? { skipDenoise: true } : {}),
+      }).catch(() => null);
       if (!this.running || this.stopping) return;
 
       // When at least one local Rustpotter `.rpw` wake word is loaded, Rustpotter gates

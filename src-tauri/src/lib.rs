@@ -52,6 +52,8 @@ mod shutdown_guard;
 pub mod single_app;
 #[path = "app/software.rs"]
 mod software;
+#[path = "app/sonora_audio.rs"]
+mod sonora_audio;
 #[cfg(target_os = "windows")]
 #[path = "app/tray.rs"]
 mod tray;

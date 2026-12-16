@@ -61,11 +61,17 @@ import {
   loadVoicePreferences,
   saveAutoSend,
   saveAutoSendMs,
+  saveHaruVoiceFilter,
   saveLiveWorkNarration,
+  saveNoiseSuppression,
   saveSpokenSend,
   saveWakeWordEnabled,
   subscribeVoicePreferences,
 } from "../model/voicePreferences";
+import {
+  evaluateVoiceInputForAutoSend,
+  recordUserVoiceContext,
+} from "../model/haruVoiceFilter";
 import {
   loadWakeIdentity,
   subscribeWakeIdentity,
@@ -293,6 +299,8 @@ type VoiceHandlers = {
   onText: (text: string) => void;
   onSend?: () => void;
   onAside?: (text: string) => boolean;
+  readDraft?: () => string;
+  clearDraft?: () => void;
 };
 
 type DictationFlowDeps = {
@@ -311,9 +319,12 @@ type DictationFlowDeps = {
   pausedForSpeech: MutableRefObject<boolean>;
   micLevel: MutableRefObject<number>;
   cwdRef: MutableRefObject<string>;
+  dictatedDraftRef: MutableRefObject<string>;
   showSendHold: () => void;
   cancelSend: () => void;
   armSend: () => void;
+  triggerGuardedAutoSend: () => void;
+  clearHeldNotice: () => void;
   updateOwnerTalking: () => void;
   setState: (next: DictationState) => void;
   setAuto: (next: boolean) => void;
@@ -362,6 +373,10 @@ function handleDictationText(text: string, deps: DictationFlowDeps) {
         if (wordLen >= 3) {
           appLog("voice.queue_over_speech_haru", `words=${wordLen}`);
           prewarmQueuedTurn(text);
+          deps.clearHeldNotice();
+          deps.dictatedDraftRef.current = deps.dictatedDraftRef.current
+            ? `${deps.dictatedDraftRef.current} ${text}`
+            : text;
           deps.handlers.current.onText(text);
           deps.unsent.current = true;
           deps.sendWhenDone.current = true;
@@ -450,6 +465,10 @@ function createVoiceRouterInstance(
 ): VoiceRouter {
   return new VoiceRouter({
     write: (text) => {
+      deps.clearHeldNotice();
+      deps.dictatedDraftRef.current = deps.dictatedDraftRef.current
+        ? `${deps.dictatedDraftRef.current} ${text}`
+        : text;
       deps.handlers.current.onText(text);
       deps.unsent.current = true;
     },
@@ -460,6 +479,10 @@ function createVoiceRouterInstance(
         deps.showSendHold();
         return;
       }
+      deps.clearHeldNotice();
+      const sentText = (deps.handlers.current.readDraft?.() || deps.dictatedDraftRef.current).trim();
+      if (sentText) recordUserVoiceContext(sentText);
+      deps.dictatedDraftRef.current = "";
       deps.unsent.current = false;
       deps.handlers.current.onSend?.();
     },
@@ -502,7 +525,7 @@ function handleSpeakingFinished(deps: DictationFlowDeps) {
   if (deps.sendWhenDone.current) {
     deps.sendWhenDone.current = false;
     deps.showSendHold();
-    deps.routerRef.current?.sendNow();
+    deps.triggerGuardedAutoSend();
   } else {
     deps.armSend();
   }
@@ -773,6 +796,22 @@ function VoiceHandsFreePopover({
           }}
         />
       </div>
+      <div className="flex items-center gap-3 px-2 py-1.5">
+        <span className="min-w-0 flex-1 text-[12.5px] text-content/75">Noise suppression (Sonora)</span>
+        <Switch
+          label="Noise suppression (Sonora)"
+          on={prefs.noiseSuppression}
+          onChange={saveNoiseSuppression}
+        />
+      </div>
+      <div className="flex items-center gap-3 px-2 py-1.5">
+        <span className="min-w-0 flex-1 text-[12.5px] text-content/75">Hold phone calls &amp; side talk (Haru)</span>
+        <Switch
+          label="Hold phone calls and side conversations with Haru"
+          on={prefs.haruVoiceFilter}
+          onChange={saveHaruVoiceFilter}
+        />
+      </div>
       <div className="my-1 border-t border-stroke" />
       <div role="group" aria-label="What you can say" data-voice-command-guide="">
         <div className="px-2 pt-1 text-[11px] font-medium text-content/45">What you can say</div>
@@ -938,8 +977,12 @@ function useVoiceSendHold(
   routerRef: MutableRefObject<VoiceRouter | null>,
   voiceModeRef: MutableRefObject<boolean>,
   autoRef: MutableRefObject<boolean>,
+  handlers: MutableRefObject<VoiceHandlers>,
+  dictatedDraftRef: MutableRefObject<string>,
+  scopeRef: MutableRefObject<string | null>,
 ) {
   const sendTimer = useRef<number | null>(null);
+  const filterSeq = useRef(0);
   const unsent = useRef(false);
   const speaking = useRef(false);
   const transcribing = useRef(false);
@@ -948,16 +991,49 @@ function useVoiceSendHold(
   const voiceDoneAt = useRef(0);
   const pausedForSpeech = useRef(false);
   const [sendHold, setSendHold] = useState({ talking: false, queued: false });
+  const [heldNotice, setHeldNotice] = useState<{ label: string } | null>(null);
   const showSendHold = () => setSendHold({ talking: voiceTalking.current, queued: sendWhenDone.current });
+  const clearHeldNotice = () => setHeldNotice(null);
 
   const updateOwnerTalking = () => {
     const handsFree = autoRef.current && voiceModeRef.current && !routerRef.current?.stopped;
     setOwnerTalking(!!handsFree && (speaking.current || transcribing.current || sendTimer.current !== null));
   };
   const cancelSend = () => {
+    filterSeq.current += 1;
     if (sendTimer.current !== null) window.clearTimeout(sendTimer.current);
     sendTimer.current = null;
     updateOwnerTalking();
+  };
+  const triggerGuardedAutoSend = () => {
+    const seq = ++filterSeq.current;
+    unsent.current = false;
+    const draft = (handlers.current.readDraft?.() || dictatedDraftRef.current).trim();
+    const isChatAside = Boolean(routerRef.current?.chat);
+    if (!draft || isChatAside) {
+      routerRef.current?.sendNow();
+      updateOwnerTalking();
+      return;
+    }
+    void evaluateVoiceInputForAutoSend(draft, { scope: scopeRef.current ?? undefined })
+      .then((decision) => {
+        if (filterSeq.current !== seq) return;
+        if (speaking.current || transcribing.current || voiceTalking.current) return;
+        const latestDraft = (handlers.current.readDraft?.() || dictatedDraftRef.current).trim();
+        if (!latestDraft) return;
+        if (decision.allow) {
+          setHeldNotice(null);
+          recordUserVoiceContext(latestDraft, scopeRef.current ?? undefined);
+          dictatedDraftRef.current = "";
+          routerRef.current?.sendNow();
+        } else {
+          // Hold off-topic / phone-call speech inside the input box so the AI agent is never disturbed.
+          setHeldNotice({ label: decision.label ?? "Held — sounds like a side conversation" });
+        }
+      })
+      .finally(() => {
+        if (filterSeq.current === seq) updateOwnerTalking();
+      });
   };
   const armSend = () => {
     cancelSend();
@@ -965,16 +1041,14 @@ function useVoiceSendHold(
     if (transcribing.current || voiceTalking.current || !loadVoicePreferences().autoSend) return;
     sendTimer.current = window.setTimeout(() => {
       sendTimer.current = null;
-      unsent.current = false;
-      routerRef.current?.sendNow();
-      updateOwnerTalking();
+      triggerGuardedAutoSend();
     }, loadVoicePreferences().autoSendMs);
     updateOwnerTalking();
   };
 
   return {
     unsent, speaking, transcribing, voiceTalking, sendWhenDone, voiceDoneAt, pausedForSpeech,
-    sendHold, showSendHold, updateOwnerTalking, cancelSend, armSend,
+    sendHold, heldNotice, clearHeldNotice, showSendHold, updateOwnerTalking, cancelSend, armSend, triggerGuardedAutoSend,
   };
 }
 
@@ -1293,6 +1367,8 @@ type VoiceButtonProps = {
   onText: (text: string) => void;
   onSend?: () => void;
   onAside?: (text: string) => boolean;
+  readDraft?: () => string;
+  clearDraft?: () => void;
   disabled?: boolean;
   sessionId?: string;
   /** Conversation surface this composer belongs to (`"chat"` or `"station:<id>"`), for hands-free auto-follow. */
@@ -1303,6 +1379,7 @@ type VoiceButtonProps = {
 
 function useVoicePipeline({
   cwd,
+  scopeKey,
   auto,
   voiceModeRef,
   asleepRef,
@@ -1312,6 +1389,7 @@ function useVoicePipeline({
   setVoiceError,
 }: {
   cwd: string;
+  scopeKey: string | null;
   auto: boolean;
   voiceModeRef: MutableRefObject<boolean>;
   asleepRef: MutableRefObject<boolean>;
@@ -1322,25 +1400,28 @@ function useVoicePipeline({
 }) {
   const cwdRef = useRef(cwd);
   cwdRef.current = cwd;
+  const scopeKeyRef = useRef<string | null>(scopeKey);
+  scopeKeyRef.current = scopeKey;
+  const dictatedDraftRef = useRef("");
   const autoRef = useRef(false);
   autoRef.current = auto;
   const micLevel = useRef(0);
   const routerRef = useRef<VoiceRouter | null>(null);
   const dictationRef = useRef<Dictation | null>(null);
   const commandRef = useRef<(command: VoiceCommand, heard: string) => boolean>(() => false);
-  const hold = useVoiceSendHold(routerRef, voiceModeRef, autoRef);
+  const hold = useVoiceSendHold(routerRef, voiceModeRef, autoRef, handlers, dictatedDraftRef, scopeKeyRef);
   const flowDeps: DictationFlowDeps = {
-    handlers, routerRef, dictationRef, voiceModeRef, autoRef, asleepRef, micLevel, cwdRef,
+    handlers, routerRef, dictationRef, voiceModeRef, autoRef, asleepRef, micLevel, cwdRef, dictatedDraftRef,
     ...hold, setState, setAuto, setVoiceError,
   };
   if (!routerRef.current) routerRef.current = createVoiceRouterInstance(flowDeps, commandRef);
   if (!dictationRef.current) dictationRef.current = createVoiceDictation(flowDeps);
   useSpeakingHoldSubscription(flowDeps);
-  return { autoRef, micLevel, routerRef, dictationRef, commandRef, hold };
+  return { autoRef, micLevel, routerRef, dictationRef, commandRef, hold, dictatedDraftRef };
 }
 
 export function VoiceButton(props: VoiceButtonProps) {
-  const { onText, onSend, onAside, disabled = false, busy = false, sessionId, voiceScope, cwd = "" } = props;
+  const { onText, onSend, onAside, readDraft, clearDraft, disabled = false, busy = false, sessionId, voiceScope, cwd = "" } = props;
   const status = useVoiceStatus();
   const prefs = JSON.parse(useSyncExternalStore(subscribeVoicePreferences, prefsSnapshot, prefsSnapshot)) as VoicePrefs;
   const surface = useSyncExternalStore(subscribeActiveVoiceSurface, activeVoiceSurface, activeVoiceSurface);
@@ -1369,9 +1450,19 @@ export function VoiceButton(props: VoiceButtonProps) {
   const { asleep, sendCharacterAway, resetCharacterAway } = useCharacterSleepState(voiceModeRef, busy);
   const asleepRef = useRef(false);
   asleepRef.current = asleep;
-  const handlers = useRef<VoiceHandlers>({ onText, onSend, onAside });
-  handlers.current = { onText, onSend, onAside };
-  const pipe = useVoicePipeline({ cwd, auto, voiceModeRef, asleepRef, handlers, setState, setAuto, setVoiceError });
+  const handlers = useRef<VoiceHandlers>({ onText, onSend, onAside, readDraft, clearDraft });
+  handlers.current = { onText, onSend, onAside, readDraft, clearDraft };
+  const pipe = useVoicePipeline({
+    cwd,
+    scopeKey: resolvedScope ?? sessionId ?? null,
+    auto,
+    voiceModeRef,
+    asleepRef,
+    handlers,
+    setState,
+    setAuto,
+    setVoiceError,
+  });
 
   const ready = voiceReady(status);
   const listening = state !== "idle";
@@ -1439,6 +1530,41 @@ export function VoiceButton(props: VoiceButtonProps) {
         onToggleMenu={() => setMenuOpen((open) => !open)}
       />
       {menuOpen ? <VoiceHandsFreePopover anchor={menuAnchor} prefs={prefs} onDismiss={() => setMenuOpen(false)} /> : null}
+      {pipe.hold.heldNotice ? (
+        <div
+          role="status"
+          data-haru-voice-held=""
+          className="absolute right-0 bottom-full z-30 mb-2 flex items-center gap-2 rounded-lg border border-amber-400/35 bg-surface px-2.5 py-1.5 text-[11.5px] whitespace-nowrap text-content shadow-lg"
+        >
+          <span className="size-1.5 shrink-0 rounded-full bg-amber-400" />
+          <span className="text-content/85">{pipe.hold.heldNotice.label}</span>
+          <button
+            type="button"
+            onMouseDown={keepFocus}
+            onClick={() => {
+              pipe.hold.clearHeldNotice();
+              pipe.routerRef.current?.sendNow();
+            }}
+            className="rounded bg-accent/15 px-1.5 py-0.5 text-[11px] font-medium text-accent transition-colors hover:bg-accent/25"
+          >
+            Send anyway
+          </button>
+          <button
+            type="button"
+            onMouseDown={keepFocus}
+            onClick={() => {
+              pipe.hold.clearHeldNotice();
+              pipe.hold.cancelSend();
+              pipe.hold.unsent.current = false;
+              pipe.dictatedDraftRef.current = "";
+              handlers.current.clearDraft?.();
+            }}
+            className="rounded px-1.5 py-0.5 text-[11px] text-content/60 transition-colors hover:bg-content/10 hover:text-content"
+          >
+            Clear
+          </button>
+        </div>
+      ) : null}
       {voiceMode && !(umaLiveActive && resolvedScope === CHAT_VOICE_SCOPE) ? (
         <VoiceMode
           shown={panelShown}

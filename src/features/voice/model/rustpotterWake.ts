@@ -114,6 +114,7 @@ export async function checkRustpotterWakeWord(
   options?: {
     threshold?: number;
     categories?: RustpotterCategory[];
+    skipDenoise?: boolean;
   },
 ): Promise<RustpotterWakeCheckResult | null> {
   if (isWebClient()) return null;
@@ -122,6 +123,7 @@ export async function checkRustpotterWakeWord(
       pcmI16B64: pcmBytesToBase64(pcmBytes),
       ...(typeof options?.threshold === "number" ? { threshold: options.threshold } : {}),
       ...(options?.categories?.length ? { categories: options.categories } : {}),
+      ...(typeof options?.skipDenoise === "boolean" ? { skipDenoise: options.skipDenoise } : {}),
     });
     return res && typeof res.detected === "boolean" ? res : null;
   } catch {

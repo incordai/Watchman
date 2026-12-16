@@ -47,6 +47,8 @@ png = "0.18"
 rustpotter = "3.0.2"
 # Pin `half` below 2.5 so `rustpotter` -> `candle-core 0.2.2` keeps `rand_distr 0.4` trait impls.
 half = ">=2.3, <2.5"
+# Pure-Rust WebRTC Audio Processing (High-Pass + Noise Suppression + AGC2 + AEC3, BSD-3-Clause).
+sonora = "0.3.0"
 # The runtime API's WebSocket transport (runtime/ws.rs). Sync, to match the
 # thread-based server; handshake only, no TLS (remote access is TLS at a proxy).
 tungstenite = { version = "=0.30.0", default-features = false, features = ["handshake"] }

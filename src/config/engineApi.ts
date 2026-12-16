@@ -583,6 +583,13 @@ export const ENGINE_API = {
     approveMerge: (teamId: string) => `/v1/memory/p2p/teams/${enc(teamId)}/merge/approve`,
   },
 
+  /* Local Haru / Mini-LLM endpoints on the engine (engine `models/local_model.rs`). */
+  llm: {
+    status: "/v1/memory/llm/status",
+    chatCompletions: "/v1/memory/llm/chat/completions",
+    generate: "/v1/memory/llm/generate",
+  },
+
   /* Speech to text; see features/voice/model/voiceEngine.ts. */
   voice: {
     status: "/v1/memory/stt/status",

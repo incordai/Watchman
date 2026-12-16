@@ -511,7 +511,8 @@ pub(crate) fn wake_rustpotter_enroll(
         let wav = if raw.starts_with(b"RIFF") {
             raw
         } else {
-            pcm16_le_to_wav(&raw, SAMPLE_RATE)
+            let denoised = crate::sonora_audio::denoise_pcm16_le(&raw).unwrap_or(raw);
+            pcm16_le_to_wav(&denoised, SAMPLE_RATE)
         };
         wav_map.insert(format!("sample_{}.wav", idx + 1), wav);
     }
@@ -581,10 +582,16 @@ pub(crate) fn wake_rustpotter_check(
     pcm_i16_b64: String,
     threshold: Option<f32>,
     categories: Option<Vec<String>>,
+    skip_denoise: Option<bool>,
 ) -> Result<WakeRustpotterCheckResult, String> {
     let raw = B64
         .decode(pcm_i16_b64.trim())
         .map_err(|e| format!("invalid PCM base64: {e}"))?;
+    let pcm = if skip_denoise.unwrap_or(false) {
+        raw
+    } else {
+        crate::sonora_audio::denoise_pcm16_le(&raw).unwrap_or(raw)
+    };
     let mut state = engine_lock()
         .lock()
         .map_err(|_| "wake engine mutex poisoned".to_string())?;
@@ -592,7 +599,7 @@ pub(crate) fn wake_rustpotter_check(
         let _ = reload_engine_locked(&mut state, threshold);
     }
     let cats_slice = categories.as_deref();
-    Ok(run_check_on_state(&mut state, &raw, cats_slice))
+    Ok(run_check_on_state(&mut state, &pcm, cats_slice))
 }
 
 #[cfg(test)]
