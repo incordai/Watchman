@@ -208,6 +208,7 @@ export function mergeKnown(
   previous: readonly PermissionEntry[] | null,
   fresh: readonly PermissionEntry[],
 ): PermissionEntry[] {
+  if (!Array.isArray(fresh)) return previous ? [...previous] : [];
   return fresh.map((entry) => {
     if (entry.state !== "unknown") return entry;
     const before = previous?.find((p) => p.kind === entry.kind);

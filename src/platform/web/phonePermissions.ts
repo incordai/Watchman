@@ -28,15 +28,61 @@ export interface PhonePermissions {
   notifications: Permission;
   microphone: Permission;
   camera: Permission;
+  audio: Permission;
+}
+
+const VOICE_AUDIO_UNLOCKED_KEY = "watchman.phonePermissions.audioUnlocked";
+
+function audioPermission(): Permission {
+  if (typeof window === "undefined") return "unsupported";
+  const AudioCtx =
+    window.AudioContext ??
+    (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+  if (!AudioCtx) return "unsupported";
+  try {
+    return sessionStorage.getItem(VOICE_AUDIO_UNLOCKED_KEY) === "1" ? "granted" : "default";
+  } catch {
+    return "default";
+  }
+}
+
+/** Unlocks speaker audio playback for TTS and Live calls directly from a user tap (never opens another page). */
+export async function unlockVoiceAudio(): Promise<Permission> {
+  if (typeof window === "undefined") return "unsupported";
+  const AudioCtx =
+    window.AudioContext ??
+    (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+  if (!AudioCtx) return "unsupported";
+  try {
+    const ctx = new AudioCtx();
+    if (ctx.state === "suspended") {
+      await ctx.resume().catch(() => undefined);
+    }
+    const buf = ctx.createBuffer(1, 1, 22050);
+    const src = ctx.createBufferSource();
+    src.buffer = buf;
+    src.connect(ctx.destination);
+    src.start(0);
+    await ctx.close().catch(() => undefined);
+    try {
+      sessionStorage.setItem(VOICE_AUDIO_UNLOCKED_KEY, "1");
+    } catch {
+      // Ignore storage errors in restricted browsing modes.
+    }
+    return "granted";
+  } catch {
+    return "default";
+  }
 }
 
 /** An iPhone or iPad: Web Push only reaches an app added to the Home Screen. */
 function appleMobile(): boolean {
-  const ua = navigator.userAgent;
-  return /iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1);
+  const ua = typeof navigator !== "undefined" ? navigator.userAgent : "";
+  return /iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && (navigator.maxTouchPoints ?? 0) > 1);
 }
 
 function installed(): boolean {
+  if (typeof window === "undefined") return false;
   return (
     window.matchMedia?.("(display-mode: standalone)")?.matches === true ||
     (navigator as { standalone?: boolean }).standalone === true
@@ -44,14 +90,16 @@ function installed(): boolean {
 }
 
 export function notificationPermission(): Permission {
+  if (typeof window === "undefined" || typeof navigator === "undefined") return "unsupported";
   const pushable = "Notification" in window && "PushManager" in window && "serviceWorker" in navigator;
   if (!pushable) return appleMobile() && !installed() ? "install-first" : "unsupported";
-  return Notification.permission as Permission;
+  return (Notification.permission as Permission) ?? "default";
 }
 
 async function devicePermission(name: "microphone" | "camera"): Promise<Permission> {
-  if (!navigator.mediaDevices?.getUserMedia) return "unsupported";
+  if (typeof navigator === "undefined" || !navigator.mediaDevices?.getUserMedia) return "unsupported";
   try {
+    if (!navigator.permissions?.query) return "default";
     const status = await navigator.permissions.query({ name: name as PermissionName });
     return status.state === "prompt" ? "default" : (status.state as Permission);
   } catch {
@@ -62,19 +110,37 @@ async function devicePermission(name: "microphone" | "camera"): Promise<Permissi
 
 export async function readPermissions(): Promise<PhonePermissions> {
   const [microphone, camera] = await Promise.all([devicePermission("microphone"), devicePermission("camera")]);
-  return { notifications: notificationPermission(), microphone, camera };
+  return { notifications: notificationPermission(), microphone, camera, audio: audioPermission() };
 }
 
 /** Asks for the microphone or camera (from a tap), and lets go of it at once. */
 export async function askDevice(kind: "microphone" | "camera"): Promise<Permission> {
-  if (!navigator.mediaDevices?.getUserMedia) return "unsupported";
+  if (typeof navigator === "undefined" || !navigator.mediaDevices?.getUserMedia) return "unsupported";
   try {
-    const stream = await navigator.mediaDevices.getUserMedia(kind === "microphone" ? { audio: true } : { video: true });
+    const stream = await navigator.mediaDevices.getUserMedia(
+      kind === "microphone" ? { audio: true } : { video: { facingMode: "user" } },
+    );
     stream.getTracks().forEach((track) => track.stop());
     return "granted";
   } catch (reason) {
     const name = (reason as { name?: string } | null)?.name;
     return name === "NotAllowedError" || name === "SecurityError" ? "denied" : "default";
+  }
+}
+
+/** Requests both microphone and camera in one user-tap gesture inside the app (never opens an external browser). */
+export async function askCameraAndMic(): Promise<{ microphone: Permission; camera: Permission }> {
+  if (typeof navigator === "undefined" || !navigator.mediaDevices?.getUserMedia) {
+    return { microphone: "unsupported", camera: "unsupported" };
+  }
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: { facingMode: "user" } });
+    stream.getTracks().forEach((track) => track.stop());
+    return { microphone: "granted", camera: "granted" };
+  } catch {
+    const microphone = await askDevice("microphone");
+    const camera = await askDevice("camera");
+    return { microphone, camera };
   }
 }
 

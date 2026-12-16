@@ -375,10 +375,13 @@ export function useSpeechVoices(): string[] {
   const [voices, setVoices] = useState<string[]>(speechVoices);
   useEffect(() => {
     if (!speechAvailable()) return;
+    const synth = typeof window !== "undefined" ? window.speechSynthesis : null;
+    if (!synth) return;
     const update = () => setVoices(speechVoices());
-    window.speechSynthesis.addEventListener("voiceschanged", update);
     update();
-    return () => window.speechSynthesis.removeEventListener("voiceschanged", update);
+    if (typeof synth.addEventListener !== "function") return;
+    synth.addEventListener("voiceschanged", update);
+    return () => synth.removeEventListener?.("voiceschanged", update);
   }, []);
   return voices;
 }

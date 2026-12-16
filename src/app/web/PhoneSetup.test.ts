@@ -13,14 +13,18 @@ const web = { client: true };
 vi.mock("../../platform/web/mode", () => ({ isWebClient: () => web.client }));
 
 const permissions: { now: PhonePermissions } = {
-  now: { notifications: "default", microphone: "granted", camera: "default" },
+  now: { notifications: "default", microphone: "granted", camera: "default", audio: "default" },
 };
 const askDevice = vi.fn((_kind: string) => Promise.resolve("granted"));
+const askCameraAndMic = vi.fn(() => Promise.resolve({ microphone: "granted", camera: "granted" }));
+const unlockVoiceAudio = vi.fn(() => Promise.resolve("granted"));
 const enableNotifications = vi.fn(() => Promise.resolve("granted"));
 const renewPush = vi.fn(() => Promise.resolve());
 vi.mock("../../platform/web/phonePermissions", () => ({
   readPermissions: () => Promise.resolve(permissions.now),
   askDevice: (kind: string) => askDevice(kind),
+  askCameraAndMic: () => askCameraAndMic(),
+  unlockVoiceAudio: () => unlockVoiceAudio(),
   enableNotifications: () => enableNotifications(),
   renewPush: () => renewPush(),
 }));
@@ -34,8 +38,10 @@ beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   localStorage.clear();
   web.client = true;
-  permissions.now = { notifications: "default", microphone: "granted", camera: "default" };
+  permissions.now = { notifications: "default", microphone: "granted", camera: "default", audio: "default" };
   askDevice.mockClear();
+  askCameraAndMic.mockClear();
+  unlockVoiceAudio.mockClear();
   enableNotifications.mockClear();
   renewPush.mockClear();
   container = document.createElement("div");
@@ -90,7 +96,7 @@ describe("Set up this phone", () => {
   });
 
   it("doesn't come up when everything is answered", async () => {
-    permissions.now = { notifications: "granted", microphone: "granted", camera: "denied" };
+    permissions.now = { notifications: "granted", microphone: "granted", camera: "denied", audio: "granted" };
     await mount();
     expect(sheet()).toBeNull();
   });

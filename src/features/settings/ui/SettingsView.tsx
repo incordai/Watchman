@@ -3,7 +3,7 @@
 //
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { Component, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { worksHere } from "../../../platform/web/surface";
 import { isPhoneMode } from "../../../app/mobile/phoneLayout";
 import { Eye, EyeOff, RotateCcw } from "../../../shared/ui/icons";
@@ -209,6 +209,42 @@ function SettingsHeaderBar({
   );
 }
 
+class SettingsSectionBoundary extends Component<
+  { section: SettingsSectionId; children: ReactNode },
+  { error: Error | null }
+> {
+  state: { error: Error | null } = { error: null };
+
+  static getDerivedStateFromError(error: unknown) {
+    return { error: error instanceof Error ? error : new Error(String(error)) };
+  }
+
+  componentDidUpdate(prevProps: { section: SettingsSectionId }) {
+    if (prevProps.section !== this.props.section && this.state.error) {
+      this.setState({ error: null });
+    }
+  }
+
+  render() {
+    if (this.state.error) {
+      return (
+        <div role="alert" className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-4 text-[13px] text-content">
+          <div className="font-semibold">Couldn&apos;t display this Settings section</div>
+          <p className="mt-1 text-[12px] text-content/70">{this.state.error.message}</p>
+          <button
+            type="button"
+            onClick={() => this.setState({ error: null })}
+            className="mt-3 rounded-lg border border-content/15 px-3 py-1.5 text-[12px] text-content hover:bg-content/10"
+          >
+            Try again
+          </button>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
+
 export function SettingsView(props: Props) {
   const {
     section: asked, anchor = null, notificationProjectPath = null,
@@ -248,26 +284,28 @@ export function SettingsView(props: Props) {
         setHeaderSlot={setHeaderSlot}
       />
       <SettingsHeaderSlot.Provider value={headerSlot}>
-        {fullBleedPage ?? (
-          <RevealedSetting.Provider value={revealed}>
-            <div ref={lockOverscroll} className="@container/settings min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-none">
-              <div className="mx-auto w-full max-w-5xl px-4 py-5 pb-16 @min-[560px]/settings:px-8 @min-[560px]/settings:py-8">
-                {renderWorkspaceSettingsSection({
-                  section, appearance, cwd, recents, sessions, liveSessions,
-                  onRemoveWorktree, onCheckWorktreeRemoval, onDeleteWorktreeSessions,
-                  onOpenSession, onArchiveSession, onDeleteSession,
-                  onRestoreProject, onDeleteProject, onOpenWhatsNew,
-                }) ??
-                  renderIntegrationSettingsSection({
-                    section, cwd, recents, notificationProjectPath,
-                    notificationSettingsRequest, onSelectSection,
-                    secretsProjectPath,
-                    onOpenProjectSecrets: handleOpenProjectSecrets,
-                  })}
+        <SettingsSectionBoundary section={section}>
+          {fullBleedPage ?? (
+            <RevealedSetting.Provider value={revealed}>
+              <div ref={lockOverscroll} className="@container/settings min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-none">
+                <div className="mx-auto w-full max-w-5xl px-4 py-5 pb-16 @min-[560px]/settings:px-8 @min-[560px]/settings:py-8">
+                  {renderWorkspaceSettingsSection({
+                    section, appearance, cwd, recents, sessions, liveSessions,
+                    onRemoveWorktree, onCheckWorktreeRemoval, onDeleteWorktreeSessions,
+                    onOpenSession, onArchiveSession, onDeleteSession,
+                    onRestoreProject, onDeleteProject, onOpenWhatsNew,
+                  }) ??
+                    renderIntegrationSettingsSection({
+                      section, cwd, recents, notificationProjectPath,
+                      notificationSettingsRequest, onSelectSection,
+                      secretsProjectPath,
+                      onOpenProjectSecrets: handleOpenProjectSecrets,
+                    })}
+                </div>
               </div>
-            </div>
-          </RevealedSetting.Provider>
-        )}
+            </RevealedSetting.Provider>
+          )}
+        </SettingsSectionBoundary>
       </SettingsHeaderSlot.Provider>
       <VoiceHelpBlob pageId={`settings/${section}`} variant="floating" onNavigateSetting={onReveal} />
     </div>

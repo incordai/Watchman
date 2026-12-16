@@ -81,14 +81,17 @@ function setSpeaking(next: boolean) {
 }
 
 function synth(): SpeechSynthesis | null {
-  return typeof window !== "undefined" && "speechSynthesis" in window ? window.speechSynthesis : null;
+  if (typeof window === "undefined") return null;
+  const s = window.speechSynthesis;
+  return s && typeof s.getVoices === "function" ? s : null;
 }
 
 export const speechAvailable = () => synth() !== null;
 
 /** The voices this machine can speak with, by name. */
 export function speechVoices(): string[] {
-  return synth()?.getVoices().map((voice) => voice.name) ?? [];
+  const list = synth()?.getVoices?.();
+  return Array.isArray(list) ? list.map((voice) => voice.name) : [];
 }
 
 /**
@@ -224,7 +227,7 @@ function speakWithSystem(chunks: string[], mine: number, options: SpeakOptions, 
     return Promise.resolve();
   }
   const voice = options.voiceName
-    ? engine.getVoices().find((candidate) => candidate.name === options.voiceName)
+    ? (engine.getVoices?.() ?? []).find((candidate) => candidate.name === options.voiceName)
     : undefined;
   setSpeaking(true);
   return new Promise<void>((resolve) => {
@@ -741,7 +744,7 @@ export function sayEffect(text: string, voiceName?: string, lang?: string): { do
   const engine = synth();
   if (!engine) return { done: Promise.resolve(), stop: () => undefined };
   const utterance = new SpeechSynthesisUtterance(text);
-  const voice = voiceName ? engine.getVoices().find((candidate) => candidate.name === voiceName) : undefined;
+  const voice = voiceName ? (engine.getVoices?.() ?? []).find((candidate) => candidate.name === voiceName) : undefined;
   if (voice) utterance.voice = voice;
   if (lang) utterance.lang = lang;
   const done = new Promise<void>((resolve) => {

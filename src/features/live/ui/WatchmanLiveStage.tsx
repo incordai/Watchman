@@ -25,7 +25,9 @@ import {
 } from "../../../shared/ui/icons";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { isPhoneMode } from "../../../app/mobile/phoneLayout";
+import { PhonePermissionRows } from "../../../app/web/PhoneSetup";
 import { isWebClient } from "../../../platform/web/mode";
+import { readPermissions } from "../../../platform/web/phonePermissions";
 import { appLog } from "../../../shared/appLog";
 import {
   computeLiveGridLayout,
@@ -320,6 +322,10 @@ export function WatchmanLiveStage({
         : umaState;
   const [camOn, setCamOn] = useState(false);
   const [cameraFacing, setCameraFacing] = useState<"user" | "environment">("user");
+  const [cameraDevices, setCameraDevices] = useState<MediaDeviceInfo[]>([]);
+  const [selectedCameraId, setSelectedCameraId] = useState<string>("");
+  const [cameraPickerOpen, setCameraPickerOpen] = useState(false);
+  const [mobilePermPromptOpen, setMobilePermPromptOpen] = useState(false);
   const canShareScreen =
     !isWebClient() ||
     (typeof navigator !== "undefined" && typeof navigator.mediaDevices?.getDisplayMedia === "function");
@@ -683,8 +689,19 @@ export function WatchmanLiveStage({
     };
   }, [desktopScreenOn, desktopSourceId]);
 
+  const refreshCameraDevices = useCallback(async () => {
+    if (typeof navigator === "undefined" || !navigator.mediaDevices?.enumerateDevices) return;
+    try {
+      const devices = await navigator.mediaDevices.enumerateDevices();
+      setCameraDevices(devices.filter((d) => d.kind === "videoinput"));
+    } catch {
+      // Ignore device enumeration errors before camera permission is granted.
+    }
+  }, []);
+
   // Auto-turn on Camera ("me") by default when entering Uma Live so Uma sees the user immediately!
-  // Uses the DOM-mounted `<video ref={camVideoRef}>` element so macOS WKWebView always decodes live frames.
+  // On mobile/web (`isWebClient()`), check permissions first and show the in-app Allow checklist
+  // instead of silently failing or navigating away from the app.
   const autoCamStartedRef = useRef(false);
   useEffect(() => {
     if (mode !== "uma" || autoCamStartedRef.current) return;
@@ -693,8 +710,19 @@ export function WatchmanLiveStage({
     let cancelled = false;
     void (async () => {
       try {
+        if (isWebClient()) {
+          const perms = await readPermissions();
+          if (cancelled) return;
+          if (perms.camera !== "granted") {
+            setMobilePermPromptOpen(true);
+            return;
+          }
+        }
+        const videoConstraints = isMobileStageRef.current
+          ? { width: { ideal: 720 }, height: { ideal: 1280 }, facingMode: "user" }
+          : { width: { ideal: 960 }, height: { ideal: 720 }, facingMode: "user" };
         const stream = await navigator.mediaDevices.getUserMedia({
-          video: { width: { ideal: 960 }, height: { ideal: 720 }, facingMode: "user" },
+          video: videoConstraints,
         });
         if (cancelled) {
           stream.getTracks().forEach((t) => t.stop());
@@ -710,12 +738,17 @@ export function WatchmanLiveStage({
         }
         camStreamRef.current = stream;
         setCamOn(true);
+        const activeId = stream.getVideoTracks()[0]?.getSettings?.().deviceId;
+        if (activeId) setSelectedCameraId(activeId);
+        void refreshCameraDevices();
         appLog("live.camera", `auto_started w=${video.videoWidth} h=${video.videoHeight} ready=${video.readyState}`);
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
         appLog("live.camera", `auto_start_failed error=${msg}`);
         if (!cancelled) {
-          if (!isWebClient() && /not\s*allowed|denied|permission/i.test(msg)) {
+          if (isWebClient()) {
+            setMobilePermPromptOpen(true);
+          } else if (/not\s*allowed|denied|permission/i.test(msg)) {
             void requestPermission("camera").catch(() => undefined);
             setBlockedPermission("camera");
             setMediaError("Camera not allowed — grant access in Privacy › Camera, then tap Camera.");
@@ -728,7 +761,7 @@ export function WatchmanLiveStage({
     return () => {
       cancelled = true;
     };
-  }, [mode]);
+  }, [mode, refreshCameraDevices]);
 
   // Register real-time Live Vision frame provider for Uma (zero recording required!).
   // PRIORITY ORDER:
@@ -1465,7 +1498,9 @@ export function WatchmanLiveStage({
       setMicOn(true);
     } catch (err) {
       const msg = err instanceof Error ? err.message : "Microphone permission denied";
-      if (!isWebClient() && /not\s*allowed|denied|permission/i.test(msg)) {
+      if (isWebClient()) {
+        setMobilePermPromptOpen(true);
+      } else if (/not\s*allowed|denied|permission/i.test(msg)) {
         void requestPermission("microphone").catch(() => undefined);
         setBlockedPermission("microphone");
         setMediaError("Microphone not allowed — grant access in Settings, then retry.");
@@ -1475,12 +1510,16 @@ export function WatchmanLiveStage({
     }
   };
 
-  const startCameraWithFacing = async (facing: "user" | "environment") => {
-    const portraitConstraints = isMobileStageRef.current
-      ? { width: { ideal: 720 }, height: { ideal: 1280 }, facingMode: facing }
-      : { width: { ideal: 960 }, height: { ideal: 720 }, facingMode: facing };
+  const startCameraWithOptions = async (opts: { facing?: "user" | "environment"; deviceId?: string }) => {
+    const facing = opts.facing ?? cameraFacing;
+    const baseDims = isMobileStageRef.current
+      ? { width: { ideal: 720 }, height: { ideal: 1280 } }
+      : { width: { ideal: 960 }, height: { ideal: 720 } };
+    const videoConstraints: MediaTrackConstraints = opts.deviceId
+      ? { ...baseDims, deviceId: { exact: opts.deviceId } }
+      : { ...baseDims, facingMode: facing };
     const stream = await navigator.mediaDevices.getUserMedia({
-      video: portraitConstraints,
+      video: videoConstraints,
     });
     const video = camVideoRef.current ?? document.createElement("video");
     camVideoRef.current = video;
@@ -1489,6 +1528,10 @@ export function WatchmanLiveStage({
     camStreamRef.current = stream;
     setCamOn(true);
     setCameraFacing(facing);
+    const activeId = stream.getVideoTracks()[0]?.getSettings?.().deviceId ?? opts.deviceId ?? "";
+    setSelectedCameraId(activeId);
+    setMobilePermPromptOpen(false);
+    void refreshCameraDevices();
     appLog("live.camera", `manual_started facing=${facing} w=${video.videoWidth} h=${video.videoHeight} ready=${video.readyState}`);
   };
 
@@ -1500,14 +1543,17 @@ export function WatchmanLiveStage({
       camStreamRef.current = null;
       if (camVideoRef.current) camVideoRef.current.srcObject = null;
       setCamOn(false);
+      setCameraPickerOpen(false);
       return;
     }
     try {
-      await startCameraWithFacing(cameraFacing);
+      await startCameraWithOptions({ facing: cameraFacing, deviceId: selectedCameraId || undefined });
     } catch (err) {
       const msg = err instanceof Error ? err.message : "Camera permission denied";
       appLog("live.camera", `manual_failed error=${msg}`);
-      if (!isWebClient() && /not\s*allowed|denied|permission/i.test(msg)) {
+      if (isWebClient()) {
+        setMobilePermPromptOpen(true);
+      } else if (/not\s*allowed|denied|permission/i.test(msg)) {
         void requestPermission("camera").catch(() => undefined);
         setBlockedPermission("camera");
         setMediaError("Camera not allowed — grant access in Privacy › Camera, then retry.");
@@ -1518,13 +1564,30 @@ export function WatchmanLiveStage({
   };
 
   const flipMobileCamera = async () => {
-    if (!camOn) return;
     setMediaError(null);
     const nextFacing = cameraFacing === "user" ? "environment" : "user";
     try {
-      await startCameraWithFacing(nextFacing);
+      await startCameraWithOptions({ facing: nextFacing });
+      setCameraPickerOpen(false);
     } catch (err) {
       const msg = err instanceof Error ? err.message : "Could not switch camera";
+      if (isWebClient()) {
+        setMobilePermPromptOpen(true);
+      } else {
+        setMediaError(msg);
+      }
+    }
+  };
+
+  const selectCameraDevice = async (deviceId: string) => {
+    setMediaError(null);
+    try {
+      const match = cameraDevices.find((d) => d.deviceId === deviceId);
+      const inferredFacing = /back|rear|environment/i.test(match?.label ?? "") ? "environment" : "user";
+      await startCameraWithOptions({ deviceId, facing: inferredFacing });
+      setCameraPickerOpen(false);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Could not open selected camera";
       setMediaError(msg);
     }
   };
@@ -2211,8 +2274,8 @@ export function WatchmanLiveStage({
         </div>
       ) : null}
 
-      {/* Floating status / permission banner cleanly above bottom bar */}
-      {(decodeStatus || mediaError) ? (
+      {/* Floating status / permission banner cleanly above bottom bar (desktop only; mobile uses symbol badge + in-app sheet) */}
+      {(decodeStatus || (mediaError && !isMobileStage)) ? (
         <div className="pointer-events-none absolute inset-x-0 bottom-14 z-20 flex justify-center px-4">
           <div
             className={`pointer-events-auto flex max-w-[60%] items-center gap-2 rounded-lg border px-2.5 py-1 text-[11px] backdrop-blur-md ${
@@ -2222,7 +2285,7 @@ export function WatchmanLiveStage({
             }`}
           >
             <span className="truncate">{mediaError || decodeStatus}</span>
-            {mediaError && blockedPermission ? (
+            {mediaError && blockedPermission && !isWebClient() ? (
               <button
                 type="button"
                 onClick={() => void openPermissionSettings(blockedPermission).catch(() => undefined)}
@@ -2231,6 +2294,103 @@ export function WatchmanLiveStage({
                 Open Settings
               </button>
             ) : null}
+          </div>
+        </div>
+      ) : null}
+
+      {/* In-app Mobile Permissions Allow List (never opens an external browser or leaves Watchman) */}
+      {mobilePermPromptOpen && isWebClient() ? (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Allow Live permissions"
+          data-live-mobile-permissions="true"
+          onPointerDown={(e) => e.stopPropagation()}
+          className="pointer-events-auto absolute inset-0 z-40 flex items-center justify-center bg-black/75 p-3 backdrop-blur-md"
+        >
+          <div className="w-full max-w-sm rounded-2xl border border-white/15 bg-[#0e1015]/95 p-4 text-white shadow-2xl">
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <h3 className="text-[14px] font-semibold text-white">Allow Live permissions</h3>
+                <p className="mt-0.5 text-[11.5px] text-white/60">
+                  Allow camera, microphone, and voice audio directly inside Watchman.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setMobilePermPromptOpen(false)}
+                aria-label="Close permissions dialog"
+                className="grid h-7 w-7 shrink-0 place-items-center rounded-md text-white/60 hover:bg-white/10 hover:text-white"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="mt-2 max-h-[55vh] overflow-y-auto">
+              <PhonePermissionRows
+                compact
+                onChange={(next) => {
+                  if (next?.camera === "granted" && !camOn) {
+                    void startCameraWithOptions({ facing: cameraFacing }).catch(() => undefined);
+                  }
+                }}
+              />
+            </div>
+            <button
+              type="button"
+              onClick={() => setMobilePermPromptOpen(false)}
+              className="mt-3 w-full rounded-xl border border-white/15 py-2 text-[12px] text-white/80 hover:bg-white/10"
+            >
+              Continue to Live
+            </button>
+          </div>
+        </div>
+      ) : null}
+
+      {/* Mobile Camera Picker Popup (Front / Back / External cameras) */}
+      {cameraPickerOpen ? (
+        <div
+          role="dialog"
+          aria-label="Choose camera"
+          data-live-camera-popup="true"
+          onPointerDown={(e) => e.stopPropagation()}
+          className="pointer-events-auto absolute right-12 top-1/2 z-40 w-[230px] max-w-[calc(100%-4rem)] -translate-y-1/2 rounded-xl border border-white/15 bg-[#0e1015]/95 p-2.5 text-white shadow-2xl backdrop-blur-xl"
+        >
+          <div className="mb-2 flex items-center justify-between px-1">
+            <span className="text-[11.5px] font-semibold text-white/90">Camera options</span>
+            <button
+              type="button"
+              onClick={() => setCameraPickerOpen(false)}
+              aria-label="Close camera options"
+              className="rounded p-0.5 text-white/55 hover:bg-white/10 hover:text-white"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+          <div className="flex flex-col gap-1">
+            <button
+              type="button"
+              onClick={() => void flipMobileCamera()}
+              className="flex items-center gap-2 rounded-lg bg-white/[0.06] px-2.5 py-2 text-left text-[12px] text-white hover:bg-white/15"
+            >
+              <RefreshCw className="h-3.5 w-3.5 shrink-0 text-sky-300" />
+              <span>{cameraFacing === "user" ? "Switch to Rear Camera" : "Switch to Front Camera"}</span>
+            </button>
+            {cameraDevices.map((dev, index) => {
+              const active = dev.deviceId === selectedCameraId;
+              return (
+                <button
+                  key={dev.deviceId || index}
+                  type="button"
+                  onClick={() => void selectCameraDevice(dev.deviceId)}
+                  className={`flex items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-[11.5px] transition ${
+                    active ? "bg-emerald-500/20 text-emerald-200" : "text-white/80 hover:bg-white/10"
+                  }`}
+                >
+                  <span className="truncate">{dev.label || `Camera ${index + 1}`}</span>
+                  {active ? <Check className="h-3.5 w-3.5 shrink-0" /> : null}
+                </button>
+              );
+            })}
           </div>
         </div>
       ) : null}
@@ -2266,10 +2426,17 @@ export function WatchmanLiveStage({
             {isWebClient() && camOn ? (
               <button
                 type="button"
-                onClick={() => void flipMobileCamera()}
-                aria-label="Switch front or back camera"
-                title={cameraFacing === "user" ? "Switch to rear camera" : "Switch to front camera"}
-                className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-white/75 transition hover:bg-white/10 hover:text-white"
+                onClick={() => {
+                  void refreshCameraDevices();
+                  setCameraPickerOpen((v) => !v);
+                }}
+                aria-label="Camera options"
+                title="Choose or switch camera"
+                className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-md transition ${
+                  cameraPickerOpen
+                    ? "bg-sky-500/25 text-sky-200"
+                    : "text-white/75 hover:bg-white/10 hover:text-white"
+                }`}
               >
                 <RefreshCw className="h-3.5 w-3.5" />
               </button>
@@ -2441,10 +2608,10 @@ export function WatchmanLiveStage({
         if (isMobileStage) {
           return (
             <>
-              {/* Mobile right-side vertical icon rail */}
+              {/* Mobile right-side FIXED vertical icon rail (no visible scrollbars) */}
               <div
                 data-live-mobile-right-rail="true"
-                className="pointer-events-auto absolute right-2 top-1/2 z-20 flex max-h-[calc(100%-7.5rem)] -translate-y-1/2 flex-col items-center gap-1 overflow-y-auto rounded-xl border border-white/10 bg-black/75 p-1 backdrop-blur-md"
+                className="pointer-events-auto absolute right-2 top-1/2 z-20 flex -translate-y-1/2 flex-col items-center gap-1 overflow-visible rounded-xl border border-white/10 bg-black/75 p-1 backdrop-blur-md [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
               >
                 {mediaControls}
                 <div className="my-0.5 h-px w-4 bg-white/15" />

@@ -4,22 +4,18 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
 import { isWebClient } from "../../../platform/web/mode";
+import { PhonePermissionRows } from "../../../app/web/PhoneSetup";
 import { enableAllPlan } from "../model/permissions";
 import { Group } from "../../settings/ui/settingsControls";
 import { PermissionRows, RelaunchNotice } from "./PermissionRows";
 import { usePermissions } from "./usePermissions";
 
 /**
- * Settings › Permissions (`SettingsView.tsx`, section "permissions"): every
- * permission the system makes a person allow, each with its state and an Allow
- * button, and Enable all over them. Read about once a second while the page is
- * open, so a switch flipped in System Settings shows at once, and a relaunch
- * is offered after Screen Recording is turned on. The same rows come up once
- * at the first launch (`PermissionSetup.tsx`), which can be skipped; this page
- * is where to come back to.
- *
- * What a button does is decided by the desktop (`src-tauri/src/permissions.rs`):
- * the system's own ask the first time, the exact Settings page after.
+ * Settings › Permissions (`SettingsView.tsx`, section "permissions"):
+ * - On mobile/web (`isWebClient()`): shows this phone's interactive Allow List
+ *   (Camera, Microphone, Voice Audio, Notifications) right at the top, followed
+ *   by the desktop's live permission status.
+ * - On desktop: shows every OS permission with Allow and Enable all buttons.
  */
 export function PermissionsPage() {
   const remote = isWebClient();
@@ -27,9 +23,19 @@ export function PermissionsPage() {
   const canEnableAll = !remote && entries !== null && enableAllPlan(entries).length > 0;
   return (
     <div className="flex flex-col gap-6">
+      {remote ? (
+        <Group
+          title="This device permissions"
+          description="Allow camera, microphone, voice audio, and notifications directly inside Watchman without leaving the app."
+        >
+          <div className="px-4 py-1">
+            <PhonePermissionRows />
+          </div>
+        </Group>
+      ) : null}
       {!remote && relaunchOffered ? <RelaunchNotice onRelaunch={restart} /> : null}
       <Group
-        title="Allow Watchman to"
+        title={remote ? "Desktop Watchman permissions" : "Allow Watchman to"}
         description={
           remote
             ? "Live permission status of Watchman on your desktop computer. System permission dialogs can only be toggled directly on the desktop."

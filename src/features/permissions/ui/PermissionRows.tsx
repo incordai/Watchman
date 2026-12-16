@@ -134,6 +134,7 @@ function PermissionRow({
   onAllow: () => void;
 }) {
   const copy = PERMISSION_COPY[entry.kind];
+  if (!copy) return null;
   const label = allowLabel(entry);
   return (
     <div
