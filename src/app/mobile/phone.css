@@ -392,6 +392,134 @@ html.is-phone [data-phone-pill]:focus-within [data-phone-pill-chevron] {
   pointer-events: auto;
 }
 
+/* Mobile Chat & Visual Cards: shrink padding, grids, typography, and chart gutters
+   so every chat card (Briefing, Radar, Weather, News, Draft, Receipt, Markdown)
+   fits cleanly inside a 360-430px phone viewport with zero horizontal overflow. */
+html.is-phone [data-chat-view-area],
+html.is-phone [data-team-chat-view] {
+  overflow-x: hidden;
+}
+html.is-phone [data-chat-timeline-item] {
+  padding-left: 8px;
+  padding-right: 8px;
+  max-width: 100%;
+  overflow: hidden;
+}
+html.is-phone .transcript-turn > div {
+  padding-left: 10px;
+  padding-right: 10px;
+}
+html.is-phone .wm-msg-draft-card,
+html.is-phone .wm-radar-box,
+html.is-phone .wm-weather-box,
+html.is-phone .wm-news-box {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  border-radius: 11px;
+  padding: 9px 10px;
+  gap: 6px;
+}
+html.is-phone .wm-radar-box.is-embedded,
+html.is-phone .wm-weather-box.is-embedded,
+html.is-phone .wm-news-box.is-embedded {
+  padding: 8px 0 0;
+}
+html.is-phone .wm-msg-card-top {
+  flex-wrap: wrap;
+  gap: 4px 6px;
+  font-size: 10.5px;
+}
+html.is-phone .wm-msg-card-who {
+  min-width: 0;
+  flex: 1 1 auto;
+}
+html.is-phone .wm-asset-tabs-bar {
+  gap: 4px;
+  padding-bottom: 6px;
+  margin-bottom: 7px;
+}
+html.is-phone .wm-asset-tab {
+  gap: 5px;
+  padding: 4px 7px;
+  font-size: 11px;
+}
+html.is-phone .wm-asset-price {
+  font-size: 17px;
+}
+html.is-phone .wm-chart-head {
+  gap: 6px;
+  margin-bottom: 6px;
+}
+html.is-phone .wm-chart-toolbar {
+  gap: 4px;
+  margin-bottom: 6px;
+}
+html.is-phone .wm-tf-btn {
+  font-size: 10px;
+  padding: 2px 6px;
+}
+html.is-phone .wm-scaled-chart {
+  padding: 4px 44px 4px 2px;
+}
+html.is-phone .wm-scale-tick {
+  width: 40px;
+  font-size: 9px;
+}
+html.is-phone .wm-hover-callout {
+  max-width: calc(100% - 48px);
+  font-size: 9.5px;
+  gap: 4px;
+  padding: 2px 5px;
+}
+html.is-phone .wm-subcharts-grid {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+}
+html.is-phone .wm-levels-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+html.is-phone .wm-weather-hours {
+  font-size: 9px;
+  gap: 1px;
+}
+html.is-phone .wm-weather-gauges {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+html.is-phone .wm-news-item {
+  gap: 8px;
+  padding: 6px 2px;
+}
+html.is-phone .wm-news-thumb {
+  width: 52px;
+  height: 40px;
+  border-radius: 6px;
+}
+html.is-phone [data-greeting-dot-art] {
+  gap: 8px;
+}
+html.is-phone [data-greeting-dot-art] > div:first-child {
+  width: 64px;
+  height: 46px;
+}
+html.is-phone .agent-markdown {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+html.is-phone .agent-markdown [data-streamdown="table-wrapper"],
+html.is-phone .agent-markdown [data-streamdown="code-block"] {
+  max-width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+html.is-phone .agent-markdown .insight-card {
+  padding: 8px 10px;
+  max-width: 100%;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .phone-pop,
   .phone-drawer,

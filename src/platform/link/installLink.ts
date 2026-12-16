@@ -8,6 +8,7 @@ import { createBridge } from "../web/bridge";
 import { leaveSignInMessage, takeSignInMessage } from "../web/deviceToken";
 import { holdSignIn, reportUnsupported, requestSignIn } from "../web/mode";
 import { deviceName, pairedPhone } from "./linkBoot";
+import { setDirectVoiceAuth } from "./directVoice";
 import { LinkLiveness, NOT_ANSWERING, type Liveness } from "./linkLiveness";
 import { LinkSocket } from "./linkSocket";
 import { LinkStatusWatch, publishLinkStatus } from "./linkStatus";
@@ -71,6 +72,7 @@ export function installLink(globals: { __TAURI_INTERNALS__?: unknown; __TAURI_EV
   const show = statusStrip();
 
   const start = (phone: PairedPhone) => {
+    setDirectVoiceAuth({ account: phone.account, deviceToken: phone.deviceToken });
     const client = new RelayClient({
       url: phoneSocketUrl(LINK_RELAY_ORIGIN, phone.account),
       deviceToken: phone.deviceToken,
@@ -100,6 +102,7 @@ export function installLink(globals: { __TAURI_INTERNALS__?: unknown; __TAURI_EV
     client.onState((state) => {
       show(describe(state, phone.engine, liveness.current));
       if (state.kind === "signed-out") {
+        setDirectVoiceAuth(null);
         liveness.stop();
         status?.stop();
         // Pair again from the start: this pairing is no use any more.

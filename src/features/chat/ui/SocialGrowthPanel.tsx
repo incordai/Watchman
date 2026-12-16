@@ -377,7 +377,7 @@ export function SocialGrowthPanel({ onClose, onSyncComplete }: SocialGrowthPanel
           <div className="space-y-3">
             {/* 28-Day Cross-Platform Posting Streak Heatmap */}
             <div className="rounded-md border border-stroke/70 bg-content/[0.03] p-2.5">
-              <div className="mb-1.5 flex items-center justify-between">
+              <div className="mb-1.5 flex flex-wrap items-center justify-between gap-1.5">
                 <span className="text-[11px] font-semibold text-content/85">
                   28-Day Cross-Platform Posting Streak
                 </span>
@@ -392,7 +392,7 @@ export function SocialGrowthPanel({ onClose, onSyncComplete }: SocialGrowthPanel
               </div>
               <div
                 data-social-growth-heatmap
-                className="grid grid-cols-14 gap-1 sm:grid-cols-28"
+                className="grid grid-cols-7 gap-1 sm:grid-cols-14 md:grid-cols-28"
                 aria-label="28-day posting streak heatmap"
               >
                 {heatmap.map((cell) => (

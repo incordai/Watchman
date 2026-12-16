@@ -16,6 +16,7 @@ import {
   MicOff,
   Minimize2,
   Monitor,
+  RefreshCw,
   Share,
   Shield,
   Sparkles,
@@ -312,6 +313,10 @@ export function WatchmanLiveStage({
         ? "listening"
         : umaState;
   const [camOn, setCamOn] = useState(false);
+  const [cameraFacing, setCameraFacing] = useState<"user" | "environment">("user");
+  const canShareScreen =
+    !isWebClient() ||
+    (typeof navigator !== "undefined" && typeof navigator.mediaDevices?.getDisplayMedia === "function");
   const [screenOn, setScreenOn] = useState(false);
   const [desktopScreenOn, setDesktopScreenOn] = useState(false);
   const [desktopSources, setDesktopSources] = useState<LiveScreenSource[]>([]);
@@ -1366,6 +1371,20 @@ export function WatchmanLiveStage({
     }
   };
 
+  const startCameraWithFacing = async (facing: "user" | "environment") => {
+    const stream = await navigator.mediaDevices.getUserMedia({
+      video: { width: { ideal: 960 }, height: { ideal: 720 }, facingMode: facing },
+    });
+    const video = camVideoRef.current ?? document.createElement("video");
+    camVideoRef.current = video;
+    await attachStreamToVideoElement(video, stream);
+    camStreamRef.current?.getTracks().forEach((t) => t.stop());
+    camStreamRef.current = stream;
+    setCamOn(true);
+    setCameraFacing(facing);
+    appLog("live.camera", `manual_started facing=${facing} w=${video.videoWidth} h=${video.videoHeight} ready=${video.readyState}`);
+  };
+
   const toggleCamera = async () => {
     setMediaError(null);
     setBlockedPermission(null);
@@ -1377,15 +1396,7 @@ export function WatchmanLiveStage({
       return;
     }
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        video: { width: { ideal: 960 }, height: { ideal: 720 }, facingMode: "user" },
-      });
-      const video = camVideoRef.current ?? document.createElement("video");
-      camVideoRef.current = video;
-      await attachStreamToVideoElement(video, stream);
-      camStreamRef.current = stream;
-      setCamOn(true);
-      appLog("live.camera", `manual_started w=${video.videoWidth} h=${video.videoHeight} ready=${video.readyState}`);
+      await startCameraWithFacing(cameraFacing);
     } catch (err) {
       const msg = err instanceof Error ? err.message : "Camera permission denied";
       appLog("live.camera", `manual_failed error=${msg}`);
@@ -1396,6 +1407,18 @@ export function WatchmanLiveStage({
       } else {
         setMediaError(msg);
       }
+    }
+  };
+
+  const flipMobileCamera = async () => {
+    if (!camOn) return;
+    setMediaError(null);
+    const nextFacing = cameraFacing === "user" ? "environment" : "user";
+    try {
+      await startCameraWithFacing(nextFacing);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Could not switch camera";
+      setMediaError(msg);
     }
   };
 
@@ -2026,9 +2049,9 @@ export function WatchmanLiveStage({
       ) : null}
 
       {/* Floating single-row icon-only footer controls (never wraps to 2nd line; all labels in hover tooltips) */}
-      <div className="pointer-events-none absolute inset-x-0 bottom-0 z-20 flex flex-nowrap items-center justify-between gap-2 px-3 py-2.5">
-          {/* Left: Mic, Camera, Screen (icon-only) */}
-          <div className="pointer-events-auto flex shrink-0 flex-nowrap items-center gap-1 rounded-lg border border-white/10 bg-black/70 p-1 backdrop-blur-md">
+      <div className="pointer-events-none absolute inset-x-0 bottom-0 z-20 flex flex-nowrap items-center justify-between gap-1.5 px-2 py-2 sm:gap-2 sm:px-3 sm:py-2.5">
+          {/* Left: Mic, Camera, (Mobile Flip), Screen (icon-only) */}
+          <div className="pointer-events-auto flex shrink-0 flex-nowrap items-center gap-0.5 rounded-lg border border-white/10 bg-black/70 p-1 backdrop-blur-md sm:gap-1">
             <button
               type="button"
               onClick={() => void toggleMic()}
@@ -2051,23 +2074,36 @@ export function WatchmanLiveStage({
             >
               <Camera className="h-3.5 w-3.5" />
             </button>
-            <button
-              type="button"
-              onClick={() => void toggleScreen()}
-              aria-label={screenOn || desktopScreenOn ? "Stop sharing screen" : "Share screen or window"}
-              title={screenOn || desktopScreenOn ? "Stop sharing screen" : "Share screen or window"}
-              className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-md transition ${
-                screenOn || desktopScreenOn ? "bg-sky-500/20 text-sky-300" : "text-white/75 hover:bg-white/10 hover:text-white"
-              }`}
-            >
-              <Monitor className="h-3.5 w-3.5" />
-            </button>
+            {isWebClient() && camOn ? (
+              <button
+                type="button"
+                onClick={() => void flipMobileCamera()}
+                aria-label="Switch front or back camera"
+                title={cameraFacing === "user" ? "Switch to rear camera" : "Switch to front camera"}
+                className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-white/75 transition hover:bg-white/10 hover:text-white"
+              >
+                <RefreshCw className="h-3.5 w-3.5" />
+              </button>
+            ) : null}
+            {canShareScreen ? (
+              <button
+                type="button"
+                onClick={() => void toggleScreen()}
+                aria-label={screenOn || desktopScreenOn ? "Stop sharing screen" : "Share screen or window"}
+                title={screenOn || desktopScreenOn ? "Stop sharing screen" : "Share screen or window"}
+                className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-md transition ${
+                  screenOn || desktopScreenOn ? "bg-sky-500/20 text-sky-300" : "text-white/75 hover:bg-white/10 hover:text-white"
+                }`}
+              >
+                <Monitor className="h-3.5 w-3.5" />
+              </button>
+            ) : null}
           </div>
 
           {/* Center: compact single-line live chat input */}
           <form
             onSubmit={submitLiveStageChat}
-            className="pointer-events-auto flex min-w-[64px] max-w-[220px] flex-1 items-center"
+            className="pointer-events-auto flex min-w-[44px] max-w-[220px] flex-1 items-center"
           >
             <input
               type="text"
@@ -2077,12 +2113,12 @@ export function WatchmanLiveStage({
               placeholder="chat"
               aria-label="Live room chat"
               title="Send message in Live room"
-              className="h-9 w-full rounded-lg border border-white/10 bg-black/55 px-2.5 text-center text-[12px] text-white placeholder:text-center placeholder:text-white/40 backdrop-blur-md outline-none transition focus:border-white/30 focus:bg-black/75"
+              className="h-8 w-full rounded-lg border border-white/10 bg-black/55 px-2 text-center text-[12px] text-white placeholder:text-center placeholder:text-white/40 backdrop-blur-md outline-none transition focus:border-white/30 focus:bg-black/75 sm:h-9 sm:px-2.5"
             />
           </form>
 
           {/* Right: Uma Voice Mode (cycle icon), Record, Security, Share, Expand (all icon-only, single line) */}
-          <div className="pointer-events-auto flex shrink-0 flex-nowrap items-center gap-1 rounded-lg border border-white/10 bg-black/70 p-1 backdrop-blur-md">
+          <div className="pointer-events-auto flex shrink-0 flex-nowrap items-center gap-0.5 rounded-lg border border-white/10 bg-black/70 p-1 backdrop-blur-md sm:gap-1">
             {mode === "uma" ? (
               <button
                 type="button"

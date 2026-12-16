@@ -233,7 +233,7 @@ export function AssistantFeedbackCard({
               disabled={saving}
               onChange={(e) => setCustomNote(e.target.value)}
               placeholder="Or tell me anything you'd like me to improve or remember…"
-              className="min-w-[200px] flex-1 rounded-md border border-stroke bg-content/[0.04] px-2.5 py-1 text-[12px] text-content outline-none focus:border-accent"
+              className="min-w-0 w-full flex-1 rounded-md border border-stroke bg-content/[0.04] px-2.5 py-1 text-[12px] text-content outline-none focus:border-accent sm:w-auto sm:min-w-[200px]"
             />
             <button
               type="submit"

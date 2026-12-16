@@ -4,6 +4,7 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
 import { ENGINE_API } from "../../../config/engineApi";
+import { directMobileTranscribe, isDirectVoiceActive } from "../../../platform/link/directVoice";
 import { engineJson, fetchEngine, record } from "../../memory/model/memoryEngine";
 import { parseDownload, type ModelDownload } from "./modelDownloads";
 import { isVoiceDiverting, observeVoiceResponseHeaders, waitUntilVoiceRouteReady } from "./voiceRouteState";
@@ -104,6 +105,16 @@ const isMissingRoute = (reason: unknown) =>
   reason instanceof Error && /\b404\b/.test(reason.message);
 
 export async function fetchVoiceStatus(): Promise<VoiceStatus> {
+  if (isDirectVoiceActive()) {
+    return {
+      available: true,
+      installed: true,
+      loaded: true,
+      device: "Incord VPS (direct)",
+      servedBy: "vps",
+      unreachable: "",
+    };
+  }
   try {
     return parseVoiceStatus(await engineJson(ENGINE_API.voice.status));
   } catch (reason) {
@@ -162,11 +173,16 @@ export async function transcribePhrase(
   cwd = "",
   keepWords: readonly string[] = [],
 ): Promise<string> {
+  const wav = pcmToWav(pcm);
+  if (isDirectVoiceActive()) {
+    const direct = await directMobileTranscribe(wav, language, prompt);
+    if (direct !== null) return direct;
+  }
   if (isVoiceDiverting()) await waitUntilVoiceRouteReady();
   const response = await fetchEngine(ENGINE_API.voice.transcribe(language, prompt, cwd, engineKeepWords(keepWords)), {
     method: "POST",
     headers: { "content-type": "audio/wav" },
-    body: pcmToWav(pcm),
+    body: wav,
     timeoutMs: TRANSCRIBE_TIMEOUT_MS,
   });
   observeVoiceResponseHeaders(response.headers);

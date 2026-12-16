@@ -4,6 +4,11 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
 import { ENGINE_API } from "../../../config/engineApi";
+import {
+  directMobileSynthesize,
+  directMobileSynthesizeStream,
+  isDirectVoiceActive,
+} from "../../../platform/link/directVoice";
 import { engineJson, fetchEngine } from "../../memory/model/memoryEngine";
 import { appLog } from "../../../shared/appLog";
 import { pcm16Samples } from "./pcm16";
@@ -46,6 +51,8 @@ export async function fetchEngineVoices(): Promise<EngineVoices> {
  * nor speaking ever hits a cold reload.
  */
 export async function keepEngineVoiceHot(includeTts = true): Promise<void> {
+  // Paired mobile PWA uses direct VPS voice — do NOT wake/load desktop local STT/TTS into RAM.
+  if (isDirectVoiceActive()) return;
   const requests: Promise<unknown>[] = [
     fetchEngine(`${ENGINE_API.voice.status}?keep_warm=1`, { timeoutMs: 5_000 }).catch(() => undefined),
   ];
@@ -222,12 +229,30 @@ export async function* synthesizeStream(
   try {
     // Stopped while it waited its turn: nothing is sent.
     signal?.throwIfAborted();
+    const cleanText = fullWords(text);
+    const chosenVoice = voice || DEFAULT_ENGINE_VOICE;
+    if (isDirectVoiceActive()) {
+      let yieldedDirect = false;
+      try {
+        for await (const samples of directMobileSynthesizeStream(cleanText, chosenVoice, speed, signal)) {
+          yieldedDirect = true;
+          turn.waiting();
+          yield samples;
+          if (!turn.pulled()) return;
+        }
+        return;
+      } catch (err) {
+        if (signal?.aborted) throw err;
+        if (yieldedDirect) return;
+        // Direct VPS failed before producing audio — transparently fall back to desktop relay.
+      }
+    }
     if (isVoiceDiverting()) await waitUntilVoiceRouteReady(signal);
     const response = await fetchEngine(ENGINE_API.voice.speakStream, {
       method: "POST",
       headers: { "content-type": "application/json" },
       // Contractions in full: the engine's voice runs "I'm" together (`speakable.ts` fullWords).
-      body: JSON.stringify({ text: fullWords(text), voice: voice || DEFAULT_ENGINE_VOICE, speed }),
+      body: JSON.stringify({ text: cleanText, voice: chosenVoice, speed }),
       signal,
       timeoutMs: SPEAK_TIMEOUT_MS,
     });
@@ -269,12 +294,18 @@ export async function synthesize(
   const turn = await takeTurn(lane);
   try {
     signal?.throwIfAborted();
+    const cleanText = fullWords(text);
+    const chosenVoice = voice || DEFAULT_ENGINE_VOICE;
+    if (isDirectVoiceActive()) {
+      const directWav = await directMobileSynthesize(cleanText, chosenVoice, speed, signal);
+      if (directWav) return directWav;
+    }
     if (isVoiceDiverting()) await waitUntilVoiceRouteReady(signal);
     const response = await fetchEngine(ENGINE_API.voice.speak, {
       method: "POST",
       headers: { "content-type": "application/json" },
       // Contractions in full, for every line and clip sound alike (`speakable.ts` fullWords).
-      body: JSON.stringify({ text: fullWords(text), voice: voice || DEFAULT_ENGINE_VOICE, speed }),
+      body: JSON.stringify({ text: cleanText, voice: chosenVoice, speed }),
       signal,
       timeoutMs: SPEAK_TIMEOUT_MS,
     });
