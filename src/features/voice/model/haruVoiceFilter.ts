@@ -24,7 +24,7 @@ import { ENGINE_API } from "../../../config/engineApi";
 import { fetchEngine } from "../../memory/model/memoryEngine";
 import { isComputerUseRequest } from "../../chat/model/incuClient";
 import { loadPersonalPhrases } from "./personalPhrases";
-import { matchVoiceCommand } from "./voiceCommands";
+import { extractBtwVoicePrefix, matchVoiceCommand } from "./voiceCommands";
 import { loadVoicePreferences } from "./voicePreferences";
 import { loadWakeIdentity, matchWakeWord } from "./wakeWord";
 import { appLog } from "../../../shared/appLog";
@@ -283,7 +283,7 @@ export async function evaluateVoiceInputForAutoSend(
     return { allow: true, reason: "direct_address", source: "fast_allow" };
   }
 
-  if (matchVoiceCommand(clean, loadPersonalPhrases())) {
+  if (matchVoiceCommand(clean, loadPersonalPhrases()) || extractBtwVoicePrefix(clean)) {
     return { allow: true, reason: "voice_command", source: "fast_allow" };
   }
 

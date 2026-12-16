@@ -3,7 +3,7 @@
 //
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
-import { matchVoiceCommand, type VoiceCommand } from "./voiceCommands";
+import { extractBtwVoicePrefix, matchVoiceCommand, type VoiceCommand } from "./voiceCommands";
 import { loadPersonalPhrases } from "./personalPhrases";
 import { loadWakeIdentity, matchWakeWord } from "./wakeWord";
 
@@ -29,6 +29,8 @@ export type RouterActions = {
   send: () => void;
   /** Asks the side thread; false when it can't now (no finished turn to ask beside). */
   askAside: (text: string) => boolean;
+  /** Whether the current surface supports `/btw` side-thread questions (true in coding sessions). */
+  canAskAside?: () => boolean;
   /** Runs a command; false when it doesn't apply now, and the words are ordinary speech. */
   command: (command: VoiceCommand, heard: string) => boolean;
   /** The side thread turned the question down. */
@@ -44,8 +46,15 @@ export type RouterActions = {
 export class VoiceRouter {
   stopped = false;
   chat = false;
-  /** What chat mode has heard and not yet asked. Only ever in memory, until it is asked or dropped. */
+  /** What chat mode (or a one-shot "by the way ...") has heard and not yet asked. Only ever in memory, until it is asked or dropped. */
   private aside = "";
+  /** True when the current queued utterance came from a one-shot "by the way ..." prefix (returns to normal mode after sending). */
+  private oneShotAside = false;
+
+  /** True when the current queued utterance is destined for the `/btw` side thread (either sticky chat mode or one-shot "by the way ..."). */
+  get pendingAside(): boolean {
+    return this.chat || this.oneShotAside;
+  }
 
   constructor(private readonly actions: RouterActions) {}
 
@@ -70,38 +79,67 @@ export class VoiceRouter {
       if (this.stopped) return;
     }
 
+    const btw = extractBtwVoicePrefix(text);
+    if (btw) {
+      const asideSupported = this.actions.canAskAside ? this.actions.canAskAside() : true;
+      if (this.chat) {
+        this.deliverSpeech(btw.question);
+        return;
+      }
+      if (asideSupported) {
+        this.deliverOneShotAside(btw.question);
+        return;
+      }
+    }
+
     this.deliverSpeech(text);
   }
 
-  private deliverSpeech(text: string): void {
-    const spoken = this.actions.spokenSend(text);
+  private deliverOneShotAside(question: string): void {
+    const spoken = this.actions.spokenSend(question);
     if (spoken.text) {
-      if (this.chat) this.aside = this.aside ? `${this.aside} ${spoken.text}` : spoken.text;
-      else this.actions.write(spoken.text);
+      this.oneShotAside = true;
+      this.aside = this.aside ? `${this.aside} ${spoken.text}` : spoken.text;
     }
     if (spoken.send) this.sendNow();
     else if (spoken.text) this.actions.armSend();
   }
 
-  /** The pause has passed, or "send" was said: chat mode asks the side thread, otherwise the chat box goes. */
+  private deliverSpeech(text: string): void {
+    const spoken = this.actions.spokenSend(text);
+    if (spoken.text) {
+      if (this.chat || this.oneShotAside) {
+        this.aside = this.aside ? `${this.aside} ${spoken.text}` : spoken.text;
+      } else {
+        this.actions.write(spoken.text);
+      }
+    }
+    if (spoken.send) this.sendNow();
+    else if (spoken.text) this.actions.armSend();
+  }
+
+  /** The pause has passed, or "send" was said: chat mode / one-shot /btw asks the side thread, otherwise the chat box goes. */
   sendNow(): void {
     if (this.stopped) return;
-    if (!this.chat) {
+    if (!this.chat && !this.oneShotAside) {
       this.actions.send();
       return;
     }
     const question = this.aside.trim();
     this.aside = "";
+    this.oneShotAside = false;
     if (question && !this.actions.askAside(question)) this.actions.asideRefused();
   }
 
   stop(): void {
     this.stopped = true;
     this.aside = "";
+    this.oneShotAside = false;
   }
 
   setChat(on: boolean): void {
     this.chat = on;
     this.aside = "";
+    this.oneShotAside = false;
   }
 }

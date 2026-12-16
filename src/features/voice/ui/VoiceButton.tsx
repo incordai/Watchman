@@ -48,7 +48,7 @@ import {
 } from "../../live/model/umaLiveVoiceBridge";
 import { WALK_OFF_MS } from "../model/gestures";
 import { answerApprovalByVoice, setChatMode, setWakeCanBeHeard, subscribeWorkDone } from "../model/turnSpeech";
-import { isOwnEcho, normalisePhrase, personalApprovalEcho, voiceCommandGuide, type VoiceCommand } from "../model/voiceCommands";
+import { extractBtwVoicePrefix, isOwnEcho, normalisePhrase, personalApprovalEcho, voiceCommandGuide, type VoiceCommand } from "../model/voiceCommands";
 import { loadPersonalPhrases } from "../model/personalPhrases";
 import { VoiceRouter } from "../model/voiceRouter";
 import { MicStoppedMark } from "./MicStoppedMark";
@@ -369,6 +369,16 @@ function handleDictationText(text: string, deps: DictationFlowDeps) {
           deps.handlers.current.onSend?.();
           return;
         }
+        if (deps.handlers.current.onAside && extractBtwVoicePrefix(text)) {
+          appLog("voice.barge_in_btw", `chars=${text.length}`);
+          stopSpeaking();
+          deps.voiceTalking.current = false;
+          deps.pausedForSpeech.current = false;
+          deps.voiceDoneAt.current = 0;
+          deps.showSendHold();
+          deps.routerRef.current?.heard(text);
+          return;
+        }
         const wordLen = text.trim().split(/\s+/).filter(Boolean).length;
         if (wordLen >= 3) {
           appLog("voice.queue_over_speech_haru", `words=${wordLen}`);
@@ -388,28 +398,10 @@ function handleDictationText(text: string, deps: DictationFlowDeps) {
       return;
     }
   }
-  if (deps.voiceModeRef.current && deps.autoRef.current) {
-    deps.routerRef.current?.heard(text);
-    return;
-  }
-  const spoken = loadVoicePreferences().spokenSend ? spokenSend(text) : { text, send: false };
-  if (spoken.text) {
-    deps.handlers.current.onText(spoken.text);
-    deps.unsent.current = true;
-  }
-  if (spoken.send) {
-    deps.cancelSend();
-    if (deps.voiceTalking.current) {
-      deps.sendWhenDone.current = true;
-      deps.showSendHold();
-      return;
-    }
-    deps.unsent.current = false;
-    if (!deps.autoRef.current) deps.dictationRef.current?.stop();
-    deps.handlers.current.onSend?.();
-    return;
-  }
-  deps.armSend();
+  // Both Hands-Free and Mic-only dictation route through VoiceRouter so action words,
+  // "by the way" / "btw", spoken send, auto-send pause timer, and Haru side-conversation
+  // filtering behave identically — Mic-only simply keeps TTS completely silent.
+  deps.routerRef.current?.heard(text);
 }
 
 const openVoiceOrLiveDecodedAudio: OpenCapture = (onSamples) => {
@@ -450,7 +442,7 @@ function createVoiceDictation(deps: DictationFlowDeps): Dictation {
         deps.updateOwnerTalking();
       },
       deaf: () => effectPlaying(),
-      commandWords: () => deps.voiceModeRef.current && deps.autoRef.current,
+      commandWords: () => Boolean(deps.dictationRef.current?.listening || (deps.voiceModeRef.current && deps.autoRef.current)),
     },
     () => languageCode(dictationLanguage()),
     openVoiceOrLiveDecodedAudio,
@@ -491,10 +483,13 @@ function createVoiceRouterInstance(
       deps.unsent.current = false;
       stopSpeaking();
       const asked = deps.handlers.current.onAside?.(text) ?? false;
-      if (asked) acknowledgeSend("answer");
+      if (asked && deps.voiceModeRef.current) acknowledgeSend("answer");
       return asked;
     },
-    asideRefused: () => void sayVoiceLine(ASIDE_REFUSED_LINE),
+    canAskAside: () => Boolean(deps.handlers.current.onAside),
+    asideRefused: () => {
+      if (deps.voiceModeRef.current) void sayVoiceLine(ASIDE_REFUSED_LINE);
+    },
     command: (command, heard) => commandRef.current(command, heard),
     armSend: () => {
       deps.unsent.current = true;
@@ -606,6 +601,8 @@ type CommandContext = {
   router: VoiceRouter;
   dictation: Dictation | null;
   handlers: VoiceHandlers;
+  /** True only in full Hands-Free voice mode; false for silent Mic-only STT (zero TTS). */
+  speakBack: boolean;
   dancing: boolean;
   stopped: boolean;
   setDancing: (next: boolean) => void;
@@ -619,13 +616,17 @@ type CommandContext = {
   sayGoodbye: () => void;
 };
 
+function sayIfVoiceMode(ctx: CommandContext, line: string | undefined) {
+  if (ctx.speakBack && line) void sayVoiceLine(line);
+}
+
 function handleStopOrQuietCommand(command: "stop" | "quiet", heard: string, ctx: CommandContext): boolean {
   if (command === "quiet") {
     const wasDancing = ctx.dancing;
     ctx.setDancing(false);
     stopSpeaking();
     if (!ctx.stopped) ctx.dictation?.setCommandsOnly(false);
-    if (wasDancing) void sayVoiceLine(DANCE_STOPPED_LINE);
+    if (wasDancing) sayIfVoiceMode(ctx, DANCE_STOPPED_LINE);
     return true;
   }
   const phrase = normalisePhrase(heard);
@@ -636,19 +637,19 @@ function handleStopOrQuietCommand(command: "stop" | "quiet", heard: string, ctx:
   ctx.cancelSend();
   if (stopDanceOnly) {
     ctx.dictation?.setCommandsOnly(false);
-    void sayVoiceLine(DANCE_STOPPED_LINE);
+    sayIfVoiceMode(ctx, DANCE_STOPPED_LINE);
     return true;
   }
   ctx.router.stop();
   ctx.setStopped(true);
   ctx.dictation?.setCommandsOnly(true);
-  void sayVoiceLine(COMMAND_LINES.stop!);
+  sayIfVoiceMode(ctx, COMMAND_LINES.stop);
   return true;
 }
 
 function switchSessionChatMode(chatOn: boolean, ctx: CommandContext) {
   if (chatOn && !ctx.handlers.onAside) {
-    void sayVoiceLine(NO_ASIDE_LINE);
+    sayIfVoiceMode(ctx, NO_ASIDE_LINE);
     return;
   }
   ctx.setDancing(false);
@@ -659,8 +660,7 @@ function switchSessionChatMode(chatOn: boolean, ctx: CommandContext) {
   ctx.router.setChat(chatOn);
   ctx.setChat(chatOn);
   setChatMode(chatOn);
-  const line = COMMAND_LINES[chatOn ? "chat" : "work"];
-  if (line) void sayVoiceLine(line);
+  sayIfVoiceMode(ctx, COMMAND_LINES[chatOn ? "chat" : "work"]);
 }
 
 function startDanceCommand(ctx: CommandContext) {
@@ -676,13 +676,24 @@ function startDanceCommand(ctx: CommandContext) {
   ctx.dictation?.setCommandsOnly(true);
 }
 
+function stopSilentMic(ctx: CommandContext) {
+  ctx.cancelSend();
+  ctx.router.stopped = false;
+  ctx.router.setChat(false);
+  ctx.setStopped(false);
+  ctx.setChat(false);
+  setChatMode(false);
+  ctx.dictation?.setCommandsOnly(false);
+  ctx.dictation?.stop();
+}
+
 function handleVoiceButtonCommand(command: VoiceCommand, heard: string, ctx: CommandContext): boolean {
   if (isSpeaking() && isOwnEcho(heard, wordsBeingSaid())) return true;
   if (command === "stop" || command === "quiet") return handleStopOrQuietCommand(command, heard, ctx);
   if (command === "approve" || command === "deny") {
     const answered = answerApprovalByVoice(command === "approve" ? "allow" : "deny");
     const echo = answered ? personalApprovalEcho(command, heard, loadPersonalPhrases()) : null;
-    if (echo) void sayVoiceLine(echo);
+    if (echo) sayIfVoiceMode(ctx, echo);
     return answered;
   }
   if (command === "chat" || command === "work") {
@@ -690,28 +701,31 @@ function handleVoiceButtonCommand(command: VoiceCommand, heard: string, ctx: Com
     return true;
   }
   if (command === "dance") {
+    if (!ctx.speakBack) return false;
     startDanceCommand(ctx);
     return true;
   }
-  if (command === "end") {
-    ctx.endVoiceMode();
-    return true;
-  }
-  if (command === "bye") {
-    ctx.sayGoodbye();
+  if (command === "end" || command === "bye") {
+    if (!ctx.speakBack) {
+      stopSilentMic(ctx);
+      return true;
+    }
+    if (command === "end") ctx.endVoiceMode();
+    else ctx.sayGoodbye();
     return true;
   }
   if (command === "sleep") {
+    if (!ctx.speakBack) return false;
     ctx.setDancing(false);
     ctx.sendCharacterAway();
   } else if (command === "wake") {
+    if (!ctx.speakBack) return false;
     ctx.wakeCharacter();
   } else if (command === "start") {
     ctx.setDancing(false);
     ctx.clearStopped();
   }
-  const line = COMMAND_LINES[command];
-  if (line) void sayVoiceLine(line);
+  sayIfVoiceMode(ctx, COMMAND_LINES[command]);
   return true;
 }
 
@@ -869,6 +883,7 @@ function withSendLight(label: string, light: SendLight): string {
 
 function VoiceMicButton({
   micActive,
+  stopped,
   transcribing,
   micLabel,
   micLight,
@@ -876,6 +891,7 @@ function VoiceMicButton({
   onToggleMic,
 }: {
   micActive: boolean;
+  stopped: boolean;
   transcribing: boolean;
   micLabel: string;
   micLight: SendLight;
@@ -905,6 +921,7 @@ function VoiceMicButton({
           strokeWidth={2}
         />
       )}
+      {stopped && micActive ? <MicStoppedMark /> : null}
       <SendQueuedDot light={micLight} />
     </button>
   );
@@ -916,13 +933,17 @@ function VoiceButtonTriggers(props: VoiceButtonTriggersProps) {
     menuOpen, menuAnchor, onToggleMic, onToggleVoiceMode, onToggleMenu,
   } = props;
   const micActive = listening && !auto;
-  const micLabel = micActive ? "Stop dictating" : (unavailable ?? "Dictate (say “send” or “go” to send)");
+  const micLabel = micActive
+    ? stopped
+      ? "Stopped: listening, nothing is written. Stop dictating"
+      : "Stop dictating"
+    : (unavailable ?? "Dictate (action words, /btw & auto-send — silent, no TTS)");
   const autoLabel = voiceMode
     ? stopped
       ? "Stopped: listening, nothing is written. End voice mode"
       : "End voice mode"
     : (unavailable ?? "Hands-free voice: talk, it sends when you pause and speaks the answer");
-  const hold = { stopped: auto && stopped, voiceTalking: sendHold.talking, sendQueued: sendHold.queued };
+  const hold = { stopped: (auto || micActive) && stopped, voiceTalking: sendHold.talking, sendQueued: sendHold.queued };
   const micLight = sendLight({ on: micActive, ...hold });
   const autoLight = sendLight({ on: auto, ...hold });
   const lit = micLight !== "off" ? micLight : autoLight;
@@ -933,6 +954,7 @@ function VoiceButtonTriggers(props: VoiceButtonTriggersProps) {
       <VoiceHoldStatus holdLabel={holdLabel} transcribing={state === "transcribing"} />
       <VoiceMicButton
         micActive={micActive}
+        stopped={stopped}
         transcribing={state === "transcribing" && !auto}
         micLabel={micLabel}
         micLight={micLight}
@@ -975,6 +997,7 @@ function VoiceButtonTriggers(props: VoiceButtonTriggersProps) {
 
 function useVoiceSendHold(
   routerRef: MutableRefObject<VoiceRouter | null>,
+  dictationRef: MutableRefObject<Dictation | null>,
   voiceModeRef: MutableRefObject<boolean>,
   autoRef: MutableRefObject<boolean>,
   handlers: MutableRefObject<VoiceHandlers>,
@@ -1009,7 +1032,7 @@ function useVoiceSendHold(
     const seq = ++filterSeq.current;
     unsent.current = false;
     const draft = (handlers.current.readDraft?.() || dictatedDraftRef.current).trim();
-    const isChatAside = Boolean(routerRef.current?.chat);
+    const isChatAside = Boolean(routerRef.current?.pendingAside);
     if (!draft || isChatAside) {
       routerRef.current?.sendNow();
       updateOwnerTalking();
@@ -1037,7 +1060,8 @@ function useVoiceSendHold(
   };
   const armSend = () => {
     cancelSend();
-    if (!autoRef.current || !unsent.current || speaking.current) return;
+    const listeningNow = autoRef.current || Boolean(dictationRef.current?.listening);
+    if (!listeningNow || !unsent.current || speaking.current) return;
     if (transcribing.current || voiceTalking.current || !loadVoicePreferences().autoSend) return;
     sendTimer.current = window.setTimeout(() => {
       sendTimer.current = null;
@@ -1255,6 +1279,12 @@ function useVoiceModeController(
     latestOpts.current.hold.pausedForSpeech.current = false;
     if (latestOpts.current.listening && !latestOpts.current.auto) {
       latestOpts.current.hold.cancelSend();
+      latestOpts.current.routerRef.current!.stopped = false;
+      latestOpts.current.routerRef.current!.setChat(false);
+      latestOpts.current.setStopped(false);
+      latestOpts.current.setChat(false);
+      setChatMode(false);
+      latestOpts.current.dictationRef.current?.setCommandsOnly(false);
       latestOpts.current.dictationRef.current?.stop();
       return;
     }
@@ -1263,6 +1293,9 @@ function useVoiceModeController(
     latestOpts.current.hold.showSendHold();
     whenReady(() => {
       latestOpts.current.setAuto(false);
+      latestOpts.current.routerRef.current!.stopped = false;
+      latestOpts.current.setStopped(false);
+      latestOpts.current.dictationRef.current?.setCommandsOnly(false);
       latestOpts.current.hold.unsent.current = false;
       latestOpts.current.dictationRef.current?.start();
     });
@@ -1409,7 +1442,7 @@ function useVoicePipeline({
   const routerRef = useRef<VoiceRouter | null>(null);
   const dictationRef = useRef<Dictation | null>(null);
   const commandRef = useRef<(command: VoiceCommand, heard: string) => boolean>(() => false);
-  const hold = useVoiceSendHold(routerRef, voiceModeRef, autoRef, handlers, dictatedDraftRef, scopeKeyRef);
+  const hold = useVoiceSendHold(routerRef, dictationRef, voiceModeRef, autoRef, handlers, dictatedDraftRef, scopeKeyRef);
   const flowDeps: DictationFlowDeps = {
     handlers, routerRef, dictationRef, voiceModeRef, autoRef, asleepRef, micLevel, cwdRef, dictatedDraftRef,
     ...hold, setState, setAuto, setVoiceError,
@@ -1503,6 +1536,7 @@ export function VoiceButton(props: VoiceButtonProps) {
       router: pipe.routerRef.current!,
       dictation: pipe.dictationRef.current,
       handlers: handlers.current,
+      speakBack: voiceModeRef.current,
       dancing, stopped, setDancing, setStopped, setChat,
       cancelSend: pipe.hold.cancelSend,
       clearStopped: ctrl.clearStopped,

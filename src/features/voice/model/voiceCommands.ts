@@ -37,7 +37,7 @@ const PHRASES: Record<VoiceCommand, readonly string[]> = {
   ],
   approve: ["approve", "approve it", "allow", "allow it"],
   deny: ["deny", "deny it", "reject", "reject it", "dismiss", "dont allow", "do not allow"],
-  chat: ["chat mode", "personal mode", "talk mode", "side chat"],
+  chat: ["by the way", "btw", "chat mode", "personal mode", "talk mode", "side chat"],
   work: ["work mode", "back to work", "code mode", "coding mode"],
   dance: ["dance entertainment", "start dance entertainment", "dance mode", "start dancing", "lets dance", "let's dance", "dance for me", "dance"],
   end: ["turn off", "end voice mode", "turn off voice mode", "voice off", "exit voice", "close voice"],
@@ -55,7 +55,7 @@ const WHAT_IT_DOES: Record<VoiceCommand, string> = {
   quiet: "Stops it talking.",
   sleep: "The character walks away, and the mic stays on.",
   wake: "Brings the character back.",
-  chat: "Your words go to the /btw side thread while the agent keeps working.",
+  chat: "Switches to /btw side thread (or say “by the way …” before any question).",
   work: "Your words go to the agent again.",
   dance: "Starts dancing with music (say “stop” to finish).",
   approve: "Allows what the agent is asking approval for.",
@@ -118,18 +118,51 @@ export type PersonalPhrases = Partial<Record<VoiceCommand, readonly PersonalPhra
 export type MatchSource = "builtin" | "personal";
 
 /**
+ * Matches a spoken "by the way ..." / "btw ..." prefix before a question (including common
+ * STT spellings like "buy the way", "bye the way", "b.t.w.", "/btw").
+ * Returns `{ question }` when there is a real message after the prefix, or `null` when
+ * "by the way" / "btw" was spoken alone (or as "by the way mode"), which is handled as the
+ * standalone `chat` mode switch command instead.
+ */
+const BTW_PREFIX_RE =
+  /^\s*(?:(?:oh|hey|um|uh|and|so|actually)\s*,?\s*)?(?:by\s+the\s+way|buy\s+the\s+way|bye\s+the\s+way|bi\s+the\s+way|b\s*\.?\s*t\s*\.?\s*w\.?|slash\s+b\s*\.?\s*t\s*\.?\s*w\.?|\/btw)\b[\s,.:;-]+(.+?)\s*$/i;
+
+export function extractBtwVoicePrefix(text: string): { question: string } | null {
+  const m = text.trim().match(BTW_PREFIX_RE);
+  if (!m) return null;
+  const question = (m[1] ?? "").trim();
+  if (!question) return null;
+  // "by the way mode" / "btw mode" is a mode switch, not a question.
+  if (/^mode[.!?]*$/i.test(question)) return null;
+  return { question };
+}
+
+/**
  * The command `text` is, whole, and through which kind of phrase. Built-in
  * phrases come first; a taught phrase counts only as a whole phrase too, and
  * one taught for two commands counts for neither.
  */
+/** Spoken standalone aliases for `/btw` (`chat` mode) that don't need separate engine keep-word slots. */
+const STANDALONE_BTW_ALIASES = new Set([
+  "buy the way",
+  "bye the way",
+  "bi the way",
+  "b t w",
+  "btw mode",
+  "by the way mode",
+  "buy the way mode",
+]);
+
 export function matchVoiceCommandSource(
   text: string,
   personal: PersonalPhrases = {},
 ): { command: VoiceCommand; source: MatchSource } | null {
+  if (extractBtwVoicePrefix(text)) return null;
   const heard = normalise(text);
   if (!heard) return null;
   const builtin = BY_PHRASE.get(heard);
   if (builtin) return { command: builtin, source: "builtin" };
+  if (STANDALONE_BTW_ALIASES.has(heard)) return { command: "chat", source: "builtin" };
   const found = new Set<VoiceCommand>();
   for (const [command, entries] of Object.entries(personal) as [VoiceCommand, readonly PersonalPhrase[]][]) {
     if (!(command in PHRASES)) continue;
@@ -247,4 +280,4 @@ export function commandKeepWords(personal: PersonalPhrases = {}): string[] {
 }
 
 /** The word hint for a command-only phrase (`prompt` on the engine's transcribe route, as dictation.ts `SEND_PROMPT`). */
-export const COMMAND_PROMPT = "Start. Stop. Sleep. Wake. Quiet. Dance. Goodbye.";
+export const COMMAND_PROMPT = "Start. Stop. Sleep. Wake. Quiet. By the way. Dance. Goodbye.";

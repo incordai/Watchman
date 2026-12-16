@@ -58,6 +58,13 @@ describe("haruVoiceFilter", () => {
     expect(voiceCmd.allow).toBe(true);
     expect(voiceCmd.reason).toBe("voice_command");
 
+    const btwPrefix = await evaluateVoiceInputForAutoSend("by the way tell me what time it is", {
+      enabled: true,
+      classifyWithHaru: haru,
+    });
+    expect(btwPrefix.allow).toBe(true);
+    expect(btwPrefix.reason).toBe("voice_command");
+
     expect(haru).not.toHaveBeenCalled();
   });
 

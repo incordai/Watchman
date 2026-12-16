@@ -34,7 +34,7 @@ const VOICE_CMD_SPEAK_PHRASE: Record<VoiceCommand, { label: string; phrase: stri
   quiet: { label: "Be quiet", phrase: "be quiet", hint: "Stops voice playback immediately" },
   sleep: { label: "Go to sleep", phrase: "go to sleep", hint: "Hides character while mic stays ready" },
   wake: { label: "Wake up", phrase: "wake up", hint: "Brings character back from sleep" },
-  chat: { label: "Chat mode", phrase: "chat mode", hint: "Routes voice to personal / side chat" },
+  chat: { label: "By the way / Chat mode", phrase: "by the way", hint: "Routes voice to the /btw side thread while agent keeps working" },
   work: { label: "Work mode", phrase: "work mode", hint: "Routes voice back to coding agent" },
   dance: { label: "Dance mode", phrase: "dance", hint: "Starts dance entertainment" },
   approve: { label: "Approve", phrase: "approve", hint: "Approves active permission popup (strict threshold)", threshold: 0.62 },
@@ -54,6 +54,13 @@ export function getWatchmanActivityPresets(): RustpotterPreset[] {
       hint: spec.hint,
       ...(spec.threshold ? { threshold: spec.threshold } : {}),
     };
+  });
+  fromCommands.push({
+    id: "cmd-btw-short",
+    label: "BTW",
+    phrase: "btw",
+    category: "voice_cmd",
+    hint: "Short trigger to switch voice to the /btw side thread",
   });
   fromCommands.push({
     id: "cmd-send-it",

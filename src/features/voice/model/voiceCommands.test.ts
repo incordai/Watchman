@@ -4,7 +4,7 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
 import { describe, expect, it } from "vitest";
-import { isOwnEcho, matchVoiceCommand, voiceCommandGuide } from "./voiceCommands";
+import { extractBtwVoicePrefix, isOwnEcho, matchVoiceCommand, voiceCommandGuide } from "./voiceCommands";
 
 describe("matchVoiceCommand", () => {
   it.each([
@@ -19,6 +19,11 @@ describe("matchVoiceCommand", () => {
     ["Approve.", "approve"],
     ["Don't allow.", "deny"],
     ["Chat mode.", "chat"],
+    ["by the way", "chat"],
+    ["Buy the way.", "chat"],
+    ["BTW", "chat"],
+    ["btw mode", "chat"],
+    ["by the way mode", "chat"],
     ["personal mode", "chat"],
     ["Work mode", "work"],
     ["Back to work.", "work"],
@@ -80,5 +85,30 @@ describe("isOwnEcho", () => {
   it("takes a command the character isn't saying as the owner's", () => {
     expect(isOwnEcho("Stop.", "The build is running now.")).toBe(false);
     expect(isOwnEcho("Stop.", "")).toBe(false);
+  });
+
+  it("extracts inline 'by the way' / 'btw' prefixes for one-shot /btw routing without triggering standalone mode switch", () => {
+    expect(extractBtwVoicePrefix("by the way tell me what this file does")).toEqual({
+      question: "tell me what this file does",
+    });
+    expect(extractBtwVoicePrefix("Buy the way, tell me that")).toEqual({
+      question: "tell me that",
+    });
+    expect(extractBtwVoicePrefix("BTW what port is the server on?")).toEqual({
+      question: "what port is the server on?",
+    });
+    expect(extractBtwVoicePrefix("Oh by the way, check the git log")).toEqual({
+      question: "check the git log",
+    });
+    expect(extractBtwVoicePrefix("bye the way, fix this")).toEqual({
+      question: "fix this",
+    });
+    expect(matchVoiceCommand("by the way tell me that")).toBeNull();
+    expect(matchVoiceCommand("buy the way tell me that")).toBeNull();
+    expect(matchVoiceCommand("btw hi")).toBeNull();
+    // Standalone phrases remain whole-utterance chat/btw mode commands
+    expect(extractBtwVoicePrefix("by the way")).toBeNull();
+    expect(extractBtwVoicePrefix("btw mode")).toBeNull();
+    expect(extractBtwVoicePrefix("by the way mode")).toBeNull();
   });
 });

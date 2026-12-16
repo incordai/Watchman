@@ -54,6 +54,7 @@ describe("supportsBtwHarness", () => {
     expect(supportsBtwHarness("pi")).toBe(true);
     // PARITY ROW 7 (2026-11-17): agy answers side questions through its `agy` CLI text runner.
     expect(supportsBtwHarness("antigravity")).toBe(true);
+    expect(supportsBtwHarness("incode")).toBe(true);
   });
 
   it("rejects unsupported and missing harnesses", () => {

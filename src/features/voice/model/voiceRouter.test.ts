@@ -217,3 +217,57 @@ describe("chat mode's way to /btw", () => {
     expect(t.askAside).not.toHaveBeenCalled();
   });
 });
+
+describe("inline 'by the way' / 'btw' one-shot routing", () => {
+  it("routes 'by the way ...' straight to /btw aside without touching the main chat box, then returns to normal work", async () => {
+    const t = setup();
+    t.dictation.start();
+    await flush();
+    t.dictation.samples(quiet(500));
+
+    await t.say("by the way tell me what port it uses");
+    expect(t.box).toEqual([]);
+    expect(t.router.chat).toBe(false);
+    expect(t.router.pendingAside).toBe(true);
+    t.router.sendNow();
+    expect(t.askAside).toHaveBeenCalledTimes(1);
+    expect(t.askAside).toHaveBeenCalledWith("tell me what port it uses");
+    expect(t.send).not.toHaveBeenCalled();
+    expect(t.router.pendingAside).toBe(false);
+
+    // Next normal utterance returns straight to the main agent box automatically.
+    await t.say("now fix the build error");
+    expect(t.box).toEqual(["now fix the build error"]);
+  });
+
+  it("switches into persistent /btw mode on standalone 'by the way' or 'btw'", async () => {
+    const t = setup();
+    t.dictation.start();
+    await flush();
+    t.dictation.samples(quiet(500));
+
+    await t.say("By the way.", 400);
+    expect(t.router.chat).toBe(true);
+    await t.say("buy the way tell me the weather send");
+    expect(t.askAside).toHaveBeenCalledWith("tell me the weather");
+    expect(t.box).toEqual([]);
+  });
+
+  it("falls back to normal chat box when surface has no /btw aside handler", () => {
+    const box: string[] = [];
+    const askAside = vi.fn(() => false);
+    const router = new VoiceRouter({
+      write: (text) => box.push(text),
+      send: vi.fn(),
+      askAside,
+      canAskAside: () => false,
+      asideRefused: vi.fn(),
+      armSend: vi.fn(),
+      spokenSend,
+      command: () => false,
+    });
+    router.heard("by the way tell me the bitcoin price");
+    expect(box).toEqual(["by the way tell me the bitcoin price"]);
+    expect(askAside).not.toHaveBeenCalled();
+  });
+});

@@ -28,6 +28,7 @@ import { resolveModel } from "./models";
 export const BTW_HARNESSES: readonly HarnessId[] = [
   "claude",
   "codex",
+  "incode",
   "cursor",
   "grok",
   "opencode",
