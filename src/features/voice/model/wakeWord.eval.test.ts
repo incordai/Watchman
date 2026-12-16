@@ -271,4 +271,69 @@ describe("wakeWord identity & pronunciation matching (eval)", () => {
       expect.arrayContaining(["uma", "hey uma", "ooma", "hey omar", "hey umar", "hey emma", "hey amma", "hey youma"]),
     );
   });
+
+  it("WakeWordListener uses local Rustpotter first with ZERO STT calls on hits and misses when trained", async () => {
+    let pushAudio: ((samples: Float32Array) => void) | null = null;
+    const stopCapture = vi.fn();
+    const onWake = vi.fn();
+    const transcribe = vi.fn(async () => "should never be called");
+    let detectNext = false;
+    const checkRustpotter = vi.fn(async () => ({
+      detected: detectNext,
+      name: detectNext ? "Hey Uma" : null,
+      score: detectNext ? 0.72 : 0,
+      avg_score: detectNext ? 0.48 : 0,
+      matched_at_ms: detectNext ? 350 : 0,
+      clip_ms: 400,
+      loaded_models: 1,
+    }));
+
+    const listener = new WakeWordListener({
+      onWake,
+      transcribe,
+      checkRustpotter,
+      openCapture: async (cb) => {
+        pushAudio = cb;
+        return { stop: stopCapture };
+      },
+    });
+    expect(await listener.start()).toBe(true);
+
+    const speech = new Float32Array(6400);
+    for (let i = 0; i < speech.length; i += 1) {
+      speech[i] = 0.25 * Math.sin((2 * Math.PI * 200 * i) / 16000);
+    }
+    const silence = new Float32Array(12000).fill(0);
+
+    // 1. Background speech (Rustpotter miss): 0 STT calls, stays listening.
+    detectNext = false;
+    pushAudio!(speech);
+    pushAudio!(silence);
+    await vi.waitFor(() => {
+      expect(checkRustpotter).toHaveBeenCalledTimes(1);
+    });
+    // Allow handlePhrase's finally block to clear inFlight before the next utterance.
+    await new Promise((r) => setTimeout(r, 15));
+    expect(transcribe).not.toHaveBeenCalled();
+    expect(onWake).not.toHaveBeenCalled();
+    expect(listener.isRunning()).toBe(true);
+
+    // 2. Owner says "Hey Uma" (Rustpotter hit): wakes instantly with 0 STT calls.
+    detectNext = true;
+    pushAudio!(speech);
+    pushAudio!(silence);
+    await vi.waitFor(() => {
+      expect(onWake).toHaveBeenCalledTimes(1);
+    });
+    expect(transcribe).not.toHaveBeenCalled();
+    expect(onWake).toHaveBeenCalledWith(
+      expect.objectContaining({
+        matched: true,
+        mode: "standby",
+        matchedPhrase: "Hey Uma",
+        remainder: "",
+      }),
+    );
+    expect(stopCapture).toHaveBeenCalledTimes(1);
+  });
 });

@@ -12,6 +12,7 @@
  */
 
 import { openMicrophone, type Capture, type OpenCapture } from "./dictation";
+import { checkRustpotterWakeWord } from "./rustpotterWake";
 import { transcribePhrase } from "./voiceEngine";
 import { DEFAULTS, PhraseSegmenter, isNonSpeech, toPcm16 } from "./voiceSegmenter";
 import { likeness, normalisePhrase } from "./voiceCommands";
@@ -497,6 +498,7 @@ export interface WakeWordListenerOptions {
   onError?: (error: Error) => void;
   openCapture?: OpenCapture;
   transcribe?: typeof transcribePhrase;
+  checkRustpotter?: typeof checkRustpotterWakeWord;
 }
 
 /**
@@ -581,6 +583,59 @@ export class WakeWordListener {
     try {
       const id = this.opts.identity?.() ?? loadWakeIdentity();
       const pcm = toPcm16(samples);
+      const runRustpotter = this.opts.checkRustpotter ?? checkRustpotterWakeWord;
+      const rp = await runRustpotter(pcm).catch(() => null);
+      if (!this.running || this.stopping) return;
+
+      // When at least one local Rustpotter `.rpw` wake word is loaded, Rustpotter gates
+      // standby detection in pure Rust (<5 ms, 0 STT calls on background speech/noise).
+      if (rp && rp.loaded_models > 0) {
+        if (!rp.detected) {
+          appLog("voice.wake_miss", `rustpotter score=0 (clip=${rp.clip_ms}ms, 0 STT)`);
+          return;
+        }
+        let remainder = "";
+        const trailingMs = Math.max(0, rp.clip_ms - rp.matched_at_ms);
+        if (trailingMs >= 700) {
+          // User spoke a follow-up command in the same breath ("Hey Uma check my bitcoin").
+          const tailOffset = Math.min(samples.length, Math.floor((rp.matched_at_ms / 1000) * 16_000));
+          const tailSamples = samples.subarray(tailOffset);
+          if (tailSamples.length >= 4_800) {
+            const runTranscribe = this.opts.transcribe ?? transcribePhrase;
+            const tailText = await runTranscribe(
+              toPcm16(tailSamples),
+              this.opts.language?.() ?? "",
+              wakeWordPromptHint(id),
+              "",
+              standbyWakeKeepWords(id),
+            ).catch(() => "");
+            if (!this.running || this.stopping) return;
+            const cleanedTail = (tailText ?? "").trim();
+            if (cleanedTail && !isNonSpeech(cleanedTail)) {
+              const stripped = matchWakeWord(cleanedTail, {
+                name: id.name,
+                pronunciations: id.pronunciations,
+                mode: "standby",
+              });
+              remainder = stripped ? stripped.remainder : stripWakeTail(cleanedTail);
+            }
+          }
+        }
+        const matchedPhrase = (rp.name || id.name || DEFAULT_ASSISTANT_NAME).trim();
+        appLog(
+          "voice",
+          `rustpotter wake-word matched "${matchedPhrase}" (score=${rp.score.toFixed(2)}, remainder=${remainder.length}c)`,
+        );
+        this.stop();
+        this.opts.onWake({
+          matched: true,
+          mode: "standby",
+          matchedPhrase,
+          remainder,
+        });
+        return;
+      }
+
       const runTranscribe = this.opts.transcribe ?? transcribePhrase;
       const rawText = await runTranscribe(
         pcm,

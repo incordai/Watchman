@@ -32,6 +32,7 @@ import { clearError, reasonText, reportError } from "../../notifications/model/e
 import { announceVoiceStatus } from "./useVoiceStatus";
 import { VoiceAvatarSetting } from "./VoiceAvatarSetting";
 import { TeachVoiceModal } from "./TeachVoiceModal";
+import { WakeWordTrainerCard } from "./WakeWordTrainerCard";
 import {
   fetchApiPool,
   updateApiPoolConfig,
@@ -91,6 +92,7 @@ function DictationSection({ prefs, onTeach }: { prefs: VoicePrefs; onTeach: () =
             Teach…
           </button>
         </SettingRow>
+        <WakeWordTrainerCard />
       </Card>
     </div>
   );

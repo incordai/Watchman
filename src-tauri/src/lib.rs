@@ -42,6 +42,8 @@ mod open_files;
 mod pasteboard;
 #[path = "app/reaper.rs"]
 mod reaper;
+#[path = "app/rustpotter_wake.rs"]
+mod rustpotter_wake;
 #[path = "app/screen_fit.rs"]
 mod screen_fit;
 #[path = "app/shutdown_guard.rs"]
