@@ -269,6 +269,39 @@ const WATCHMAN_SITE_SPECS: Record<string, WatchmanSiteSpec> = {
   claude: { host: "claude.ai", path: "/" },
 };
 
+/** Convert spoken hashtag/cashtag/mention phrases into real symbols (`#bitcoin`, `$BTC`, `@handle`). */
+export function normalizeSpokenSearchSymbols(raw: string, siteKey?: string): string {
+  let out = raw.trim();
+  if (!out) return out;
+  out = out.replace(
+    /\b(?:hash\s*tags?|hashtags?|hastags?|hashtages?|pound\s+sign)\s+#?([a-z0-9_]+)\b/gi,
+    "#$1",
+  );
+  out = out.replace(
+    /\b([a-z0-9_]+)\s+(?:hash\s*tags?|hashtags?|hastags?|hashtages?)\b/gi,
+    "#$1",
+  );
+  out = out.replace(
+    /\b(?:cash\s*tag|cashtag|dollar\s+sign)\s+\$?([a-z0-9]{1,10})\b/gi,
+    (_m, sym: string) => `$${sym.toUpperCase()}`,
+  );
+  out = out.replace(
+    /\b([a-z0-9]{1,10})\s+(?:cash\s*tag|cashtag)\b/gi,
+    (_m, sym: string) => `$${sym.toUpperCase()}`,
+  );
+  const socialSite =
+    siteKey === "x" ||
+    siteKey === "twitter" ||
+    siteKey === "x_post" ||
+    siteKey === "instagram" ||
+    siteKey === "threads" ||
+    siteKey === "tiktok";
+  if (socialSite) {
+    out = out.replace(/\b(?:at\s+sign|mention|handle)\s+@?([a-z0-9_]{1,30})\b/gi, "@$1");
+  }
+  return out.replace(/\s+/g, " ").trim();
+}
+
 /** Resolves `{ url?, site?, query? }` into a clean `https://` address for Watchman Browser. */
 export function resolveWatchmanBrowserUrl(args: Record<string, unknown>): string {
   const rawUrl = typeof args.url === "string" ? args.url.trim() : "";
@@ -277,7 +310,8 @@ export function resolveWatchmanBrowserUrl(args: Record<string, unknown>): string
     if (/^[a-z0-9.-]+\.[a-z]{2,}(?:\/.*)?$/i.test(rawUrl)) return `https://${rawUrl}`;
   }
   const siteKey = typeof args.site === "string" ? args.site.trim().toLowerCase().replace(/\s+/g, "_") : "";
-  const query = typeof args.query === "string" ? args.query.trim() : "";
+  const rawQuery = typeof args.query === "string" ? args.query.trim() : "";
+  const query = rawQuery ? normalizeSpokenSearchSymbols(rawQuery, siteKey) : "";
   const spec = WATCHMAN_SITE_SPECS[siteKey];
   if (spec) {
     const path =
@@ -546,6 +580,8 @@ function updateIncuSessionFromCall(
     if (folder) incuSession.lastFolder = folder;
   }
 }
+
+const VISUALLY_VERIFIED_TOOLS = new Set(["open_url", "open_app", "web_action", "file_open"]);
 
 const WINDOW_TARGETING_TOOLS = new Set([
   "ui_tree",
@@ -953,6 +989,10 @@ async function callIncuToolRaw(
     if (!effectiveArgs.site && !effectiveArgs.url && effectiveArgs.query && sess.activeSite && SEARCHABLE_SITES.has(sess.activeSite)) {
       effectiveArgs.site = sess.activeSite;
     }
+    if (typeof effectiveArgs.query === "string" && effectiveArgs.query.trim()) {
+      const siteKey = typeof effectiveArgs.site === "string" ? effectiveArgs.site.trim().toLowerCase() : undefined;
+      effectiveArgs.query = normalizeSpokenSearchSymbols(effectiveArgs.query, siteKey);
+    }
 
     const explicitBrowser = typeof effectiveArgs.browser === "string" ? effectiveArgs.browser.trim() : "";
     const defaultToWatchmanBrowser =
@@ -980,6 +1020,11 @@ async function callIncuToolRaw(
     }
   }
 
+  const shouldVisualVerify = !testOverrideCaller && VISUALLY_VERIFIED_TOOLS.has(tool) && effectiveArgs.resolve_only !== true;
+  const beforeVisual = shouldVisualVerify
+    ? await computerUseVision.captureNow(720).catch(() => null)
+    : null;
+
   let res = await invokeIncuRaw(tool, effectiveArgs);
 
   // If a prior Drive action yielded on human mouse/key input, auto-resume once
@@ -987,6 +1032,21 @@ async function callIncuToolRaw(
   if (!res.ok && !testOverrideCaller && /paused:\s*human/i.test(res.text)) {
     await setIncuModeConfig({ resume_yield: true });
     res = await invokeIncuRaw(tool, effectiveArgs);
+  }
+
+  if (res.ok && shouldVisualVerify) {
+    const expectedApp =
+      typeof effectiveArgs.browser === "string" && effectiveArgs.browser.trim()
+        ? effectiveArgs.browser.trim()
+        : typeof effectiveArgs.name === "string" && effectiveArgs.name.trim()
+          ? effectiveArgs.name.trim()
+          : sess.activeApp;
+    await verifyComputerUseActionClosedLoop({
+      actionLabel: `${tool}${expectedApp ? ` (${expectedApp})` : ""}`,
+      expectedApp: expectedApp ?? undefined,
+      beforeSnapshot: beforeVisual,
+      settleMs: 250,
+    }).catch(() => undefined);
   }
 
   // If a cached window_id went stale ("not open any more"), refresh list_windows once and retry.
@@ -1084,10 +1144,11 @@ export async function callIncuReversible(
       try {
         const parsed = JSON.parse(res.text) as {
           mode?: string;
+          action?: string;
           from?: string;
           to?: string;
           folder?: string;
-          moves?: Array<{ file?: string; to?: string }>;
+          moves?: Array<{ file?: string; from?: string; to?: string }>;
         };
         if (parsed.mode === "move" && parsed.from && parsed.to) {
           pushUmaReversal({
@@ -1096,12 +1157,18 @@ export async function callIncuReversible(
             atMs: now,
             moves: [{ from: parsed.from, to: parsed.to }],
           });
-        } else if (parsed.mode === "sort_by_type" && parsed.folder && Array.isArray(parsed.moves) && parsed.moves.length > 0) {
+        } else if (
+          (parsed.mode === "sort_by_type" || parsed.mode === "sort_by_date") &&
+          parsed.action !== "copy" &&
+          parsed.folder &&
+          Array.isArray(parsed.moves) &&
+          parsed.moves.length > 0
+        ) {
           const sep = parsed.folder.includes("\\") ? "\\" : "/";
           const base = parsed.folder.replace(/[\\/]+$/, "");
           const moves = parsed.moves
-            .filter((m): m is { file: string; to: string } => typeof m.file === "string" && typeof m.to === "string")
-            .map((m) => ({ from: `${base}${sep}${m.file}`, to: m.to }));
+            .filter((m): m is { file?: string; from?: string; to: string } => typeof m.to === "string" && (typeof m.from === "string" || typeof m.file === "string"))
+            .map((m) => ({ from: typeof m.from === "string" && m.from ? m.from : `${base}${sep}${m.file}`, to: m.to }));
           if (moves.length > 0) {
             pushUmaReversal({
               kind: "file_moves",
@@ -1315,11 +1382,31 @@ const SOCIAL_COMPOSE_SITE: Record<string, { site: string; label: string }> = {
   pinterest: { site: "pinterest", label: "Pinterest" },
 };
 
+function buildPrefilledSocialComposeUrl(platformKey: string, caption: string): string | null {
+  if (!caption) return null;
+  const encoded = encodeURIComponent(caption);
+  if (platformKey === "x" || platformKey === "twitter" || platformKey === "x_post") {
+    return `https://x.com/intent/post?text=${encoded}`;
+  }
+  if (platformKey === "threads") {
+    return `https://www.threads.net/intent/post?text=${encoded}`;
+  }
+  if (platformKey === "linkedin") {
+    return `https://www.linkedin.com/feed/?shareActive=true&text=${encoded}`;
+  }
+  if (platformKey === "reddit" || platformKey === "reddit_post") {
+    return `https://www.reddit.com/submit?selftext=true&text=${encoded}`;
+  }
+  return null;
+}
+
 /**
  * Draft-first browser social compose helper:
- * 1. Copies the post caption to the OS clipboard (`clipboard_set`) so it's ready to paste cleanly.
- * 2. Opens the exact platform compose/upload page in the user's real logged-in browser (`open_url`).
- * 3. If an `image_path` is provided, opens/reveals the image file for quick drag/upload.
+ * 1. Requires a real post caption so we never open a blank 0-word compose popup.
+ * 2. Copies the post caption to the OS clipboard (`clipboard_set`) as backup.
+ * 3. Opens the pre-filled platform compose/intent URL (e.g. `https://x.com/intent/post?text=...`)
+ *    in the user's real logged-in browser (`open_url`) AND verifies navigation succeeded.
+ * 4. If an `image_path` is provided, opens/reveals the image file for quick drag/upload.
  * Never clicks Publish without explicit owner confirmation.
  */
 export async function prepareSocialBrowserPost(args: {
@@ -1330,18 +1417,41 @@ export async function prepareSocialBrowserPost(args: {
 }): Promise<{ ok: boolean; detail: string }> {
   const key = args.platform.trim().toLowerCase();
   const target = SOCIAL_COMPOSE_SITE[key] ?? { site: key || "x_post", label: args.platform || "Social" };
-  const caption = args.text.trim();
-
-  if (caption) {
-    const clip = await callIncuReversible("clipboard_set", { text: caption });
-    if (!clip.ok) return { ok: false, detail: `Clipboard copy failed: ${clip.text}` };
+  const caption = normalizeSpokenSearchSymbols(args.text.trim(), key);
+  if (!caption) {
+    return {
+      ok: false,
+      detail: `Cannot open a blank ${target.label} post — write the post caption text first.`,
+    };
   }
 
+  const clip = await callIncuReversible("clipboard_set", { text: caption });
+  if (!clip.ok) return { ok: false, detail: `Clipboard copy failed: ${clip.text}` };
+
+  const prefilledUrl = buildPrefilledSocialComposeUrl(key, caption);
   const opened = await callIncuReversible("open_url", {
-    site: target.site,
+    ...(prefilledUrl ? { url: prefilledUrl } : { site: target.site }),
     ...(args.browser?.trim() ? { browser: args.browser.trim() } : {}),
   });
   if (!opened.ok) return { ok: false, detail: `Could not open ${target.label}: ${opened.text}` };
+
+  let verified = true;
+  let activeUrl = "";
+  try {
+    const parsed = JSON.parse(opened.text) as { verified?: boolean; active_url?: string | null };
+    if (parsed.verified === false) {
+      verified = false;
+      activeUrl = typeof parsed.active_url === "string" ? parsed.active_url : "";
+    }
+  } catch {
+    // Non-JSON response: keep verified=true.
+  }
+  if (!verified) {
+    return {
+      ok: false,
+      detail: `Opened ${args.browser?.trim() || "browser"}, but it stayed on ${activeUrl || "another page"} instead of ${target.label}. Your drafted post is copied to clipboard.`,
+    };
+  }
 
   let imageNote = "";
   const img = args.imagePath?.trim();
@@ -1354,7 +1464,7 @@ export async function prepareSocialBrowserPost(args: {
 
   return {
     ok: true,
-    detail: `Opened ${target.label} compose page in ${args.browser?.trim() || "your browser"}${caption ? " and copied your post text to clipboard (ready to paste & review before publishing)" : ""}.${imageNote}`,
+    detail: `Opened ${target.label} composer in ${args.browser?.trim() || "your browser"} with your post pre-filled${prefilledUrl ? "" : " (copied to clipboard, ready to paste)"} — review before publishing.${imageNote}`,
   };
 }
 
@@ -1423,7 +1533,9 @@ const SIMPLE_DESKTOP_APPS: ReadonlyArray<readonly [RegExp, string]> = [
 ];
 
 const COMPLEX_LLM_GUARD_RE =
-  /\b(?:summarize|summary|explain|analyze|analyse|write\s+(?:a|an|me|some)|draft\s+(?:a|an|me)|create\s+(?:a|an)\s+(?:post|tweet|email|report|plan|sketch)|compare|what\s+is|why\s+did|how\s+do|tell\s+me\s+about|weather|bitcoin|price|inbox|appointment|schedule|meeting|event|coding|mistake|lesson|todo|remind\s+me)\b/i;
+  /\b(?:summarize|summary|explain|analyze|analyse|write\s+(?:a|an|me|some)|draft\s+(?:a|an|me)|create\s+(?:a|an)\s+(?:post|tweet|email|report|plan|sketch)|compare|what\s+is|why\s+did|how\s+do|tell\s+me\s+about|inbox|appointment|schedule|meeting|event|mistake|lesson|todo|remind\s+me)\b/i;
+
+const TOPIC_LLM_GUARD_RE = /\b(?:weather|bitcoin|price|coding)\b/i;
 
 const COMPUTER_USE_INTENT_RE =
   /\b(?:open|launch|close|undo|revert|reinstate|put\s+back|roll\s*back|rollback|organize|clean\s+up|sort|move\s+files?|new\s+note|take\s+a\s+note|clipboard|paste|copy|screenshot|click|scroll|type\s+text|stop\s+computer\s+use)\b/i;
@@ -1591,6 +1703,13 @@ export async function tryFastIncuPlan(raw: string): Promise<FastIncuResult> {
   const norm = normalizeAccentText(raw).replace(/\s+/g, " ").trim();
   if (!norm || norm.length > 220) return { matched: false, ok: false, reply: "", toolsUsed: [] };
   if (COMPLEX_LLM_GUARD_RE.test(norm)) return { matched: false, ok: false, reply: "", toolsUsed: [] };
+  if (
+    TOPIC_LLM_GUARD_RE.test(norm) &&
+    !SITE_KEYWORDS.some(([re]) => re.test(norm)) &&
+    !detectBrowserName(norm)
+  ) {
+    return { matched: false, ok: false, reply: "", toolsUsed: [] };
+  }
 
   // 1. Stop computer use
   if (/^(?:please\s+)?(?:stop|halt|kill|cancel)\s+computer\s+use[.!?]*$/i.test(norm)) {
@@ -1662,34 +1781,135 @@ export async function tryFastIncuPlan(raw: string): Promise<FastIncuResult> {
     };
   }
 
-  // 3. Organize user folder ("organize the downloads folder", "sort my download folder", "clean up desktop")
-  const orgMatch = norm.match(
-    /^(?:please\s+|can\s+you\s+)?(?:organize|organise|clean\s+up|sort)\s+(?:all\s+(?:files\s+)?in\s+)?(?:the\s+|my\s+)?(downloads?|desktop|documents?|pictures?)(?:\s+folder)?(?:\s+(?:by\s+(?:file\s+)?type|into\s+folders?))?[.!?]*$/i,
+  // 3. Organize / snapshot user folder ("open and organize the downloads folder", "organize downloads by date", "take snapshot and organize desktop and copy files")
+  const orgFolderMatch = norm.match(
+    /\b(downloads?|desktop|documents?|pictures?|music|movies|videos)\b/i,
   );
-  if (orgMatch?.[1]) {
-    const rawFolder = orgMatch[1].toLowerCase();
-    const folder =
-      rawFolder.startsWith("download")
-        ? "Downloads"
-        : rawFolder.startsWith("doc")
-          ? "Documents"
-          : rawFolder.startsWith("pic")
-            ? "Pictures"
-            : "Desktop";
+  const wantsOrganizeVerb =
+    /\b(?:organize|organise|clean\s+up|sort)\b/i.test(norm) &&
+    Boolean(orgFolderMatch?.[1]);
+  const wantsFolderSnapshotOnly =
+    !wantsOrganizeVerb &&
+    /\b(?:take\s+(?:a\s+)?)?snapshot\b/i.test(norm) &&
+    /\bfolder\b/i.test(norm) &&
+    Boolean(orgFolderMatch?.[1]);
+  const wantsRestoreSnapshot =
+    /\b(?:restore|undo)\b/i.test(norm) &&
+    /\bsnapshot\b/i.test(norm) &&
+    Boolean(orgFolderMatch?.[1]);
+
+  if ((wantsOrganizeVerb || wantsFolderSnapshotOnly || wantsRestoreSnapshot) && orgFolderMatch?.[1]) {
+    const rawFolder = orgFolderMatch[1].toLowerCase();
+    const folder = rawFolder.startsWith("download")
+      ? "Downloads"
+      : rawFolder.startsWith("doc")
+        ? "Documents"
+        : rawFolder.startsWith("pic")
+          ? "Pictures"
+          : rawFolder.startsWith("mus")
+            ? "Music"
+            : rawFolder.startsWith("mov")
+              ? "Movies"
+              : rawFolder.startsWith("vid")
+                ? "Videos"
+                : "Desktop";
+    const openFolder = /\b(?:open|show)\b/i.test(norm);
+
+    if (wantsRestoreSnapshot) {
+      const res = await callIncuTool("file_organize", {
+        mode: "restore_snapshot",
+        folder,
+        dry_run: false,
+      });
+      let summary = `Restored latest snapshot for ${folder}.`;
+      if (res.ok) {
+        try {
+          const parsed = JSON.parse(res.text) as { restored_count?: number };
+          if (typeof parsed.restored_count === "number") {
+            summary = `Restored ${parsed.restored_count} file(s) in ${folder} from snapshot.`;
+          }
+        } catch {
+          // Keep default summary.
+        }
+      }
+      return {
+        matched: true,
+        ok: res.ok,
+        reply: res.ok ? summary : `Could not restore snapshot for ${folder}: ${res.text}`,
+        toolsUsed: ["incu.file_organize"],
+      };
+    }
+
+    if (wantsFolderSnapshotOnly) {
+      const res = await callIncuTool("file_organize", {
+        mode: "snapshot",
+        folder,
+        open_folder: openFolder,
+        dry_run: false,
+      });
+      let summary = `Saved folder snapshot for ${folder}.`;
+      if (res.ok) {
+        try {
+          const parsed = JSON.parse(res.text) as { file_count?: number; snapshot_path?: string };
+          if (typeof parsed.file_count === "number") {
+            summary = `Saved snapshot of ${folder} (${parsed.file_count} loose file(s))${parsed.snapshot_path ? ` at ${parsed.snapshot_path}` : ""}.`;
+          }
+        } catch {
+          // Keep default summary.
+        }
+      }
+      return {
+        matched: true,
+        ok: res.ok,
+        reply: res.ok ? summary : `Could not snapshot ${folder}: ${res.text}`,
+        toolsUsed: ["incu.file_organize"],
+      };
+    }
+
+    const byDate = /\b(?:by\s+date|date[- ]?wise|by\s+month|monthly|by\s+year|yearly|by\s+day|daily)\b/i.test(norm);
+    const wantsCopy = /\b(?:copy|keep\s+originals?|without\s+moving)\b/i.test(norm);
+    const dateGranularity = /\b(?:by\s+day|daily)\b/i.test(norm)
+      ? "day"
+      : /\b(?:by\s+year|yearly)\b/i.test(norm)
+        ? "year"
+        : "month";
+    const mode = byDate ? "sort_by_date" : "sort_by_type";
+
     const res = await callIncuReversible("file_organize", {
-      mode: "sort_by_type",
+      mode,
       folder,
+      copy: wantsCopy,
+      snapshot: true,
+      ...(byDate ? { date_granularity: dateGranularity } : {}),
+      ...(openFolder ? { open_folder: true } : {}),
       dry_run: false,
     });
-    let summary = `Organized ${folder} into category folders.`;
+    let summary = `Organized ${folder} into ${byDate ? "date" : "category"} folders.`;
     if (res.ok) {
       try {
-        const parsed = JSON.parse(res.text) as { moved_count?: number };
-        if (typeof parsed.moved_count === "number") {
-          summary =
-            parsed.moved_count > 0
-              ? `Organized ${folder}: moved ${parsed.moved_count} file(s) into category folders.`
-              : `${folder} is already organized (no loose files to move).`;
+        const parsed = JSON.parse(res.text) as {
+          moved_count?: number;
+          copied_count?: number;
+          processed_count?: number;
+          action?: string;
+          folder_summary?: Record<string, number>;
+          snapshot_path?: string | null;
+          opened?: boolean;
+        };
+        const total =
+          typeof parsed.processed_count === "number"
+            ? parsed.processed_count
+            : (parsed.moved_count ?? 0) + (parsed.copied_count ?? 0);
+        const verb = parsed.action === "copy" || wantsCopy ? "copied" : "moved";
+        const buckets = parsed.folder_summary
+          ? Object.entries(parsed.folder_summary)
+              .map(([k, v]) => `${k} (${v})`)
+              .join(", ")
+          : "";
+        if (total > 0) {
+          summary = `${openFolder ? "Opened and organized" : "Organized"} ${folder}: ${verb} ${total} file(s) into ${buckets || (byDate ? "date folders" : "category folders")}${parsed.snapshot_path ? " (snapshot saved)" : ""}.`;
+        } else {
+          summary = `${openFolder ? `Opened ${folder}. ` : ""}${folder} is already organized (no loose files to ${verb === "copied" ? "copy" : "move"}).`;
         }
       } catch {
         // Keep default summary.
@@ -1961,24 +2181,36 @@ export async function tryFastIncuPlan(raw: string): Promise<FastIncuResult> {
     };
     const res = await callIncuReversible("open_url", args);
     const inBrowser = browser ? ` in ${browser}` : "";
+    const normalizedDisplayQuery = searchQuery
+      ? normalizeSpokenSearchSymbols(searchQuery, matchedSite.key)
+      : "";
+    let navOk = res.ok;
     let reply = res.ok
-      ? searchQuery
+      ? normalizedDisplayQuery
         ? doPlay
-          ? `Playing ${searchQuery} on ${matchedSite.label}${inBrowser}.`
-          : `Searching ${matchedSite.label} for ${searchQuery}${inBrowser}.`
+          ? `Playing ${normalizedDisplayQuery} on ${matchedSite.label}${inBrowser}.`
+          : `Searching ${matchedSite.label} for ${normalizedDisplayQuery}${inBrowser}.`
         : `Opened ${matchedSite.label}${inBrowser}.`
       : `Could not open ${matchedSite.label}: ${res.text}`;
-    if (res.ok && doPlay) {
+    if (res.ok) {
       try {
-        const parsed = JSON.parse(res.text) as { video_title?: string; played_video?: boolean };
-        if (parsed.played_video && parsed.video_title) {
+        const parsed = JSON.parse(res.text) as {
+          video_title?: string;
+          played_video?: boolean;
+          verified?: boolean;
+          active_url?: string | null;
+        };
+        if (parsed.verified === false) {
+          navOk = false;
+          reply = `Opened ${browser || "browser"}, but verified active tab is ${parsed.active_url || "not on " + matchedSite.label} instead of ${matchedSite.label}.`;
+        } else if (doPlay && parsed.played_video && parsed.video_title) {
           reply = `Playing "${parsed.video_title}" on ${matchedSite.label}${inBrowser}.`;
         }
       } catch {
         // Keep default reply.
       }
     }
-    return { matched: true, ok: res.ok, reply, toolsUsed: ["incu.open_url"] };
+    return { matched: true, ok: navOk, reply, toolsUsed: ["incu.open_url"] };
   }
 
   // 4b. Follow-up search or play using the ALREADY-ACTIVE site/browser session (e.g. Turn 1 "open Chrome & YouTube", Turn 2 "search xyz movie" or "play xyz")

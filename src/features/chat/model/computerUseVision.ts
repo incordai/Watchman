@@ -26,6 +26,7 @@ import {
   type LiveScreenSource,
 } from "../../live/model/liveScreenSources";
 import { localModelLoaded, runLocalTextPrompt } from "../../../integrations/harness/providers/local/localText";
+import { appLog } from "../../../shared/appLog";
 
 export type ComputerUseActivityMode =
   | "idle_static"
@@ -501,10 +502,12 @@ export async function verifyComputerUseActionClosedLoop(params: {
     : true;
 
   if (diffRatio >= STATIC_DIFF_THRESHOLD || appVisible) {
+    const detail = `${params.actionLabel} verified live (${Math.round(diffRatio * 100)}% visual update, ${after.profile.label}).`;
+    appLog("computer_use.verify", `ok=true ${detail}`);
     return {
       verified: true,
       diffRatio,
-      detail: `${params.actionLabel} verified live (${Math.round(diffRatio * 100)}% visual update, ${after.profile.label}).`,
+      detail,
       beforeAtMs: params.beforeSnapshot?.capturedAtMs ?? null,
       afterAtMs: after.capturedAtMs,
       profile: after.profile,
@@ -527,6 +530,7 @@ export async function verifyComputerUseActionClosedLoop(params: {
     // Non-fatal: keep deterministic diff note.
   }
 
+  appLog("computer_use.verify", `ok=false action=${params.actionLabel} diff=${Math.round(diffRatio * 100)}% detail=${note}`);
   return {
     verified: false,
     diffRatio,

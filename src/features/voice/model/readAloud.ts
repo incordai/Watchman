@@ -11,6 +11,7 @@ import { loadProfile, profileSnapshot } from "../../profile/model/userProfile";
 import {
   firstName,
   nextAcknowledgement,
+  pickPreparedAcknowledgement,
   preparedAcknowledgement,
   warmAcknowledgements,
   type AckKind,
@@ -245,18 +246,36 @@ export function sayInOrder(
 export function acknowledgeSend(kind: AckKind): void {
   if (!isVoiceModeOpen() || isWhiteboardSpeechOnly()) return;
   logSpeech("acknowledge", { kind, voiceMode: true, voiceModeSession: voiceModeSessionId() });
-  const line = nextAcknowledgement(kind, firstName(profileSnapshot()));
-  const made = preparedAcknowledgement(line);
-  if (made) {
-    setAcknowledging(playPrepared(made, "acknowledgement"));
+  const name = firstName(profileSnapshot());
+  const picked =
+    typeof pickPreparedAcknowledgement === "function"
+      ? pickPreparedAcknowledgement(kind, name)
+      : (() => {
+          const line = nextAcknowledgement(kind, name);
+          return { line, audio: preparedAcknowledgement(line) };
+        })();
+  if (picked.audio) {
+    setAcknowledging(playPrepared(picked.audio, "acknowledgement"));
     return;
   }
   const prefs = loadVoicePreferences();
+  if (prefs.voiceSource === "system") {
+    setAcknowledging(
+      speak(picked.line, {
+        source: "system",
+        voiceName: prefs.speechVoice || undefined,
+        lang: prefs.language || undefined,
+        what: "acknowledgement",
+      }),
+    );
+    return;
+  }
+  // Never fall back to robotic OS system voice while engine (Kokoro) voice is active.
   setAcknowledging(
-    speak(line, {
-      source: "system",
-      voiceName: prefs.speechVoice || undefined,
-      lang: prefs.language || undefined,
+    speak(picked.line, {
+      source: "engine",
+      engineVoice: prefs.engineVoice || undefined,
+      systemFallback: false,
       what: "acknowledgement",
     }),
   );

@@ -137,6 +137,21 @@ export function nextAcknowledgement(kind: AckKind, name: string): string {
 const prepared = new Map<string, { audio: AudioBuffer | null }>();
 const keyOf = (voice: string, text: string) => `${voice}\u0000${text}`;
 
+function warmOneLine(voice: string, text: string): void {
+  const key = keyOf(voice, text);
+  if (prepared.has(key)) return;
+  const entry: { audio: AudioBuffer | null } = { audio: null };
+  prepared.set(key, entry);
+  // Made AHEAD: one at a time, and after any sentence to be said now (engineSpeech.ts), so warming
+  // as hands-free opens never holds a reply back (the owner, 2026-11-23).
+  prepareSpeech(text, voice, "ahead").then(
+    (audio) => {
+      entry.audio = audio;
+    },
+    () => prepared.delete(key),
+  );
+}
+
 /**
  * Makes the two immediate conversational acknowledgement lines (`answer` and
  * `followup`, first line each) in the engine's voice for the current name,
@@ -153,18 +168,7 @@ export function warmAcknowledgements(): void {
   const name = firstName(profileSnapshot());
   const eagerLines = [LINES.answer[0]!(name), LINES.followup[0]!(name)];
   for (const text of eagerLines) {
-    const key = keyOf(voice, text);
-    if (prepared.has(key)) continue;
-    const entry: { audio: AudioBuffer | null } = { audio: null };
-    prepared.set(key, entry);
-    // Made AHEAD: one at a time, and after any sentence to be said now (engineSpeech.ts), so warming
-    // as hands-free opens never holds a reply back (the owner, 2026-11-23).
-    prepareSpeech(text, voice, "ahead").then(
-      (audio) => {
-        entry.audio = audio;
-      },
-      () => prepared.delete(key),
-    );
+    warmOneLine(voice, text);
   }
 }
 
@@ -173,6 +177,48 @@ export function preparedAcknowledgement(text: string): AudioBuffer | null {
   const prefs = loadVoicePreferences();
   if (prefs.voiceSource !== "engine") return null;
   return prepared.get(keyOf(prefs.engineVoice, text))?.audio ?? null;
+}
+
+/**
+ * Picks an acknowledgement for `kind` preferring an ALREADY-PREPARED Kokoro
+ * engine buffer so sending a chat never degrades into the robotic system voice
+ * just because the rotated variant wasn't pre-warmed yet. Lazily warms any
+ * uncached variant on the `"ahead"` lane in the background so future turns gain
+ * variety without CPU spikes.
+ */
+export function pickPreparedAcknowledgement(
+  kind: AckKind,
+  name: string,
+): { line: string; audio: AudioBuffer | null } {
+  const line = nextAcknowledgement(kind, name);
+  const prefs = loadVoicePreferences();
+  if (prefs.voiceSource !== "engine") {
+    return { line, audio: null };
+  }
+  const voice = prefs.engineVoice;
+  const direct = prepared.get(keyOf(voice, line))?.audio ?? null;
+  if (direct) {
+    // Lazily pre-warm the next uncached line for this kind in the background.
+    const nextUnwarmed = LINES[kind].map((fn) => fn(name)).find((candidate) => !prepared.has(keyOf(voice, candidate)));
+    if (nextUnwarmed) warmOneLine(voice, nextUnwarmed);
+    return { line, audio: direct };
+  }
+  // Rotated variant isn't ready yet: warm it lazily for next time, and play an
+  // already-warm Kokoro line now instead of falling back to robotic system voice.
+  warmOneLine(voice, line);
+  for (const fn of LINES[kind]) {
+    const candidate = fn(name);
+    const cached = prepared.get(keyOf(voice, candidate))?.audio ?? null;
+    if (cached) return { line: candidate, audio: cached };
+  }
+  for (const fallbackKind of ["followup", "answer"] as const) {
+    for (const fn of LINES[fallbackKind]) {
+      const candidate = fn(name);
+      const cached = prepared.get(keyOf(voice, candidate))?.audio ?? null;
+      if (cached) return { line: candidate, audio: cached };
+    }
+  }
+  return { line, audio: null };
 }
 
 let watching = false;

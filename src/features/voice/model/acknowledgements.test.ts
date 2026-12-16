@@ -27,6 +27,7 @@ const {
   chatAcknowledgement,
   firstName,
   nextAcknowledgement,
+  pickPreparedAcknowledgement,
   preparedAcknowledgement,
   resetAcknowledgementsForTests,
   sessionAcknowledgement,
@@ -134,5 +135,37 @@ describe("the lines made ahead", () => {
     warmAcknowledgements();
     expect(prepareSpeech).not.toHaveBeenCalled();
     expect(preparedAcknowledgement("anything")).toBeNull();
+  });
+
+  it("reuses an already-warm Kokoro buffer on rotated follow-ups and lazily warms the next variant", async () => {
+    profile.state = saved("Ravi");
+    const audioFollowup0 = { id: "f0" } as unknown as AudioBuffer;
+    const audioAnswer0 = { id: "a0" } as unknown as AudioBuffer;
+    const finishers: Array<{ text: string; resolve: (buf: AudioBuffer) => void }> = [];
+    prepareSpeech.mockImplementation(
+      (text: string) => new Promise<AudioBuffer>((resolve) => finishers.push({ text, resolve })),
+    );
+    warmAcknowledgements();
+    finishers[0]!.resolve(audioAnswer0);
+    finishers[1]!.resolve(audioFollowup0);
+    await settle();
+
+    // Turn 1 followup uses followup[0] directly and lazily warms followup[1].
+    const turn1 = pickPreparedAcknowledgement("followup", "Ravi");
+    expect(turn1.audio).toBe(audioFollowup0);
+    expect(prepareSpeech).toHaveBeenCalledWith("Thanks Ravi, let me take that in.", "af_heart", "ahead");
+
+    // Turn 2 followup rotates to followup[1], which is still warming — reuses warm Kokoro buffer!
+    const turn2 = pickPreparedAcknowledgement("followup", "Ravi");
+    expect(turn2.audio).toBe(audioFollowup0);
+
+    // Research turn when research[0] isn't warm yet also reuses a warm Kokoro buffer instead of falling back!
+    const researchTurn = pickPreparedAcknowledgement("research", "Ravi");
+    expect(researchTurn.audio).toBe(audioFollowup0);
+    expect(prepareSpeech).toHaveBeenCalledWith(
+      "Let me do some research for you, Ravi. Give it a little time.",
+      "af_heart",
+      "ahead",
+    );
   });
 });

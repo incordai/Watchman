@@ -208,7 +208,7 @@ describe("chained FIFO Incu pipeline, quiet computer-use mode, Haru prewarm & VA
     expect(org.ok).toBe(true);
     expect(calls[0]).toEqual({
       tool: "file_organize",
-      args: { mode: "sort_by_type", folder: "Downloads", dry_run: false },
+      args: { mode: "sort_by_type", folder: "Downloads", copy: false, snapshot: true, dry_run: false },
     });
 
     const gal = await tryFastIncuPlan("open the gallery collection");
@@ -420,5 +420,180 @@ describe("chained FIFO Incu pipeline, quiet computer-use mode, Haru prewarm & VA
       tool: "web_action",
       args: { action: "player_control", command: "pause", browser: "Google Chrome" },
     });
+  });
+
+  it("handles open + organize, date-wise sorting, copy mode, and snapshots", async () => {
+    const calls: Array<{ tool: string; args: Record<string, unknown> }> = [];
+    setIncuTestDriver(async (tool, args) => {
+      calls.push({ tool, args });
+      if (args.mode === "snapshot") {
+        return {
+          ok: true,
+          content: [
+            {
+              type: "text",
+              text: JSON.stringify({
+                ok: true,
+                mode: "snapshot",
+                folder: "/Users/test/Desktop",
+                file_count: 5,
+                snapshot_path: "/Users/test/.incord/folder-snapshots/desktop-20261215.json",
+              }),
+            },
+          ],
+        };
+      }
+      if (args.mode === "restore_snapshot") {
+        return {
+          ok: true,
+          content: [
+            {
+              type: "text",
+              text: JSON.stringify({
+                ok: true,
+                mode: "restore_snapshot",
+                restored_count: 4,
+              }),
+            },
+          ],
+        };
+      }
+      return {
+        ok: true,
+        content: [
+          {
+            type: "text",
+            text: JSON.stringify({
+              ok: true,
+              mode: args.mode,
+              action: args.copy ? "copy" : "move",
+              folder: `/Users/test/${String(args.folder ?? "Downloads")}`,
+              processed_count: 3,
+              moved_count: args.copy ? 0 : 3,
+              copied_count: args.copy ? 3 : 0,
+              folder_summary: args.mode === "sort_by_date" ? { "2026-12": 3 } : { Images: 2, Documents: 1 },
+              snapshot_path: "/Users/test/.incord/folder-snapshots/downloads-20261215.json",
+              opened: args.open_folder === true,
+              moves: [],
+            }),
+          },
+        ],
+      };
+    });
+
+    const openAndOrg = await tryFastIncuPlan("open and organize the downloads folder");
+    expect(openAndOrg.matched).toBe(true);
+    expect(openAndOrg.ok).toBe(true);
+    expect(calls[0]).toEqual({
+      tool: "file_organize",
+      args: {
+        mode: "sort_by_type",
+        folder: "Downloads",
+        copy: false,
+        snapshot: true,
+        open_folder: true,
+        dry_run: false,
+      },
+    });
+    expect(openAndOrg.reply).toContain("Opened and organized Downloads");
+    expect(openAndOrg.reply).toContain("Images (2), Documents (1)");
+    expect(openAndOrg.reply).toContain("snapshot saved");
+
+    const byDateCopy = await tryFastIncuPlan("organize downloads by date and copy all files");
+    expect(byDateCopy.matched).toBe(true);
+    expect(byDateCopy.ok).toBe(true);
+    expect(calls[1]).toEqual({
+      tool: "file_organize",
+      args: {
+        mode: "sort_by_date",
+        folder: "Downloads",
+        copy: true,
+        snapshot: true,
+        date_granularity: "month",
+        dry_run: false,
+      },
+    });
+    expect(byDateCopy.reply).toContain("copied 3 file(s)");
+    expect(byDateCopy.reply).toContain("2026-12 (3)");
+
+    const snap = await tryFastIncuPlan("take snapshot of desktop folder");
+    expect(snap.matched).toBe(true);
+    expect(calls[2]).toEqual({
+      tool: "file_organize",
+      args: {
+        mode: "snapshot",
+        folder: "Desktop",
+        open_folder: false,
+        dry_run: false,
+      },
+    });
+    expect(snap.reply).toContain("Saved snapshot of Desktop (5 loose file(s))");
+
+    const restore = await tryFastIncuPlan("restore downloads snapshot");
+    expect(restore.matched).toBe(true);
+    expect(calls[3]).toEqual({
+      tool: "file_organize",
+      args: {
+        mode: "restore_snapshot",
+        folder: "Downloads",
+        dry_run: false,
+      },
+    });
+    expect(restore.reply).toContain("Restored 4 file(s)");
+  });
+
+  it("converts spoken hashtags to #tags, pre-fills X posts, and reports unverified browser navigation honestly", async () => {
+    const calls: Array<{ tool: string; args: Record<string, unknown> }> = [];
+    let verifyNav = true;
+    setIncuTestDriver(async (tool, args) => {
+      calls.push({ tool, args });
+      return {
+        ok: true,
+        content: [
+          {
+            type: "text",
+            text: JSON.stringify({
+              opened: true,
+              verified: verifyNav,
+              active_url: verifyNav ? "https://x.com/search?q=%23bitcoin" : "brave://newtab/",
+              url: args.url ?? "https://x.com/search?q=%23bitcoin",
+              browser: args.browser ?? "Brave Browser",
+            }),
+          },
+        ],
+      };
+    });
+
+    const hashSearch = await tryFastIncuPlan("search bitcoin hashtag on x in brave");
+    expect(hashSearch.matched).toBe(true);
+    expect(hashSearch.ok).toBe(true);
+    expect(calls[0]).toEqual({
+      tool: "open_url",
+      args: { site: "x", query: "#bitcoin", browser: "Brave Browser" },
+    });
+    expect(hashSearch.reply).toContain("#bitcoin");
+
+    // Pre-filled X compose intent URL (never blank compose/post)
+    const { prepareSocialBrowserPost } = await import("./incuClient");
+    const emptyRes = await prepareSocialBrowserPost({ platform: "x", text: "   ", browser: "Brave Browser" });
+    expect(emptyRes.ok).toBe(false);
+    expect(emptyRes.detail).toContain("blank");
+
+    const postRes = await prepareSocialBrowserPost({
+      platform: "x",
+      text: "Shipping Watchman local AI desktop control bitcoin hashtag",
+      browser: "Brave Browser",
+    });
+    expect(postRes.ok).toBe(true);
+    expect(calls.at(-1)?.tool).toBe("open_url");
+    expect(String(calls.at(-1)?.args.url)).toContain("https://x.com/intent/post?text=");
+    expect(String(calls.at(-1)?.args.url)).toContain("%23bitcoin");
+
+    // Unverified Brave navigation must NEVER claim success
+    verifyNav = false;
+    const failedNav = await tryFastIncuPlan("open x.com in brave");
+    expect(failedNav.matched).toBe(true);
+    expect(failedNav.ok).toBe(false);
+    expect(failedNav.reply).toContain("brave://newtab/");
   });
 });

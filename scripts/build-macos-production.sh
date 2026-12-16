@@ -124,6 +124,35 @@ elif [ -x "$APP_DEST/Contents/MacOS/watchman-cli" ]; then
   chmod +x "$NEW_APP/Contents/MacOS/watchman-cli"
 fi
 
+# Package incu inside a dedicated LSBackgroundOnly helper bundle so macOS
+# LaunchServices never spawns a duplicate "Watchman" Dock icon when incu starts.
+if [ -x "$NEW_APP/Contents/MacOS/incu" ]; then
+  INCU_HELPER="$NEW_APP/Contents/Helpers/IncuHelper.app/Contents"
+  mkdir -p "$INCU_HELPER/MacOS"
+  cp -f "$NEW_APP/Contents/MacOS/incu" "$INCU_HELPER/MacOS/incu"
+  chmod +x "$INCU_HELPER/MacOS/incu"
+  cat > "$INCU_HELPER/Info.plist" <<'PLIST'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleExecutable</key>
+  <string>incu</string>
+  <key>CFBundleIdentifier</key>
+  <string>ai.incord.watchman.incu-helper</string>
+  <key>CFBundleName</key>
+  <string>IncuHelper</string>
+  <key>CFBundlePackageType</key>
+  <string>APPL</string>
+  <key>LSBackgroundOnly</key>
+  <true/>
+  <key>LSUIElement</key>
+  <true/>
+</dict>
+</plist>
+PLIST
+fi
+
 if [ -n "${WATCHMAN_RELEASE_EXPORT_DIR:-}" ]; then
   mkdir -p "$WATCHMAN_RELEASE_EXPORT_DIR"
   VERSION="$(node -p "require('./package.json').version")"
@@ -158,6 +187,7 @@ fi
 
 echo "=== 7. Installing clean $APP_DEST & removing duplicates ==="
 pkill -f '/Watchman\.app/Contents/MacOS/watchman' 2>/dev/null || true
+pkill -f '/incu http' 2>/dev/null || true
 pkill -f '/inagent serve' 2>/dev/null || true
 pkill -f '/web-reader .*api' 2>/dev/null || true
 sleep 2

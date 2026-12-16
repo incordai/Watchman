@@ -1314,11 +1314,12 @@ export async function fetchPersonalContextWithData(
       '{"tool":"watchman_browser_read","args":{}}',
       '{"tool":"watchman_browser_act","args":{"action":"click","text":"Sign in"}}',
       '{"tool":"watchman_browser_tabs","args":{}}',
-      '{"tool":"computer_social_post","args":{"platform":"x","text":"<exact post caption>","image_path":"Desktop/chart.png","browser":"Watchman Browser"}}',
+      '{"tool":"computer_social_post","args":{"platform":"x","text":"<REQUIRED non-empty drafted post caption — gather context/memory first and write a real post with #hashtags, NEVER leave text blank!>","image_path":"Desktop/chart.png","browser":"Brave Browser"}}',
       '{"tool":"computer_clipboard_set","args":{"text":"<text to copy>"}}',
       '{"tool":"computer_file_open","args":{"path":"Documents/proposal.pdf"}}',
       '{"tool":"computer_file_write","args":{"path":"Desktop/summary.md","content":"# Summary\\n..."}}',
-      '{"tool":"computer_file_organize","args":{"mode":"sort_by_type","folder":"Downloads","dry_run":false}}',
+      '{"tool":"computer_file_organize","args":{"mode":"sort_by_type","folder":"Downloads","copy":false,"snapshot":true,"open_folder":false,"dry_run":false}}',
+      '{"tool":"computer_file_organize","args":{"mode":"sort_by_date","folder":"Downloads","date_granularity":"month","copy":true,"snapshot":true,"open_folder":true}}',
       '{"tool":"computer_action","args":{"tool":"paste_text","arguments":{"text":"Hello"}}}',
       '{"tool":"computer_window","args":{"action":"tile_left","app":"Google Chrome","behind_app":"Calendar"}}',
       '{"tool":"computer_undo","args":{"steps":1}}',
@@ -2080,13 +2081,29 @@ export async function runWatchmanActionCalls(
         });
         if (!res.ok) throw new Error(res.text);
       } else if (call.tool === "computer_file_organize") {
-        const mode = String(call.args.mode ?? "").trim() || "sort_by_type";
+        const rawMode = String(call.args.mode ?? "").trim().toLowerCase().replace(/[\s-]+/g, "_");
+        const modeMap: Record<string, string> = {
+          "": "sort_by_type",
+          by_type: "sort_by_type",
+          type: "sort_by_type",
+          type_wise: "sort_by_type",
+          by_extension: "sort_by_type",
+          auto: "sort_by_type",
+          organize: "sort_by_type",
+          by_date: "sort_by_date",
+          date: "sort_by_date",
+          date_wise: "sort_by_date",
+          by_month: "sort_by_date",
+          by_year: "sort_by_date",
+          by_day: "sort_by_date",
+        };
+        const mode = modeMap[rawMode] ?? (rawMode || "sort_by_type");
         const folder =
           typeof call.args.folder === "string" && call.args.folder.trim()
             ? call.args.folder.trim()
             : typeof call.args.path === "string" && call.args.path.trim()
               ? call.args.path.trim()
-              : mode === "sort_by_type"
+              : mode === "sort_by_type" || mode === "sort_by_date" || mode === "snapshot" || mode === "restore_snapshot"
                 ? "Downloads"
                 : undefined;
         const res = await callIncuReversible("file_organize", {
@@ -2094,6 +2111,12 @@ export async function runWatchmanActionCalls(
           ...(folder ? { folder } : {}),
           ...(typeof call.args.source === "string" ? { source: call.args.source } : {}),
           ...(typeof call.args.destination === "string" ? { destination: call.args.destination } : {}),
+          ...(typeof call.args.copy === "boolean" ? { copy: call.args.copy } : {}),
+          ...(typeof call.args.action === "string" ? { action: call.args.action } : {}),
+          ...(typeof call.args.date_granularity === "string" ? { date_granularity: call.args.date_granularity } : {}),
+          ...(typeof call.args.snapshot === "boolean" ? { snapshot: call.args.snapshot } : { snapshot: true }),
+          ...(typeof call.args.snapshot_path === "string" ? { snapshot_path: call.args.snapshot_path } : {}),
+          ...(typeof call.args.open_folder === "boolean" ? { open_folder: call.args.open_folder } : {}),
           dry_run: call.args.dry_run === true,
         });
         if (!res.ok) throw new Error(res.text);
@@ -2129,9 +2152,15 @@ export async function runWatchmanActionCalls(
         const res = await callIncuTool(incuTool, incuArgs);
         if (!res.ok) throw new Error(res.text);
       } else if (call.tool === "computer_social_post") {
+        const caption = String(call.args.text ?? call.args.caption ?? call.args.body ?? call.args.content ?? "").trim();
+        if (!caption) {
+          throw new Error(
+            "computer_social_post requires non-empty 'text' — write the full post caption from context before opening the composer",
+          );
+        }
         const res = await prepareSocialBrowserPost({
           platform: String(call.args.platform ?? "x"),
-          text: String(call.args.text ?? call.args.caption ?? ""),
+          text: caption,
           imagePath:
             typeof call.args.image_path === "string"
               ? call.args.image_path

@@ -3,6 +3,7 @@
 //
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
+import { keepEngineVoiceHot } from "./engineSpeech";
 import { isSpeaking, speak } from "./speech";
 import { spokenCard, spokenNotification, type SpokenNotificationKind } from "./spokenReply";
 import { loadVoicePreferences } from "./voicePreferences";
@@ -31,11 +32,35 @@ let voiceModeOpen = false;
 /** The session whose chat box voice mode was opened from; null for the Chat page's. */
 let voiceModeSession: string | null = null;
 const voiceModeListeners = new Set<() => void>();
+/** Keep both STT and Kokoro TTS hot every 8 min (well below Inmem's idle unload) while hands-free is open. */
+const VOICE_KEEP_HOT_INTERVAL_MS = 8 * 60_000;
+let voiceKeepHotTimer: ReturnType<typeof setInterval> | null = null;
+
+function syncVoiceKeepHot(open: boolean) {
+  if (!open) {
+    if (voiceKeepHotTimer !== null) {
+      clearInterval(voiceKeepHotTimer);
+      voiceKeepHotTimer = null;
+    }
+    return;
+  }
+  const ping = () => {
+    if (!voiceModeOpen) return;
+    const includeTts = loadVoicePreferences().voiceSource === "engine";
+    void keepEngineVoiceHot(includeTts);
+  };
+  ping();
+  if (voiceKeepHotTimer === null) {
+    voiceKeepHotTimer = setInterval(ping, VOICE_KEEP_HOT_INTERVAL_MS);
+  }
+}
+
 export function setVoiceModeOpen(open: boolean, sessionId?: string) {
   const nextSession = open ? (sessionId ?? null) : null;
   const changed = open !== voiceModeOpen || nextSession !== voiceModeSession;
   voiceModeOpen = open;
   voiceModeSession = nextSession;
+  syncVoiceKeepHot(open);
   if (changed) logSpeech("voice-mode", { open, session: voiceModeSession });
   if (changed) for (const listener of voiceModeListeners) listener();
 }

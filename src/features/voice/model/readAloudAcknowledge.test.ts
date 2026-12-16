@@ -31,6 +31,10 @@ const ready = { audio: null as AudioBuffer | null };
 vi.mock("./acknowledgements", () => ({
   firstName: () => "Ravi",
   nextAcknowledgement: (kind: string, name: string) => `${kind} line for ${name}`,
+  pickPreparedAcknowledgement: (kind: string, name: string) => ({
+    line: `${kind} line for ${name}`,
+    audio: ready.audio,
+  }),
   preparedAcknowledgement: () => ready.audio,
   warmAcknowledgements: vi.fn(),
 }));
@@ -62,12 +66,12 @@ describe("acknowledging a hands-free message", () => {
     expect(said).toEqual([]);
   });
 
-  it("plays the line made ahead, by name, or says it when it isn't ready yet", () => {
+  it("plays the line made ahead, by name, and stays in engine voice (never robotic system voice) when warming", () => {
     setVoiceModeOpen(true);
     acknowledgeSend("answer");
     expect(said).toEqual(["speak:answer line for Ravi"]);
-    // Not made yet: the system's voice says it at once, not the engine seconds later.
-    expect(speak.mock.calls[0]![1]).toMatchObject({ source: "system" });
+    // Engine voice stays active with systemFallback disabled so robotic OS voice never interrupts Kokoro.
+    expect(speak.mock.calls[0]![1]).toMatchObject({ source: "engine", systemFallback: false });
     ready.audio = {} as AudioBuffer;
     acknowledgeSend("agent");
     expect(said.at(-1)).toBe("play:prepared");

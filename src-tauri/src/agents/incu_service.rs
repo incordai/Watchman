@@ -87,6 +87,23 @@ fn resolve_incu_binary(app: &AppHandle) -> Option<PathBuf> {
         .and_then(|p| p.parent().map(PathBuf::from))
         .ok_or(())
     {
+        #[cfg(target_os = "macos")]
+        {
+            // Prefer the dedicated LSBackgroundOnly helper bundle inside
+            // Watchman.app/Contents/Helpers/ so LaunchServices never registers
+            // a duplicate "Watchman" Dock icon when incu connects to WindowServer.
+            if let Some(contents_dir) = dir.parent() {
+                let bundled_helper = contents_dir
+                    .join("Helpers")
+                    .join("IncuHelper.app")
+                    .join("Contents")
+                    .join("MacOS")
+                    .join(name);
+                if bundled_helper.is_file() {
+                    return Some(bundled_helper);
+                }
+            }
+        }
         let beside = dir.join(name);
         if beside.is_file() {
             return Some(beside);
@@ -105,6 +122,111 @@ fn resolve_incu_binary(app: &AppHandle) -> Option<PathBuf> {
         }
     }
     None
+}
+
+#[cfg(target_os = "macos")]
+const INCU_HELPER_INFO_PLIST: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleExecutable</key>
+  <string>incu</string>
+  <key>CFBundleIdentifier</key>
+  <string>ai.incord.watchman.incu-helper</string>
+  <key>CFBundleName</key>
+  <string>IncuHelper</string>
+  <key>CFBundlePackageType</key>
+  <string>APPL</string>
+  <key>LSBackgroundOnly</key>
+  <true/>
+  <key>LSUIElement</key>
+  <true/>
+</dict>
+</plist>
+"#;
+
+/// Returns true when `path` is directly inside a foreground macOS `.app`'s
+/// `Contents/MacOS/` directory (excluding our own `IncuHelper.app`).
+#[cfg(any(target_os = "macos", test))]
+fn is_inside_foreground_macos_app_bundle(path: &std::path::Path) -> bool {
+    let Some(macos_dir) = path.parent() else {
+        return false;
+    };
+    if macos_dir.file_name().and_then(|s| s.to_str()) != Some("MacOS") {
+        return false;
+    }
+    let Some(contents_dir) = macos_dir.parent() else {
+        return false;
+    };
+    if contents_dir.file_name().and_then(|s| s.to_str()) != Some("Contents") {
+        return false;
+    }
+    let Some(app_dir) = contents_dir.parent() else {
+        return false;
+    };
+    let app_name = app_dir.file_name().and_then(|s| s.to_str()).unwrap_or("");
+    app_name.ends_with(".app") && !app_name.eq_ignore_ascii_case("IncuHelper.app")
+}
+
+/// On macOS, spawning `incu` directly from `Watchman.app/Contents/MacOS/incu`
+/// causes LaunchServices to bind the process to `Watchman.app/Contents/Info.plist`
+/// (a foreground GUI bundle) and immediately add a duplicate "Watchman" icon to
+/// the Dock + `recent-apps`. Running `incu` from a dedicated `LSBackgroundOnly`
+/// `IncuHelper.app` bundle eliminates the duplicate Dock icon completely while
+/// preserving Accessibility and Input Monitoring permissions.
+#[cfg(target_os = "macos")]
+fn prepare_launch_binary(bin: &std::path::Path) -> PathBuf {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    if !is_inside_foreground_macos_app_bundle(bin) {
+        return bin.to_path_buf();
+    }
+    let Some(home) = std::env::var_os("HOME").map(PathBuf::from) else {
+        return bin.to_path_buf();
+    };
+    let helper_contents = home
+        .join(".incord")
+        .join("bin")
+        .join("IncuHelper.app")
+        .join("Contents");
+    let helper_macos = helper_contents.join("MacOS");
+    let helper_bin = helper_macos.join("incu");
+    let helper_plist = helper_contents.join("Info.plist");
+
+    if std::fs::create_dir_all(&helper_macos).is_err() {
+        return bin.to_path_buf();
+    }
+    let plist_needs_write = std::fs::read_to_string(&helper_plist)
+        .map(|existing| existing != INCU_HELPER_INFO_PLIST)
+        .unwrap_or(true);
+    if plist_needs_write && std::fs::write(&helper_plist, INCU_HELPER_INFO_PLIST).is_err() {
+        return bin.to_path_buf();
+    }
+
+    let bin_needs_copy = match (std::fs::metadata(bin), std::fs::metadata(&helper_bin)) {
+        (Ok(src), Ok(dst)) => src.len() != dst.len() || src.modified().ok() != dst.modified().ok(),
+        _ => true,
+    };
+    if bin_needs_copy {
+        // Copy to a fresh temp path and atomically rename so Apple Silicon's
+        // kernel code-signature vnode cache never invalidates a mutated binary.
+        let tmp_bin = helper_macos.join(format!("incu.tmp.{}", std::process::id()));
+        if std::fs::copy(bin, &tmp_bin).is_err() {
+            let _ = std::fs::remove_file(&tmp_bin);
+            return bin.to_path_buf();
+        }
+        let _ = std::fs::set_permissions(&tmp_bin, std::fs::Permissions::from_mode(0o755));
+        if std::fs::rename(&tmp_bin, &helper_bin).is_err() {
+            let _ = std::fs::remove_file(&tmp_bin);
+            return bin.to_path_buf();
+        }
+    }
+    helper_bin
+}
+
+#[cfg(not(target_os = "macos"))]
+fn prepare_launch_binary(bin: &std::path::Path) -> PathBuf {
+    bin.to_path_buf()
 }
 
 pub(crate) fn ensure_running(app: &AppHandle) -> Result<IncuStatus, String> {
@@ -174,7 +296,8 @@ pub(crate) fn ensure_running(app: &AppHandle) -> Result<IncuStatus, String> {
         .map(Stdio::from)
         .unwrap_or_else(Stdio::null);
 
-    let mut cmd = Command::new(&bin);
+    let launch_bin = prepare_launch_binary(&bin);
+    let mut cmd = Command::new(&launch_bin);
     cmd.args(["http", "--addr", DEFAULT_ADDR])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -183,7 +306,7 @@ pub(crate) fn ensure_running(app: &AppHandle) -> Result<IncuStatus, String> {
 
     let mut child = cmd
         .spawn()
-        .map_err(|e| format!("could not start {}: {e}", bin.display()))?;
+        .map_err(|e| format!("could not start {}: {e}", launch_bin.display()))?;
 
     let mut exited_early: Option<String> = None;
     for _ in 0..25 {
@@ -448,5 +571,23 @@ mod tests {
         let host = IncuHost::new();
         host.stop();
         host.stop();
+    }
+
+    #[test]
+    fn detects_foreground_macos_app_bundle_vs_background_helper() {
+        assert!(is_inside_foreground_macos_app_bundle(std::path::Path::new(
+            "/Applications/Watchman.app/Contents/MacOS/incu"
+        )));
+        assert!(!is_inside_foreground_macos_app_bundle(
+            std::path::Path::new(
+                "/Applications/Watchman.app/Contents/Helpers/IncuHelper.app/Contents/MacOS/incu"
+            )
+        ));
+        assert!(!is_inside_foreground_macos_app_bundle(
+            std::path::Path::new("/Users/test/.incord/bin/IncuHelper.app/Contents/MacOS/incu")
+        ));
+        assert!(!is_inside_foreground_macos_app_bundle(
+            std::path::Path::new("/usr/local/bin/incu")
+        ));
     }
 }

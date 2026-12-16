@@ -39,6 +39,23 @@ export async function fetchEngineVoices(): Promise<EngineVoices> {
   return { voices, defaultVoice };
 }
 
+/**
+ * Keeps the local STT and TTS (Kokoro) models loaded and resets their
+ * idle-unload timers while hands-free Voice Mode is open so neither listening
+ * nor speaking ever hits a cold reload.
+ */
+export async function keepEngineVoiceHot(includeTts = true): Promise<void> {
+  const requests: Promise<unknown>[] = [
+    fetchEngine(`${ENGINE_API.voice.status}?keep_warm=1`, { timeoutMs: 5_000 }).catch(() => undefined),
+  ];
+  if (includeTts) {
+    requests.push(
+      fetchEngine(`${ENGINE_API.voice.speechStatus}?keep_warm=1`, { timeoutMs: 5_000 }).catch(() => undefined),
+    );
+  }
+  await Promise.all(requests);
+}
+
 /** The sample rate of the engine's voice, for its streamed pieces. */
 export const ENGINE_SAMPLE_RATE = 24_000;
 
