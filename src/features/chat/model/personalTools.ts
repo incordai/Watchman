@@ -172,7 +172,7 @@ export const WATCHMAN_LIVE_TOOL_RULES = [
   '  • Mistake (user corrects you / says it was wrong): `{"tool":"record_mistake","args":{"topic":"paint job","mistake":"...","avoid_rule":"...","correct_behavior":"..."}}` — indexed by `topic` so Watchman AUTOMATICALLY gives it to you next time that topic comes up.',
   '  • Lesson (learned preference / how to do a task): `{"tool":"record_lesson","args":{"topic":"paint job","lesson":"...","do_rule":"..."}}`',
   '  • Future Todo + Calendar reminder: `{"tool":"record_todo","args":{"topic":"launch","title":"...","due_iso":"2026-12-15T16:00:00Z","remind_minutes_before":15,"add_to_calendar":true}}`',
-  '  • Undo / close / revert / reinstate last desktop action: `{"tool":"computer_undo","args":{"steps":1}}` · Open app/site/social post/organize files: `computer_open_app`, `computer_open_url`, `computer_social_post`, `computer_file_write`, `computer_file_organize`, `computer_action`, `computer_stop`.',
+  '  • Undo / close / revert / reinstate last desktop action: `{"tool":"computer_undo","args":{"steps":1}}` · Open/close app, site, social post, organize files: `computer_open_app`, `computer_close_app`, `computer_open_url`, `computer_social_post`, `computer_file_write`, `computer_file_organize`, `computer_action`, `computer_stop`.',
   "  • MULTI-ACCENT VOICE TOLERANCE (India, China, UK, US, Vietnam): Users frequently speak via voice STT with regional phonetic spellings (e.g. mistek/galat=mistake, lestion=lesson, andu/ribert/closs=undo/revert/close, vatsapp=whatsapp, veder/weda=weather, calender/shedule=calendar/schedule, crome/bruser=chrome/browser, pant/scach=paint/sketch, sech=search, foda=folder). ALWAYS interpret the intended action naturally and execute the matching tool.",
   "- NEVER say 'I cannot open Chrome/apps', 'I cannot organize folders', 'I cannot copy/paste', 'I cannot check live weather', 'I cannot read/write Watchman Notes', or 'I cannot start coding sessions' — you have Watchman Operator + Incu Computer Use ON by default; use `<watchman_live_personal_data>`, ```watchman_tool```, or ```watchman``` action blocks instead.",
   "- RESPONSE QUALITY: When Watchman provides live data (weather, market quotes, TrendKia news summaries/What-Why/Q&A, or SEC/PDF/research docs), ALWAYS write a crisp, readable 2–4 sentence executive summary synthesizing ALL of those signals together in plain language in THIS single turn (never ask the user to trigger a second AI draft/summary turn). For broad finance/market requests, cover the global picture (the user's DNA-tracked assets first, plus global indices, gold/commodities, currencies, and top movers — never fixate on a single coin). Never dump raw JSON, RSI/timestamp clutter, SEC accession IDs, or long noisy lists — the UI cards already show the visual chart, tabbed news/X feed, and document links.",
@@ -198,6 +198,7 @@ export interface WatchmanActionCall {
     | "worktrees_create"
     | "folders_move"
     | "computer_open_app"
+    | "computer_close_app"
     | "computer_open_url"
   | "computer_web_action"
     | "watchman_browser_open"
@@ -1305,6 +1306,7 @@ export async function fetchPersonalContextWithData(
       '{"tool":"worktrees_create","args":{"project":"watchman","branch":"feat/my-branch","base":"HEAD"}}',
       '{"tool":"folders_move","args":{"project":"watchman","session_id":"<id>","new_folder_name":"Research"}}',
       '{"tool":"computer_open_app","args":{"name":"Watchman Browser"}}',
+      '{"tool":"computer_close_app","args":{"name":"Google Chrome","window_only":true}}',
       '{"tool":"computer_open_url","args":{"site":"youtube","query":"BTC analysis","play":true,"browser":"Watchman Browser"}}',
       '{"tool":"computer_web_action","args":{"action":"play_video","index":2}}',
       '{"tool":"computer_web_action","args":{"action":"read_comments","limit":6}}',
@@ -1735,6 +1737,7 @@ const ALLOWED_ACTIONS = new Set<WatchmanActionCall["tool"]>([
   "worktrees_create",
   "folders_move",
   "computer_open_app",
+  "computer_close_app",
   "computer_open_url",
   "computer_web_action",
   "watchman_browser_open",
@@ -2033,12 +2036,32 @@ export async function runWatchmanActionCalls(
           ...(typeof call.args.wait_ms === "number" ? { wait_ms: call.args.wait_ms } : {}),
         });
         if (!res.ok) throw new Error(res.text);
+      } else if (call.tool === "computer_close_app") {
+        const name = String(call.args.name ?? call.args.app ?? "").trim();
+        const windowOnly = call.args.window_only === true || call.args.windowOnly === true;
+        const all = call.args.all === true;
+        const force = call.args.force === true;
+        if (windowOnly) {
+          const res = await callIncuTool("close_window", {
+            ...(name ? { app: name } : {}),
+            ...(all ? { all: true } : {}),
+          });
+          if (!res.ok) throw new Error(res.text);
+        } else {
+          if (!name) throw new Error("computer_close_app requires name");
+          const res = await callIncuTool("quit_app", {
+            name,
+            ...(force ? { force: true } : {}),
+          });
+          if (!res.ok) throw new Error(res.text);
+        }
       } else if (call.tool === "computer_open_url") {
         const res = await callIncuReversible("open_url", {
           ...(typeof call.args.url === "string" ? { url: call.args.url } : {}),
           ...(typeof call.args.site === "string" ? { site: call.args.site } : {}),
           ...(typeof call.args.query === "string" ? { query: call.args.query } : {}),
           ...(typeof call.args.browser === "string" ? { browser: call.args.browser } : {}),
+          ...(typeof call.args.new_window === "boolean" ? { new_window: call.args.new_window } : {}),
           ...(typeof call.args.play === "boolean" ? { play: call.args.play } : {}),
           ...(typeof call.args.index === "number" ? { index: call.args.index } : {}),
         });
@@ -2134,6 +2157,11 @@ export async function runWatchmanActionCalls(
           open_folder: "file_open",
           open_file: "file_open",
           new_note: "open_app",
+          close_app: "quit_app",
+          exit_app: "quit_app",
+          kill_app: "quit_app",
+          quit: "quit_app",
+          close_tab: "close_window",
         };
         const incuTool = toolAliases[rawTool.toLowerCase()] ?? rawTool;
         const nestedArgs =

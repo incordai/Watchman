@@ -601,4 +601,82 @@ describe("chained FIFO Incu pipeline, quiet computer-use mode, Haru prewarm & VA
     expect(failedNav.ok).toBe(false);
     expect(failedNav.reply).toContain("brave://newtab/");
   });
+
+  it("closes Chrome/any app windows via close_window/quit_app and parses X/Twitter & social variants cleanly", async () => {
+    const calls: Array<{ tool: string; args: Record<string, unknown> }> = [];
+    setIncuTestDriver(async (tool, args) => {
+      calls.push({ tool, args });
+      return {
+        ok: true,
+        content: [{ type: "text", text: JSON.stringify({ ok: true, verified: true, active_url: "https://x.com/home" }) }],
+      };
+    });
+
+    // Closing Chrome window & quitting apps works even when the undo stack is empty
+    const closeWin = await tryFastIncuPlan("close chrome window");
+    expect(closeWin.matched).toBe(true);
+    expect(closeWin.ok).toBe(true);
+    expect(calls[0]).toEqual({ tool: "close_window", args: { app: "Google Chrome" } });
+
+    const closeAllWin = await tryFastIncuPlan("close all chrome windows");
+    expect(closeAllWin.matched).toBe(true);
+    expect(calls[1]).toEqual({ tool: "close_window", args: { app: "Google Chrome", all: true } });
+
+    const quitChrome = await tryFastIncuPlan("quit chrome");
+    expect(quitChrome.matched).toBe(true);
+    expect(calls[2]).toEqual({ tool: "quit_app", args: { name: "Google Chrome" } });
+
+    const closeSpotify = await tryFastIncuPlan("close spotify");
+    expect(closeSpotify.matched).toBe(true);
+    expect(calls[3]).toEqual({ tool: "quit_app", args: { name: "Spotify" } });
+
+    // Misparsed/accented Chrome window + X.com / Twitter variants
+    const onlyX = await tryFastIncuPlan("open chrome window and only x.com");
+    expect(onlyX.matched).toBe(true);
+    expect(onlyX.ok).toBe(true);
+    expect(calls[4]).toEqual({
+      tool: "open_url",
+      args: { site: "x", browser: "Google Chrome", new_window: true },
+    });
+
+    const accentedX = await tryFastIncuPlan("open chore windo and only x dot com");
+    expect(accentedX.matched).toBe(true);
+    expect(calls[5]).toEqual({
+      tool: "open_url",
+      args: { site: "x", browser: "Google Chrome", new_window: true },
+    });
+
+    const chromeAndX = await tryFastIncuPlan("open chrome window and x");
+    expect(chromeAndX.matched).toBe(true);
+    expect(calls[6]).toEqual({
+      tool: "open_url",
+      args: { site: "x", browser: "Google Chrome" },
+    });
+
+    const typoTwitter = await tryFastIncuPlan("open chrome and twtter");
+    expect(typoTwitter.matched).toBe(true);
+    expect(calls[7]).toEqual({
+      tool: "open_url",
+      args: { site: "x", browser: "Google Chrome" },
+    });
+
+    const bsky = await tryFastIncuPlan("open bluesky in chrome");
+    expect(bsky.matched).toBe(true);
+    expect(calls[8]).toEqual({
+      tool: "open_url",
+      args: { site: "bluesky", browser: "Google Chrome" },
+    });
+
+    // Social platform compose normalization across aliases
+    const { resolveSocialComposeTarget } = await import("./incuClient");
+    expect(resolveSocialComposeTarget("x.com").site).toBe("x_post");
+    expect(resolveSocialComposeTarget("twitter.com").site).toBe("x_post");
+    expect(resolveSocialComposeTarget("X (Twitter)").site).toBe("x_post");
+    expect(resolveSocialComposeTarget("twtter").site).toBe("x_post");
+    expect(resolveSocialComposeTarget("ig").site).toBe("instagram");
+    expect(resolveSocialComposeTarget("fb.com").site).toBe("facebook");
+    expect(resolveSocialComposeTarget("linkedin.com").site).toBe("linkedin_post");
+    expect(resolveSocialComposeTarget("threads.net").site).toBe("threads_post");
+    expect(resolveSocialComposeTarget("bsky.app").site).toBe("bluesky_post");
+  });
 });

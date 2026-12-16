@@ -246,15 +246,25 @@ const WATCHMAN_SITE_SPECS: Record<string, WatchmanSiteSpec> = {
   maps: { host: "www.google.com", path: "/maps", searchPath: "/maps/search/{q}" },
   x: { host: "x.com", path: "/home", searchPath: "/search?q={q}" },
   twitter: { host: "x.com", path: "/home", searchPath: "/search?q={q}" },
-  x_post: { host: "x.com", path: "/compose/post" },
+  x_post: { host: "x.com", path: "/compose/post", searchPath: "/intent/post?text={q}" },
   linkedin: { host: "www.linkedin.com", path: "/feed/", searchPath: "/search/results/all/?keywords={q}" },
+  linkedin_post: { host: "www.linkedin.com", path: "/feed/?shareActive=true", searchPath: "/feed/?shareActive=true&text={q}" },
   instagram: { host: "www.instagram.com", path: "/" },
+  instagram_post: { host: "www.instagram.com", path: "/" },
   facebook: { host: "www.facebook.com", path: "/", searchPath: "/search/top?q={q}" },
+  facebook_post: { host: "www.facebook.com", path: "/" },
   reddit: { host: "www.reddit.com", path: "/", searchPath: "/search/?q={q}" },
-  reddit_post: { host: "www.reddit.com", path: "/submit" },
+  reddit_post: { host: "www.reddit.com", path: "/submit", searchPath: "/submit?selftext=true&text={q}" },
   tiktok: { host: "www.tiktok.com", path: "/", searchPath: "/search?q={q}" },
   tiktok_upload: { host: "www.tiktok.com", path: "/tiktokstudio/upload" },
   threads: { host: "www.threads.net", path: "/", searchPath: "/search?q={q}" },
+  threads_post: { host: "www.threads.net", path: "/intent/post", searchPath: "/intent/post?text={q}" },
+  bluesky: { host: "bsky.app", path: "/", searchPath: "/search?q={q}" },
+  bluesky_post: { host: "bsky.app", path: "/intent/compose", searchPath: "/intent/compose?text={q}" },
+  snapchat: { host: "web.snapchat.com", path: "/" },
+  twitch: { host: "www.twitch.tv", path: "/", searchPath: "/search?term={q}" },
+  substack: { host: "substack.com", path: "/", searchPath: "/search/{q}" },
+  medium: { host: "medium.com", path: "/", searchPath: "/search?q={q}" },
   pinterest: { host: "www.pinterest.com", path: "/", searchPath: "/search/pins/?q={q}" },
   whatsapp: { host: "web.whatsapp.com", path: "/" },
   telegram: { host: "web.telegram.org", path: "/" },
@@ -333,6 +343,11 @@ const SEARCHABLE_SITES = new Set([
   "linkedin",
   "facebook",
   "tiktok",
+  "threads",
+  "bluesky",
+  "twitch",
+  "substack",
+  "medium",
   "pinterest",
   "github",
   "amazon",
@@ -1379,8 +1394,76 @@ const SOCIAL_COMPOSE_SITE: Record<string, { site: string; label: string; prefill
   youtube: { site: "youtube_studio", label: "YouTube Studio", prefill: false },
   tiktok: { site: "tiktok_upload", label: "TikTok Upload", prefill: false },
   threads: { site: "threads_post", label: "Threads", prefill: true },
+  bluesky: { site: "bluesky_post", label: "Bluesky", prefill: true },
   pinterest: { site: "pinterest", label: "Pinterest", prefill: false },
 };
+
+const SOCIAL_PLATFORM_ALIASES: Record<string, keyof typeof SOCIAL_COMPOSE_SITE> = {
+  x: "x",
+  "x.com": "x",
+  x_com: "x",
+  "x (twitter)": "x",
+  "x/twitter": "x",
+  twitter: "twitter",
+  "twitter.com": "twitter",
+  twiter: "twitter",
+  twtter: "twitter",
+  twiiter: "twitter",
+  twittr: "twitter",
+  tweet: "twitter",
+  x_post: "x",
+  twitter_post: "twitter",
+  linkedin: "linkedin",
+  "linkedin.com": "linkedin",
+  li: "linkedin",
+  linkdin: "linkedin",
+  linkedin_post: "linkedin",
+  instagram: "instagram",
+  "instagram.com": "instagram",
+  ig: "instagram",
+  insta: "instagram",
+  "ig.com": "instagram",
+  instgram: "instagram",
+  facebook: "facebook",
+  "facebook.com": "facebook",
+  fb: "facebook",
+  "fb.com": "facebook",
+  reddit: "reddit",
+  "reddit.com": "reddit",
+  reddit_post: "reddit",
+  youtube: "youtube",
+  "youtube.com": "youtube",
+  yt: "youtube",
+  youtube_studio: "youtube",
+  tiktok: "tiktok",
+  "tiktok.com": "tiktok",
+  tiktok_upload: "tiktok",
+  threads: "threads",
+  "threads.net": "threads",
+  "threads.com": "threads",
+  threads_post: "threads",
+  bluesky: "bluesky",
+  bsky: "bluesky",
+  "bsky.app": "bluesky",
+  "bluesky.app": "bluesky",
+  bluesky_post: "bluesky",
+  pinterest: "pinterest",
+  "pinterest.com": "pinterest",
+};
+
+export function resolveSocialComposeTarget(platform: string): {
+  site: string;
+  label: string;
+  prefill: boolean;
+  canonicalKey: string;
+} {
+  const norm = normalizeAccentText(platform).trim().toLowerCase().replace(/^https?:\/\//, "").replace(/^www\./, "").replace(/\/+$/, "");
+  const aliasKey = SOCIAL_PLATFORM_ALIASES[norm] ?? SOCIAL_PLATFORM_ALIASES[norm.replace(/[\s-]+/g, "_")];
+  if (aliasKey) {
+    return { ...SOCIAL_COMPOSE_SITE[aliasKey]!, canonicalKey: aliasKey };
+  }
+  return { site: norm || "x_post", label: platform.trim() || "Social", prefill: false, canonicalKey: norm || "x" };
+}
 
 /**
  * Draft-first browser social compose helper:
@@ -1398,9 +1481,8 @@ export async function prepareSocialBrowserPost(args: {
   imagePath?: string;
   browser?: string;
 }): Promise<{ ok: boolean; detail: string }> {
-  const key = args.platform.trim().toLowerCase();
-  const target = SOCIAL_COMPOSE_SITE[key] ?? { site: key || "x_post", label: args.platform || "Social", prefill: false };
-  const caption = normalizeSpokenSearchSymbols(args.text.trim(), key);
+  const target = resolveSocialComposeTarget(args.platform);
+  const caption = normalizeSpokenSearchSymbols(args.text.trim(), target.canonicalKey);
   if (!caption) {
     return {
       ok: false,
@@ -1462,14 +1544,23 @@ const SITE_KEYWORDS: ReadonlyArray<readonly [RegExp, string, string]> = [
   [/\bgoogle\s+calendar\b/i, "google_calendar", "Google Calendar"],
   [/\bgoogle\s+maps?\b|\bmaps\b/i, "maps", "Google Maps"],
   [/\bgoogle\b/i, "google", "Google"],
-  [/\b(?:twitter|x\.com)\b|\bon\s+x\b|\bopen\s+x\b/i, "x", "X"],
-  [/\blinkedin\b/i, "linkedin", "LinkedIn"],
-  [/\binstagram\b/i, "instagram", "Instagram"],
-  [/\bfacebook\b/i, "facebook", "Facebook"],
-  [/\breddit\b/i, "reddit", "Reddit"],
-  [/\btiktok\b/i, "tiktok", "TikTok"],
-  [/\bthreads\b/i, "threads", "Threads"],
-  [/\bpinterest\b/i, "pinterest", "Pinterest"],
+  [
+    /\b(?:twitter(?:\.com)?|x\.com)\b|\b(?:on|in|to|at|and|with|only|open|launch|visit|go\s+to|check|search|show|load)\s+x\b|\bx\s+(?:feed|home|timeline|app|site|website|page|profile)\b/i,
+    "x",
+    "X",
+  ],
+  [/\blinkedin(?:\.com)?\b/i, "linkedin", "LinkedIn"],
+  [/\b(?:instagram(?:\.com)?|insta)\b/i, "instagram", "Instagram"],
+  [/\b(?:facebook(?:\.com)?|fb\.com)\b/i, "facebook", "Facebook"],
+  [/\breddit(?:\.com)?\b/i, "reddit", "Reddit"],
+  [/\btiktok(?:\.com)?\b/i, "tiktok", "TikTok"],
+  [/\bthreads(?:\.(?:net|com))?\b/i, "threads", "Threads"],
+  [/\b(?:bluesky|bsky(?:\.app)?)\b/i, "bluesky", "Bluesky"],
+  [/\bsnapchat(?:\.com)?\b/i, "snapchat", "Snapchat"],
+  [/\btwitch(?:\.tv)?\b/i, "twitch", "Twitch"],
+  [/\bsubstack(?:\.com)?\b/i, "substack", "Substack"],
+  [/\bmedium(?:\.com)?\b/i, "medium", "Medium"],
+  [/\bpinterest(?:\.com)?\b/i, "pinterest", "Pinterest"],
   [/\bwhatsapp\b/i, "whatsapp", "WhatsApp Web"],
   [/\btelegram\b/i, "telegram", "Telegram"],
   [/\bdiscord\b/i, "discord", "Discord"],
@@ -1533,7 +1624,14 @@ export function isComputerUseRequest(raw: string): boolean {
   if (!norm || norm.length > 260) return false;
   if (parseWindowGeometryCommand(norm)) return true;
   if (matchInstantCommand(norm)) return true;
-  if (/\b(?:stop\s+computer\s+use|undo|revert|reinstate|put\s+(?:it|that|them|files?)\s+back|close\s+(?:that|this|it|the\s+tab|tab|window))\b/i.test(norm)) {
+  if (
+    /\b(?:stop\s+computer\s+use|undo|revert|reinstate|put\s+(?:it|that|them|files?)\s+back|close\s+(?:that|this|it|the\s+tab|tab|window))\b/i.test(norm) ||
+    /\b(?:close|quit|exit|shut\s+down|kill)\b/i.test(norm) && (
+      Boolean(detectBrowserName(norm)) ||
+      SIMPLE_DESKTOP_APPS.some(([re]) => re.test(norm)) ||
+      /\b(?:window|windows|tab|app|browser)\b/i.test(norm)
+    )
+  ) {
     return true;
   }
   if (/\b(?:open|launch)\b/i.test(norm)) {
@@ -1582,7 +1680,7 @@ export function isComputerUseRequest(raw: string): boolean {
 function cleanSearchQuery(raw: string): string {
   return raw
     .replace(
-      /\b(?:in|on)\s+(?:watchman(?:\s+inbuilt|\s+built[- ]?in)?\s+browser|inbuilt\s+browser|built[- ]?in\s+browser|our\s+browser|google\s+chrome|chrome|safari|brave|firefox|arc|edge|browser|same\s+chrome|same\s+browser|youtube|google|twitter|x|reddit|github|amazon|maps|linkedin|instagram|facebook|tiktok)\b/gi,
+      /\b(?:in|on)\s+(?:watchman(?:\s+inbuilt|\s+built[- ]?in)?\s+browser|inbuilt\s+browser|built[- ]?in\s+browser|our\s+browser|google\s+chrome(?:\s+window)?|chrome(?:\s+window)?|safari(?:\s+window)?|brave(?:\s+browser)?(?:\s+window)?|firefox(?:\s+window)?|arc(?:\s+window)?|edge(?:\s+window)?|browser|same\s+chrome|same\s+browser|youtube|google|twitter(?:\.com)?|x\.com|x|reddit|github|amazon|maps|linkedin|instagram|facebook|tiktok|threads|bluesky|bsky|pinterest|discord|twitch|substack|medium)\b/gi,
       " ",
     )
     .replace(/^[\s,.:;-]+|[\s,.:;!?-]+$/g, "")
@@ -1762,6 +1860,75 @@ export async function tryFastIncuPlan(raw: string): Promise<FastIncuResult> {
         : `Could not undo: ${undone.errors[0] || "no action to revert"}.`,
       toolsUsed: ["incu.undo"],
     };
+  }
+
+  // 2b. Close / Quit ANY desktop application or window directly (works even with an empty undo stack!)
+  if (/^(?:please\s+|can\s+you\s+)?(?:close|quit|exit|shut\s+down|kill)\b/i.test(norm)) {
+    const wantsWindowClose = /\bwindows?\b/i.test(norm);
+    const wantsAllWindows = /\ball\b|\bevery\b|\bwindows\b/i.test(norm);
+    const wantsForce = /\b(?:force|kill)\b/i.test(norm);
+    let targetApp: string | null = null;
+    for (const [re, appName] of SIMPLE_DESKTOP_APPS) {
+      if (re.test(norm)) {
+        targetApp = appName;
+        break;
+      }
+    }
+    if (!targetApp) {
+      const detectedBrowser = detectBrowserName(norm);
+      if (detectedBrowser) targetApp = detectedBrowser;
+    }
+
+    if (targetApp === WATCHMAN_BROWSER_NAME) {
+      const activeTab = getIncuSession().activeBrowserTabId;
+      if (activeTab) {
+        const closed = await callIncuTool("browser_close", { id: activeTab });
+        return {
+          matched: true,
+          ok: closed.ok,
+          reply: closed.ok ? "Closed Watchman Browser tab." : `Could not close Watchman Browser: ${closed.text}`,
+          toolsUsed: ["watchman.browser_close"],
+        };
+      }
+    }
+
+    if (targetApp && targetApp !== WATCHMAN_BROWSER_NAME) {
+      if (wantsWindowClose) {
+        const res = await callIncuTool("close_window", {
+          app: targetApp,
+          ...(wantsAllWindows ? { all: true } : {}),
+        });
+        return {
+          matched: true,
+          ok: res.ok,
+          reply: res.ok
+            ? `Closed ${wantsAllWindows ? "all " : ""}${targetApp} window${wantsAllWindows ? "s" : ""}.`
+            : `Could not close ${targetApp} window: ${res.text}`,
+          toolsUsed: ["incu.close_window"],
+        };
+      }
+      const res = await callIncuTool("quit_app", {
+        name: targetApp,
+        ...(wantsForce ? { force: true } : {}),
+      });
+      return {
+        matched: true,
+        ok: res.ok,
+        reply: res.ok ? `Closed ${targetApp}.` : `Could not close ${targetApp}: ${res.text}`,
+        toolsUsed: ["incu.quit_app"],
+      };
+    }
+
+    // Bare "close window" / "close this window" when undo stack was empty
+    if (/^(?:please\s+|can\s+you\s+)?close\s+(?:the\s+|this\s+|current\s+|front\s+|active\s+)?window[.!?]*$/i.test(norm)) {
+      const res = await callIncuTool("close_window", {});
+      return {
+        matched: true,
+        ok: res.ok,
+        reply: res.ok ? "Closed the active window." : `Could not close window: ${res.text}`,
+        toolsUsed: ["incu.close_window"],
+      };
+    }
   }
 
   // 3. Organize / snapshot user folder ("open and organize the downloads folder", "organize downloads by date", "take snapshot and organize desktop and copy files")
@@ -2156,11 +2323,15 @@ export async function tryFastIncuPlan(raw: string): Promise<FastIncuResult> {
     (/\b(?:open|launch|go\s+to|visit|search|find|look\s+up|play|watch)\b/i.test(norm) || Boolean(searchQuery))
   ) {
     const doPlay = matchedSite.key === "youtube" && wantsYoutubeVideoPlay && Boolean(searchQuery);
+    const wantsNewWindow =
+      /\bnew\s+(?:(?:google\s+)?chrome|safari|brave|firefox|arc|edge|browser)?\s*window\b/i.test(norm) ||
+      (/\bwindow\b/i.test(norm) && /\bonly\b/i.test(norm));
     const args: Record<string, unknown> = {
       site: matchedSite.key,
       ...(searchQuery ? { query: searchQuery } : {}),
       ...(doPlay ? { play: true, ...(playIndex > 1 ? { index: playIndex } : {}) } : {}),
       ...(browser ? { browser } : {}),
+      ...(wantsNewWindow ? { new_window: true } : {}),
     };
     const res = await callIncuReversible("open_url", args);
     const inBrowser = browser ? ` in ${browser}` : "";
