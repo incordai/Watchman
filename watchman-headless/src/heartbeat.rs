@@ -12,12 +12,12 @@
 
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
-use std::fs::{self, File};
+use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -31,6 +31,8 @@ pub struct HeartbeatSpec {
     pub fallback_model: Option<String>,
     pub idle_timeout_secs: u64,
     pub max_retries: u32,
+    /// Optional hard wall-clock deadline (seconds) shared across ALL attempts of this phase.
+    pub phase_timeout_secs: Option<u64>,
     pub stream_log: PathBuf,
     pub stderr_log: PathBuf,
     pub heartbeat_log: PathBuf,
@@ -157,6 +159,7 @@ pub fn discover_account_tokens(home: Option<&Path>) -> (Vec<PathBuf>, Option<Pat
 enum FailureClass {
     QuotaOrAuth,
     ModelOrEffort,
+    Timeout,
     Transient,
     Other,
 }
@@ -169,38 +172,62 @@ fn read_tail_lower(path: &Path, max_bytes: usize) -> String {
     String::from_utf8_lossy(&bytes[start..]).to_ascii_lowercase()
 }
 
-fn classify_failure(stderr_path: &Path, stream_path: &Path) -> FailureClass {
-    let text = format!(
-        "{}\n{}",
-        read_tail_lower(stderr_path, 8192),
-        read_tail_lower(stream_path, 8192)
-    );
-    if text.contains("resource_exhausted")
-        || text.contains("unauthenticated")
-        || text.contains("usage limit")
-        || text.contains("quota")
-        || text.contains("rate limit")
-        || text.contains("rate_limit")
-        || text.contains("invalid_grant")
-        || text.contains("429")
+fn classify_failure(attempt_stderr: &[u8], stream_path: &Path) -> FailureClass {
+    let err_start = attempt_stderr.len().saturating_sub(8192);
+    let stderr_lower = String::from_utf8_lossy(&attempt_stderr[err_start..]).to_ascii_lowercase();
+    // Only inspect a compact tail of stream_path for explicit error payloads — never match generic
+    // words like "internal" or bare status codes inside normal agent tool output/code.
+    let stream_tail = read_tail_lower(stream_path, 1024);
+    let stream_has_error = stream_tail.contains("\"error\"")
+        || stream_tail.contains("\"type\":\"error\"")
+        || stream_tail.contains("error:");
+    let combined = if stream_has_error {
+        format!("{stderr_lower}\n{stream_tail}")
+    } else {
+        stderr_lower.clone()
+    };
+
+    if combined.contains("print timeout")
+        || combined.contains("deadline_exceeded")
+        || combined.contains("deadline exceeded")
+        || stderr_lower.contains("timed out")
+    {
+        return FailureClass::Timeout;
+    }
+    if combined.contains("resource_exhausted")
+        || combined.contains("unauthenticated")
+        || combined.contains("usage limit")
+        || combined.contains("quota exceeded")
+        || combined.contains("rate limit")
+        || combined.contains("rate_limit")
+        || combined.contains("invalid_grant")
+        || combined.contains("http 429")
+        || combined.contains("status 429")
+        || stderr_lower.contains("quota")
+        || stderr_lower.contains("429")
     {
         return FailureClass::QuotaOrAuth;
     }
-    if text.contains("invalid model selection")
-        || text.contains("--effort is not supported")
-        || text.contains("model not found")
-        || text.contains("not available")
-        || text.contains("not_found")
-        || text.contains("unsupported model")
+    if combined.contains("invalid model selection")
+        || combined.contains("--effort is not supported")
+        || combined.contains("model not found")
+        || combined.contains("unsupported model")
+        || combined.contains("model is not available")
+        || stderr_lower.contains("not available")
+        || stderr_lower.contains("not_found")
     {
         return FailureClass::ModelOrEffort;
     }
-    if text.contains("unavailable")
-        || text.contains("overloaded")
-        || text.contains("deadline_exceeded")
-        || text.contains("internal")
-        || text.contains("503")
-        || text.contains("502")
+    if combined.contains("service unavailable")
+        || combined.contains("overloaded")
+        || combined.contains("internal_error")
+        || combined.contains("internal error")
+        || combined.contains("bad gateway")
+        || combined.contains("http 503")
+        || combined.contains("http 502")
+        || stderr_lower.contains("unavailable")
+        || stderr_lower.contains("503")
+        || stderr_lower.contains("502")
     {
         return FailureClass::Transient;
     }
@@ -408,6 +435,7 @@ where
 {
     let started = Instant::now();
     let idle_ms = spec.idle_timeout_secs.max(1) * 1000;
+    let phase_timeout_ms = spec.phase_timeout_secs.map(|s| s.max(1) * 1000);
 
     if let Some(parent) = spec.stream_log.parent() {
         let _ = fs::create_dir_all(parent);
@@ -420,17 +448,17 @@ where
     }
 
     let mut stalls: u32 = 0;
-    let mut stall_retries_used: u32 = 0;
     let mut account_idx: usize = 0;
     let mut account_switches: u32 = 0;
     let mut attempt: u32 = 0;
     let mut model_used = spec.primary_model.clone();
     let mut fallback_triggered = false;
 
-    let max_total_attempts: u32 = (spec.max_retries.saturating_add(1))
-        .saturating_add(spec.account_tokens.len() as u32)
-        .saturating_add(2)
-        .min(16);
+    // Strictly cap total attempts to `1 + max_retries` across ALL failure modes
+    // (stalls, quota/auth, model errors, timeouts, transient errors).
+    // Default `max_retries = 1` => strictly at most 2 total attempts, never multiplied
+    // by `account_tokens.len()`.
+    let max_total_attempts: u32 = spec.max_retries.saturating_add(1);
 
     // Ensure primary account (index 0, e.g. Shinee) is active before attempt 1.
     if let (Some(first_tok), Some(dest)) = (
@@ -458,7 +486,19 @@ where
     };
 
     while attempt < max_total_attempts {
+        if let Some(limit_ms) = phase_timeout_ms {
+            if started.elapsed().as_millis() as u64 >= limit_ms {
+                last_report.timed_out = true;
+                last_report.elapsed_ms = started.elapsed().as_millis() as u64;
+                if let Ok(json) = serde_json::to_string_pretty(&last_report) {
+                    let _ = fs::write(&spec.heartbeat_log, json);
+                }
+                return Ok(last_report);
+            }
+        }
+
         attempt += 1;
+        let attempt_started = Instant::now();
         let args = build_args(&model_used);
         let mut cmd = Command::new(&spec.program);
         cmd.args(&args)
@@ -478,12 +518,31 @@ where
         let last_activity = Arc::new(AtomicU64::new(now_millis()));
         let bytes_out = Arc::new(AtomicU64::new(0));
         let bytes_err = Arc::new(AtomicU64::new(0));
+        let attempt_stderr_buf = Arc::new(Mutex::new(Vec::<u8>::new()));
         let stop_flag = Arc::new(AtomicBool::new(false));
 
         let mut out_file = File::create(&spec.stream_log)
             .map_err(|e| format!("create stream log {}: {e}", spec.stream_log.display()))?;
-        let mut err_file = File::create(&spec.stderr_log)
-            .map_err(|e| format!("create stderr log {}: {e}", spec.stderr_log.display()))?;
+        let mut err_file = if attempt == 1 {
+            File::create(&spec.stderr_log)
+                .map_err(|e| format!("create stderr log {}: {e}", spec.stderr_log.display()))?
+        } else {
+            let mut f = OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(&spec.stderr_log)
+                .map_err(|e| format!("open stderr log {}: {e}", spec.stderr_log.display()))?;
+            let acct = spec
+                .account_tokens
+                .get(account_idx)
+                .map(|p| account_label_from_token(p))
+                .unwrap_or_else(|| "default".to_string());
+            let _ = writeln!(
+                f,
+                "\n--- [watchman attempt {attempt}/{max_total_attempts} model={model_used} account={acct}] ---"
+            );
+            f
+        };
 
         let stdout_pipe = child.stdout.take();
         let stderr_pipe = child.stderr.take();
@@ -507,6 +566,7 @@ where
 
         let act_err = Arc::clone(&last_activity);
         let cnt_err = Arc::clone(&bytes_err);
+        let buf_err = Arc::clone(&attempt_stderr_buf);
         let t_err = thread::spawn(move || {
             if let Some(mut pipe) = stderr_pipe {
                 let mut buf = [0u8; 8192];
@@ -516,6 +576,13 @@ where
                     }
                     let _ = err_file.write_all(&buf[..n]);
                     let _ = err_file.flush();
+                    if let Ok(mut guard) = buf_err.lock() {
+                        const MAX_CAPTURE: usize = 32768;
+                        if guard.len() < MAX_CAPTURE {
+                            let take = (MAX_CAPTURE - guard.len()).min(n);
+                            guard.extend_from_slice(&buf[..take]);
+                        }
+                    }
                     cnt_err.fetch_add(n as u64, Ordering::Relaxed);
                     act_err.store(now_millis(), Ordering::Relaxed);
                 }
@@ -530,11 +597,22 @@ where
         let min_cpu_ticks = ((probe_interval.as_millis() as u64).saturating_mul(5) / 1000).max(2);
         let mut last_fp_check = Instant::now();
         let mut stalled_this_attempt = false;
+        let mut phase_timed_out = false;
 
         let exit_code = loop {
             match child.try_wait() {
                 Ok(Some(status)) => break status.code().unwrap_or(-1),
                 Ok(None) => {
+                    if let Some(limit_ms) = phase_timeout_ms {
+                        if started.elapsed().as_millis() as u64 >= limit_ms {
+                            phase_timed_out = true;
+                            kill_descendant_tree(child_pid);
+                            let _ = child.kill();
+                            let _ = child.wait();
+                            break 124;
+                        }
+                    }
+
                     if last_fp_check.elapsed() >= probe_interval {
                         let fp = workdir_activity_fingerprint(&spec.workdir);
                         if fp != prev_fp {
@@ -577,6 +655,7 @@ where
         let _ = t_out.join();
         let _ = t_err.join();
 
+        let attempt_elapsed_secs = attempt_started.elapsed().as_secs();
         let total_stdout = bytes_out.load(Ordering::Relaxed);
         let total_stderr = bytes_err.load(Ordering::Relaxed);
         let account_used = spec
@@ -595,71 +674,110 @@ where
             elapsed_ms: started.elapsed().as_millis() as u64,
             bytes_stdout: total_stdout,
             bytes_stderr: total_stderr,
-            timed_out: stalled_this_attempt,
+            timed_out: stalled_this_attempt || phase_timed_out,
         };
         if let Ok(json) = serde_json::to_string_pretty(&report) {
             let _ = fs::write(&spec.heartbeat_log, json);
         }
         last_report = report.clone();
 
-        if exit_code == 0 {
+        if exit_code == 0 || phase_timed_out || attempt >= max_total_attempts {
             return Ok(report);
         }
 
-        // Case 1: Genuine stall timeout (124) -> retry & escalate to fallback_model.
+        // Case 1: Genuine stall timeout (124) -> retry & escalate to fallback_model (bounded by max_total_attempts).
         if stalled_this_attempt {
-            if stall_retries_used < spec.max_retries {
-                stall_retries_used += 1;
-                if let Some(fb) = spec
-                    .fallback_model
-                    .as_deref()
-                    .filter(|s| !s.is_empty() && *s != model_used)
-                {
-                    model_used = fb.to_string();
-                    fallback_triggered = true;
-                }
-                continue;
+            if let Some(fb) = spec
+                .fallback_model
+                .as_deref()
+                .filter(|s| !s.is_empty() && *s != model_used)
+            {
+                model_used = fb.to_string();
+                fallback_triggered = true;
             }
-            return Ok(report);
+            continue;
         }
 
-        // Case 2: Non-zero failure -> classify quota/auth/model/transient errors for Watchman failover.
-        let class = classify_failure(&spec.stderr_log, &spec.stream_log);
-        match class {
-            FailureClass::QuotaOrAuth | FailureClass::ModelOrEffort | FailureClass::Transient => {
-                // Step 2a: Rotate to the next logged-in Watchman account if available.
-                if let Some(dest) = spec.active_token_dest.as_deref() {
-                    if account_idx + 1 < spec.account_tokens.len() {
-                        account_idx += 1;
-                        if activate_token(&spec.account_tokens[account_idx], dest) {
-                            account_switches += 1;
-                            eprintln!(
-                                "[watchman] failover ({class:?}): switched to Watchman account '{}'",
-                                account_label_from_token(&spec.account_tokens[account_idx])
-                            );
-                            continue;
-                        }
+        // Case 2: Non-zero failure -> classify error from THIS attempt's stderr / stream error tail.
+        let captured_stderr = attempt_stderr_buf
+            .lock()
+            .map(|g| g.clone())
+            .unwrap_or_default();
+        let class = classify_failure(&captured_stderr, &spec.stream_log);
+        let escalate_fallback = |model_used: &mut String,
+                                 fallback_triggered: &mut bool,
+                                 account_idx: &mut usize|
+         -> bool {
+            if let Some(fb) = spec
+                .fallback_model
+                .as_deref()
+                .filter(|s| !s.is_empty() && *s != *model_used)
+            {
+                if let (Some(first_tok), Some(dest)) = (
+                    spec.account_tokens.first(),
+                    spec.active_token_dest.as_deref(),
+                ) {
+                    if *account_idx != 0 && activate_token(first_tok, dest) {
+                        *account_idx = 0;
                     }
                 }
-                // Step 2b: All accounts tried (or single account) -> escalate to fallback_model on primary account.
-                if let Some(fb) = spec
-                    .fallback_model
-                    .as_deref()
-                    .filter(|s| !s.is_empty() && *s != model_used)
-                {
-                    if let (Some(first_tok), Some(dest)) = (
-                        spec.account_tokens.first(),
-                        spec.active_token_dest.as_deref(),
-                    ) {
-                        if account_idx != 0 && activate_token(first_tok, dest) {
-                            account_idx = 0;
-                        }
+                *model_used = fb.to_string();
+                *fallback_triggered = true;
+                eprintln!(
+                    "[watchman] failover ({class:?}): escalating to fallback model '{model_used}'"
+                );
+                return true;
+            }
+            false
+        };
+        let rotate_account = |account_idx: &mut usize, account_switches: &mut u32| -> bool {
+            if let Some(dest) = spec.active_token_dest.as_deref() {
+                if *account_idx + 1 < spec.account_tokens.len() {
+                    *account_idx += 1;
+                    if activate_token(&spec.account_tokens[*account_idx], dest) {
+                        *account_switches += 1;
+                        eprintln!(
+                            "[watchman] failover ({class:?}): switched to Watchman account '{}'",
+                            account_label_from_token(&spec.account_tokens[*account_idx])
+                        );
+                        return true;
                     }
-                    model_used = fb.to_string();
-                    fallback_triggered = true;
-                    eprintln!(
-                        "[watchman] failover ({class:?}): escalating to fallback model '{model_used}'"
-                    );
+                }
+            }
+            false
+        };
+
+        match class {
+            // Never rotate OAuth accounts on print-timeout / deadline_exceeded — escalate directly
+            // to fallback_model (if configured & different) or stop cleanly.
+            FailureClass::Timeout => {
+                if escalate_fallback(&mut model_used, &mut fallback_triggered, &mut account_idx) {
+                    continue;
+                }
+                return Ok(report);
+            }
+            // Slow transient failures (>=30s) escalate to fallback_model first instead of burning
+            // another long attempt on the same model; fast transient errors may rotate account or fallback.
+            FailureClass::Transient => {
+                if escalate_fallback(&mut model_used, &mut fallback_triggered, &mut account_idx) {
+                    continue;
+                }
+                if attempt_elapsed_secs < 30
+                    && rotate_account(&mut account_idx, &mut account_switches)
+                {
+                    continue;
+                }
+                return Ok(report);
+            }
+            // Quota/auth or fast model availability errors: rotate to next account (bounded by
+            // `max_total_attempts`), or escalate to `fallback_model`.
+            FailureClass::QuotaOrAuth | FailureClass::ModelOrEffort => {
+                if attempt_elapsed_secs < 30
+                    && rotate_account(&mut account_idx, &mut account_switches)
+                {
+                    continue;
+                }
+                if escalate_fallback(&mut model_used, &mut fallback_triggered, &mut account_idx) {
                     continue;
                 }
                 return Ok(report);

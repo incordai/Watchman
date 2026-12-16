@@ -772,6 +772,7 @@ mod tests {
             fallback_model: Some("gemini-4-carbon".to_string()),
             idle_timeout_secs: 10,
             max_retries: 1,
+            phase_timeout_secs: None,
             stream_log: tmp.path().join("out.jsonl"),
             stderr_log: tmp.path().join("err.log"),
             heartbeat_log: tmp.path().join("hb.json"),
@@ -792,7 +793,7 @@ mod tests {
     fn heartbeat_recovers_from_stall_and_escalates_to_fallback_model() {
         let tmp = tempfile::tempdir().expect("tempdir");
         #[cfg(windows)]
-        let prog = PathBuf::from("cmd");
+        let prog = PathBuf::from("powershell");
         #[cfg(not(windows))]
         let prog = PathBuf::from("sh");
 
@@ -804,6 +805,7 @@ mod tests {
             fallback_model: Some("fallback-model".to_string()),
             idle_timeout_secs: 1,
             max_retries: 1,
+            phase_timeout_secs: None,
             stream_log: tmp.path().join("stall_out.jsonl"),
             stderr_log: tmp.path().join("stall_err.log"),
             heartbeat_log: tmp.path().join("stall_hb.json"),
@@ -815,9 +817,17 @@ mod tests {
             #[cfg(windows)]
             {
                 if model == "primary-model" {
-                    vec!["/C".into(), "ping -n 6 127.0.0.1 >nul".into()]
+                    vec![
+                        "-NoProfile".into(),
+                        "-Command".into(),
+                        "Start-Sleep -Seconds 6".into(),
+                    ]
                 } else {
-                    vec!["/C".into(), "echo recovered-on-fallback".into()]
+                    vec![
+                        "-NoProfile".into(),
+                        "-Command".into(),
+                        "Write-Output recovered-on-fallback".into(),
+                    ]
                 }
             }
             #[cfg(not(windows))]
@@ -851,6 +861,7 @@ mod tests {
             fallback_model: Some("fallback-model".to_string()),
             idle_timeout_secs: 2,
             max_retries: 0,
+            phase_timeout_secs: None,
             stream_log: tmp.path().join("cpu_out.jsonl"),
             stderr_log: tmp.path().join("cpu_err.log"),
             heartbeat_log: tmp.path().join("cpu_hb.json"),
@@ -896,6 +907,7 @@ mod tests {
             fallback_model: Some("gemini-4-hydrogen".to_string()),
             idle_timeout_secs: 5,
             max_retries: 1,
+            phase_timeout_secs: None,
             stream_log: tmp.path().join("acc_out.jsonl"),
             stderr_log: tmp.path().join("acc_err.log"),
             heartbeat_log: tmp.path().join("acc_hb.json"),
@@ -934,6 +946,7 @@ mod tests {
             fallback_model: Some("gemini-4-hydrogen".to_string()),
             idle_timeout_secs: 5,
             max_retries: 1,
+            phase_timeout_secs: None,
             stream_log: tmp.path().join("mod_out.jsonl"),
             stderr_log: tmp.path().join("mod_err.log"),
             heartbeat_log: tmp.path().join("mod_hb.json"),
@@ -955,6 +968,221 @@ mod tests {
 
         assert_eq!(report.exit_code, 0);
         assert_eq!(report.attempts, 2);
+        assert!(report.fallback_triggered);
+        assert_eq!(report.model_used, "gemini-4-hydrogen");
+    }
+
+    #[test]
+    fn heartbeat_strictly_caps_total_attempts_even_with_five_accounts() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let mut tokens = Vec::new();
+        for idx in 0..5 {
+            let dir = tmp.path().join(format!("0{idx}_acct"));
+            std::fs::create_dir_all(&dir).unwrap();
+            let tok = dir.join("antigravity-oauth-token");
+            std::fs::write(&tok, format!("TOK_{idx}")).unwrap();
+            tokens.push(tok);
+        }
+        let active = tmp.path().join("active-token");
+        #[cfg(windows)]
+        let (prog, arg_list) = (
+            PathBuf::from("cmd"),
+            vec![
+                "/C".to_string(),
+                "echo error: RESOURCE_EXHAUSTED 429 quota exceeded 1>&2 & exit /b 1".to_string(),
+            ],
+        );
+        #[cfg(not(windows))]
+        let (prog, arg_list) = (
+            PathBuf::from("sh"),
+            vec![
+                "-c".to_string(),
+                "echo 'error: RESOURCE_EXHAUSTED 429 quota exceeded' >&2; exit 1".to_string(),
+            ],
+        );
+
+        let stderr_path = tmp.path().join("cap_err.log");
+        let spec = HeartbeatSpec {
+            program: prog,
+            workdir: tmp.path().to_path_buf(),
+            env: BTreeMap::new(),
+            primary_model: "gemini-4-carbon".to_string(),
+            fallback_model: Some("gemini-4-hydrogen".to_string()),
+            idle_timeout_secs: 10,
+            max_retries: 1,
+            phase_timeout_secs: Some(30),
+            stream_log: tmp.path().join("cap_out.jsonl"),
+            stderr_log: stderr_path.clone(),
+            heartbeat_log: tmp.path().join("cap_hb.json"),
+            account_tokens: tokens,
+            active_token_dest: Some(active),
+        };
+
+        let report = run_with_heartbeat(&spec, |_| arg_list.clone()).expect("capped attempts");
+        assert_eq!(report.exit_code, 1);
+        assert_eq!(report.attempts, 2, "max_retries=1 must strictly cap total attempts at 2");
+        assert_eq!(report.account_switches, 1);
+        let err_log = std::fs::read_to_string(&stderr_path).unwrap_or_default();
+        assert!(
+            err_log.contains("watchman attempt 2/2"),
+            "stderr log must preserve both attempts instead of truncating attempt 1"
+        );
+    }
+
+    #[test]
+    fn heartbeat_enforces_shared_phase_timeout_across_attempts() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        #[cfg(windows)]
+        let (prog, arg_list) = (
+            PathBuf::from("powershell"),
+            vec![
+                "-NoProfile".to_string(),
+                "-Command".to_string(),
+                "Start-Sleep -Seconds 10".to_string(),
+            ],
+        );
+        #[cfg(not(windows))]
+        let (prog, arg_list) = (
+            PathBuf::from("sh"),
+            vec!["-c".to_string(), "sleep 10".to_string()],
+        );
+
+        let spec = HeartbeatSpec {
+            program: prog,
+            workdir: tmp.path().to_path_buf(),
+            env: BTreeMap::new(),
+            primary_model: "gemini-4-carbon".to_string(),
+            fallback_model: Some("gemini-4-hydrogen".to_string()),
+            idle_timeout_secs: 15,
+            max_retries: 3,
+            phase_timeout_secs: Some(2),
+            stream_log: tmp.path().join("pt_out.jsonl"),
+            stderr_log: tmp.path().join("pt_err.log"),
+            heartbeat_log: tmp.path().join("pt_hb.json"),
+            account_tokens: Vec::new(),
+            active_token_dest: None,
+        };
+
+        let report = run_with_heartbeat(&spec, |_| arg_list.clone()).expect("phase timeout");
+        assert!(report.timed_out);
+        assert_eq!(report.attempts, 1, "phase timeout must stop immediately without retrying");
+        assert!(
+            report.elapsed_ms < 5000,
+            "phase timeout took too long: {}ms",
+            report.elapsed_ms
+        );
+    }
+
+    #[test]
+    fn heartbeat_does_not_false_trigger_retry_on_stream_word_internal() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        #[cfg(windows)]
+        let (prog, arg_list) = (
+            PathBuf::from("cmd"),
+            vec![
+                "/C".to_string(),
+                "echo {\"step\":\"checked internal module and 429 rows\"} & exit /b 1".to_string(),
+            ],
+        );
+        #[cfg(not(windows))]
+        let (prog, arg_list) = (
+            PathBuf::from("sh"),
+            vec![
+                "-c".to_string(),
+                "echo '{\"step\":\"checked internal module and 429 rows\"}'; exit 1".to_string(),
+            ],
+        );
+
+        let spec = HeartbeatSpec {
+            program: prog,
+            workdir: tmp.path().to_path_buf(),
+            env: BTreeMap::new(),
+            primary_model: "gemini-4-carbon".to_string(),
+            fallback_model: Some("gemini-4-hydrogen".to_string()),
+            idle_timeout_secs: 10,
+            max_retries: 1,
+            phase_timeout_secs: Some(30),
+            stream_log: tmp.path().join("fp_out.jsonl"),
+            stderr_log: tmp.path().join("fp_err.log"),
+            heartbeat_log: tmp.path().join("fp_hb.json"),
+            account_tokens: Vec::new(),
+            active_token_dest: None,
+        };
+
+        let report = run_with_heartbeat(&spec, |_| arg_list.clone()).expect("no false retry");
+        assert_eq!(report.exit_code, 1);
+        assert_eq!(
+            report.attempts, 1,
+            "normal agent stdout containing 'internal' or '429' must not trigger false retries"
+        );
+        assert!(!report.fallback_triggered);
+    }
+
+    #[test]
+    fn heartbeat_escalates_timeout_to_fallback_instead_of_account_rotation() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let mut tokens = Vec::new();
+        for idx in 0..3 {
+            let dir = tmp.path().join(format!("0{idx}_acct"));
+            std::fs::create_dir_all(&dir).unwrap();
+            let tok = dir.join("antigravity-oauth-token");
+            std::fs::write(&tok, format!("TOK_{idx}")).unwrap();
+            tokens.push(tok);
+        }
+        let active = tmp.path().join("active-token");
+        #[cfg(windows)]
+        let prog = PathBuf::from("cmd");
+        #[cfg(not(windows))]
+        let prog = PathBuf::from("sh");
+
+        let spec = HeartbeatSpec {
+            program: prog,
+            workdir: tmp.path().to_path_buf(),
+            env: BTreeMap::new(),
+            primary_model: "gemini-4-carbon".to_string(),
+            fallback_model: Some("gemini-4-hydrogen".to_string()),
+            idle_timeout_secs: 10,
+            max_retries: 1,
+            phase_timeout_secs: Some(30),
+            stream_log: tmp.path().join("to_out.jsonl"),
+            stderr_log: tmp.path().join("to_err.log"),
+            heartbeat_log: tmp.path().join("to_hb.json"),
+            account_tokens: tokens,
+            active_token_dest: Some(active),
+        };
+
+        let report = run_with_heartbeat(&spec, |model| {
+            #[cfg(windows)]
+            {
+                if model == "gemini-4-carbon" {
+                    vec![
+                        "/C".into(),
+                        "echo error: DEADLINE_EXCEEDED print timeout 1>&2 & exit /b 1".into(),
+                    ]
+                } else {
+                    vec!["/C".into(), "echo ok-fallback".into()]
+                }
+            }
+            #[cfg(not(windows))]
+            {
+                if model == "gemini-4-carbon" {
+                    vec![
+                        "-c".into(),
+                        "echo 'error: DEADLINE_EXCEEDED print timeout' >&2; exit 1".into(),
+                    ]
+                } else {
+                    vec!["-c".into(), "echo ok-fallback".into()]
+                }
+            }
+        })
+        .expect("timeout escalates to fallback");
+
+        assert_eq!(report.exit_code, 0);
+        assert_eq!(report.attempts, 2);
+        assert_eq!(
+            report.account_switches, 0,
+            "deadline_exceeded must escalate to fallback model, not rotate OAuth accounts"
+        );
         assert!(report.fallback_triggered);
         assert_eq!(report.model_used, "gemini-4-hydrogen");
     }

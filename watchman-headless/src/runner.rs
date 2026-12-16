@@ -432,6 +432,8 @@ pub fn run_task(opts: &RunOptions) -> Result<RunReport, String> {
     let p1_stream = opts.log_dir.join("watchman-phase1.stream.jsonl");
     let p1_stderr = opts.log_dir.join("watchman-phase1.stderr.log");
     let p1_hb_log = opts.log_dir.join("watchman-phase1.heartbeat.json");
+    let p1_budget_secs = opts.print_timeout_secs;
+    let p1_started = Instant::now();
     let p1_spec = HeartbeatSpec {
         program: harness_bin.clone(),
         workdir: opts.workdir.clone(),
@@ -440,6 +442,7 @@ pub fn run_task(opts: &RunOptions) -> Result<RunReport, String> {
         fallback_model: fallback_slug.clone(),
         idle_timeout_secs: effective_idle_secs,
         max_retries: effective_retries,
+        phase_timeout_secs: Some(p1_budget_secs),
         stream_log: p1_stream.clone(),
         stderr_log: p1_stderr.clone(),
         heartbeat_log: p1_hb_log.clone(),
@@ -447,11 +450,14 @@ pub fn run_task(opts: &RunOptions) -> Result<RunReport, String> {
         active_token_dest: active_token_dest.clone(),
     };
     let p1_hb = run_with_heartbeat(&p1_spec, |m| {
+        let rem = p1_budget_secs
+            .saturating_sub(p1_started.elapsed().as_secs())
+            .max(1);
         build_harness_args(
             &opts.harness,
             m,
             opts.effort.as_deref(),
-            opts.print_timeout_secs,
+            rem,
             &opts.workdir,
             &p1_prompt,
         )
@@ -490,6 +496,8 @@ pub fn run_task(opts: &RunOptions) -> Result<RunReport, String> {
             let p1b_hb_log = opts
                 .log_dir
                 .join("watchman-phase1b-tests-fix.heartbeat.json");
+            let p1b_budget_secs = opts.print_timeout_secs.min(600);
+            let p1b_started = Instant::now();
             let p1b_spec = HeartbeatSpec {
                 program: harness_bin.clone(),
                 workdir: opts.workdir.clone(),
@@ -498,6 +506,7 @@ pub fn run_task(opts: &RunOptions) -> Result<RunReport, String> {
                 fallback_model: fallback_slug.clone(),
                 idle_timeout_secs: effective_idle_secs,
                 max_retries: effective_retries,
+                phase_timeout_secs: Some(p1b_budget_secs),
                 stream_log: p1b_stream.clone(),
                 stderr_log: p1b_stderr.clone(),
                 heartbeat_log: p1b_hb_log.clone(),
@@ -505,11 +514,14 @@ pub fn run_task(opts: &RunOptions) -> Result<RunReport, String> {
                 active_token_dest: active_token_dest.clone(),
             };
             if let Ok(p1b_hb) = run_with_heartbeat(&p1b_spec, |m| {
+                let rem = p1b_budget_secs
+                    .saturating_sub(p1b_started.elapsed().as_secs())
+                    .max(1);
                 build_harness_args(
                     &opts.harness,
                     m,
                     opts.effort.as_deref(),
-                    opts.print_timeout_secs,
+                    rem,
                     &opts.workdir,
                     &p1b_prompt,
                 )
@@ -560,6 +572,8 @@ pub fn run_task(opts: &RunOptions) -> Result<RunReport, String> {
                 let p1c_hb_log = opts
                     .log_dir
                     .join("watchman-phase1c-security-fix.heartbeat.json");
+                let p1c_budget_secs = opts.print_timeout_secs.min(600);
+                let p1c_started = Instant::now();
                 let p1c_spec = HeartbeatSpec {
                     program: harness_bin.clone(),
                     workdir: opts.workdir.clone(),
@@ -568,6 +582,7 @@ pub fn run_task(opts: &RunOptions) -> Result<RunReport, String> {
                     fallback_model: fallback_slug.clone(),
                     idle_timeout_secs: effective_idle_secs,
                     max_retries: effective_retries,
+                    phase_timeout_secs: Some(p1c_budget_secs),
                     stream_log: p1c_stream.clone(),
                     stderr_log: p1c_stderr.clone(),
                     heartbeat_log: p1c_hb_log.clone(),
@@ -575,11 +590,14 @@ pub fn run_task(opts: &RunOptions) -> Result<RunReport, String> {
                     active_token_dest: active_token_dest.clone(),
                 };
                 if let Ok(p1c_hb) = run_with_heartbeat(&p1c_spec, |m| {
+                    let rem = p1c_budget_secs
+                        .saturating_sub(p1c_started.elapsed().as_secs())
+                        .max(1);
                     build_harness_args(
                         &opts.harness,
                         m,
                         opts.effort.as_deref(),
-                        opts.print_timeout_secs,
+                        rem,
                         &opts.workdir,
                         &p1c_prompt,
                     )
@@ -642,9 +660,10 @@ pub fn run_task(opts: &RunOptions) -> Result<RunReport, String> {
             &active_connectors,
             diff_summary.as_deref(),
         );
-        // Bound Phase 2 auditor wall-clock time to 300s (5 min) so a deep read-only audit can never
-        // consume an entire trial deadline and starve Phase 3 remediation.
+        // Bound Phase 2 auditor TOTAL wall-clock time across ALL attempts to 300s (5 min)
+        // so a deep read-only audit or retry can never consume the trial deadline and starve Phase 3.
         let auditor_timeout_secs = opts.print_timeout_secs.min(300);
+        let p2_started = Instant::now();
         let p2_stream = opts.log_dir.join("watchman-phase2.stream.jsonl");
         let p2_stderr = opts.log_dir.join("watchman-phase2.stderr.log");
         let p2_hb_log = opts.log_dir.join("watchman-phase2.heartbeat.json");
@@ -665,8 +684,9 @@ pub fn run_task(opts: &RunOptions) -> Result<RunReport, String> {
             env: child_env.clone(),
             primary_model: auditor_slug.clone(),
             fallback_model: auditor_fallback,
-            idle_timeout_secs: opts.idle_timeout_secs.min(180),
-            max_retries: opts.retries,
+            idle_timeout_secs: effective_idle_secs.min(180),
+            max_retries: effective_retries,
+            phase_timeout_secs: Some(auditor_timeout_secs),
             stream_log: p2_stream.clone(),
             stderr_log: p2_stderr.clone(),
             heartbeat_log: p2_hb_log.clone(),
@@ -674,11 +694,14 @@ pub fn run_task(opts: &RunOptions) -> Result<RunReport, String> {
             active_token_dest: active_token_dest.clone(),
         };
         let p2_hb = run_with_heartbeat(&p2_spec, |m| {
+            let rem = auditor_timeout_secs
+                .saturating_sub(p2_started.elapsed().as_secs())
+                .max(1);
             build_harness_args(
                 &opts.harness,
                 m,
                 opts.effort.as_deref(),
-                auditor_timeout_secs,
+                rem,
                 &opts.workdir,
                 &p2_prompt,
             )
@@ -723,14 +746,17 @@ pub fn run_task(opts: &RunOptions) -> Result<RunReport, String> {
             let p3_stream = opts.log_dir.join("watchman-phase3.stream.jsonl");
             let p3_stderr = opts.log_dir.join("watchman-phase3.stderr.log");
             let p3_hb_log = opts.log_dir.join("watchman-phase3.heartbeat.json");
+            let p3_budget_secs = opts.print_timeout_secs;
+            let p3_started = Instant::now();
             let p3_spec = HeartbeatSpec {
                 program: harness_bin.clone(),
                 workdir: opts.workdir.clone(),
                 env: child_env.clone(),
                 primary_model: primary_slug.clone(),
                 fallback_model: fallback_slug.clone().or_else(|| Some(auditor_slug.clone())),
-                idle_timeout_secs: opts.idle_timeout_secs,
-                max_retries: opts.retries,
+                idle_timeout_secs: effective_idle_secs,
+                max_retries: effective_retries,
+                phase_timeout_secs: Some(p3_budget_secs),
                 stream_log: p3_stream.clone(),
                 stderr_log: p3_stderr.clone(),
                 heartbeat_log: p3_hb_log.clone(),
@@ -738,11 +764,14 @@ pub fn run_task(opts: &RunOptions) -> Result<RunReport, String> {
                 active_token_dest: active_token_dest.clone(),
             };
             let p3_hb = run_with_heartbeat(&p3_spec, |m| {
+                let rem = p3_budget_secs
+                    .saturating_sub(p3_started.elapsed().as_secs())
+                    .max(1);
                 build_harness_args(
                     &opts.harness,
                     m,
                     opts.effort.as_deref(),
-                    opts.print_timeout_secs,
+                    rem,
                     &opts.workdir,
                     &p3_prompt,
                 )
@@ -770,6 +799,8 @@ pub fn run_task(opts: &RunOptions) -> Result<RunReport, String> {
                     let p3b_stream = opts.log_dir.join("watchman-phase3b.stream.jsonl");
                     let p3b_stderr = opts.log_dir.join("watchman-phase3b.stderr.log");
                     let p3b_hb_log = opts.log_dir.join("watchman-phase3b.heartbeat.json");
+                    let p3b_budget_secs = opts.print_timeout_secs.min(600);
+                    let p3b_started = Instant::now();
                     let p3b_spec = HeartbeatSpec {
                         program: harness_bin.clone(),
                         workdir: opts.workdir.clone(),
@@ -778,8 +809,9 @@ pub fn run_task(opts: &RunOptions) -> Result<RunReport, String> {
                         fallback_model: fallback_slug
                             .clone()
                             .or_else(|| Some(auditor_slug.clone())),
-                        idle_timeout_secs: opts.idle_timeout_secs,
+                        idle_timeout_secs: effective_idle_secs,
                         max_retries: 0,
+                        phase_timeout_secs: Some(p3b_budget_secs),
                         stream_log: p3b_stream.clone(),
                         stderr_log: p3b_stderr.clone(),
                         heartbeat_log: p3b_hb_log.clone(),
@@ -787,11 +819,14 @@ pub fn run_task(opts: &RunOptions) -> Result<RunReport, String> {
                         active_token_dest: active_token_dest.clone(),
                     };
                     if let Ok(p3b_hb) = run_with_heartbeat(&p3b_spec, |m| {
+                        let rem = p3b_budget_secs
+                            .saturating_sub(p3b_started.elapsed().as_secs())
+                            .max(1);
                         build_harness_args(
                             &opts.harness,
                             m,
                             opts.effort.as_deref(),
-                            opts.print_timeout_secs,
+                            rem,
                             &opts.workdir,
                             &p3b_prompt,
                         )
