@@ -156,6 +156,61 @@ fn build_harness_args(
     }
 }
 
+/// Resolve the actual project repository directory for deterministic checks (`insi`) and `git diff`.
+///
+/// Some container environments launch with `workdir = "/"` while the real git repo sits at
+/// `/testbed`, `/workspace/<repo>`, or an explicit path mentioned in the task prompt.
+/// Never let `insi` scan the OS root filesystem `/`.
+pub(crate) fn resolve_project_repo_dir(workdir: &Path, prompt: &str) -> Option<PathBuf> {
+    let is_fs_root = |p: &Path| p.parent().is_none();
+
+    if !is_fs_root(workdir) && workdir.join(".git").exists() {
+        return Some(workdir.to_path_buf());
+    }
+
+    // 1. Check explicit absolute paths mentioned in the prompt (e.g. `/workspace/numpy__numpy`, `/testbed`).
+    for raw_tok in prompt.split(|c: char| {
+        c.is_whitespace() || matches!(c, '`' | '\'' | '"' | ',' | ';' | '(' | ')' | '[' | ']')
+    }) {
+        let tok = raw_tok.trim_end_matches('.');
+        if tok.starts_with('/') && tok.len() > 1 {
+            let cand = Path::new(tok);
+            if cand.is_dir() && !is_fs_root(cand) && cand.join(".git").exists() {
+                return Some(cand.canonicalize().unwrap_or_else(|_| cand.to_path_buf()));
+            }
+        }
+    }
+
+    // 2. Check conventional container workspace repo roots (`/testbed` or single git repo in `/workspace`).
+    let testbed = Path::new("/testbed");
+    if testbed.is_dir() && testbed.join(".git").exists() {
+        return Some(testbed.to_path_buf());
+    }
+    let workspace = Path::new("/workspace");
+    if workspace.is_dir() {
+        if workspace.join(".git").exists() {
+            return Some(workspace.to_path_buf());
+        }
+        if let Ok(rd) = fs::read_dir(workspace) {
+            let git_children: Vec<PathBuf> = rd
+                .flatten()
+                .map(|e| e.path())
+                .filter(|p| p.is_dir() && p.join(".git").exists())
+                .collect();
+            if git_children.len() == 1 {
+                let p = &git_children[0];
+                return Some(p.canonicalize().unwrap_or_else(|_| p.clone()));
+            }
+        }
+    }
+
+    if is_fs_root(workdir) {
+        None
+    } else {
+        Some(workdir.to_path_buf())
+    }
+}
+
 /// Collect a compact 0-AI git diff & status summary so the Cold Auditor immediately sees every touched file/symbol.
 fn collect_git_diff_summary(workdir: &Path) -> Option<String> {
     if !workdir.join(".git").exists() {
@@ -474,16 +529,19 @@ pub fn run_task(opts: &RunOptions) -> Result<RunReport, String> {
         heartbeat: p1_hb,
     });
 
+    // Resolve the actual project repo directory for `insi` and `git diff` (never scan OS root `/`).
+    let project_repo_dir = resolve_project_repo_dir(&opts.workdir, &opts.prompt);
+
     // ── Stage 1: Cheap Deterministic Tests & Build Gate ($0, zero AI) ───
     // If any cheap test/compiler/syntax check fails, bounce exact findings straight back to the
     // cheap primary coder before spending on Insi deep security or the AI auditor.
     let mut insi_tests: Option<InsiCheckResult> = None;
     let mut insi_pre: Option<InsiCheckResult> = None;
 
-    if let Some(bin) = insi_bin.as_deref() {
+    if let (Some(bin), Some(scan_dir)) = (insi_bin.as_deref(), project_repo_dir.as_deref()) {
         let mut t_res = run_insi_check_stage(
             bin,
-            &opts.workdir,
+            scan_dir,
             Some("tests"),
             false,
             Some(&opts.log_dir.join("watchman-insi-tests.json")),
@@ -537,7 +595,7 @@ pub fn run_task(opts: &RunOptions) -> Result<RunReport, String> {
             }
             t_res = run_insi_check_stage(
                 bin,
-                &opts.workdir,
+                scan_dir,
                 Some("tests"),
                 false,
                 Some(&opts.log_dir.join("watchman-insi-tests.json")),
@@ -555,7 +613,7 @@ pub fn run_task(opts: &RunOptions) -> Result<RunReport, String> {
             let require_committed = !opts.ephemeral_inmem;
             let mut s_res = run_insi_check_stage(
                 bin,
-                &opts.workdir,
+                scan_dir,
                 Some("security"),
                 require_committed,
                 Some(&opts.log_dir.join("watchman-insi.json")),
@@ -614,7 +672,7 @@ pub fn run_task(opts: &RunOptions) -> Result<RunReport, String> {
                 // Re-verify both Stage 1 tests and Stage 2 security after coder's security fix.
                 insi_tests = Some(run_insi_check_stage(
                     bin,
-                    &opts.workdir,
+                    scan_dir,
                     Some("tests"),
                     false,
                     Some(&opts.log_dir.join("watchman-insi-tests.json")),
@@ -622,7 +680,7 @@ pub fn run_task(opts: &RunOptions) -> Result<RunReport, String> {
                 ));
                 s_res = run_insi_check_stage(
                     bin,
-                    &opts.workdir,
+                    scan_dir,
                     Some("security"),
                     require_committed,
                     Some(&opts.log_dir.join("watchman-insi.json")),
@@ -653,7 +711,9 @@ pub fn run_task(opts: &RunOptions) -> Result<RunReport, String> {
     let mut insi_post: Option<InsiCheckResult> = None;
 
     if opts.enable_auditor {
-        let diff_summary = collect_git_diff_summary(&opts.workdir);
+        let diff_summary = project_repo_dir
+            .as_deref()
+            .and_then(collect_git_diff_summary);
         let p2_prompt = build_auditor_prompt(
             &opts.prompt,
             insi_summary,
@@ -787,10 +847,10 @@ pub fn run_task(opts: &RunOptions) -> Result<RunReport, String> {
 
             // Watchman automatically re-runs deterministic `insi check` after remediation
             // so Watchman catches any regression introduced by its own fix (at most 1 bounded repair).
-            if let Some(bin) = insi_bin.as_deref() {
+            if let (Some(bin), Some(scan_dir)) = (insi_bin.as_deref(), project_repo_dir.as_deref()) {
                 let post = run_insi_check(
                     bin,
-                    &opts.workdir,
+                    scan_dir,
                     Some(&opts.log_dir.join("watchman-insi-post.json")),
                     Some(&opts.log_dir.join("watchman-insi-post.stderr.log")),
                 );
@@ -842,7 +902,7 @@ pub fn run_task(opts: &RunOptions) -> Result<RunReport, String> {
                     }
                     insi_post = Some(run_insi_check(
                         bin,
-                        &opts.workdir,
+                        scan_dir,
                         Some(&opts.log_dir.join("watchman-insi-post.json")),
                         Some(&opts.log_dir.join("watchman-insi-post.stderr.log")),
                     ));
@@ -908,4 +968,24 @@ pub fn run_task(opts: &RunOptions) -> Result<RunReport, String> {
     }
 
     Ok(report)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn resolve_project_repo_dir_skips_fs_root_and_finds_prompt_repo() {
+        let dir = std::env::temp_dir().join(format!(
+            "watchman-repo-resolve-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir_all(dir.join(".git")).expect("mkdir .git");
+        let resolved = resolve_project_repo_dir(&dir, "Optimize runtime");
+        assert_eq!(resolved.as_deref(), Some(dir.as_path()));
+        let _ = fs::remove_dir_all(&dir);
+    }
 }
