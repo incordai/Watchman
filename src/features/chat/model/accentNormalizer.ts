@@ -39,7 +39,7 @@ const ACCENT_PHRASE_RULES: ReadonlyArray<readonly [RegExp, string]> = [
   [/\b(?:twitter\s+dot\s+com|twiter\s+dot\s+com|twtter\s+dot\s+com)\b/gi, "twitter.com"],
   [/\b(?:blue\s+sky)\b/gi, "bluesky"],
   [/\b(?:snap\s+chat)\b/gi, "snapchat"],
-  [/\b(?:open|close|quit|exit|launch|in|on)\s+chore(?=\s+(?:window|windo|browser|tab|and|with|only)|\b)/gi, (m: string) => m.replace(/chore$/i, "chrome")],
+  [/\b(open|close|quit|exit|launch|in|on)\s+chore(?=\s+(?:window|windo|browser|tab|and|with|only)|\b)/gi, "$1 chrome"],
   [/\bchore\s+(window|windo|browser|tab)\b/gi, "chrome $1"],
   [/\b(?:whats\s+app|watts\s+app|vats\s+app|vats\s+up|what\s+app)\b/gi, "whatsapp"],
   [/\b(?:e\s+mail|e-mail|e\s+male)\b/gi, "email"],
