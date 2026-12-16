@@ -25,16 +25,22 @@ pub fn build_worker_prompt(
     active_connectors: &[String],
     prior_handoff: Option<&str>,
 ) -> String {
+    let mut rules = vec![
+        "inspect_repo_and_tools_first",
+        "satisfy_all_requirements_verbatim",
+        "audit_all_sibling_classes_subclasses_and_helpers_in_touched_files_for_same_bug_pattern",
+        "test_both_positive_and_negative_boundary_cases_including_omitted_flags_input_mutation_and_downstream_validators",
+        "for_scientific_or_data_metrics_verify_join_semantics_inner_vs_left_denominators_units_and_deduplication_against_domain_convention",
+        "verify_end_to_end_including_metadata_and_leave_no_scratch_or_leaks",
+    ];
+    if active_connectors.iter().any(|c| c == "inbrowse") {
+        rules.push("use_inbrowse_for_live_web_or_html_visual_snapshots_when_verifying_ui");
+    }
     let mut envelope = serde_json::json!({
         "v": 1,
         "channel": "watchman_worker",
         "connectors": active_connectors,
-        "rules": [
-            "inspect_repo_and_tools_first",
-            "satisfy_all_requirements",
-            "verify_end_to_end_including_metadata",
-            "leave_no_scratch_or_leaks"
-        ]
+        "rules": rules
     });
     if let Some(h) = prior_handoff.map(str::trim).filter(|s| !s.is_empty()) {
         let clipped: String = h.chars().take(1500).collect();
@@ -43,8 +49,13 @@ pub fn build_worker_prompt(
     format!("{envelope}\n\nTASK:\n{instruction}")
 }
 
-/// Build the cold read-only independent auditor prompt with compact JSON envelope + optional `insi` JSON.
-pub fn build_auditor_prompt(instruction: &str, insi_summary: &str) -> String {
+/// Build the cold read-only independent auditor prompt with compact JSON envelope + optional `insi` JSON + git diff summary.
+pub fn build_auditor_prompt(
+    instruction: &str,
+    insi_summary: &str,
+    active_connectors: &[String],
+    diff_summary: Option<&str>,
+) -> String {
     let insi_val = if insi_summary.trim().is_empty() {
         serde_json::Value::Null
     } else {
@@ -52,14 +63,29 @@ pub fn build_auditor_prompt(instruction: &str, insi_summary: &str) -> String {
             serde_json::Value::String(insi_summary.chars().take(4000).collect())
         })
     };
-    let envelope = serde_json::json!({
+    let mut verify = vec![
+        "inspect_git_diff_and_check_every_sibling_class_or_helper_in_touched_files_for_same_bug_pattern",
+        "run_fast_tmp_adversarial_tests_for_negative_omitted_flag_input_mutation_and_downstream_validator_paths",
+        "for_data_or_scientific_answers_independently_check_join_type_inner_vs_left_zero_fill_denominators_units_and_formula_assumptions",
+        "verify_exact_deliverable_paths_formats_and_zero_scratch_files",
+        "stay_focused_and_concise_do_not_run_massive_unrelated_test_suites_emit_verdict_promptly",
+    ];
+    if active_connectors.iter().any(|c| c == "inbrowse") {
+        verify.push("use_inbrowse_snapshot_when_auditing_rendered_web_or_html_ui");
+    }
+    let mut envelope = serde_json::json!({
         "v": 1,
         "channel": "watchman_auditor",
         "mode": "read_only_no_edits",
-        "verify": ["files", "generated_artifacts", "structured_metadata", "non_destructive_checks"],
+        "connectors": active_connectors,
+        "verify": verify,
         "insi": insi_val,
-        "reply_schema": {"verdict": "PASS|FAIL", "issues": ["concise reproducible issue"]}
+        "reply_schema": {"verdict": "PASS|FAIL", "issues": ["concise reproducible issue with exact file/symbol/repro"]}
     });
+    if let Some(diff) = diff_summary.map(str::trim).filter(|s| !s.is_empty()) {
+        let clipped: String = diff.chars().take(2500).collect();
+        envelope["git_diff_summary"] = serde_json::Value::String(clipped);
+    }
     format!(
         "{envelope}\n\nTASK:\n{instruction}\n\nOutput ONLY the final JSON verdict on your last line."
     )

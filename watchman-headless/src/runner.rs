@@ -156,6 +156,45 @@ fn build_harness_args(
     }
 }
 
+/// Collect a compact 0-AI git diff & status summary so the Cold Auditor immediately sees every touched file/symbol.
+fn collect_git_diff_summary(workdir: &Path) -> Option<String> {
+    if !workdir.join(".git").exists() {
+        return None;
+    }
+    let mut parts = Vec::new();
+    if let Ok(out) = Command::new("git")
+        .args(["status", "--short"])
+        .current_dir(workdir)
+        .stdin(Stdio::null())
+        .output()
+    {
+        if out.status.success() {
+            let s = String::from_utf8_lossy(&out.stdout).trim().to_string();
+            if !s.is_empty() {
+                parts.push(format!("status:\n{s}"));
+            }
+        }
+    }
+    if let Ok(out) = Command::new("git")
+        .args(["diff", "--stat", "HEAD"])
+        .current_dir(workdir)
+        .stdin(Stdio::null())
+        .output()
+    {
+        if out.status.success() {
+            let s = String::from_utf8_lossy(&out.stdout).trim().to_string();
+            if !s.is_empty() {
+                parts.push(format!("diff_stat:\n{s}"));
+            }
+        }
+    }
+    if parts.is_empty() {
+        None
+    } else {
+        Some(parts.join("\n"))
+    }
+}
+
 /// Write clean headless Antigravity settings.json and register any custom model slugs.
 fn bootstrap_agy_settings(
     agy_bin: &Path,
@@ -596,7 +635,16 @@ pub fn run_task(opts: &RunOptions) -> Result<RunReport, String> {
     let mut insi_post: Option<InsiCheckResult> = None;
 
     if opts.enable_auditor {
-        let p2_prompt = build_auditor_prompt(&opts.prompt, insi_summary);
+        let diff_summary = collect_git_diff_summary(&opts.workdir);
+        let p2_prompt = build_auditor_prompt(
+            &opts.prompt,
+            insi_summary,
+            &active_connectors,
+            diff_summary.as_deref(),
+        );
+        // Bound Phase 2 auditor wall-clock time to 300s (5 min) so a deep read-only audit can never
+        // consume an entire trial deadline and starve Phase 3 remediation.
+        let auditor_timeout_secs = opts.print_timeout_secs.min(300);
         let p2_stream = opts.log_dir.join("watchman-phase2.stream.jsonl");
         let p2_stderr = opts.log_dir.join("watchman-phase2.stderr.log");
         let p2_hb_log = opts.log_dir.join("watchman-phase2.heartbeat.json");
@@ -617,7 +665,7 @@ pub fn run_task(opts: &RunOptions) -> Result<RunReport, String> {
             env: child_env.clone(),
             primary_model: auditor_slug.clone(),
             fallback_model: auditor_fallback,
-            idle_timeout_secs: opts.idle_timeout_secs,
+            idle_timeout_secs: opts.idle_timeout_secs.min(180),
             max_retries: opts.retries,
             stream_log: p2_stream.clone(),
             stderr_log: p2_stderr.clone(),
@@ -630,7 +678,7 @@ pub fn run_task(opts: &RunOptions) -> Result<RunReport, String> {
                 &opts.harness,
                 m,
                 opts.effort.as_deref(),
-                opts.print_timeout_secs,
+                auditor_timeout_secs,
                 &opts.workdir,
                 &p2_prompt,
             )

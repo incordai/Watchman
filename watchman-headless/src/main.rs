@@ -686,11 +686,22 @@ mod tests {
     fn prompts_stay_strictly_general_purpose() {
         let combined = format!(
             "{}\n{}\n{}",
-            super::prompts::build_worker_prompt("Task X", &["inmem".into(), "insi".into()], None),
-            super::prompts::build_auditor_prompt("Task X", ""),
+            super::prompts::build_worker_prompt(
+                "Task X",
+                &["inmem".into(), "insi".into(), "inbrowse".into()],
+                None
+            ),
+            super::prompts::build_auditor_prompt(
+                "Task X",
+                "",
+                &["inmem".into(), "insi".into(), "inbrowse".into()],
+                Some("status:\n M src/app.py"),
+            ),
             super::prompts::build_remediation_prompt("Task X", &["test failed".into()]),
         )
         .to_lowercase();
+        assert!(combined.contains("inbrowse"));
+        assert!(combined.contains("git_diff_summary"));
         for forbidden in [
             "sourcemap",
             "sourcemappingurl",
