@@ -322,8 +322,25 @@ export function startFrameLoop(
   const clock = new THREE.Clock();
   let raf = 0;
   let announced = false;
-  const tick = () => {
+  let lastRenderAt = 0;
+  // Adaptive frame pacing: 30 FPS while speaking/dancing/walking, 15 FPS while calm/idle,
+  // and 0 FPS while the document is hidden — slashes WebKit GPU & WindowServer CPU on 8 GB Macs.
+  const ACTIVE_FRAME_MS = 33;
+  const IDLE_FRAME_MS = 66;
+  const tick = (frameTime?: number) => {
     raf = requestAnimationFrame(tick);
+    if (typeof document !== "undefined" && document.hidden) {
+      clock.getDelta();
+      return;
+    }
+    if (typeof frameTime === "number" && frameTime > 0) {
+      const isActive = Boolean(live.current.speaking || state.pose?.dancing || state.walk);
+      const minInterval = isActive ? ACTIVE_FRAME_MS : IDLE_FRAME_MS;
+      if (announced && lastRenderAt > 0 && frameTime - lastRenderAt < minInterval) {
+        return;
+      }
+      lastRenderAt = frameTime;
+    }
     const delta = Math.min(clock.getDelta(), 0.1);
     const model = state.vrm;
     const lookAtEnabled = !state.pose?.dancing && !state.walk;

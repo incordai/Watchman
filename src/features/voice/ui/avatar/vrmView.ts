@@ -68,9 +68,16 @@ export function reveal(model: VRM, mixer: THREE.AnimationMixer | null) {
  */
 export function createStageView(canvas: HTMLCanvasElement, bounds: () => Bounds) {
   // See-through: no clear colour, so the app or the desktop shows around the character.
-  const renderer = new THREE.WebGLRenderer({ canvas, alpha: true, antialias: true, premultipliedAlpha: true });
+  // Request low-power GPU and cap pixel ratio at 1.5x so Retina WKWebView stays cool on 8 GB laptops.
+  const renderer = new THREE.WebGLRenderer({
+    canvas,
+    alpha: true,
+    antialias: true,
+    premultipliedAlpha: true,
+    powerPreference: "low-power",
+  });
   renderer.setClearColor(0x000000, 0);
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   const scene = new THREE.Scene();
   scene.background = null;

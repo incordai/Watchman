@@ -585,9 +585,14 @@ describe("chained FIFO Incu pipeline, quiet computer-use mode, Haru prewarm & VA
       browser: "Brave Browser",
     });
     expect(postRes.ok).toBe(true);
-    expect(calls.at(-1)?.tool).toBe("open_url");
-    expect(String(calls.at(-1)?.args.url)).toContain("https://x.com/intent/post?text=");
-    expect(String(calls.at(-1)?.args.url)).toContain("%23bitcoin");
+    expect(calls.at(-1)).toEqual({
+      tool: "open_url",
+      args: {
+        site: "x_post",
+        query: "Shipping Watchman local AI desktop control #bitcoin",
+        browser: "Brave Browser",
+      },
+    });
 
     // Unverified Brave navigation must NEVER claim success
     verifyNav = false;

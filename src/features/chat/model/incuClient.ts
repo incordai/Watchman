@@ -1369,43 +1369,26 @@ export async function stopIncuComputerUse(): Promise<boolean> {
 }
 
 /** Social platform compose/upload targets for Uma's `computer_social_post` workflow. */
-const SOCIAL_COMPOSE_SITE: Record<string, { site: string; label: string }> = {
-  x: { site: "x_post", label: "X (Twitter)" },
-  twitter: { site: "x_post", label: "X (Twitter)" },
-  linkedin: { site: "linkedin", label: "LinkedIn" },
-  instagram: { site: "instagram", label: "Instagram" },
-  facebook: { site: "facebook", label: "Facebook" },
-  reddit: { site: "reddit_post", label: "Reddit" },
-  youtube: { site: "youtube_studio", label: "YouTube Studio" },
-  tiktok: { site: "tiktok_upload", label: "TikTok Upload" },
-  threads: { site: "threads", label: "Threads" },
-  pinterest: { site: "pinterest", label: "Pinterest" },
+const SOCIAL_COMPOSE_SITE: Record<string, { site: string; label: string; prefill: boolean }> = {
+  x: { site: "x_post", label: "X (Twitter)", prefill: true },
+  twitter: { site: "x_post", label: "X (Twitter)", prefill: true },
+  linkedin: { site: "linkedin_post", label: "LinkedIn", prefill: true },
+  instagram: { site: "instagram", label: "Instagram", prefill: false },
+  facebook: { site: "facebook", label: "Facebook", prefill: false },
+  reddit: { site: "reddit_post", label: "Reddit", prefill: true },
+  youtube: { site: "youtube_studio", label: "YouTube Studio", prefill: false },
+  tiktok: { site: "tiktok_upload", label: "TikTok Upload", prefill: false },
+  threads: { site: "threads_post", label: "Threads", prefill: true },
+  pinterest: { site: "pinterest", label: "Pinterest", prefill: false },
 };
-
-function buildPrefilledSocialComposeUrl(platformKey: string, caption: string): string | null {
-  if (!caption) return null;
-  const encoded = encodeURIComponent(caption);
-  if (platformKey === "x" || platformKey === "twitter" || platformKey === "x_post") {
-    return `https://x.com/intent/post?text=${encoded}`;
-  }
-  if (platformKey === "threads") {
-    return `https://www.threads.net/intent/post?text=${encoded}`;
-  }
-  if (platformKey === "linkedin") {
-    return `https://www.linkedin.com/feed/?shareActive=true&text=${encoded}`;
-  }
-  if (platformKey === "reddit" || platformKey === "reddit_post") {
-    return `https://www.reddit.com/submit?selftext=true&text=${encoded}`;
-  }
-  return null;
-}
 
 /**
  * Draft-first browser social compose helper:
  * 1. Requires a real post caption so we never open a blank 0-word compose popup.
  * 2. Copies the post caption to the OS clipboard (`clipboard_set`) as backup.
- * 3. Opens the pre-filled platform compose/intent URL (e.g. `https://x.com/intent/post?text=...`)
- *    in the user's real logged-in browser (`open_url`) AND verifies navigation succeeded.
+ * 3. Opens the platform compose target via `incu`'s `open_url` with `query: caption`
+ *    so `incu` resolves pre-filled compose intent URLs (X, LinkedIn, Threads, Reddit)
+ *    and verifies the browser navigated cleanly.
  * 4. If an `image_path` is provided, opens/reveals the image file for quick drag/upload.
  * Never clicks Publish without explicit owner confirmation.
  */
@@ -1416,7 +1399,7 @@ export async function prepareSocialBrowserPost(args: {
   browser?: string;
 }): Promise<{ ok: boolean; detail: string }> {
   const key = args.platform.trim().toLowerCase();
-  const target = SOCIAL_COMPOSE_SITE[key] ?? { site: key || "x_post", label: args.platform || "Social" };
+  const target = SOCIAL_COMPOSE_SITE[key] ?? { site: key || "x_post", label: args.platform || "Social", prefill: false };
   const caption = normalizeSpokenSearchSymbols(args.text.trim(), key);
   if (!caption) {
     return {
@@ -1428,9 +1411,9 @@ export async function prepareSocialBrowserPost(args: {
   const clip = await callIncuReversible("clipboard_set", { text: caption });
   if (!clip.ok) return { ok: false, detail: `Clipboard copy failed: ${clip.text}` };
 
-  const prefilledUrl = buildPrefilledSocialComposeUrl(key, caption);
   const opened = await callIncuReversible("open_url", {
-    ...(prefilledUrl ? { url: prefilledUrl } : { site: target.site }),
+    site: target.site,
+    ...(target.prefill ? { query: caption } : {}),
     ...(args.browser?.trim() ? { browser: args.browser.trim() } : {}),
   });
   if (!opened.ok) return { ok: false, detail: `Could not open ${target.label}: ${opened.text}` };
@@ -1464,7 +1447,7 @@ export async function prepareSocialBrowserPost(args: {
 
   return {
     ok: true,
-    detail: `Opened ${target.label} composer in ${args.browser?.trim() || "your browser"} with your post pre-filled${prefilledUrl ? "" : " (copied to clipboard, ready to paste)"} — review before publishing.${imageNote}`,
+    detail: `Opened ${target.label} composer in ${args.browser?.trim() || "your browser"} with your post pre-filled${target.prefill ? "" : " (copied to clipboard, ready to paste)"} — review before publishing.${imageNote}`,
   };
 }
 
