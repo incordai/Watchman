@@ -6,6 +6,7 @@
 import { ENGINE_API } from "../../../config/engineApi";
 import { engineJson, fetchEngine, record } from "../../memory/model/memoryEngine";
 import { parseDownload, type ModelDownload } from "./modelDownloads";
+import { observeVoiceResponseHeaders, waitUntilVoiceRouteReady } from "./voiceRouteState";
 
 /** The first phrase also loads the model; far longer than a read may take. */
 const TRANSCRIBE_TIMEOUT_MS = 120_000;
@@ -161,12 +162,14 @@ export async function transcribePhrase(
   cwd = "",
   keepWords: readonly string[] = [],
 ): Promise<string> {
+  await waitUntilVoiceRouteReady();
   const response = await fetchEngine(ENGINE_API.voice.transcribe(language, prompt, cwd, engineKeepWords(keepWords)), {
     method: "POST",
     headers: { "content-type": "audio/wav" },
     body: pcmToWav(pcm),
     timeoutMs: TRANSCRIBE_TIMEOUT_MS,
   });
+  observeVoiceResponseHeaders(response.headers);
   if (response.status === 404) {
     throw new VoiceError("unavailable", "This Incord engine has no voice yet.");
   }

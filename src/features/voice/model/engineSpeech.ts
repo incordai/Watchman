@@ -8,6 +8,7 @@ import { engineJson, fetchEngine } from "../../memory/model/memoryEngine";
 import { appLog } from "../../../shared/appLog";
 import { pcm16Samples } from "./pcm16";
 import { fullWords } from "./speakable";
+import { observeVoiceResponseHeaders, waitUntilVoiceRouteReady } from "./voiceRouteState";
 
 /*
  * The Incord engine's own voice (text to speech beside its speech-to-text
@@ -221,6 +222,7 @@ export async function* synthesizeStream(
   try {
     // Stopped while it waited its turn: nothing is sent.
     signal?.throwIfAborted();
+    await waitUntilVoiceRouteReady(signal);
     const response = await fetchEngine(ENGINE_API.voice.speakStream, {
       method: "POST",
       headers: { "content-type": "application/json" },
@@ -229,6 +231,7 @@ export async function* synthesizeStream(
       signal,
       timeoutMs: SPEAK_TIMEOUT_MS,
     });
+    observeVoiceResponseHeaders(response.headers);
     if (!response.ok || !response.body) {
       const reason = await response.text().catch(() => "");
       throw new EngineSpeakError(`the engine could not speak (${response.status})${reason ? `: ${reason.slice(0, 200)}` : ""}`, response.status);
@@ -266,6 +269,7 @@ export async function synthesize(
   const turn = await takeTurn(lane);
   try {
     signal?.throwIfAborted();
+    await waitUntilVoiceRouteReady(signal);
     const response = await fetchEngine(ENGINE_API.voice.speak, {
       method: "POST",
       headers: { "content-type": "application/json" },
@@ -274,6 +278,7 @@ export async function synthesize(
       signal,
       timeoutMs: SPEAK_TIMEOUT_MS,
     });
+    observeVoiceResponseHeaders(response.headers);
     if (!response.ok) {
       const reason = await response.text().catch(() => "");
       throw new Error(`the engine could not speak (${response.status})${reason ? `: ${reason.slice(0, 200)}` : ""}`);

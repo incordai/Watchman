@@ -23,6 +23,7 @@ import { MicStoppedMark } from "./MicStoppedMark";
 import { useVoiceOnBar } from "../../minibar/hooks/useVoiceOnBar";
 import { useAvatarSize, useVroidCharacter } from "./avatar/VoiceAvatar";
 import { VoiceStage } from "./VoiceStage";
+import { VoiceDivertOverlay } from "./VoiceDivertOverlay";
 import { scaleStage, stageFits, type StageSize } from "../model/avatar";
 import { subscribeWorkMoments } from "../model/agentActivity";
 import { createSaidLine, WALK_BACK_CLIP, WALK_OFF_CLIP, WALK_OFF_MS, type Said } from "../model/gestures";
@@ -521,6 +522,7 @@ export function VoiceMode(props: VoiceModeProps) {
         chat={chat}
         minimised={minimised}
       />
+      <VoiceDivertOverlay />
     </div>,
     document.body,
   );
