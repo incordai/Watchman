@@ -18,6 +18,7 @@ import {
 import { engineEventSource, engineFetch } from "./engine";
 import { markWebClient, PHONE_LINK_BUILD, reportUnsupported, requestSignIn } from "./mode";
 import { installLink } from "../link/installLink";
+import { registerMobileConnectionHandlers, setMobileConnection } from "../link/mobileConnection";
 
 /** Where `@tauri-apps/api` looks for the IPC. */
 const tauriGlobals = window as unknown as {
@@ -36,28 +37,6 @@ function askForToken(): Promise<string> {
   });
 }
 
-function element<K extends keyof HTMLElementTagNameMap>(
-  tag: K,
-  style: string,
-  text?: string,
-): HTMLElementTagNameMap[K] {
-  const node = document.createElement(tag);
-  node.setAttribute("style", style);
-  if (text) node.textContent = text;
-  return node;
-}
-
-function showDisconnected(reason: string) {
-  const banner = element(
-    "div",
-    "position:fixed;left:0;right:0;top:0;z-index:2147483646;text-align:center;" +
-      "padding:calc(8px + env(safe-area-inset-top)) 12px 8px;" +
-      "background:#5a1d1d;color:#fbe;font:13px system-ui,sans-serif",
-    `Disconnected from Watchman (${reason}). Reload to reconnect.`,
-  );
-  document.body.append(banner);
-}
-
 /**
  * The page served by the computer on the local network, over its WebSocket.
  * The phone-link build (`vite build --mode phone-link`, hosted on the website)
@@ -67,6 +46,21 @@ function installLan() {
   const scheme = location.protocol === "https:" ? "wss" : "ws";
   const known = storedDeviceToken();
   let refused = false;
+  setMobileConnection({
+    mode: "lan",
+    desktopName: location.host,
+    disconnected: false,
+    reconnecting: false,
+    reason: null,
+  });
+  registerMobileConnectionHandlers({
+    reconnect: () => location.reload(),
+    connectOther: () => {
+      forgetDeviceToken();
+      leaveSignInMessage("Enter a device token to connect with another computer.");
+      location.reload();
+    },
+  });
   const bridge = createBridge({
     connect: () => new WebSocket(`${scheme}://${location.host}/`) as unknown as SocketLike,
     token: known ?? askForToken(),
@@ -81,7 +75,15 @@ function installLan() {
       location.reload();
     },
     onClosed: (reason) => {
-      if (!refused) showDisconnected(reason);
+      if (!refused) {
+        setMobileConnection({
+          mode: "lan",
+          desktopName: location.host,
+          disconnected: true,
+          reconnecting: false,
+          reason: `Disconnected from Watchman (${reason}). Reconnect or connect with another device.`,
+        });
+      }
     },
   });
   tauriGlobals.__TAURI_INTERNALS__ = bridge.internals;

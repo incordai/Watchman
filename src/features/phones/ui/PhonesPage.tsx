@@ -4,7 +4,7 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
 import { ask } from "@tauri-apps/plugin-dialog";
-import { useCallback, useContext, useEffect, useState, type FormEvent, type ReactNode } from "react";
+import { useCallback, useContext, useEffect, useState, useSyncExternalStore, type FormEvent, type ReactNode } from "react";
 import { copyText } from "../../../platform/tauri/clipboard";
 import { InfoTooltip, InsideSettingsTab, SettingsTabs } from "../../settings/ui/settingsControls";
 import { SecondaryButton } from "../../../shared/ui/SecondaryButton";
@@ -25,6 +25,12 @@ import {
 import { CloudBoxCard } from "./CloudBoxCard";
 import { PhonePermissionRows } from "../../../app/web/PhoneSetup";
 import { isWebClient } from "../../../platform/web/mode";
+import {
+  connectOtherDevice,
+  getMobileConnectionSnapshot,
+  reconnectDesktop,
+  subscribeMobileConnection,
+} from "../../../platform/link/mobileConnection";
 import { PhoneLinkCard } from "./PhoneLinkCard";
 
 /**
@@ -39,10 +45,8 @@ export function PhonesPage() {
   if (isWebClient()) {
     return (
       <div className="space-y-6">
+        <MobileDesktopConnectionCard />
         <ThisPhoneCard />
-        <p className="text-[12px] leading-relaxed text-content/55">
-          Pairing new phones, managing LAN access, and revoking devices are managed from Watchman on your desktop computer.
-        </p>
       </div>
     );
   }
@@ -74,6 +78,56 @@ export function PhonesPage() {
         },
       ]}
     />
+  );
+}
+
+/** On the phone app: reconnect to current desktop or switch to another computer. */
+function MobileDesktopConnectionCard() {
+  const conn = useSyncExternalStore(
+    subscribeMobileConnection,
+    getMobileConnectionSnapshot,
+    getMobileConnectionSnapshot,
+  );
+  const statusLabel = conn.reconnecting
+    ? "Reconnecting…"
+    : conn.disconnected
+      ? "Not connected"
+      : conn.desktopName
+        ? `Connected to ${conn.desktopName}`
+        : "Connected";
+  return (
+    <Card
+      title="Desktop connection"
+      description="Reconnect to this desktop or pair this phone with a different computer."
+    >
+      <div className="flex flex-col gap-3 px-4 py-3.5">
+        <div className="flex items-center gap-2 text-[13px] font-medium text-content">
+          <span
+            className={`h-2.5 w-2.5 shrink-0 rounded-full ${
+              conn.disconnected || conn.reconnecting ? "bg-amber-400" : "bg-emerald-400"
+            }`}
+          />
+          <span className="truncate">{statusLabel}</span>
+        </div>
+        {conn.reason ? (
+          <p className="text-[12px] leading-relaxed text-content/60">{conn.reason}</p>
+        ) : null}
+        <div className="flex flex-wrap items-center gap-2 pt-0.5">
+          <SecondaryButton
+            data-mobile-settings-reconnect="true"
+            onClick={() => reconnectDesktop()}
+          >
+            {conn.reconnecting ? "Reconnecting…" : "Reconnect"}
+          </SecondaryButton>
+          <SecondaryButton
+            data-mobile-settings-connect-other="true"
+            onClick={() => void connectOtherDevice()}
+          >
+            Connect with another device
+          </SecondaryButton>
+        </div>
+      </div>
+    </Card>
   );
 }
 

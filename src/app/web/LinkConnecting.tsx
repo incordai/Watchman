@@ -5,6 +5,7 @@
 
 import { useEffect, useReducer, useRef, useState } from "react";
 import type { LinkStatus, LinkStatusWatch } from "../../platform/link/linkStatus";
+import { connectOtherDevice } from "../../platform/link/mobileConnection";
 
 /**
  * The hosted phone app's loading screen while the link to the desktop comes
@@ -126,14 +127,33 @@ export function LinkConnecting({ watch }: { watch: LinkStatusWatch }) {
           })}
         </ol>
         {status.phase === "unreachable" ? (
+          <div className="flex flex-wrap items-center gap-2.5">
+            <button
+              type="button"
+              onClick={() => watch.retry()}
+              className="border border-accent/60 bg-accent/15 px-4 py-2.5 font-mono text-[12px] tracking-[0.12em] text-content hover:bg-accent/25 active:opacity-80"
+            >
+              [ retry now ]
+            </button>
+            <button
+              type="button"
+              data-link-connect-other="true"
+              onClick={() => void connectOtherDevice()}
+              className="border border-content/25 bg-background-base/80 px-4 py-2.5 font-mono text-[12px] tracking-[0.12em] text-content/85 hover:border-content/45 hover:bg-content/10 hover:text-content active:opacity-80"
+            >
+              [ connect other device ]
+            </button>
+          </div>
+        ) : (
           <button
             type="button"
-            onClick={() => watch.retry()}
-            className="self-start border border-content/25 bg-background-base/80 px-4 py-2.5 font-mono text-[12px] tracking-[0.16em] text-content/85 hover:border-content/45 hover:bg-content/10 hover:text-content active:opacity-80"
+            data-link-connect-other="true"
+            onClick={() => void connectOtherDevice()}
+            className="self-start font-mono text-[11px] tracking-[0.1em] text-content/45 underline-offset-4 hover:text-content/80 hover:underline"
           >
-            [ retry now ]
+            connect with another device
           </button>
-        ) : null}
+        )}
       </main>
     </div>
   );

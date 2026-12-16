@@ -275,12 +275,12 @@
       }
 
       /* The web client's notices (`src/platform/web/pageNotice.ts`, and the
-         guard below): along the top, over the splash and the app, each one a
-         button that does what it says when tapped. Here rather than in the
-         app's stylesheet, so they show when that never loaded. */
+         guard below): parked cleanly above the bottom footer so nothing ever
+         covers the top of the mobile app. Here rather than in the app's
+         stylesheet, so they show when that never loaded. */
       .page-notices {
         position: fixed;
-        top: 0;
+        bottom: calc(74px + env(safe-area-inset-bottom));
         left: 0;
         right: 0;
         z-index: 2147483647;
@@ -288,7 +288,7 @@
         flex-direction: column;
         align-items: center;
         gap: 6px;
-        padding: calc(8px + env(safe-area-inset-top)) 12px 0;
+        padding: 0 12px;
         pointer-events: none;
       }
 

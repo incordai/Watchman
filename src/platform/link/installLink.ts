@@ -9,6 +9,7 @@ import { leaveSignInMessage, takeSignInMessage } from "../web/deviceToken";
 import { holdSignIn, reportUnsupported, requestSignIn } from "../web/mode";
 import { deviceName, pairedPhone } from "./linkBoot";
 import { setDirectVoiceAuth } from "./directVoice";
+import { registerMobileConnectionHandlers, setMobileConnection } from "./mobileConnection";
 import { LinkLiveness, NOT_ANSWERING, type Liveness } from "./linkLiveness";
 import { LinkSocket } from "./linkSocket";
 import { LinkStatusWatch, publishLinkStatus } from "./linkStatus";
@@ -28,22 +29,6 @@ import { RelayClient, type LinkState, type SocketLike } from "./relayClient";
 /** Where the pairing is kept: IndexedDB, or memory where the browser blocks it. */
 function storage(): LinkStorage {
   return typeof indexedDB === "undefined" ? memoryStorage() : indexedDbStorage();
-}
-
-/** A strip at the top saying why the computer can't be reached, and gone when it can. */
-function statusStrip() {
-  const strip = document.createElement("div");
-  strip.setAttribute(
-    "style",
-    "position:fixed;left:0;right:0;top:0;z-index:2147483646;text-align:center;display:none;" +
-      "padding:calc(6px + env(safe-area-inset-top)) 12px 6px;background:#3a2f12;color:#fde7b0;font:13px system-ui,sans-serif",
-  );
-  const show = (text: string | null) => {
-    if (!strip.isConnected) document.body.append(strip);
-    strip.textContent = text ?? "";
-    strip.style.display = text ? "block" : "none";
-  };
-  return show;
 }
 
 function describe(state: LinkState, engine: string, liveness: Liveness): string | null {
@@ -69,7 +54,31 @@ function describe(state: LinkState, engine: string, liveness: Liveness): string 
 export function installLink(globals: { __TAURI_INTERNALS__?: unknown; __TAURI_EVENT_PLUGIN_INTERNALS__?: unknown }) {
   const kept = storage();
   let relay: RelayClient | null = null;
-  const show = statusStrip();
+  let everConnected = false;
+
+  const publishConn = (client: RelayClient, engine: string, liveness: Liveness) => {
+    const state = client.current;
+    const mine = state.kind === "ready" ? state.engines.find((e) => e.id === engine) : undefined;
+    const desktopName = mine?.name ?? null;
+    const reason = describe(state, engine, liveness);
+    const isConnected = Boolean(client.openChannel) && liveness === "ok" && reason === null;
+    if (isConnected) everConnected = true;
+    const isOffline =
+      state.kind === "offline" ||
+      state.kind === "signed-out" ||
+      (mine ? !mine.online : false) ||
+      liveness === "unreachable" ||
+      liveness === "watchman-closed" ||
+      (everConnected && !isConnected);
+    setMobileConnection({
+      mode: "link",
+      engineId: engine,
+      desktopName,
+      disconnected: isOffline,
+      reconnecting: state.kind === "connecting" || state.kind === "offline",
+      reason: isOffline ? reason : null,
+    });
+  };
 
   const start = (phone: PairedPhone) => {
     setDirectVoiceAuth({ account: phone.account, deviceToken: phone.deviceToken });
@@ -83,24 +92,40 @@ export function installLink(globals: { __TAURI_INTERNALS__?: unknown; __TAURI_EV
     const liveness = new LinkLiveness({
       relay: client,
       onChange: (live) => {
-        show(describe(client.current, phone.engine, live));
+        publishConn(client, phone.engine, live);
         status?.livenessChanged();
       },
     });
     // What the loading screen says until the app is up (`linkStatus.ts`, read by `main.tsx`).
     status = new LinkStatusWatch({ relay: client, engine: phone.engine, liveness: () => liveness.current });
     publishLinkStatus(status);
+    registerMobileConnectionHandlers({
+      reconnect: () => {
+        status?.retry();
+        client.retryNow();
+        void liveness.check();
+      },
+      connectOther: async () => {
+        setDirectVoiceAuth(null);
+        liveness.stop();
+        status?.stop();
+        await kept.clear().catch(() => undefined);
+        leaveSignInMessage("Scan a QR code or paste a link to connect with another computer.");
+        location.reload();
+      },
+    });
     liveness.start();
     // Back on screen: ask at once, instead of on the next tick (a phone pauses the page while hidden).
     document.addEventListener("visibilitychange", () => {
       if (document.visibilityState === "visible") void liveness.check();
     });
     client.onChannel((channel) => {
+      publishConn(client, phone.engine, liveness.current);
       // A fresh session: find out straight away whether the computer is behind it.
       if (channel) void liveness.check();
     });
     client.onState((state) => {
-      show(describe(state, phone.engine, liveness.current));
+      publishConn(client, phone.engine, liveness.current);
       if (state.kind === "signed-out") {
         setDirectVoiceAuth(null);
         liveness.stop();
@@ -135,7 +160,13 @@ export function installLink(globals: { __TAURI_INTERNALS__?: unknown; __TAURI_EV
     // field is not sent over the link (`linkSocket.ts`).
     token: ready.then(() => "link"),
     onUnsupported: reportUnsupported,
-    onClosed: (reason) => show(reason),
+    onClosed: (reason) =>
+      setMobileConnection({
+        mode: "link",
+        disconnected: true,
+        reconnecting: false,
+        reason,
+      }),
   });
   globals.__TAURI_INTERNALS__ = bridge.internals;
   globals.__TAURI_EVENT_PLUGIN_INTERNALS__ = bridge.eventInternals;

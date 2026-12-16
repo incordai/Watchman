@@ -15,6 +15,7 @@ import { ErrorToasts } from "../../features/notifications/ui/ErrorToasts";
 import { GlobalTooltip } from "../../shared/ui/GlobalTooltip";
 import { WebUnsupportedNotice } from "../web/WebUnsupportedNotice";
 import { PhoneSetup } from "../web/PhoneSetup";
+import { MobileDisconnectPopup } from "../mobile/MobileDisconnectPopup";
 import { PermissionSetup } from "../../features/permissions/ui/PermissionSetup";
 import { ReminderNotices } from "../../features/sessions/ui/ReminderNotices";
 import type { WorkspaceModel } from "./useWorkspaceController";
@@ -41,6 +42,7 @@ export function WorkspaceNoticesAndModals({ model }: { model: WorkspaceModel }) 
       <GlobalTooltip />
       <WebUnsupportedNotice />
       <PhoneSetup />
+      <MobileDisconnectPopup />
       <PermissionSetup />
       <ReminderNotices
         reminders={tabAndSession.sessionReminders.due}
