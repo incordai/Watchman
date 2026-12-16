@@ -5,7 +5,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ENGINE_API } from "../../../config/engineApi";
-import { Check, Link2 } from "../../../shared/ui/icons";
+import { Check, Link2, X } from "../../../shared/ui/icons";
 import { LiveBroadcastIcon } from "../../live/ui/LiveBroadcastIcon";
 import { teamLiveShareUrl } from "../../live/model/liveLinks";
 import { checkLivePermissions } from "../../live/model/livePermissions";
@@ -38,10 +38,19 @@ import {
 /** How often the thread is read again while the engine's live stream is quiet or down. */
 const BACKSTOP_MS = 30_000;
 
-const REACH_NOTE: Record<Exclude<TeamReach, "team">, string> = {
-  none: "This machine isn't in a team yet, so your messages stay here. Join or set up a team in Settings › Team.",
-  removed: "This machine was removed from its team, so your messages stay here.",
-  noChat: "Your team's key doesn't carry chat, so your messages stay here. Turn on chat for it in Settings › Team.",
+const NO_TEAM_POPUP: Record<Exclude<TeamReach, "team">, { title: string; body: string }> = {
+  none: {
+    title: "No team connected",
+    body: "Join or set up a team in Settings › Team to send team messages.",
+  },
+  removed: {
+    title: "No team connected",
+    body: "This machine was removed from its team. Rejoin or set up a team in Settings › Team.",
+  },
+  noChat: {
+    title: "Team chat disabled",
+    body: "Your team's key doesn't carry chat. Enable chat for it in Settings › Team.",
+  },
 };
 
 /**
@@ -75,6 +84,16 @@ export function TeamChat({
   const [liveGateEntries, setLiveGateEntries] = useState<PermissionEntry[] | null>(null);
   const [copiedLink, setCopiedLink] = useState(false);
   const [decodedNotice, setDecodedNotice] = useState<string | null>(null);
+  const [noTeamPopup, setNoTeamPopup] = useState<Exclude<TeamReach, "team"> | null>(null);
+
+  useEffect(() => {
+    if (!noTeamPopup) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setNoTeamPopup(null);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [noTeamPopup]);
 
   const loadThread = useCallback(() => {
     fetchTeamMessages().then(
@@ -181,6 +200,10 @@ export function TeamChat({
   const send = (text: string) => {
     const clean = text.trim();
     if (!clean) return false;
+    if (reach !== "team") {
+      setNoTeamPopup(reach ?? "none");
+      return false;
+    }
     if (sendingRef.current) {
       const next = [...queuedRef.current, { id: `tq-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`, text: clean }];
       queuedRef.current = next;
@@ -243,7 +266,7 @@ export function TeamChat({
   );
 
   return (
-    <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
       {liveGateEntries ? (
         <LivePermissionsGate
           title="Allow permissions to start Team Live"
@@ -255,47 +278,88 @@ export function TeamChat({
           onClose={() => setLiveGateEntries(null)}
         />
       ) : null}
-      {liveOpen ? (
-        <div className="shrink-0 px-3 pt-2">
-          <WatchmanLiveStage
-            mode="team"
-            roomId={activeTeamId}
-            title={activeBinding?.project ? `${activeBinding.project} · ${activeTeamId}` : `Team · ${activeTeamId}`}
-            localLabel={localLabel}
-            teammates={teammateTiles}
-            onMeetingDecoded={handleMeetingDecoded}
-            onClose={() => setLiveOpen(false)}
-          />
+      {noTeamPopup ? (
+        <div
+          data-team-no-connection-popup="true"
+          className="fixed inset-0 z-50 grid place-items-center bg-black/60 p-4 backdrop-blur-sm"
+          role="dialog"
+          aria-modal="true"
+          aria-label={NO_TEAM_POPUP[noTeamPopup].title}
+          onClick={() => setNoTeamPopup(null)}
+        >
+          <div
+            className="w-full max-w-sm rounded-xl border border-stroke/70 bg-surface p-4 text-content shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3">
+              <h2 className="text-[14px] font-semibold text-content">{NO_TEAM_POPUP[noTeamPopup].title}</h2>
+              <button
+                type="button"
+                onClick={() => setNoTeamPopup(null)}
+                aria-label="Close no team connected popup"
+                className="grid size-7 place-items-center rounded-md text-content/60 transition hover:bg-content/10 hover:text-content"
+              >
+                <X className="size-4" />
+              </button>
+            </div>
+            <p className="mt-2 text-[12.5px] leading-relaxed text-content/70">
+              {NO_TEAM_POPUP[noTeamPopup].body}
+            </p>
+            <div className="mt-4 flex justify-end">
+              <button
+                type="button"
+                onClick={() => setNoTeamPopup(null)}
+                className="rounded-lg bg-accent px-3.5 py-1.5 text-[12px] font-medium text-white transition hover:opacity-90"
+              >
+                OK
+              </button>
+            </div>
+          </div>
         </div>
       ) : null}
       {decodedNotice ? (
         <p className="shrink-0 px-4 pt-1.5 text-[11.5px] text-emerald-400">{decodedNotice}</p>
       ) : null}
-      <div className="min-h-0 flex-1">
-        {blocks.length ? (
-          <AgentTranscript
-            blocks={blocks}
-            busy={false}
-            cwd="~"
-            harness={harness}
-            model={model}
-            modelSettings={modelSettings}
-            onApproval={() => undefined}
-          />
-        ) : (
-          <div className="grid h-full place-items-center px-6">
-            <div className="max-w-md text-center">
-              <h1 className="text-[20px] font-semibold text-content">Team chat</h1>
-              <p className="mt-2 text-[12.5px] leading-relaxed text-content/45">
-                Talk with your teammates. Messages go machine to machine over your team's peer-to-peer link.
-              </p>
+      <div data-team-chat-view="true" className="relative min-h-0 flex-1 overflow-hidden">
+        <div className="h-full w-full overflow-hidden">
+          {blocks.length ? (
+            <AgentTranscript
+              blocks={blocks}
+              busy={false}
+              cwd="~"
+              harness={harness}
+              model={model}
+              modelSettings={modelSettings}
+              onApproval={() => undefined}
+            />
+          ) : (
+            <div className="grid h-full place-items-center px-6">
+              <div className="max-w-md text-center">
+                <h1 className="text-[20px] font-semibold text-content">Team chat</h1>
+                <p className="mt-2 text-[12.5px] leading-relaxed text-content/45">
+                  Talk with your teammates. Messages go machine to machine over your team's peer-to-peer link.
+                </p>
+              </div>
             </div>
+          )}
+        </div>
+        {liveOpen ? (
+          <div
+            data-team-live-overlay="true"
+            className="pointer-events-none absolute inset-0 z-10 flex flex-col overflow-hidden px-3 py-2"
+          >
+            <WatchmanLiveStage
+              mode="team"
+              roomId={activeTeamId}
+              title={activeBinding?.project ? `${activeBinding.project} · ${activeTeamId}` : `Team · ${activeTeamId}`}
+              localLabel={localLabel}
+              teammates={teammateTiles}
+              onMeetingDecoded={handleMeetingDecoded}
+              onClose={() => setLiveOpen(false)}
+            />
           </div>
-        )}
+        ) : null}
       </div>
-      {reach && reach !== "team" ? (
-        <p className="shrink-0 px-5 pb-1 text-[11.5px] leading-snug text-content/45">{REACH_NOTE[reach]}</p>
-      ) : null}
       <div data-chat-composer className="mx-auto w-full max-w-4xl shrink-0 p-1.5 pt-0">
         {queued.length > 0 ? (
           <div

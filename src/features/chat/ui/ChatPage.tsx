@@ -1396,7 +1396,7 @@ function ChatTargetPanes({
   }
   return (
     <section
-      className={`min-h-0 min-w-0 flex-1 flex-col ${browsing ? "hidden" : "flex"}`}
+      className={`min-h-0 min-w-0 flex-1 flex-col overflow-hidden ${browsing ? "hidden" : "flex"}`}
       aria-label="Conversation with your team"
     >
       <TeamChat
@@ -1609,20 +1609,6 @@ function ChatMainSection(props: {
           onClose={() => setUmaLiveGateEntries(null)}
         />
       ) : null}
-      {umaLiveOpen && ctl.scope.chatWindow ? (
-        <div className="shrink-0 px-3 pt-2">
-          <WatchmanLiveStage
-            mode="uma"
-            roomId={umaLiveRoomId(ctl.activeChat?.id)}
-            title={`${ctl.assistant.settings.assistant_name || "Uma"} · Live`}
-            localLabel={ctl.assistant.ownerName || "You"}
-            umaState={ctl.busy ? "thinking" : umaSpeaking ? "speaking" : "listening"}
-            umaAudioLevel={umaSpeaking ? Math.max(0.35, speechLevel()) : 0.14}
-            onMeetingDecoded={handleUmaMeetingDecoded}
-            onClose={closeUmaLive}
-          />
-        </div>
-      ) : null}
       {umaDecodedNotice ? (
         <p className="shrink-0 px-4 pt-1.5 text-[11.5px] text-emerald-400">{umaDecodedNotice}</p>
       ) : null}
@@ -1643,6 +1629,23 @@ function ChatMainSection(props: {
           inlineTimeline={combinedTimeline}
           onAddToChat={(text) => ctl.addToChat(text, "quote")}
         />
+        {umaLiveOpen && ctl.scope.chatWindow ? (
+          <div
+            data-uma-live-overlay="true"
+            className="pointer-events-none absolute inset-0 z-20 flex flex-col overflow-hidden px-3 py-2"
+          >
+            <WatchmanLiveStage
+              mode="uma"
+              roomId={umaLiveRoomId(ctl.activeChat?.id)}
+              title={`${ctl.assistant.settings.assistant_name || "Uma"} · Live`}
+              localLabel={ctl.assistant.ownerName || "You"}
+              umaState={ctl.busy ? "thinking" : umaSpeaking ? "speaking" : "listening"}
+              umaAudioLevel={umaSpeaking ? Math.max(0.35, speechLevel()) : 0.14}
+              onMeetingDecoded={handleUmaMeetingDecoded}
+              onClose={closeUmaLive}
+            />
+          </div>
+        ) : null}
         {showFeedbackCard && !assistantDock.slideInPanel ? (
           <div
             data-chat-feedback-overlay

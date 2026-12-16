@@ -1718,8 +1718,8 @@ export function WatchmanLiveStage({
     <div
       ref={containerRef}
       data-watchman-live-stage={mode}
-      className={`relative w-full overflow-hidden rounded-xl border border-white/10 bg-[#060608] text-white select-none ${
-        expanded ? "h-[72vh]" : "h-[270px] sm:h-[360px]"
+      className={`pointer-events-auto relative w-full max-h-full overflow-hidden rounded-xl border border-white/10 bg-[#060608] text-white select-none ${
+        expanded ? "h-full" : "h-[270px] sm:h-[360px]"
       }`}
     >
       {/* Top-left: single clean live status dot only (all details in hover tooltip) */}
