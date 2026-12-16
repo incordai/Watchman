@@ -815,6 +815,8 @@ export const CLOUD_API = {
   me: {
     /** → { user: { id, email, tier }, limits, subscriptions: [{ service, tier, status }], keys_by_service, usage_30d } */
     overview: "/v1/me/overview",
+    /** POST → { id, raw_key, name, service: "embed", free: true, endpoint, model, limits } (idempotent, ungated). */
+    manthanKey: "/v1/me/manthan-key",
   },
 
   /*

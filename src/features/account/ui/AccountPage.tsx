@@ -773,7 +773,7 @@ function useEmbedSettingsState() {
       setNote(
         mode === "local"
           ? "Local model — free and private. Applies to the next embed."
-          : "Embeddings API — metered. Applies to the next embed.",
+          : "Manthan Embeddings API — free with your Incord account. Applies to the next embed.",
       );
     } catch (reason) {
       reportError("account:embed", "Couldn't save the embedding setting", {
@@ -879,8 +879,12 @@ function EmbeddingModelControls({
             onSelect={() => onPick("local")}
           />
           <ModeOption
-            label="Embeddings API"
-            hint={value.apiAvailable ? "Configured · metered" : "Not configured on this machine"}
+            label="Manthan Embeddings API"
+            hint={
+              value.apiAvailable
+                ? "Free with your Incord sign-in · offloads backfill off this machine"
+                : "Sign in to your Incord account to auto-enable free Manthan embeddings"
+            }
             selected={value.mode === "api"}
             disabled={value.modeLocked || saving}
             onSelect={() => onPick("api")}

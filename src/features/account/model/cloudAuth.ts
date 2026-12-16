@@ -9,6 +9,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { CLOUD_API, CLOUD_MEMORY_PLAN, CLOUD_WEB } from "../../../config/engineApi";
 import { record } from "../../memory/model/memoryEngine";
+import { saveEmbedApiConfig } from "./accountEngine";
 import { memoryServer, onMemoryServerChange } from "./memoryServer";
 
 /*
@@ -57,10 +58,13 @@ const listeners = new Set<() => void>();
 /** What the shell last said; false until it has answered. */
 let signedIn = false;
 let watching: Promise<void> | null = null;
+/** Gateways for which the free Manthan embeddings key has already been synced this session. */
+const provisionedGateways = new Set<string>();
 
 function setSignedIn(next: boolean) {
   if (next === signedIn) return;
   signedIn = next;
+  if (!next) provisionedGateways.clear();
   for (const listener of listeners) listener();
 }
 
@@ -71,6 +75,38 @@ export async function refreshCloudSignedIn(): Promise<boolean> {
   // An answer about a server no longer chosen says nothing about this one.
   if (memoryServer().gateway === gateway) setSignedIn(status.signedIn === true);
   return signedIn;
+}
+
+function ensureManthanEmbedKeyOnce(gateway: string) {
+  if (provisionedGateways.has(gateway)) return;
+  provisionedGateways.add(gateway);
+  void provisionFreeManthanEmbedKey().catch(() => {
+    provisionedGateways.delete(gateway);
+  });
+}
+
+/**
+ * Auto-provisions (idempotently) this account's free Manthan embeddings key on
+ * the cloud gateway (`POST /v1/me/manthan-key`) and hands it to the local memory
+ * engine so free remote backfill embeddings are ready without touching LLM credits.
+ */
+export async function provisionFreeManthanEmbedKey(): Promise<{
+  endpoint: string;
+  model: string;
+  free: boolean;
+} | null> {
+  const gateway = memoryServer().gateway;
+  const body = await cloudCall(CLOUD_API.me.manthanKey, { method: "POST" });
+  const rawKey = str(body.raw_key);
+  if (!rawKey) return null;
+  const endpoint = str(body.endpoint) || `${gateway}/v1/embeddings`;
+  const apiBase = endpoint.replace(/\/v1\/embeddings\/?$/, "");
+  await saveEmbedApiConfig(apiBase, rawKey);
+  return {
+    endpoint,
+    model: str(body.model) || "incord-embed",
+    free: body.free !== false,
+  };
 }
 
 /**
@@ -100,13 +136,24 @@ function localStorageOrNull(): Storage | null {
 function follow(): Promise<void> {
   watching ??= (async () => {
     await moveLegacySession().catch(() => undefined);
-    await listen(CHANGED_EVENT, () => void refreshCloudSignedIn().catch(() => undefined)).catch(() => undefined);
+    await listen(CHANGED_EVENT, () => {
+      void refreshCloudSignedIn()
+        .then((ok) => {
+          if (ok) ensureManthanEmbedKeyOnce(memoryServer().gateway);
+        })
+        .catch(() => undefined);
+    }).catch(() => undefined);
     onMemoryServerChange(() => {
       // Until the shell answers for the new server, nothing signed in is claimed.
       setSignedIn(false);
-      void refreshCloudSignedIn().catch(() => undefined);
+      void refreshCloudSignedIn()
+        .then((ok) => {
+          if (ok) ensureManthanEmbedKeyOnce(memoryServer().gateway);
+        })
+        .catch(() => undefined);
     });
-    await refreshCloudSignedIn().catch(() => undefined);
+    const ok = await refreshCloudSignedIn().catch(() => false);
+    if (ok) ensureManthanEmbedKeyOnce(memoryServer().gateway);
   })();
   return watching;
 }
@@ -324,6 +371,7 @@ export async function signInCloud(signal?: AbortSignal): Promise<void> {
       throw new CloudError(shellReason(reason));
     }
     setSignedIn(true);
+    ensureManthanEmbedKeyOnce(base);
   } finally {
     clearTimeout(timer);
     signal?.removeEventListener("abort", cancel);

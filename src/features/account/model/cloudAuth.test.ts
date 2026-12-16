@@ -42,6 +42,7 @@ import {
   onCloudSessionChange,
   parseKeys,
   parseOverview,
+  provisionFreeManthanEmbedKey,
   readCallback,
   refreshCloudSignedIn,
   RETURN_GRACE_MS,
@@ -476,5 +477,46 @@ describe("turning cloud sync on", () => {
       error: "Couldn't set up cloud sync (403): nope",
     });
     expect(parseLink({}).linked).toBe(false);
+  });
+});
+
+describe("auto-provisioning free Manthan embeddings key", () => {
+  it("requests POST /v1/me/manthan-key and saves api_url + api_key into local embed settings", async () => {
+    vi.mocked(invoke).mockResolvedValueOnce(
+      reply({
+        id: "k_embed",
+        raw_key: "incord_free_embed_key",
+        service: "embed",
+        free: true,
+        endpoint: "https://api.incord.ai/v1/embeddings",
+        model: "incord-embed",
+      }),
+    );
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      text: async () => JSON.stringify({ ok: true }),
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const res = await provisionFreeManthanEmbedKey();
+    expect(res).toEqual({
+      endpoint: "https://api.incord.ai/v1/embeddings",
+      model: "incord-embed",
+      free: true,
+    });
+    expect(invoke).toHaveBeenCalledWith("cloud_call", {
+      base: CLOUD_ORIGIN,
+      path: "/v1/me/manthan-key",
+      method: "POST",
+      body: null,
+    });
+    expect(fetchMock).toHaveBeenCalledWith(
+      expect.stringContaining("/v1/memory/settings/embed"),
+      expect.objectContaining({
+        method: "POST",
+        body: JSON.stringify({ api_url: "https://api.incord.ai", api_key: "incord_free_embed_key" }),
+      }),
+    );
   });
 });
