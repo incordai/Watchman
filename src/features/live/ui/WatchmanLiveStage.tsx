@@ -24,8 +24,15 @@ import {
   X,
 } from "../../../shared/ui/icons";
 import { invoke, isTauri } from "@tauri-apps/api/core";
+import { isPhoneMode } from "../../../app/mobile/phoneLayout";
 import { isWebClient } from "../../../platform/web/mode";
 import { appLog } from "../../../shared/appLog";
+import {
+  computeLiveGridLayout,
+  findNearestSlotIndex,
+  reorderLiveTiles,
+  type LiveTileRect,
+} from "../model/liveGridLayout";
 import {
   captureNativeLiveScreenFrame,
   formatLiveScreenSourceLabel,
@@ -325,6 +332,42 @@ export function WatchmanLiveStage({
   const [screenPickerLoading, setScreenPickerLoading] = useState(false);
   const [screenPickerTab, setScreenPickerTab] = useState<"window" | "display">("window");
   const [expanded, setExpanded] = useState(false);
+  const [fitAll, setFitAll] = useState(false);
+  const [isMobileStage, setIsMobileStage] = useState(
+    () => isPhoneMode() || (typeof window !== "undefined" && window.innerWidth < 640),
+  );
+  const fitAllRef = useRef(false);
+  const isMobileStageRef = useRef(isMobileStage);
+  const scrollYRef = useRef(0);
+  const maxScrollYRef = useRef(0);
+  const gridSlotsRef = useRef<LiveTileRect[]>([]);
+  const touchGestureRef = useRef<{
+    kind: "pending" | "scroll" | "reorder";
+    startX: number;
+    startY: number;
+    lastY: number;
+    startScrollY: number;
+    tileId: string | null;
+    ox: number;
+    oy: number;
+    holdTimer: number | null;
+  } | null>(null);
+
+  useEffect(() => {
+    fitAllRef.current = fitAll;
+    if (fitAll) scrollYRef.current = 0;
+  }, [fitAll]);
+
+  useEffect(() => {
+    const syncMobile = () => {
+      const next = isPhoneMode() || window.innerWidth < 640;
+      isMobileStageRef.current = next;
+      setIsMobileStage(next);
+    };
+    syncMobile();
+    window.addEventListener("resize", syncMobile);
+    return () => window.removeEventListener("resize", syncMobile);
+  }, []);
   const [copiedLink, setCopiedLink] = useState(false);
   const [mediaError, setMediaError] = useState<string | null>(null);
   const [blockedPermission, setBlockedPermission] = useState<PermissionKind | null>(null);
@@ -1031,13 +1074,58 @@ export function WatchmanLiveStage({
 
       drawHangBackground(ctx, w, h, timeSec);
 
-      for (const tile of tilesRef.current) {
+      const structuredGrid = isMobileStageRef.current || fitAllRef.current;
+      if (structuredGrid) {
+        const layout = computeLiveGridLayout({
+          count: tilesRef.current.length,
+          stageWidth: w,
+          stageHeight: h,
+          mobile: isMobileStageRef.current,
+          fitAll: fitAllRef.current,
+          scrollY: scrollYRef.current,
+        });
+        gridSlotsRef.current = layout.slots;
+        maxScrollYRef.current = layout.maxScrollY;
+        scrollYRef.current = layout.clampedScrollY;
+        for (let i = 0; i < tilesRef.current.length; i++) {
+          const tile = tilesRef.current[i];
+          const slot = layout.slots[i];
+          if (!slot) continue;
+          const isDragging = dragRef.current?.id === tile.id;
+          if (!isDragging) {
+            const dx = slot.x - tile.x;
+            const dy = slot.y - tile.y;
+            const dw = slot.w - tile.w;
+            const dh = slot.h - tile.h;
+            tile.x = Math.abs(dx) < 0.75 ? slot.x : tile.x + dx * 0.28;
+            tile.y = Math.abs(dy) < 0.75 ? slot.y : tile.y + dy * 0.28;
+            tile.w = Math.abs(dw) < 0.75 ? slot.w : tile.w + dw * 0.28;
+            tile.h = Math.abs(dh) < 0.75 ? slot.h : tile.h + dh * 0.28;
+            tile.scale = 1;
+            tile.vx = 0;
+            tile.vy = 0;
+          }
+        }
+      } else {
+        gridSlotsRef.current = [];
+        maxScrollYRef.current = 0;
+      }
+
+      // Draw non-dragged tiles first and any actively dragged tile on top so reorder feels crisp.
+      const drawOrder = dragRef.current
+        ? [
+            ...tilesRef.current.filter((t) => t.id !== dragRef.current?.id),
+            ...tilesRef.current.filter((t) => t.id === dragRef.current?.id),
+          ]
+        : tilesRef.current;
+
+      for (const tile of drawOrder) {
         const isDragging = dragRef.current?.id === tile.id;
         // hang.live jelly physics step: underdamped spring wobble on drag + radial zoom bulge.
         stepJellyDeform(tile.deform, isDragging);
         tile.vx *= 0.84;
         tile.vy *= 0.84;
-        if (!isDragging) {
+        if (!isDragging && !structuredGrid) {
           tile.x = Math.max(12, Math.min(w - tile.w * tile.scale - 12, tile.x + tile.vx * 0.25));
           tile.y = Math.max(12, Math.min(h - tile.h * tile.scale - 58, tile.y + tile.vy * 0.25));
         }
@@ -1146,10 +1234,19 @@ export function WatchmanLiveStage({
               true,
             );
           } else {
+            const vw = camVideoRef.current.videoWidth;
+            const vh = camVideoRef.current.videoHeight;
+            const coverScale = Math.max(tw / vw, th / vh);
+            const sw = tw / coverScale;
+            const sh = th / coverScale;
+            const sx = (vw - sw) * 0.5;
+            const sy = (vh - sh) * 0.5;
             ctx.save();
-            ctx.translate(tw, 0);
-            ctx.scale(-1, 1);
-            ctx.drawImage(camVideoRef.current, 0, 0, tw, th);
+            if (cameraFacing === "user") {
+              ctx.translate(tw, 0);
+              ctx.scale(-1, 1);
+            }
+            ctx.drawImage(camVideoRef.current, sx, sy, sw, sh, 0, 0, tw, th);
             ctx.restore();
           }
         } else if (
@@ -1244,6 +1341,22 @@ export function WatchmanLiveStage({
         }
 
         ctx.restore();
+        ctx.restore();
+      }
+
+      if (structuredGrid && !fitAllRef.current && maxScrollYRef.current > 0) {
+        const trackTop = 44;
+        const trackBot = h - 56;
+        const trackH = Math.max(40, trackBot - trackTop);
+        const totalH = h + maxScrollYRef.current;
+        const thumbH = Math.max(24, (h / totalH) * trackH);
+        const ratio = scrollYRef.current / Math.max(1, maxScrollYRef.current);
+        const thumbY = trackTop + ratio * (trackH - thumbH);
+        const barX = isMobileStageRef.current ? w - 50 : w - 8;
+        ctx.save();
+        ctx.fillStyle = "rgba(255,255,255,0.28)";
+        drawRoundedPath(ctx, barX, thumbY, 3, thumbH, 2);
+        ctx.fill();
         ctx.restore();
       }
 
@@ -1372,8 +1485,11 @@ export function WatchmanLiveStage({
   };
 
   const startCameraWithFacing = async (facing: "user" | "environment") => {
+    const portraitConstraints = isMobileStageRef.current
+      ? { width: { ideal: 720 }, height: { ideal: 1280 }, facingMode: facing }
+      : { width: { ideal: 960 }, height: { ideal: 720 }, facingMode: facing };
     const stream = await navigator.mediaDevices.getUserMedia({
-      video: { width: { ideal: 960 }, height: { ideal: 720 }, facingMode: facing },
+      video: portraitConstraints,
     });
     const video = camVideoRef.current ?? document.createElement("video");
     camVideoRef.current = video;
@@ -1667,27 +1783,113 @@ export function WatchmanLiveStage({
     return undefined;
   };
 
+  const clearTouchHold = () => {
+    const g = touchGestureRef.current;
+    if (g?.holdTimer != null) {
+      window.clearTimeout(g.holdTimer);
+      g.holdTimer = null;
+    }
+  };
+
   const onPointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
     const rect = e.currentTarget.getBoundingClientRect();
     const x = e.clientX - rect.left;
     const y = e.clientY - rect.top;
     const tile = hitTile(x, y);
-    if (!tile) return;
-    if (tile.kind === "uma" && umaStateRef.current === "speaking") {
+    if (tile && tile.kind === "uma" && umaStateRef.current === "speaking") {
       stopSpeaking();
     }
-    // Bring dragged tile to top z-order.
+
+    const structuredGrid = isMobileStageRef.current || fitAllRef.current;
+    if (structuredGrid) {
+      e.currentTarget.setPointerCapture(e.pointerId);
+      const canScroll = !fitAllRef.current && maxScrollYRef.current > 0;
+      if (!tile) {
+        if (canScroll) {
+          touchGestureRef.current = {
+            kind: "scroll",
+            startX: x,
+            startY: y,
+            lastY: y,
+            startScrollY: scrollYRef.current,
+            tileId: null,
+            ox: 0,
+            oy: 0,
+            holdTimer: null,
+          };
+        }
+        return;
+      }
+      // On scrollable mobile grid: quick vertical swipe scrolls; hold (180ms) or non-scrollable drags to reorder.
+      if (canScroll && e.pointerType === "touch") {
+        const holdTimer = window.setTimeout(() => {
+          const cur = touchGestureRef.current;
+          if (!cur || cur.kind !== "pending" || !cur.tileId) return;
+          cur.kind = "reorder";
+          cur.holdTimer = null;
+          dragRef.current = { id: cur.tileId, ox: cur.ox, oy: cur.oy, lastX: cur.startX, lastY: cur.startY };
+        }, 180);
+        touchGestureRef.current = {
+          kind: "pending",
+          startX: x,
+          startY: y,
+          lastY: y,
+          startScrollY: scrollYRef.current,
+          tileId: tile.id,
+          ox: x - tile.x,
+          oy: y - tile.y,
+          holdTimer,
+        };
+      } else {
+        touchGestureRef.current = {
+          kind: "reorder",
+          startX: x,
+          startY: y,
+          lastY: y,
+          startScrollY: scrollYRef.current,
+          tileId: tile.id,
+          ox: x - tile.x,
+          oy: y - tile.y,
+          holdTimer: null,
+        };
+        dragRef.current = { id: tile.id, ox: x - tile.x, oy: y - tile.y, lastX: x, lastY: y };
+      }
+      return;
+    }
+
+    if (!tile) return;
+    // Desktop free spatial canvas: bring dragged tile to top z-order.
     tilesRef.current = [...tilesRef.current.filter((t) => t.id !== tile.id), tile];
     dragRef.current = { id: tile.id, ox: x - tile.x, oy: y - tile.y, lastX: x, lastY: y };
     e.currentTarget.setPointerCapture(e.pointerId);
   };
 
   const onPointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    const drag = dragRef.current;
-    if (!drag) return;
     const rect = e.currentTarget.getBoundingClientRect();
     const x = e.clientX - rect.left;
     const y = e.clientY - rect.top;
+
+    const gesture = touchGestureRef.current;
+    if (gesture) {
+      if (gesture.kind === "pending") {
+        const dist = Math.hypot(x - gesture.startX, y - gesture.startY);
+        if (dist > 8) {
+          clearTouchHold();
+          gesture.kind = "scroll";
+        } else {
+          return;
+        }
+      }
+      if (gesture.kind === "scroll") {
+        const deltaY = gesture.startY - y;
+        scrollYRef.current = Math.max(0, Math.min(maxScrollYRef.current, gesture.startScrollY + deltaY));
+        gesture.lastY = y;
+        return;
+      }
+    }
+
+    const drag = dragRef.current;
+    if (!drag) return;
     const tile = tilesRef.current.find((t) => t.id === drag.id);
     if (!tile) return;
     const dx = x - drag.lastX;
@@ -1701,13 +1903,31 @@ export function WatchmanLiveStage({
     impulseJellyDrag(tile.deform, dx, dy, drag.ox / tw, drag.oy / th);
     drag.lastX = x;
     drag.lastY = y;
+
+    // In structured grid/mobile mode, dragging over another slot reorders tiles smoothly without overlap.
+    if ((isMobileStageRef.current || fitAllRef.current) && gridSlotsRef.current.length === tilesRef.current.length) {
+      const fromIdx = tilesRef.current.findIndex((t) => t.id === tile.id);
+      const targetIdx = findNearestSlotIndex(gridSlotsRef.current, tile.x + tw * 0.5, tile.y + th * 0.5);
+      if (fromIdx >= 0 && targetIdx >= 0 && targetIdx !== fromIdx) {
+        tilesRef.current = reorderLiveTiles(tilesRef.current, fromIdx, targetIdx);
+      }
+    }
   };
 
   const onPointerUp = () => {
+    clearTouchHold();
+    touchGestureRef.current = null;
     dragRef.current = null;
   };
 
   const onWheel = (e: React.WheelEvent<HTMLCanvasElement>) => {
+    if (isMobileStageRef.current || fitAllRef.current) {
+      if (!fitAllRef.current && maxScrollYRef.current > 0) {
+        e.preventDefault();
+        scrollYRef.current = Math.max(0, Math.min(maxScrollYRef.current, scrollYRef.current + e.deltaY));
+      }
+      return;
+    }
     const rect = e.currentTarget.getBoundingClientRect();
     const x = e.clientX - rect.left;
     const y = e.clientY - rect.top;
@@ -1742,7 +1962,7 @@ export function WatchmanLiveStage({
       ref={containerRef}
       data-watchman-live-stage={mode}
       className={`pointer-events-auto relative w-full max-h-full overflow-hidden rounded-xl border border-white/10 bg-[#060608] text-white select-none ${
-        expanded ? "h-full" : "h-[270px] sm:h-[360px]"
+        expanded ? "h-full" : isMobileStage ? "h-[68vh] min-h-[420px]" : "h-[270px] sm:h-[360px]"
       }`}
     >
       {/* Top-left: single clean live status dot only (all details in hover tooltip) */}
@@ -2048,10 +2268,12 @@ export function WatchmanLiveStage({
         </div>
       ) : null}
 
-      {/* Floating single-row icon-only footer controls (never wraps to 2nd line; all labels in hover tooltips) */}
-      <div className="pointer-events-none absolute inset-x-0 bottom-0 z-20 flex flex-nowrap items-center justify-between gap-1.5 px-2 py-2 sm:gap-2 sm:px-3 sm:py-2.5">
-          {/* Left: Mic, Camera, (Mobile Flip), Screen (icon-only) */}
-          <div className="pointer-events-auto flex shrink-0 flex-nowrap items-center gap-0.5 rounded-lg border border-white/10 bg-black/70 p-1 backdrop-blur-md sm:gap-1">
+      {/* Floating controls:
+          - Mobile: ALL buttons in a single vertical right-side rail; ONLY chat input at the bottom.
+          - Desktop: single-row icon-only footer with center chat input + Fit-All toggle. */}
+      {(() => {
+        const mediaControls = (
+          <>
             <button
               type="button"
               onClick={() => void toggleMic()}
@@ -2098,27 +2320,11 @@ export function WatchmanLiveStage({
                 <Monitor className="h-3.5 w-3.5" />
               </button>
             ) : null}
-          </div>
+          </>
+        );
 
-          {/* Center: compact single-line live chat input */}
-          <form
-            onSubmit={submitLiveStageChat}
-            className="pointer-events-auto flex min-w-[44px] max-w-[220px] flex-1 items-center"
-          >
-            <input
-              type="text"
-              autoComplete="off"
-              value={liveChatDraft}
-              onChange={(e) => setLiveChatDraft(e.target.value)}
-              placeholder="chat"
-              aria-label="Live room chat"
-              title="Send message in Live room"
-              className="h-8 w-full rounded-lg border border-white/10 bg-black/55 px-2 text-center text-[12px] text-white placeholder:text-center placeholder:text-white/40 backdrop-blur-md outline-none transition focus:border-white/30 focus:bg-black/75 sm:h-9 sm:px-2.5"
-            />
-          </form>
-
-          {/* Right: Uma Voice Mode (cycle icon), Record, Security, Share, Expand (all icon-only, single line) */}
-          <div className="pointer-events-auto flex shrink-0 flex-nowrap items-center gap-0.5 rounded-lg border border-white/10 bg-black/70 p-1 backdrop-blur-md sm:gap-1">
+        const roomControls = (
+          <>
             {mode === "uma" ? (
               <button
                 type="button"
@@ -2221,6 +2427,40 @@ export function WatchmanLiveStage({
 
             <button
               type="button"
+              data-live-fit-toggle="true"
+              aria-pressed={fitAll}
+              onClick={() => setFitAll((v) => !v)}
+              aria-label={fitAll ? "Switch to scroll layout" : "Fit all users on screen"}
+              title={
+                fitAll
+                  ? "Fit all on screen (ON) — tap to switch to scroll view"
+                  : "Fit all users on one screen (no scroll)"
+              }
+              className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-md transition ${
+                fitAll
+                  ? "bg-sky-500/25 text-sky-200 hover:bg-sky-500/35"
+                  : "text-white/80 hover:bg-white/10 hover:text-white"
+              }`}
+            >
+              <svg
+                viewBox="0 0 16 16"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.5"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className="h-3.5 w-3.5"
+                aria-hidden="true"
+              >
+                <rect x="2" y="2" width="5" height="5" rx="1" />
+                <rect x="9" y="2" width="5" height="5" rx="1" />
+                <rect x="2" y="9" width="5" height="5" rx="1" />
+                <rect x="9" y="9" width="5" height="5" rx="1" />
+              </svg>
+            </button>
+
+            <button
+              type="button"
               onClick={() => setExpanded((v) => !v)}
               aria-label={expanded ? "Collapse live stage" : "Expand live stage"}
               title={expanded ? "Collapse live window" : "Expand live window"}
@@ -2228,8 +2468,73 @@ export function WatchmanLiveStage({
             >
               {expanded ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
             </button>
+          </>
+        );
+
+        if (isMobileStage) {
+          return (
+            <>
+              {/* Mobile right-side vertical icon rail */}
+              <div
+                data-live-mobile-right-rail="true"
+                className="pointer-events-auto absolute right-2 top-1/2 z-20 flex max-h-[calc(100%-7.5rem)] -translate-y-1/2 flex-col items-center gap-1 overflow-y-auto rounded-xl border border-white/10 bg-black/75 p-1 backdrop-blur-md"
+              >
+                {mediaControls}
+                <div className="my-0.5 h-px w-4 bg-white/15" />
+                {roomControls}
+              </div>
+
+              {/* Mobile bottom: ONLY chat input */}
+              <div
+                data-live-mobile-bottom-chat="true"
+                className="pointer-events-none absolute inset-x-3 bottom-2.5 z-20 flex justify-center"
+              >
+                <form
+                  onSubmit={submitLiveStageChat}
+                  className="pointer-events-auto flex w-full max-w-[300px] items-center"
+                >
+                  <input
+                    type="text"
+                    autoComplete="off"
+                    value={liveChatDraft}
+                    onChange={(e) => setLiveChatDraft(e.target.value)}
+                    placeholder="chat"
+                    aria-label="Live room chat"
+                    title="Send message in Live room"
+                    className="h-9 w-full rounded-xl border border-white/15 bg-black/65 px-3 text-center text-[12.5px] text-white placeholder:text-center placeholder:text-white/45 backdrop-blur-md outline-none transition focus:border-white/35 focus:bg-black/80"
+                  />
+                </form>
+              </div>
+            </>
+          );
+        }
+
+        return (
+          <div className="pointer-events-none absolute inset-x-0 bottom-0 z-20 flex flex-nowrap items-center justify-between gap-2 px-3 py-2.5">
+            <div className="pointer-events-auto flex shrink-0 flex-nowrap items-center gap-1 rounded-lg border border-white/10 bg-black/70 p-1 backdrop-blur-md">
+              {mediaControls}
+            </div>
+            <form
+              onSubmit={submitLiveStageChat}
+              className="pointer-events-auto flex min-w-[64px] max-w-[220px] flex-1 items-center"
+            >
+              <input
+                type="text"
+                autoComplete="off"
+                value={liveChatDraft}
+                onChange={(e) => setLiveChatDraft(e.target.value)}
+                placeholder="chat"
+                aria-label="Live room chat"
+                title="Send message in Live room"
+                className="h-9 w-full rounded-lg border border-white/10 bg-black/55 px-2.5 text-center text-[12px] text-white placeholder:text-center placeholder:text-white/40 backdrop-blur-md outline-none transition focus:border-white/30 focus:bg-black/75"
+              />
+            </form>
+            <div className="pointer-events-auto flex shrink-0 flex-nowrap items-center gap-1 rounded-lg border border-white/10 bg-black/70 p-1 backdrop-blur-md">
+              {roomControls}
+            </div>
           </div>
-        </div>
+        );
+      })()}
 
       {/* Host/Admin Security & Guest Audio Moderation Popover (works in BOTH Uma Live & Team Live) */}
       {securityPanelOpen ? (
@@ -2238,7 +2543,9 @@ export function WatchmanLiveStage({
           aria-label="Room Security & Moderation"
           onPointerDown={(e) => e.stopPropagation()}
           onMouseDown={(e) => e.stopPropagation()}
-          className="pointer-events-auto absolute right-3 bottom-16 z-40 w-[320px] max-w-[calc(100%-1.5rem)] rounded-xl border border-white/15 bg-[#0e1015]/95 p-3.5 text-white shadow-2xl backdrop-blur-xl"
+          className={`pointer-events-auto absolute bottom-16 z-40 w-[320px] max-w-[calc(100%-3.5rem)] rounded-xl border border-white/15 bg-[#0e1015]/95 p-3.5 text-white shadow-2xl backdrop-blur-xl ${
+            isMobileStage ? "right-12" : "right-3"
+          }`}
         >
           <div className="mb-3 flex items-center justify-between">
             <div className="flex items-center gap-1.5 text-[12px] font-semibold text-white">

@@ -61,7 +61,7 @@ export function installLink(globals: { __TAURI_INTERNALS__?: unknown; __TAURI_EV
     const mine = state.kind === "ready" ? state.engines.find((e) => e.id === engine) : undefined;
     const desktopName = mine?.name ?? null;
     const reason = describe(state, engine, liveness);
-    const isConnected = Boolean(client.openChannel) && liveness === "ok" && reason === null;
+    const isConnected = Boolean(client.openChannel) && liveness === "up" && reason === null;
     if (isConnected) everConnected = true;
     const isOffline =
       state.kind === "offline" ||
