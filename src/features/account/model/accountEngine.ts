@@ -225,8 +225,10 @@ export const fetchEmbedSettings = async () => parseEmbedSettings(await teamCall(
 
 export const saveEmbedMode = (mode: EmbedMode) => teamCall(ENGINE_API.settings.embed, { json: { mode } });
 
-export const saveEmbedApiConfig = (apiUrl: string, apiKey: string) =>
-  teamCall(ENGINE_API.settings.embed, { json: { api_url: apiUrl, api_key: apiKey } });
+export const saveEmbedApiConfig = (apiUrl: string, apiKey: string, mode?: EmbedMode) =>
+  teamCall(ENGINE_API.settings.embed, {
+    json: mode ? { api_url: apiUrl, api_key: apiKey, mode } : { api_url: apiUrl, api_key: apiKey },
+  });
 
 export const saveEmbedPace = (rowsPerMin: number) =>
   teamCall(ENGINE_API.settings.embed, { json: { backfill_rows_per_min: rowsPerMin } });

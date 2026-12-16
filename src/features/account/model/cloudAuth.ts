@@ -101,7 +101,7 @@ export async function provisionFreeManthanEmbedKey(): Promise<{
   if (!rawKey) return null;
   const endpoint = str(body.endpoint) || `${gateway}/v1/embeddings`;
   const apiBase = endpoint.replace(/\/v1\/embeddings\/?$/, "");
-  await saveEmbedApiConfig(apiBase, rawKey);
+  await saveEmbedApiConfig(apiBase, rawKey, "api");
   return {
     endpoint,
     model: str(body.model) || "incord-embed",

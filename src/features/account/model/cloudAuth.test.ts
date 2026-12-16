@@ -515,7 +515,11 @@ describe("auto-provisioning free Manthan embeddings key", () => {
       expect.stringContaining("/v1/memory/settings/embed"),
       expect.objectContaining({
         method: "POST",
-        body: JSON.stringify({ api_url: "https://api.incord.ai", api_key: "incord_free_embed_key" }),
+        body: JSON.stringify({
+          api_url: "https://api.incord.ai",
+          api_key: "incord_free_embed_key",
+          mode: "api",
+        }),
       }),
     );
   });
