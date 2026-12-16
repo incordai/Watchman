@@ -60,7 +60,6 @@ import {
   createJellyDeform,
   drawDeformedMedia,
   impulseJellyDrag,
-  impulseJellyZoom,
   isJellyActive,
   stepJellyDeform,
   traceDeformedRoundedRect,
@@ -1074,41 +1073,37 @@ export function WatchmanLiveStage({
 
       drawHangBackground(ctx, w, h, timeSec);
 
-      const structuredGrid = isMobileStageRef.current || fitAllRef.current;
-      if (structuredGrid) {
-        const layout = computeLiveGridLayout({
-          count: tilesRef.current.length,
-          stageWidth: w,
-          stageHeight: h,
-          mobile: isMobileStageRef.current,
-          fitAll: fitAllRef.current,
-          scrollY: scrollYRef.current,
-        });
-        gridSlotsRef.current = layout.slots;
-        maxScrollYRef.current = layout.maxScrollY;
-        scrollYRef.current = layout.clampedScrollY;
-        for (let i = 0; i < tilesRef.current.length; i++) {
-          const tile = tilesRef.current[i];
-          const slot = layout.slots[i];
-          if (!slot) continue;
-          const isDragging = dragRef.current?.id === tile.id;
-          if (!isDragging) {
-            const dx = slot.x - tile.x;
-            const dy = slot.y - tile.y;
-            const dw = slot.w - tile.w;
-            const dh = slot.h - tile.h;
-            tile.x = Math.abs(dx) < 0.75 ? slot.x : tile.x + dx * 0.28;
-            tile.y = Math.abs(dy) < 0.75 ? slot.y : tile.y + dy * 0.28;
-            tile.w = Math.abs(dw) < 0.75 ? slot.w : tile.w + dw * 0.28;
-            tile.h = Math.abs(dh) < 0.75 ? slot.h : tile.h + dh * 0.28;
-            tile.scale = 1;
-            tile.vx = 0;
-            tile.vy = 0;
-          }
+      // Always organize participants in non-overlapping empty grid slots on BOTH desktop and mobile:
+      // scroll mode flows additional participants downward cleanly; Fit-All shrinks every tile onto one screen.
+      const layout = computeLiveGridLayout({
+        count: tilesRef.current.length,
+        stageWidth: w,
+        stageHeight: h,
+        mobile: isMobileStageRef.current,
+        fitAll: fitAllRef.current,
+        scrollY: scrollYRef.current,
+      });
+      gridSlotsRef.current = layout.slots;
+      maxScrollYRef.current = layout.maxScrollY;
+      scrollYRef.current = layout.clampedScrollY;
+      for (let i = 0; i < tilesRef.current.length; i++) {
+        const tile = tilesRef.current[i];
+        const slot = layout.slots[i];
+        if (!slot) continue;
+        const isDragging = dragRef.current?.id === tile.id;
+        if (!isDragging) {
+          const dx = slot.x - tile.x;
+          const dy = slot.y - tile.y;
+          const dw = slot.w - tile.w;
+          const dh = slot.h - tile.h;
+          tile.x = Math.abs(dx) < 0.75 ? slot.x : tile.x + dx * 0.28;
+          tile.y = Math.abs(dy) < 0.75 ? slot.y : tile.y + dy * 0.28;
+          tile.w = Math.abs(dw) < 0.75 ? slot.w : tile.w + dw * 0.28;
+          tile.h = Math.abs(dh) < 0.75 ? slot.h : tile.h + dh * 0.28;
+          tile.scale = 1;
+          tile.vx = 0;
+          tile.vy = 0;
         }
-      } else {
-        gridSlotsRef.current = [];
-        maxScrollYRef.current = 0;
       }
 
       // Draw non-dragged tiles first and any actively dragged tile on top so reorder feels crisp.
@@ -1125,10 +1120,6 @@ export function WatchmanLiveStage({
         stepJellyDeform(tile.deform, isDragging);
         tile.vx *= 0.84;
         tile.vy *= 0.84;
-        if (!isDragging && !structuredGrid) {
-          tile.x = Math.max(12, Math.min(w - tile.w * tile.scale - 12, tile.x + tile.vx * 0.25));
-          tile.y = Math.max(12, Math.min(h - tile.h * tile.scale - 58, tile.y + tile.vy * 0.25));
-        }
 
         if (tile.kind === "local") {
           tile.volume = tile.volume * 0.72 + localMicLevel * 0.28;
@@ -1344,7 +1335,7 @@ export function WatchmanLiveStage({
         ctx.restore();
       }
 
-      if (structuredGrid && !fitAllRef.current && maxScrollYRef.current > 0) {
+      if (!fitAllRef.current && maxScrollYRef.current > 0) {
         const trackTop = 44;
         const trackBot = h - 56;
         const trackH = Math.max(40, trackBot - trackTop);
@@ -1800,68 +1791,59 @@ export function WatchmanLiveStage({
       stopSpeaking();
     }
 
-    const structuredGrid = isMobileStageRef.current || fitAllRef.current;
-    if (structuredGrid) {
-      e.currentTarget.setPointerCapture(e.pointerId);
-      const canScroll = !fitAllRef.current && maxScrollYRef.current > 0;
-      if (!tile) {
-        if (canScroll) {
-          touchGestureRef.current = {
-            kind: "scroll",
-            startX: x,
-            startY: y,
-            lastY: y,
-            startScrollY: scrollYRef.current,
-            tileId: null,
-            ox: 0,
-            oy: 0,
-            holdTimer: null,
-          };
-        }
-        return;
-      }
-      // On scrollable mobile grid: quick vertical swipe scrolls; hold (180ms) or non-scrollable drags to reorder.
-      if (canScroll && e.pointerType === "touch") {
-        const holdTimer = window.setTimeout(() => {
-          const cur = touchGestureRef.current;
-          if (!cur || cur.kind !== "pending" || !cur.tileId) return;
-          cur.kind = "reorder";
-          cur.holdTimer = null;
-          dragRef.current = { id: cur.tileId, ox: cur.ox, oy: cur.oy, lastX: cur.startX, lastY: cur.startY };
-        }, 180);
+    e.currentTarget.setPointerCapture(e.pointerId);
+    const canScroll = !fitAllRef.current && maxScrollYRef.current > 0;
+    if (!tile) {
+      if (canScroll) {
         touchGestureRef.current = {
-          kind: "pending",
+          kind: "scroll",
           startX: x,
           startY: y,
           lastY: y,
           startScrollY: scrollYRef.current,
-          tileId: tile.id,
-          ox: x - tile.x,
-          oy: y - tile.y,
-          holdTimer,
-        };
-      } else {
-        touchGestureRef.current = {
-          kind: "reorder",
-          startX: x,
-          startY: y,
-          lastY: y,
-          startScrollY: scrollYRef.current,
-          tileId: tile.id,
-          ox: x - tile.x,
-          oy: y - tile.y,
+          tileId: null,
+          ox: 0,
+          oy: 0,
           holdTimer: null,
         };
-        dragRef.current = { id: tile.id, ox: x - tile.x, oy: y - tile.y, lastX: x, lastY: y };
       }
       return;
     }
-
-    if (!tile) return;
-    // Desktop free spatial canvas: bring dragged tile to top z-order.
-    tilesRef.current = [...tilesRef.current.filter((t) => t.id !== tile.id), tile];
-    dragRef.current = { id: tile.id, ox: x - tile.x, oy: y - tile.y, lastX: x, lastY: y };
-    e.currentTarget.setPointerCapture(e.pointerId);
+    // On scrollable touch screens: quick vertical swipe scrolls; hold (180ms) drags to reorder/replace window.
+    // On desktop mouse (or non-scrollable Fit-All): dragging a tile immediately reorders/replaces slots without overlap.
+    if (canScroll && e.pointerType === "touch") {
+      const holdTimer = window.setTimeout(() => {
+        const cur = touchGestureRef.current;
+        if (!cur || cur.kind !== "pending" || !cur.tileId) return;
+        cur.kind = "reorder";
+        cur.holdTimer = null;
+        dragRef.current = { id: cur.tileId, ox: cur.ox, oy: cur.oy, lastX: cur.startX, lastY: cur.startY };
+      }, 180);
+      touchGestureRef.current = {
+        kind: "pending",
+        startX: x,
+        startY: y,
+        lastY: y,
+        startScrollY: scrollYRef.current,
+        tileId: tile.id,
+        ox: x - tile.x,
+        oy: y - tile.y,
+        holdTimer,
+      };
+    } else {
+      touchGestureRef.current = {
+        kind: "reorder",
+        startX: x,
+        startY: y,
+        lastY: y,
+        startScrollY: scrollYRef.current,
+        tileId: tile.id,
+        ox: x - tile.x,
+        oy: y - tile.y,
+        holdTimer: null,
+      };
+      dragRef.current = { id: tile.id, ox: x - tile.x, oy: y - tile.y, lastX: x, lastY: y };
+    }
   };
 
   const onPointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
@@ -1904,8 +1886,8 @@ export function WatchmanLiveStage({
     drag.lastX = x;
     drag.lastY = y;
 
-    // In structured grid/mobile mode, dragging over another slot reorders tiles smoothly without overlap.
-    if ((isMobileStageRef.current || fitAllRef.current) && gridSlotsRef.current.length === tilesRef.current.length) {
+    // Dragging over another slot reorders/replaces tiles smoothly without overlap on both desktop and mobile.
+    if (gridSlotsRef.current.length === tilesRef.current.length) {
       const fromIdx = tilesRef.current.findIndex((t) => t.id === tile.id);
       const targetIdx = findNearestSlotIndex(gridSlotsRef.current, tile.x + tw * 0.5, tile.y + th * 0.5);
       if (fromIdx >= 0 && targetIdx >= 0 && targetIdx !== fromIdx) {
@@ -1921,25 +1903,10 @@ export function WatchmanLiveStage({
   };
 
   const onWheel = (e: React.WheelEvent<HTMLCanvasElement>) => {
-    if (isMobileStageRef.current || fitAllRef.current) {
-      if (!fitAllRef.current && maxScrollYRef.current > 0) {
-        e.preventDefault();
-        scrollYRef.current = Math.max(0, Math.min(maxScrollYRef.current, scrollYRef.current + e.deltaY));
-      }
-      return;
+    if (!fitAllRef.current && maxScrollYRef.current > 0) {
+      e.preventDefault();
+      scrollYRef.current = Math.max(0, Math.min(maxScrollYRef.current, scrollYRef.current + e.deltaY));
     }
-    const rect = e.currentTarget.getBoundingClientRect();
-    const x = e.clientX - rect.left;
-    const y = e.clientY - rect.top;
-    const tile = hitTile(x, y);
-    if (!tile) return;
-    e.preventDefault();
-    const growing = e.deltaY < 0;
-    const factor = growing ? 1.07 : 0.93;
-    const tw = Math.max(1, tile.w * tile.scale);
-    const th = Math.max(1, tile.h * tile.scale);
-    tile.scale = Math.max(0.6, Math.min(2.1, tile.scale * factor));
-    impulseJellyZoom(tile.deform, growing ? 0.55 : -0.55, (x - tile.x) / tw, (y - tile.y) / th);
   };
 
   const isRecording = recState === "recording" || recState === "paused";

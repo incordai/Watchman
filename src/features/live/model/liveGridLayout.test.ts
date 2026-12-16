@@ -91,4 +91,52 @@ describe("liveGridLayout (mobile portrait + non-overlapping + Fit-All vs Scroll)
     expect(nearest).toBe(3);
     expect(reorderLiveTiles(["a", "b", "c", "d"], 0, 3)).toEqual(["b", "c", "d", "a"]);
   });
+
+  it("lays out desktop tiles without overlap in scroll mode and shrinks all onto one screen in fitAll mode", () => {
+    const soloDesktop = computeLiveGridLayout({
+      count: 1,
+      stageWidth: 1200,
+      stageHeight: 700,
+      mobile: false,
+      fitAll: false,
+    });
+    expect(soloDesktop.maxScrollY).toBe(0);
+    expect(soloDesktop.slots).toHaveLength(1);
+    expect(soloDesktop.slots[0].x).toBeGreaterThan(14); // Centered horizontally on wide desktop
+
+    const scrollDesktop = computeLiveGridLayout({
+      count: 9,
+      stageWidth: 1100,
+      stageHeight: 520,
+      mobile: false,
+      fitAll: false,
+      scrollY: 0,
+    });
+    expect(scrollDesktop.maxScrollY).toBeGreaterThan(0);
+    for (let i = 0; i < scrollDesktop.slots.length; i++) {
+      for (let j = i + 1; j < scrollDesktop.slots.length; j++) {
+        expect(overlaps(scrollDesktop.slots[i], scrollDesktop.slots[j])).toBe(false);
+      }
+    }
+
+    const fitDesktop = computeLiveGridLayout({
+      count: 9,
+      stageWidth: 1100,
+      stageHeight: 520,
+      mobile: false,
+      fitAll: true,
+    });
+    expect(fitDesktop.maxScrollY).toBe(0);
+    expect(fitDesktop.slots[0].w * fitDesktop.slots[0].h).toBeLessThan(
+      scrollDesktop.slots[0].w * scrollDesktop.slots[0].h,
+    );
+    for (let i = 0; i < fitDesktop.slots.length; i++) {
+      const s = fitDesktop.slots[i];
+      expect(s.y).toBeGreaterThanOrEqual(42);
+      expect(s.y + s.h).toBeLessThanOrEqual(520 - 54);
+      for (let j = i + 1; j < fitDesktop.slots.length; j++) {
+        expect(overlaps(s, fitDesktop.slots[j])).toBe(false);
+      }
+    }
+  });
 });

@@ -118,27 +118,33 @@ export function computeLiveGridLayout(params: LiveGridLayoutParams): LiveGridLay
     };
   }
 
-  // Scroll mode: tall portrait tiles on mobile, clean grid on desktop, flowing downward without overlap.
+  // Scroll mode: tall portrait tiles on mobile, clean non-overlapping grid on desktop, flowing downward.
   const cols = mobile ? (count === 1 ? 1 : 2) : count === 1 ? 1 : count <= 4 ? 2 : 3;
   const rows = Math.ceil(count / cols);
-  const cellW = Math.max(88, (usableW - gap * (cols - 1)) / cols);
+  const rawCellW = Math.max(88, (usableW - gap * (cols - 1)) / cols);
+  const cellW = !mobile && count === 1 ? Math.min(rawCellW, Math.round(usableH * 1.65)) : rawCellW;
   const cellH = mobile
     ? count === 1
       ? Math.max(Math.min(usableH, cellW * 1.42), Math.min(usableH, 260))
       : Math.max(150, Math.min(usableH * 0.62, Math.round(cellW * 1.42)))
-    : Math.max(130, Math.min(usableH * 0.72, Math.round(cellW * 0.75)));
+    : count === 1
+      ? usableH
+      : Math.max(150, Math.min(usableH, Math.round(cellW * 0.68)));
 
-  const contentHeight = padTop + rows * cellH + Math.max(0, rows - 1) * gap + padBottom;
+  const gridHeight = rows * cellH + Math.max(0, rows - 1) * gap;
+  const contentHeight = padTop + gridHeight + padBottom;
   const maxScrollY = Math.max(0, contentHeight - stageHeight);
   const clampedScrollY = Math.max(0, Math.min(maxScrollY, params.scrollY ?? 0));
+  const rowOriginX = !mobile && count === 1 ? padLeft + (usableW - cellW) * 0.5 : padLeft;
+  const rowOriginY = maxScrollY === 0 && gridHeight < usableH ? padTop + (usableH - gridHeight) * 0.5 : padTop;
 
   const slots: LiveTileRect[] = [];
   for (let i = 0; i < count; i++) {
     const col = i % cols;
     const row = Math.floor(i / cols);
     slots.push({
-      x: padLeft + col * (cellW + gap),
-      y: padTop + row * (cellH + gap) - clampedScrollY,
+      x: rowOriginX + col * (cellW + gap),
+      y: rowOriginY + row * (cellH + gap) - clampedScrollY,
       w: cellW,
       h: cellH,
     });
