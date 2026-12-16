@@ -30,7 +30,7 @@ pub fn build_worker_prompt(
         "satisfy_all_requirements_verbatim",
         "audit_all_sibling_classes_subclasses_and_helpers_in_touched_files_for_same_bug_pattern",
         "test_both_positive_and_negative_boundary_cases_including_omitted_flags_input_mutation_and_downstream_validators",
-        "for_scientific_or_data_metrics_verify_join_semantics_inner_vs_left_denominators_units_and_deduplication_against_domain_convention",
+        "for_scientific_or_data_metrics_verify_join_semantics_inner_vs_left_never_fabricate_zeros_for_unobserved_reference_keys_and_check_denominators_units_and_deduplication",
         "verify_end_to_end_including_metadata_and_leave_no_scratch_or_leaks",
     ];
     if active_connectors.iter().any(|c| c == "inbrowse") {
@@ -66,7 +66,7 @@ pub fn build_auditor_prompt(
     let mut verify = vec![
         "inspect_git_diff_and_check_every_sibling_class_or_helper_in_touched_files_for_same_bug_pattern",
         "run_fast_tmp_adversarial_tests_for_negative_omitted_flag_input_mutation_and_downstream_validator_paths",
-        "for_data_or_scientific_answers_independently_check_join_type_inner_vs_left_zero_fill_denominators_units_and_formula_assumptions",
+        "for_data_or_scientific_answers_independently_check_whether_unfiltered_data_already_omits_reference_keys_never_fabricate_zeros_for_unobserved_groups_and_verify_canonical_inner_vs_left_join_denominators_units_and_deduplication",
         "verify_exact_deliverable_paths_formats_and_zero_scratch_files",
         "stay_focused_and_concise_do_not_run_massive_unrelated_test_suites_emit_verdict_promptly",
     ];
