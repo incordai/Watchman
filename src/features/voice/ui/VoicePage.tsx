@@ -262,7 +262,7 @@ function MediaPipeLocalTtsCard({ prefs }: { prefs: VoicePrefs }) {
         : isLoaded
           ? `Ready · ${mp.delegate ?? "WASM"}${mp.lastRtf !== null ? ` · ${mp.lastRtf}× RTF` : ""}${mp.lastLatencyMs !== null ? ` · ${mp.lastLatencyMs}ms` : ""}`
           : mp.status === "error"
-            ? `Error: ${mp.error.slice(0, 60)}`
+            ? `Error: ${mp.error.slice(0, 110)}`
             : isCached
               ? "Cached offline"
               : `Not downloaded (~${spec.approxMB} MB)`;
@@ -303,6 +303,7 @@ function MediaPipeLocalTtsCard({ prefs }: { prefs: VoicePrefs }) {
       <SettingRow label="Model status & test" description="Download once into local offline cache, then test live streaming latency.">
         <span className="flex flex-wrap items-center gap-2">
           <span
+            title={mp.error || undefined}
             className={`rounded-sm px-2 py-0.5 text-[11px] font-medium ${
               isLoaded
                 ? "bg-emerald-500/15 text-emerald-400"

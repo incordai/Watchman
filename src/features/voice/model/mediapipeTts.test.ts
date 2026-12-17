@@ -6,6 +6,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { TextToSpeechAudioChunk, TextToSpeechStream } from "@mediapipe/tasks-audio";
 import {
+  ensureWasmJspiCompatShim,
   float32ToWavArrayBuffer,
   getMediaPipeTtsState,
   MEDIAPIPE_TTS_MODELS,
@@ -135,5 +136,21 @@ describe("Module 1 — MediaPipe Local Streaming Neural TTS", () => {
     expect(view.getUint32(24, true)).toBe(ENGINE_SAMPLE_RATE);
     expect(view.getUint16(34, true)).toBe(16);
     expect(wav.byteLength).toBe(44 + dst.length * 2);
+  });
+
+  it("installs a WKWebView/Safari JSPI compat shim when WebAssembly.Suspending is absent", async () => {
+    const fakeWasm: Record<string, unknown> = {};
+    expect(ensureWasmJspiCompatShim(fakeWasm)).toBe(true);
+    expect(typeof fakeWasm.Suspending).toBe("function");
+    expect(typeof fakeWasm.promising).toBe("function");
+
+    const rawFn = (x: number) => x * 2;
+    const Suspending = fakeWasm.Suspending as new (fn: typeof rawFn) => typeof rawFn;
+    const wrapped = new Suspending(rawFn);
+    expect(wrapped).toBe(rawFn);
+
+    const promising = fakeWasm.promising as (fn: typeof rawFn) => (x: number) => Promise<number>;
+    await expect(promising(rawFn)(21)).resolves.toBe(42);
+    expect(ensureWasmJspiCompatShim(fakeWasm)).toBe(false);
   });
 });

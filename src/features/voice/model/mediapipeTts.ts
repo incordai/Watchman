@@ -186,9 +186,52 @@ export function setMediaPipeTtsTestBackend(backend: MediaPipeTtsTestBackend | nu
   });
 }
 
+const NATIVE_WASM_JSPI =
+  typeof WebAssembly !== "undefined" &&
+  typeof (WebAssembly as unknown as { Suspending?: unknown }).Suspending === "function" &&
+  typeof (WebAssembly as unknown as { promising?: unknown }).promising === "function";
+
+/**
+ * Safari / macOS WKWebView does not yet ship Wasm JSPI (`WebAssembly.Suspending` /
+ * `WebAssembly.promising`). `@mediapipe/tasks-audio`'s Emscripten loader wraps 4
+ * WebGPU-only async imports (`_emwgpuWaitAny`, `__asyncjs__mediapipe_map_buffer_jspi`,
+ * `__asyncjs__ReadMappableBufferJs`, `__asyncjs__ReadBufferDataJs`) unconditionally at
+ * WASM instantiation time even when running on CPU (which never suspends).
+ *
+ * Installing a pass-through shim when native JSPI is absent lets CPU TTS run cleanly on
+ * macOS WKWebView while `hasWebGpuSupport()` gates the GPU delegate on real native JSPI.
+ */
+export function ensureWasmJspiCompatShim(
+  wasmTarget: Record<string, unknown> = (typeof WebAssembly !== "undefined"
+    ? (WebAssembly as unknown as Record<string, unknown>)
+    : {}),
+): boolean {
+  let shimmed = false;
+  if (typeof wasmTarget.Suspending !== "function") {
+    wasmTarget.Suspending = function SuspendingCompatShim(fn: unknown) {
+      return fn;
+    };
+    shimmed = true;
+  }
+  if (typeof wasmTarget.promising !== "function") {
+    wasmTarget.promising = function promisingCompatShim(
+      fn: (...args: unknown[]) => unknown,
+    ) {
+      return (...args: unknown[]) => Promise.resolve(fn(...args));
+    };
+    shimmed = true;
+  }
+  return shimmed;
+}
+
 function hasWebGpuSupport(): boolean {
   if (testBackend?.hasWebGpu) return testBackend.hasWebGpu();
-  return typeof navigator !== "undefined" && "gpu" in navigator && Boolean((navigator as { gpu?: unknown }).gpu);
+  return (
+    NATIVE_WASM_JSPI &&
+    typeof navigator !== "undefined" &&
+    "gpu" in navigator &&
+    Boolean((navigator as { gpu?: unknown }).gpu)
+  );
 }
 
 /** Linearly resamples mono float32 PCM to `targetRate` Hz when a model's native rate differs. */
@@ -370,6 +413,7 @@ async function createRealMediaPipeTts(
   delegate: MediaPipeDelegate,
   defaultVoiceId: string,
 ): Promise<TextToSpeech> {
+  ensureWasmJspiCompatShim();
   const wasmFileset = await FilesetResolver.forAudioTasks(AUDIO_WASM_BASE);
   return TextToSpeech.createFromOptions(wasmFileset, {
     baseOptions: {
