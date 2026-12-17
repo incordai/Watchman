@@ -15,6 +15,7 @@
  */
 
 import { stopIncuComputerUse, tryFastIncuPlan } from "./incuClient";
+import { normalizeAccentText } from "./accentNormalizer";
 import {
   detectAndStoreAmbiguousRequest,
   setPendingDisambiguation,
@@ -85,7 +86,16 @@ const BROWSER_MENTION_RE =
   /\b(google\s+chrome|chrome|brave(?:\s+browser)?|safari|microsoft\s+edge|edge|firefox|arc|watchman\s+browser)\b/i;
 
 const DEPENDENT_BROWSER_ACTION_RE =
-  /\b(post|tweet|draft|compose|publish|share|x\.com|twitter|linkedin|threads|reddit|bluesky|youtube|search|go\s+to|visit|open\s+[a-z0-9-]+\.(?:com|org|io|ai|dev|net))\b/i;
+  /\b(post|tweet|draft|compose|publish|share|x\.com|twitter|linkedin|threads|reddit|bluesky|youtube|github|gmail|search|go\s+to|visit|navigate|start\s+[a-z0-9-]+\.(?:com|org|io|ai|dev|net)|open\s+[a-z0-9-]+\.(?:com|org|io|ai|dev|net))\b/i;
+
+/**
+ * Splits a single clause that chains two spoken commands without "and"/"then"
+ * (e.g. "open brave start x.com", "open chrome post on x.com", "open brave go to youtube").
+ * Carefully avoids splitting inside "open Chrome browser open YouTube search Inception"
+ * search queries or "open notes create a note".
+ */
+const CONJUNCTIONLESS_SPLIT_RE =
+  /^((?:please\s+)?(?:open|launch|start|close|quit)\s+(?:(?:google\s+)?chrome|brave(?:\s+browser)?|safari|microsoft\s+edge|edge|firefox|arc|watchman(?:\s+browser)?|spotify|slack|mail|finder|calendar|notes|terminal)(?:\s+window)?)\s+((?:open|launch|start|go\s+to|visit|navigate|post|tweet|draft|compose|publish|share|organize|sort|clean|close|quit|play|search)\b.+)$/i;
 
 function normalizeBrowserLabel(raw: string): string {
   const lower = raw.trim().toLowerCase();
@@ -114,38 +124,53 @@ function summarizeTaskName(text: string): string {
  * Returns `[]` if the input is a single task.
  */
 export function splitCompoundIncuTasks(raw: string): string[] {
-  const trimmed = raw.trim();
+  const trimmed = normalizeAccentText(raw).replace(/\s+/g, " ").trim();
   if (!trimmed || trimmed.length > 420) return [];
   if (ATOMIC_SINGLE_TASK_PATTERNS.some((re) => re.test(trimmed))) return [];
 
-  // First split on strong sequential delimiters: ";", ", then", " and then ", ", and also ", " also "
+  // First split on strong sequential delimiters: ";", ", then", " and then ", ", and also ", " also ", comma before verb
   const primaryParts = trimmed
     .split(/\s*(?:;\s*|,\s*(?:and\s+)?then\s+|\s+and\s+then\s+|,\s*and\s+also\s+|\s+and\s+also\s+|\s+then\s+|\s+also\s+)\s*/i)
     .map((p) => p.trim())
     .filter(Boolean);
 
-  // Then split any remaining clause on ", and " or " and " ONLY when BOTH sides start with an action verb.
+  // Then split any remaining clause on ", and " / " and " / ", " (when both sides start with an action verb)
+  // OR conjunctionless adjacent spoken commands ("open brave start x.com", "open chrome post on x.com").
   const expanded: string[] = [];
+  const splitAdjacent = (chunk: string) => {
+    let rest = chunk.trim();
+    for (let guard = 0; guard < 6; guard += 1) {
+      const m = CONJUNCTIONLESS_SPLIT_RE.exec(rest);
+      if (!m) break;
+      expanded.push(m[1].trim());
+      rest = m[2].trim();
+    }
+    if (rest) expanded.push(rest);
+  };
+
   for (const part of primaryParts) {
     if (ATOMIC_SINGLE_TASK_PATTERNS.some((re) => re.test(part))) {
       expanded.push(part);
       continue;
     }
-    const subParts = part.split(/\s*(?:,\s*and\s+|\s+and\s+)\s*/i).map((s) => s.trim()).filter(Boolean);
+    const subParts = part
+      .split(/\s*(?:,\s*and\s+|\s+and\s+|,\s+)\s*/i)
+      .map((s) => s.trim())
+      .filter(Boolean);
     if (subParts.length >= 2) {
       let current = subParts[0];
       for (let i = 1; i < subParts.length; i += 1) {
         const next = subParts[i];
         if (ACTION_VERB_HEAD_RE.test(current) && ACTION_VERB_HEAD_RE.test(next)) {
-          expanded.push(current);
+          splitAdjacent(current);
           current = next;
         } else {
           current = `${current} and ${next}`;
         }
       }
-      expanded.push(current);
+      splitAdjacent(current);
     } else {
-      expanded.push(part);
+      splitAdjacent(part);
     }
   }
 

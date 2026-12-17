@@ -33,6 +33,16 @@ describe("Jarhead-style Multi-Task Incu Queue", () => {
     expect(splitCompoundIncuTasks("open and organize downloads")).toEqual([]);
     expect(splitCompoundIncuTasks("open chrome and only x.com")).toEqual([]);
     expect(splitCompoundIncuTasks("search and play inception trailer")).toEqual([]);
+
+    // Conjunctionless spoken multi-task commands + typo normalization ("brve" -> "brave")
+    expect(splitCompoundIncuTasks("open brve start x.com")).toEqual([
+      "open brave",
+      "start x.com",
+    ]);
+    expect(splitCompoundIncuTasks("open chrome post on x.com about Watchman")).toEqual([
+      "open chrome",
+      "post on x.com about Watchman",
+    ]);
   });
 
   it("assigns screen vs background lanes cleanly", () => {

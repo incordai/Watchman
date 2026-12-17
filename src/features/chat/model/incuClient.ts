@@ -2548,7 +2548,7 @@ export async function tryFastIncuPlan(raw: string): Promise<FastIncuResult> {
   // 4a. Site + optional query (or browser + site + query/play coalesced into ONE call!)
   if (
     matchedSite &&
-    (/\b(?:open|launch|go\s+to|visit|search|find|look\s+up|play|watch)\b/i.test(norm) || Boolean(searchQuery))
+    (/\b(?:open|launch|start|go\s+to|visit|navigate|search|find|look\s+up|play|watch)\b/i.test(norm) || Boolean(searchQuery))
   ) {
     const doPlay = matchedSite.key === "youtube" && wantsYoutubeVideoPlay && Boolean(searchQuery);
     const wantsNewWindow =
