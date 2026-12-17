@@ -3,15 +3,18 @@
 //
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
-import type { DragEvent as ReactDragEvent, RefObject } from "react";
+import { useMemo, useState, type DragEvent as ReactDragEvent, type RefObject } from "react";
+import { Sparkles } from "../../../shared/ui/icons";
 import type { MarkdownViewMode } from "../../sessions/ui/MarkdownModeToggle";
 import { AgentMarkdown } from "../../sessions/ui/AgentMarkdown";
 import { extractDiagramBlocks } from "../model/diagramIr";
+import { sliceDocumentSections } from "../model/surgicalDocEdit";
 import { extractWidgetBlocks, replaceWidgetBlockHtml } from "../model/widgetDiff";
 import { ExplainerPageView } from "./ExplainerPageView";
 import { InteractiveDiagram } from "./InteractiveDiagram";
 import { NoteSource } from "./NoteSource";
 import { SandboxedWidget } from "./SandboxedWidget";
+import { SurgicalEditBar } from "./SurgicalEditBar";
 
 export type NoteViewTab = MarkdownViewMode | "page";
 
@@ -106,6 +109,7 @@ export function NoteEditorBody({
   imageDrag,
   imageBusy,
   dragHandlers,
+  onBeforeSurgicalApply,
   onChange,
   onAskFollowUp,
 }: {
@@ -119,9 +123,15 @@ export function NoteEditorBody({
   imageDrag: boolean;
   imageBusy: boolean;
   dragHandlers: DropHandlers;
+  onBeforeSurgicalApply?: (label: string) => void;
   onChange: (body: string) => void;
   onAskFollowUp?: (prompt: string) => void;
 }) {
+  const [showSurgicalEdit, setShowSurgicalEdit] = useState(false);
+  const sectionCount = useMemo(
+    () => (mode === "preview" && body.trim() ? sliceDocumentSections(body).length : 0),
+    [mode, body],
+  );
   const diagrams = mode === "preview" ? extractDiagramBlocks(body) : [];
   const widgets = mode === "preview" ? extractWidgetBlocks(body) : [];
   const cleanedMarkdown =
@@ -156,11 +166,40 @@ export function NoteEditorBody({
         <ExplainerPageView
           title={title}
           body={body}
+          onBeforeSurgicalApply={onBeforeSurgicalApply}
           onUpdateBody={onChange}
           onAskFollowUp={(prompt) => onAskFollowUp?.(prompt)}
         />
       ) : body.trim() ? (
         <div className="flex flex-col gap-3">
+          {sectionCount >= 2 ? (
+            <div className="flex flex-col">
+              <div className="flex items-center justify-end">
+                <button
+                  type="button"
+                  onClick={() => setShowSurgicalEdit((v) => !v)}
+                  className={`inline-flex items-center gap-1 rounded-md border px-2.5 py-1 text-[11px] transition-colors ${
+                    showSurgicalEdit
+                      ? "border-accent/60 bg-accent/12 text-accent"
+                      : "border-stroke text-content/65 hover:border-accent/50 hover:text-content"
+                  }`}
+                >
+                  <Sparkles className="size-3" />
+                  {showSurgicalEdit ? "Hide surgical edit" : `Edit 1 section via Haru (${sectionCount} sections)`}
+                </button>
+              </div>
+              {showSurgicalEdit ? (
+                <SurgicalEditBar
+                  title={title || "Untitled"}
+                  body={body}
+                  onBeforeApply={onBeforeSurgicalApply}
+                  onApplyBody={onChange}
+                  onAskFollowUp={onAskFollowUp}
+                  onClose={() => setShowSurgicalEdit(false)}
+                />
+              ) : null}
+            </div>
+          ) : null}
           {cleanedMarkdown ? <AgentMarkdown text={cleanedMarkdown} cwd={sourceCwd} hardBreaks /> : null}
           {diagrams.map((d) => (
             <InteractiveDiagram key={`diag-${d.index}`} diagram={d.diagram} />

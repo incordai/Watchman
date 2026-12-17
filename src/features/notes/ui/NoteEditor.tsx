@@ -156,6 +156,9 @@ function NoteEditor({
           imageDrag={drop.imageDrag}
           imageBusy={drop.imageBusy}
           dragHandlers={drop.dragHandlers}
+          onBeforeSurgicalApply={(label) =>
+            setRevisions(recordNoteRevision(note.id, save.title, save.body, label))
+          }
           onChange={(body) => save.change({ body })}
           onAskFollowUp={onAskFollowUp}
         />

@@ -116,10 +116,22 @@ export function formatIntakeEnvelope(
     clone.compact_state = `${clone.compact_state.slice(0, 119)}…`;
   }
 
+  const surgicalRule =
+    /\b(edit|fix|update|change|revise|tweak|correct|section|panel|paragraph)\b/i.test(
+      packet.original_message,
+    ) &&
+    /\b(doc|document|page|note|markdown|readme|report|spec|proposal|widget|explainer|\.md|\.html)\b/i.test(
+      packet.original_message,
+    ) &&
+    !/\b(entire|whole|full\s+doc|from\s+scratch)\b/i.test(packet.original_message)
+      ? "// Surgical Doc Edit Guard (Haru): Edit ONLY the requested section/part via minimal Edit/diff hunks; NEVER rewrite or re-emit untouched sections."
+      : "";
+
   return [
     "",
     INTAKE_JSON_MARKER,
     "// Pre-processed by Watchman/Haru intake. `original_message` is authoritative if it ever differs from `rewritten_request`.",
+    ...(surgicalRule ? [surgicalRule] : []),
     serialize(),
     INTAKE_JSON_END,
   ].join("\n");

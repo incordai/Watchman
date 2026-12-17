@@ -24,8 +24,10 @@ import {
   type ExplainerStyle,
 } from "../model/explainerPage";
 import { replaceWidgetBlockHtml } from "../model/widgetDiff";
+import { sliceDocumentSections } from "../model/surgicalDocEdit";
 import { InteractiveDiagram } from "./InteractiveDiagram";
 import { SandboxedWidget } from "./SandboxedWidget";
+import { SurgicalEditBar } from "./SurgicalEditBar";
 
 const STYLES: { id: ExplainerStyle; label: string; border: string; badge: string }[] = [
   { id: "editorial", label: "Editorial", border: "border-l-accent", badge: "text-accent" },
@@ -37,17 +39,21 @@ const STYLES: { id: ExplainerStyle; label: string; border: string; badge: string
 export function ExplainerPageView({
   title,
   body,
+  onBeforeSurgicalApply,
   onUpdateBody,
   onAskFollowUp,
 }: {
   title: string;
   body: string;
+  onBeforeSurgicalApply?: (label: string) => void;
   onUpdateBody: (nextBody: string) => void;
   onAskFollowUp: (prompt: string) => void;
 }) {
   const doc = useMemo(() => parseExplainerFromNote(title, body), [title, body]);
+  const docSections = useMemo(() => sliceDocumentSections(body), [body]);
   const [style, setStyle] = useState<ExplainerStyle>(doc.style);
   const [activeStepByPanel, setActiveStepByPanel] = useState<Record<string, number | null>>({});
+  const [editingPanelId, setEditingPanelId] = useState<string | null>(null);
   const [copiedCite, setCopiedCite] = useState<string | null>(null);
 
   const activeTheme = STYLES.find((s) => s.id === style) ?? STYLES[0];
@@ -65,10 +71,14 @@ export function ExplainerPageView({
     window.setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 
-  const askAboutPanel = (panel: ExplainerPanel) => {
-    onAskFollowUp(
-      `Revise ONLY panel "${panel.title}" of page "${doc.title}".\nCurrent panel content:\n${panel.answer}\n\nKeep the rest of the page intact and return the improved panel (with updated steps, citations, or diagram JSON if needed).`,
+  const resolveSectionIdForPanel = (panel: ExplainerPanel, idx: number): string | undefined => {
+    const byId = docSections.find((s) => s.id === panel.id);
+    if (byId) return byId.id;
+    const byTitle = docSections.find(
+      (s) => s.title.toLowerCase() === panel.title.toLowerCase(),
     );
+    if (byTitle) return byTitle.id;
+    return docSections[idx]?.id ?? docSections[0]?.id;
   };
 
   let widgetCounter = 0;
@@ -167,13 +177,32 @@ export function ExplainerPageView({
                 </div>
                 <button
                   type="button"
-                  onClick={() => askAboutPanel(panel)}
-                  className="inline-flex shrink-0 items-center gap-1 rounded-md border border-stroke px-2.5 py-1 text-[11px] text-content/70 hover:border-accent/50 hover:text-content"
+                  onClick={() =>
+                    setEditingPanelId((cur) => (cur === panel.id ? null : panel.id))
+                  }
+                  className={`inline-flex shrink-0 items-center gap-1 rounded-md border px-2.5 py-1 text-[11px] transition-colors ${
+                    editingPanelId === panel.id
+                      ? "border-accent/60 bg-accent/12 text-accent"
+                      : "border-stroke text-content/70 hover:border-accent/50 hover:text-content"
+                  }`}
                 >
                   <MessageSquare className="size-3" />
-                  Revise panel
+                  {editingPanelId === panel.id ? "Close edit" : "Revise panel"}
                 </button>
               </div>
+
+              {editingPanelId === panel.id ? (
+                <SurgicalEditBar
+                  title={doc.title}
+                  body={body}
+                  fixedSectionId={resolveSectionIdForPanel(panel, idx)}
+                  fixedSectionLabel={panel.title}
+                  onBeforeApply={onBeforeSurgicalApply}
+                  onApplyBody={onUpdateBody}
+                  onAskFollowUp={onAskFollowUp}
+                  onClose={() => setEditingPanelId(null)}
+                />
+              ) : null}
 
               {panel.answer ? (
                 <div className="whitespace-pre-wrap text-[13px] leading-relaxed text-content/80">

@@ -10,6 +10,7 @@ import type { RankedFile } from "../files/model/fileIndex";
 import { projectName } from "../../shared/lib/paths";
 import { looksLikeProject } from "../projects/model/recents";
 import { catchUpNotes, forgetNote, rememberNote } from "./noteMemory";
+import { tryBuildSurgicalChatNotePrompt } from "./model/surgicalDocEdit";
 
 export const NOTE_MENTION_PREFIX = "note/";
 export const NOTE_PATH_PREFIX = "note:";
@@ -366,6 +367,12 @@ export function composeNoteMessage(
 ): string {
   if (!card) return text.trim();
   const lead = text.trim() || "Use this note.";
+  const surgical = tryBuildSurgicalChatNotePrompt({
+    title: card.title,
+    body: card.body,
+    userText: lead,
+  });
+  if (surgical) return surgical.prompt;
   return injectNotePrompt(lead, [
     {
       id: card.id,
