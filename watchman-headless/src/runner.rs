@@ -242,6 +242,8 @@ fn build_harness_args(
                 "--dangerously-bypass-approvals-and-sandbox".to_string(),
                 "--skip-git-repo-check".to_string(),
                 "--json".to_string(),
+                "-c".to_string(),
+                "features.code_mode_host=false".to_string(),
                 "-C".to_string(),
                 workdir.display().to_string(),
             ];
@@ -272,9 +274,19 @@ fn build_harness_args(
                 args.push("--model".to_string());
                 args.push(model_slug.to_string());
             }
-            if let Some(eff) = effort.filter(|s| !s.trim().is_empty()) {
-                args.push("--effort".to_string());
-                args.push(eff.trim().to_string());
+            // Skip `--effort` when the model slug already encodes its effort tier
+            // (e.g. `claude-sonnet-5-5-high`, `claude-opus-5-5-high`, `gemini-4-neon-high`);
+            // `agy` rejects `--model <slug>-high --effort high` with an invalid model selection error.
+            let model_has_effort_suffix = [
+                "-minimal", "-low", "-medium", "-high", "-xhigh", "-max",
+            ]
+            .iter()
+            .any(|sfx| model_slug.to_ascii_lowercase().ends_with(sfx));
+            if !model_has_effort_suffix {
+                if let Some(eff) = effort.filter(|s| !s.trim().is_empty()) {
+                    args.push("--effort".to_string());
+                    args.push(eff.trim().to_string());
+                }
             }
             args.push(format!("--prompt={prompt_text}"));
             args
@@ -734,6 +746,11 @@ pub fn run_task(opts: &RunOptions) -> Result<RunReport, String> {
     }
 
     let (account_tokens, active_token_dest) = discover_account_tokens(home_dir().as_deref());
+    // When multiple backup Antigravity accounts are mounted (e.g. 5 synced accounts), allow
+    // rotating through all available accounts on quota/429 before falling back to Codex.
+    if opts.harness == "agy" && effective_retries == 1 && account_tokens.len() > 2 {
+        effective_retries = (account_tokens.len() - 1).min(6) as u32;
+    }
 
     let mut phases: Vec<PhaseOutcome> = Vec::new();
     let mut overall_exit = 0;
@@ -1379,8 +1396,34 @@ mod tests {
         assert!(args.contains(&"--skip-git-repo-check".to_string()));
         assert!(args.contains(&"--dangerously-bypass-approvals-and-sandbox".to_string()));
         assert!(args.contains(&"--json".to_string()));
+        assert!(args.contains(&"features.code_mode_host=false".to_string()));
         assert!(args.contains(&"gpt-6.3-astra".to_string()));
         assert!(args.contains(&"model_reasoning_effort=high".to_string()));
         assert_eq!(args.last().map(String::as_str), Some("Solve task"));
+    }
+
+    #[test]
+    fn build_harness_args_for_agy_skips_effort_when_model_already_has_effort_suffix() {
+        let with_suffix = build_harness_args(
+            "agy",
+            "claude-sonnet-5-5-high",
+            Some("high"),
+            300,
+            Path::new("/app"),
+            "Solve task",
+        );
+        assert!(with_suffix.contains(&"claude-sonnet-5-5-high".to_string()));
+        assert!(!with_suffix.contains(&"--effort".to_string()));
+
+        let plain = build_harness_args(
+            "agy",
+            "claude-sonnet-5-5",
+            Some("high"),
+            300,
+            Path::new("/app"),
+            "Solve task",
+        );
+        assert!(plain.contains(&"--effort".to_string()));
+        assert!(plain.contains(&"high".to_string()));
     }
 }
