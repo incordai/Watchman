@@ -63,14 +63,18 @@ export function useNotes() {
    * `made.chatGroup` (Notes opened from the Chat tab), else in the open
    * project when there is one; then `onCreated`.
    */
-  const create = async (made: { cwd?: string; chatGroup?: string }, onCreated: () => void) => {
+  const create = async (
+    made: { cwd?: string; chatGroup?: string; title?: string; body?: string; tags?: string[] },
+    onCreated: () => void,
+  ) => {
     if (creating) return;
     setCreating(true);
     try {
-      const { cwd, chatGroup } = made;
+      const { cwd, chatGroup, title, body, tags } = made;
       const note = await createNote({
-        title: "Untitled",
-        body: "",
+        title: title ?? "Untitled",
+        body: body ?? "",
+        ...(tags ? { tags } : {}),
         ...(chatGroup ? { chatGroup } : cwd && looksLikeProject(cwd) ? { sourceCwd: cwd } : {}),
       });
       setNotes(await loadNotes(true));

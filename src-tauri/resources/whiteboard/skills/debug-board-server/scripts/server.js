@@ -40,6 +40,7 @@ const { AppError } = require("./lib/app-error");
 const {
   newDrawingDue, libraryItemOf, addToLibrary, checkLibrary, checkDrawer, loadLibrary, saveLibrary,
 } = require("./lib/board-library");
+const { createBoardProjects } = require("./lib/board-projects");
 
 const SKILL_DIR = path.resolve(__dirname, "..");
 const PAGE_DIR = path.join(SKILL_DIR, "page");
@@ -569,6 +570,98 @@ async function main() {
     return { path: filePath };
   }
 
+  const projects = createBoardProjects(config.dataDir);
+
+  function replaceActiveElements(nextList, fromPageId) {
+    const tombstone = [];
+    for (const el of elements.values()) {
+      if (!el.isDeleted) {
+        tombstone.push({ ...el, isDeleted: true, version: (Number(el.version) || 0) + 1, versionNonce: newNonce(), updated: Date.now() });
+      }
+    }
+    elements.clear();
+    const added = [];
+    for (const el of nextList) {
+      if (el && typeof el.id === "string") {
+        elements.set(el.id, el);
+        added.push(el);
+      }
+    }
+    dirty = true;
+    saveNow();
+    baseline = summarizeBoard(elements.values());
+    saveBaseline();
+    const delta = [...tombstone, ...added];
+    if (delta.length > 0) hub.broadcast("elements", { elements: delta }, fromPageId || null);
+  }
+
+  function handleBoards(action, body) {
+    const curList = [...elements.values()].filter((e) => !e.isDeleted);
+    if (action === "create") {
+      const res = projects.create(body.name, curList);
+      replaceActiveElements(res.elements, "");
+      return { active: res.active, boards: res.boards };
+    }
+    if (action === "switch") {
+      const res = projects.switchTo(String(body.id || ""), curList);
+      replaceActiveElements(res.elements, "");
+      return { active: res.active, boards: res.boards };
+    }
+    if (action === "delete") {
+      const res = projects.remove(String(body.id || ""), curList);
+      replaceActiveElements(res.elements, "");
+      return { active: res.active, boards: res.boards };
+    }
+    return projects.list();
+  }
+
+  function handleTypeset(body) {
+    const png = typeof body.png === "string" ? body.png : "";
+    let filePath = null;
+    if (png.startsWith(PNG_BASE64_HEAD)) {
+      fs.mkdirSync(config.shotDir, { recursive: true });
+      filePath = path.join(config.shotDir, `typeset-${Date.now()}.png`);
+      fs.writeFileSync(filePath, Buffer.from(png, "base64"));
+    }
+    const box = body.box && typeof body.box === "object" ? body.box : { x: 0, y: 0, width: 0, height: 0 };
+    const textHint = typeof body.text === "string" ? body.text.trim().slice(0, 400) : "";
+    const prompt = `Typeset the selected handwritten/sketch region on Watchman Whiteboard at x=${Math.round(box.x || 0)}, y=${Math.round(box.y || 0)} (${Math.round(box.width || 0)}x${Math.round(box.height || 0)})${filePath ? ` (image: ${filePath})` : ""}${textHint ? ` — text hint: "${textHint}"` : ""}. Convert it cleanly using draw_math, draw_mermaid, draw_geometry, or draw_table at that position.`;
+    events.emit({ event: "TypesetRequested", path: filePath, box, text: textHint, ids: Array.isArray(body.ids) ? body.ids : [] });
+    return { ok: true, path: filePath, box, prompt };
+  }
+
+  function handleDraft(body) {
+    const action = String(body.action || "");
+    const ids = Array.isArray(body.ids) ? new Set(body.ids.map(String)) : null;
+    const changed = [];
+    const now = Date.now();
+    for (const el of elements.values()) {
+      if (el.isDeleted) continue;
+      const isDraft = Boolean(el.customData && el.customData.watchmanDraft === true);
+      if (action === "mark" && ids && ids.has(el.id)) {
+        const next = { ...el, opacity: 80, strokeStyle: "dashed", customData: { ...(el.customData || {}), watchmanDraft: true }, version: (Number(el.version) || 0) + 1, versionNonce: newNonce(), updated: now };
+        elements.set(el.id, next);
+        changed.push(next);
+      } else if (action === "accept" && isDraft && (!ids || ids.has(el.id))) {
+        const cd = { ...(el.customData || {}) };
+        delete cd.watchmanDraft;
+        const next = { ...el, opacity: 100, strokeStyle: "solid", customData: cd, version: (Number(el.version) || 0) + 1, versionNonce: newNonce(), updated: now };
+        elements.set(el.id, next);
+        changed.push(next);
+      } else if (action === "discard" && isDraft && (!ids || ids.has(el.id))) {
+        const next = { ...el, isDeleted: true, version: (Number(el.version) || 0) + 1, versionNonce: newNonce(), updated: now };
+        elements.set(el.id, next);
+        changed.push(next);
+      }
+    }
+    if (changed.length > 0) {
+      dirty = true;
+      saveNow();
+      hub.broadcast("elements", { elements: changed }, null);
+    }
+    return { ok: true, count: changed.length };
+  }
+
   const boardApi = createBoardApi({
     hub, inbox: { send: sendChanges, setAutoSend }, token, pageDir: PAGE_DIR, redact: hide, clock, caDer,
     onActivity: () => idle.touch(),
@@ -576,6 +669,9 @@ async function main() {
     onPageStale: () => events.emit({ event: "PageStale", pageCount: hub.pageCount() }),
     // Watchman Whiteboard: a person changed the board's Library on a page (POST /api/library).
     onLibrary: (pageId, items) => setLibrary(checkLibrary(items), pageId),
+    onBoards: handleBoards,
+    onTypeset: handleTypeset,
+    onDraft: handleDraft,
   });
 
   // Watchman Whiteboard (Mac, 2026-11-17: open_board counted a page that had gone): pings every page, drops the ones

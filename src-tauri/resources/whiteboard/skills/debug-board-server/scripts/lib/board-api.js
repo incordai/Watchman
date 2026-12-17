@@ -149,7 +149,9 @@ function isSameOrigin(req) {
 // inbox: { send(pageId) -> { sent }, setAutoSend(on) } (the Send handling in server.js).
 // @purity non-pure
 function createBoardApi({
-  hub, inbox, token, pageDir, redact, clock, caDer = null, onActivity = () => {}, onPageStale = () => {}, onLibrary = () => {},
+  hub, inbox, token, pageDir, redact, clock, caDer = null,
+  onActivity = () => {}, onPageStale = () => {}, onLibrary = () => {},
+  onBoards = null, onTypeset = null, onDraft = null,
 }) {
   const files = loadPageFiles(pageDir);
   // Watchman Whiteboard: the voice character's files Watchman named last ({ character, clips }, board-voice.js), or null.
@@ -381,6 +383,32 @@ function createBoardApi({
         onActivity();
         inbox.setAutoSend(body.on === true);
         return sendJson(res, 200, { autoSend: body.on === true });
+      }
+      // Watchman Whiteboard: Multi-board switcher (list / create / switch / delete).
+      case "GET /api/boards": {
+        if (!sameSecret(req.headers["x-board-token"], token)) throw new AppError("BadToken", 403, "wrong or missing token");
+        if (!onBoards) return sendJson(res, 200, { active: "main", boards: [{ id: "main", name: "Main Board" }] });
+        return sendJson(res, 200, onBoards("list", {}));
+      }
+      case "POST /api/boards": {
+        const body = await readPost(req, MAX_ELEMENTS_BYTES);
+        onActivity();
+        if (!onBoards) throw new AppError("NotFound", 404, "multi-board switching is not enabled");
+        return sendJson(res, 200, onBoards(String(body.action || "list"), body));
+      }
+      // Watchman Whiteboard: Lasso -> Typeset cropped selection capture.
+      case "POST /api/typeset": {
+        const body = await readPost(req, MAX_JOB_BYTES);
+        onActivity();
+        if (!onTypeset) throw new AppError("NotFound", 404, "typeset endpoint is not enabled");
+        return sendJson(res, 200, onTypeset(body));
+      }
+      // Watchman Whiteboard: AI Draft overlay Accept / Discard.
+      case "POST /api/draft": {
+        const body = await readPost(req, MAX_ELEMENTS_BYTES);
+        onActivity();
+        if (!onDraft) throw new AppError("NotFound", 404, "draft endpoint is not enabled");
+        return sendJson(res, 200, onDraft(body));
       }
       default:
         throw new AppError("NotFound", 404, `no route for ${key}`);

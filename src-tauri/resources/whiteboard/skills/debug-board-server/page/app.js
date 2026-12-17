@@ -1938,6 +1938,170 @@ function watchBranding() {
   }).observe(document.body, { childList: true, subtree: true, characterData: true });
 }
 
+// ---- Watchman Whiteboard: Multi-Board Switcher, Lasso -> Typeset, and AI Draft Overlay (Accept / Discard) ----
+let workspaceListeners = new Set();
+let workspaceSnapshot = { selectedIds: [], draftIds: [], toast: null };
+
+function emitWorkspace(patch) {
+  workspaceSnapshot = { ...workspaceSnapshot, ...patch };
+  for (const fn of workspaceListeners) fn(workspaceSnapshot);
+}
+
+function syncSelectionAndDrafts(elements, appState) {
+  const selMap = (appState && appState.selectedElementIds) || {};
+  const selectedIds = Object.keys(selMap).filter((id) => selMap[id]);
+  const draftIds = (elements || [])
+    .filter((el) => el && !el.isDeleted && el.customData && el.customData.watchmanDraft === true)
+    .map((el) => el.id);
+  const sameSel =
+    selectedIds.length === workspaceSnapshot.selectedIds.length &&
+    selectedIds.every((id, i) => id === workspaceSnapshot.selectedIds[i]);
+  const sameDraft =
+    draftIds.length === workspaceSnapshot.draftIds.length &&
+    draftIds.every((id, i) => id === workspaceSnapshot.draftIds[i]);
+  if (!sameSel || !sameDraft) {
+    emitWorkspace({ selectedIds, draftIds });
+  }
+}
+
+async function fetchBoards() {
+  if (!token) return null;
+  const res = await fetch("/api/boards", { headers: { "x-board-token": token } });
+  return res.ok ? res.json() : null;
+}
+
+function showBoardToast(msg) {
+  emitWorkspace({ toast: msg });
+  window.setTimeout(() => {
+    if (workspaceSnapshot.toast === msg) emitWorkspace({ toast: null });
+  }, 3600);
+}
+
+async function typesetSelectedRegion() {
+  if (!api || !token) return;
+  const all = api.getSceneElements();
+  const selSet = new Set(workspaceSnapshot.selectedIds);
+  const picked = all.filter((el) => !el.isDeleted && selSet.has(el.id));
+  if (picked.length === 0) return;
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+  const texts = [];
+  for (const el of picked) {
+    minX = Math.min(minX, el.x || 0);
+    minY = Math.min(minY, el.y || 0);
+    maxX = Math.max(maxX, (el.x || 0) + (el.width || 0));
+    maxY = Math.max(maxY, (el.y || 0) + (el.height || 0));
+    if (typeof el.text === "string" && el.text.trim()) texts.push(el.text.trim());
+  }
+  const box = { x: minX, y: minY, width: Math.max(1, maxX - minX), height: Math.max(1, maxY - minY) };
+  let png = "";
+  try {
+    const blob = await exportToBlob({
+      elements: picked,
+      appState: { exportBackground: true, viewBackgroundColor: "#ffffff" },
+      files: api.getFiles(),
+      mimeType: "image/png",
+    });
+    const bytes = new Uint8Array(await blob.arrayBuffer());
+    let bin = "";
+    for (let i = 0; i < bytes.length; i += 8192) bin += String.fromCharCode(...bytes.subarray(i, i + 8192));
+    png = btoa(bin);
+  } catch {
+    png = "";
+  }
+  try {
+    const reply = await post("/api/typeset", { page: pageId, ids: [...selSet], box, text: texts.join(" "), png });
+    if (reply && reply.prompt && navigator.clipboard && navigator.clipboard.writeText) {
+      await navigator.clipboard.writeText(reply.prompt).catch(() => {});
+    }
+    showBoardToast("Selection captured for Typeset — prompt copied to paste/send to your agent.");
+  } catch (err) {
+    showBoardToast(`Typeset capture failed: ${err && err.message ? err.message : "error"}`);
+  }
+}
+
+async function runDraftAction(action, ids) {
+  if (!token) return;
+  try {
+    const res = await post("/api/draft", { page: pageId, action, ...(ids ? { ids } : {}) });
+    if (action === "accept") showBoardToast(`Accepted ${res.count || 0} draft item(s) onto board.`);
+    else if (action === "discard") showBoardToast(`Discarded ${res.count || 0} draft item(s).`);
+    else if (action === "mark") showBoardToast(`Marked ${res.count || 0} item(s) as AI Draft.`);
+  } catch (err) {
+    showBoardToast(`Draft action failed: ${err && err.message ? err.message : "error"}`);
+  }
+}
+
+function WhiteboardWorkspaceBar() {
+  const [snap, setSnap] = React.useState(workspaceSnapshot);
+  const [boardState, setBoardState] = React.useState({ active: "main", boards: [{ id: "main", name: "Main Board" }] });
+
+  React.useEffect(() => {
+    workspaceListeners.add(setSnap);
+    fetchBoards().then((data) => { if (data && Array.isArray(data.boards)) setBoardState(data); }).catch(() => {});
+    return () => workspaceListeners.delete(setSnap);
+  }, []);
+
+  const onSwitchBoard = async (id) => {
+    try {
+      const res = await post("/api/boards", { page: pageId, action: "switch", id });
+      if (res && Array.isArray(res.boards)) setBoardState(res);
+      showBoardToast(`Switched to board "${id}".`);
+    } catch (err) {
+      showBoardToast(String(err && err.message ? err.message : "Could not switch board"));
+    }
+  };
+
+  const onNewBoard = async () => {
+    const name = window.prompt("New board name (e.g. Architecture, Physics Notes):");
+    if (!name || !name.trim()) return;
+    try {
+      const res = await post("/api/boards", { page: pageId, action: "create", name: name.trim() });
+      if (res && Array.isArray(res.boards)) setBoardState(res);
+      showBoardToast(`Created board "${name.trim()}".`);
+    } catch (err) {
+      showBoardToast(String(err && err.message ? err.message : "Could not create board"));
+    }
+  };
+
+  return h(
+    React.Fragment,
+    null,
+    h(
+      "div",
+      { className: "wb-boards", role: "region", "aria-label": "Watchman Boards" },
+      h(
+        "select",
+        {
+          "aria-label": "Active board",
+          value: boardState.active,
+          onChange: (e) => onSwitchBoard(e.target.value),
+        },
+        ...boardState.boards.map((b) => h("option", { key: b.id, value: b.id }, b.name || b.id)),
+      ),
+      h("button", { type: "button", className: "wb-pill-btn", title: "Create a new named board", onClick: onNewBoard }, "+ Board"),
+    ),
+    snap.draftIds.length > 0
+      ? h(
+          "div",
+          { className: "wb-draft-bar", role: "region", "aria-label": "AI Draft Overlay" },
+          h("span", null, `AI Draft (${snap.draftIds.length} item${snap.draftIds.length === 1 ? "" : "s"})`),
+          h("button", { type: "button", className: "wb-pill-btn wb-pill-primary", onClick: () => runDraftAction("accept") }, "Accept"),
+          h("button", { type: "button", className: "wb-pill-btn", onClick: () => runDraftAction("discard") }, "Discard"),
+        )
+      : null,
+    snap.selectedIds.length > 0
+      ? h(
+          "div",
+          { className: "wb-lasso-bar", role: "region", "aria-label": "Selection Actions" },
+          h("span", null, `${snap.selectedIds.length} selected`),
+          h("button", { type: "button", className: "wb-pill-btn wb-pill-primary", onClick: typesetSelectedRegion }, "Typeset Selection"),
+          h("button", { type: "button", className: "wb-pill-btn", onClick: () => runDraftAction("mark", snap.selectedIds) }, "Mark Draft"),
+        )
+      : null,
+    snap.toast ? h("div", { className: "wb-toast", role: "status" }, snap.toast) : null,
+  );
+}
+
 // The right-hand palette (Send, Auto-send, the agent's signal, the connection, Join) is not rendered (the owner,
 // 2026-11-17: "if it's not usable, why show it"): its Send reaches only an agent that watches the board with
 // Claude's Monitor tool, so no agent in Watchman today. Palette stays in this file for board replies later.
@@ -1962,13 +2126,14 @@ function App() {
     initialData: { appState: firstAppState(look) },
     onChange: (elements, appState, files) => {
       onChange(elements, appState, files);
+      syncSelectionAndDrafts(elements, appState);
       const background = canvasBackground(look);
       if (api !== null && background !== null && appState.viewBackgroundColor !== background) applyLook();
     },
     name: "Watchman Whiteboard",
     onLibraryChange,
     ...(shownLook.theme ? { theme: shownLook.theme } : {}),
-  }, h(BoardMenu), h(BoardWelcome)), h(ToolsToggle), h(VoiceLayer));
+  }, h(BoardMenu), h(BoardWelcome)), h(WhiteboardWorkspaceBar), h(ToolsToggle), h(VoiceLayer));
 }
 
 window.addEventListener("keydown", onKeyDown, true);

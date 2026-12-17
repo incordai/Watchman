@@ -9,6 +9,8 @@ import { OverlayNav } from "../../../app/shell/TitleBar";
 import { WindowControls } from "../../../app/shell/WindowControls";
 import { usePhoneSplit } from "../../../app/mobile/phoneSplit";
 import { requestAddNoteToChat, type Note } from "../notes";
+import { EXPLAINER_PAGE_TEMPLATE } from "../model/explainerPage";
+import { importDocumentFile } from "../model/docImport";
 import { loadChatState } from "../../chat/model/chatStore";
 import { IS_MAC } from "../../../platform/tauri/platform";
 import type { RecentProject } from "../../projects/model/recents";
@@ -66,6 +68,36 @@ export function NotesView({
       setQuery("");
     });
 
+  const onCreateExplainer = () =>
+    void notesState.create(
+      {
+        ...(fromChat ? { chatGroup: loadChatState().activeWorkspaceId } : { cwd }),
+        title: "System Explainer",
+        body: EXPLAINER_PAGE_TEMPLATE,
+        tags: ["explainer", "page"],
+      },
+      () => {
+        split.showDetail();
+        setQuery("");
+      },
+    );
+
+  const onImportFile = async (file: File) => {
+    const imported = await importDocumentFile(file);
+    void notesState.create(
+      {
+        ...(fromChat ? { chatGroup: loadChatState().activeWorkspaceId } : { cwd }),
+        title: imported.title,
+        body: imported.markdown,
+        tags: ["imported", imported.format],
+      },
+      () => {
+        split.showDetail();
+        setQuery("");
+      },
+    );
+  };
+
   const onAddToChat = (note: Note) => {
     requestAddNoteToChat(note);
     onClose();
@@ -92,6 +124,8 @@ export function NotesView({
           onQuery={setQuery}
           creating={notesState.creating}
           onCreate={onCreate}
+          onCreateExplainer={onCreateExplainer}
+          onImportFile={(f) => void onImportFile(f)}
           error={notesState.error}
           loading={notesState.loading}
           notes={notes}
@@ -147,7 +181,7 @@ function NotesTitleBar({
           className="size-3.5 shrink-0 text-content/45"
           strokeWidth={1.75}
         />
-        <span className="min-w-0 truncate text-content">Notes</span>
+        <span className="min-w-0 truncate text-content">Pages & Notes</span>
       </div>
       {IS_MAC ? null : <WindowControls />}
     </div>

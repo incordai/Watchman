@@ -6,7 +6,14 @@
 import type { DragEvent as ReactDragEvent, RefObject } from "react";
 import type { MarkdownViewMode } from "../../sessions/ui/MarkdownModeToggle";
 import { AgentMarkdown } from "../../sessions/ui/AgentMarkdown";
+import { extractDiagramBlocks } from "../model/diagramIr";
+import { extractWidgetBlocks, replaceWidgetBlockHtml } from "../model/widgetDiff";
+import { ExplainerPageView } from "./ExplainerPageView";
+import { InteractiveDiagram } from "./InteractiveDiagram";
 import { NoteSource } from "./NoteSource";
+import { SandboxedWidget } from "./SandboxedWidget";
+
+export type NoteViewTab = MarkdownViewMode | "page";
 
 type DropHandlers = {
   onDragOver: (event: ReactDragEvent<HTMLDivElement>) => void;
@@ -21,9 +28,11 @@ type DropHandlers = {
 export function NoteModeTabs({
   mode,
   setMode,
+  hasRichBlocks = false,
 }: {
-  mode: MarkdownViewMode;
-  setMode: (mode: MarkdownViewMode) => void;
+  mode: NoteViewTab;
+  setMode: (mode: NoteViewTab) => void;
+  hasRichBlocks?: boolean;
 }) {
   return (
     <div
@@ -31,6 +40,11 @@ export function NoteModeTabs({
       aria-label="Note sections"
       className="flex min-w-0 items-center gap-2 border-b border-stroke pb-2.5"
     >
+      <NoteDetailTab
+        label={hasRichBlocks ? "Interactive Page" : "Page"}
+        selected={mode === "page"}
+        onSelect={() => setMode("page")}
+      />
       <NoteDetailTab
         label="Preview"
         selected={mode === "preview"}
@@ -83,6 +97,7 @@ function NoteDetailTab({
  */
 export function NoteEditorBody({
   mode,
+  title,
   body,
   sourceCwd,
   autoFocus,
@@ -92,8 +107,10 @@ export function NoteEditorBody({
   imageBusy,
   dragHandlers,
   onChange,
+  onAskFollowUp,
 }: {
-  mode: MarkdownViewMode;
+  mode: NoteViewTab;
+  title: string;
   body: string;
   sourceCwd?: string;
   autoFocus: boolean;
@@ -103,7 +120,15 @@ export function NoteEditorBody({
   imageBusy: boolean;
   dragHandlers: DropHandlers;
   onChange: (body: string) => void;
+  onAskFollowUp?: (prompt: string) => void;
 }) {
+  const diagrams = mode === "preview" ? extractDiagramBlocks(body) : [];
+  const widgets = mode === "preview" ? extractWidgetBlocks(body) : [];
+  const cleanedMarkdown =
+    mode === "preview" && (diagrams.length > 0 || widgets.length > 0)
+      ? body.replace(/```(?:diagram|archify|widget|html-widget)[^\n]*\n[\s\S]*?```/gi, "").trim()
+      : body;
+
   return (
     <div
       ref={dropZoneRef}
@@ -127,8 +152,29 @@ export function NoteEditorBody({
           value={body}
           onChange={onChange}
         />
+      ) : mode === "page" ? (
+        <ExplainerPageView
+          title={title}
+          body={body}
+          onUpdateBody={onChange}
+          onAskFollowUp={(prompt) => onAskFollowUp?.(prompt)}
+        />
       ) : body.trim() ? (
-        <AgentMarkdown text={body} cwd={sourceCwd} hardBreaks />
+        <div className="flex flex-col gap-3">
+          {cleanedMarkdown ? <AgentMarkdown text={cleanedMarkdown} cwd={sourceCwd} hardBreaks /> : null}
+          {diagrams.map((d) => (
+            <InteractiveDiagram key={`diag-${d.index}`} diagram={d.diagram} />
+          ))}
+          {widgets.map((w, idx) => (
+            <SandboxedWidget
+              key={w.id}
+              title={w.title}
+              html={w.html}
+              onPatchHtml={(nextHtml) => onChange(replaceWidgetBlockHtml(body, idx, nextHtml))}
+              onRefineInChat={onAskFollowUp}
+            />
+          ))}
+        </div>
       ) : (
         <p className="text-[13px] text-content/45">No description</p>
       )}

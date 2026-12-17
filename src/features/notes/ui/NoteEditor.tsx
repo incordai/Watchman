@@ -3,18 +3,19 @@
 //
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { File } from "../../../shared/ui/icons";
-import { useMarkdownMode, type MarkdownViewMode } from "../../sessions/ui/MarkdownModeToggle";
+import { useMarkdownMode } from "../../sessions/ui/MarkdownModeToggle";
 import { useLockOverscroll } from "../../../shared/hooks/useLockOverscroll";
 import type { RecentProject } from "../../projects/model/recents";
 import type { Note } from "../notes";
 import { insertSpoken } from "../noteDictation";
+import { listNoteRevisions, recordNoteRevision, type NoteRevision } from "../model/noteRevisions";
 import { isBlankNote } from "./noteEditing";
 import { useNoteSave, useSaveOnUnmount } from "./useNoteSave";
 import { useNoteCaret, useNoteImageDrop } from "./useNoteImageDrop";
 import { NoteEditorHeader } from "./NoteEditorHeader";
-import { NoteEditorBody, NoteModeTabs } from "./NoteEditorBody";
+import { NoteEditorBody, NoteModeTabs, type NoteViewTab } from "./NoteEditorBody";
 
 type EditorProps = {
   recents: RecentProject[];
@@ -58,8 +59,23 @@ function NoteEditor({
 }: { note: Note } & EditorProps) {
   const lockOverscroll = useLockOverscroll<HTMLDivElement>();
   const blank = isBlankNote(note);
-  const [mode, setMode] = useMarkdownMode(note.id);
-  const save = useNoteSave(note, onSaved);
+  const hasRichBlocks = /```(?:explainer|diagram|archify|widget|html-widget)\b/i.test(note.body);
+  const [mdMode, setMdMode] = useMarkdownMode(note.id);
+  const [pageView, setPageView] = useState<boolean>(hasRichBlocks);
+  const mode: NoteViewTab = pageView ? "page" : mdMode;
+  const setMode = (next: NoteViewTab) => {
+    if (next === "page") {
+      setPageView(true);
+    } else {
+      setPageView(false);
+      setMdMode(next);
+    }
+  };
+  const [revisions, setRevisions] = useState<NoteRevision[]>(() => listNoteRevisions(note.id));
+  const save = useNoteSave(note, (saved) => {
+    setRevisions(recordNoteRevision(saved.id, saved.title, saved.body));
+    onSaved(saved);
+  });
   const sourceFieldRef = useRef<HTMLTextAreaElement>(null);
   const { insertionRange, placeCaret } = useNoteCaret(sourceFieldRef, save.bodyRef);
   useOpenBlankInSource(blank, setMode);
@@ -79,6 +95,28 @@ function NoteEditor({
     const typed = insertSpoken(save.bodyRef.current, range.start, range.end, text);
     save.change({ body: typed.value });
     placeCaret(typed.cursor);
+  };
+
+  const onSaveSnapshot = () => {
+    setRevisions(recordNoteRevision(note.id, save.title, save.body, "Manual snapshot"));
+  };
+
+  const onRestoreRevision = (rev: NoteRevision) => {
+    // Always preserve current state before restoring an older revision.
+    recordNoteRevision(note.id, save.title, save.body, "Before restore");
+    save.change({ title: rev.title, body: rev.body });
+    setRevisions(listNoteRevisions(note.id));
+  };
+
+  const onAskFollowUp = (prompt: string) => {
+    onAddToChat({
+      ...note,
+      title: save.title,
+      body: prompt,
+      tags: save.tags,
+      sourceCwd: save.sourceCwd,
+      chatGroup: save.chatGroup,
+    });
   };
 
   return (
@@ -102,10 +140,14 @@ function NoteEditor({
           onDictateText={onDictateText}
           onDelete={() => save.remove(onDelete)}
           onRetry={save.retry}
+          revisions={revisions}
+          onSaveSnapshot={onSaveSnapshot}
+          onRestoreRevision={onRestoreRevision}
         />
-        <NoteModeTabs mode={mode} setMode={setMode} />
+        <NoteModeTabs mode={mode} setMode={setMode} hasRichBlocks={hasRichBlocks} />
         <NoteEditorBody
           mode={mode}
+          title={save.title}
           body={save.body}
           sourceCwd={save.sourceCwd}
           autoFocus={blank}
@@ -115,6 +157,7 @@ function NoteEditor({
           imageBusy={drop.imageBusy}
           dragHandlers={drop.dragHandlers}
           onChange={(body) => save.change({ body })}
+          onAskFollowUp={onAskFollowUp}
         />
       </div>
     </div>
@@ -128,7 +171,7 @@ function NoteEditor({
  */
 function useOpenBlankInSource(
   blank: boolean,
-  setMode: (mode: MarkdownViewMode) => void,
+  setMode: (mode: NoteViewTab) => void,
 ) {
   const opened = useRef({ blank, setMode });
   useEffect(() => {
