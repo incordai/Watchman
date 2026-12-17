@@ -34,6 +34,7 @@ import {
   type WatchmanSurface,
 } from "../../agent-app/model/watchmanOperatorBridge";
 import { openInBrowserTab } from "../../browser/model/browserTabs";
+import { goToBar } from "../../minibar/model/minibar";
 import { loadRecents } from "../../projects/model/recents";
 
 export type SpatialTileKind = "site" | "app" | "surface" | "submenu" | "project" | "prompt" | "incu_key";
@@ -759,7 +760,11 @@ export function isSpatialHudOpen(): boolean {
 export function openSpatialHud(submenuTileId: string | null = null): void {
   appLog("spatial.hud_open", submenuTileId ? `submenu=${submenuTileId}` : "root");
   if (hasTauriDesktopRuntime() && !isRunningInSpatialHudWindow()) {
-    // Launch the dedicated 100% transparent full-screen desktop overlay window over the Mac/Windows screen!
+    // 1. Automatically turn ON default Voice Mode so Uma's 3D Blob sits on the minimized bar listening!
+    window.dispatchEvent(new CustomEvent("watchman:spatial-ensure-voice-mode"));
+    // 2. Auto-minimize Watchman onto the floating bar so the desktop is clear behind the transparent Air Menu!
+    void goToBar().catch(() => undefined);
+    // 3. Launch the dedicated 100% transparent full-screen desktop overlay window over the Mac/Windows screen!
     emitHudState({
       open: true,
       activeSubmenuTileId: submenuTileId,

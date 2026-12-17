@@ -19,6 +19,7 @@ import { appLog } from "../../../shared/appLog";
 import {
   classifyHandGesture,
   ensureHandLandmarker,
+  openSpatialCameraStream,
 } from "./mediapipeHandGesture";
 import {
   isSpatialHudOpen,
@@ -99,15 +100,7 @@ export function mountSpatialGestureWake(): () => void {
 
     void (async () => {
       try {
-        stream = await navigator.mediaDevices.getUserMedia({
-          video: {
-            facingMode: "user",
-            width: { ideal: 320 },
-            height: { ideal: 180 },
-            frameRate: { ideal: 10, max: 15 },
-          },
-          audio: false,
-        });
+        stream = await openSpatialCameraStream();
         if (cancelled) {
           cleanup();
           return;
@@ -140,7 +133,8 @@ export function mountSpatialGestureWake(): () => void {
 
       const step = () => {
         if (cancelled) return;
-        if (document.hidden || isSpatialHudOpen() || !loadSpatialHudPrefs().gestureWakeEnabled) {
+        // Keep watching even when Watchman is minimized to the floating bar (`document.hidden` is true on macOS when minimized!)
+        if (isSpatialHudOpen() || !loadSpatialHudPrefs().gestureWakeEnabled) {
           cleanup();
           return;
         }
@@ -190,7 +184,7 @@ export function mountSpatialGestureWake(): () => void {
   const reconcile = () => {
     if (disposed) return;
     const prefs = loadSpatialHudPrefs();
-    if (prefs.gestureWakeEnabled && !isSpatialHudOpen() && !document.hidden) {
+    if (prefs.gestureWakeEnabled && !isSpatialHudOpen()) {
       startSensor();
     } else {
       stopSensor();
@@ -198,15 +192,11 @@ export function mountSpatialGestureWake(): () => void {
   };
 
   const unsub = subscribeSpatialHudOpenOrPrefs(reconcile);
-  const onVis = () => reconcile();
-  document.addEventListener("visibilitychange", onVis);
-  // Delay initial boot briefly so Watchman's startup stays instant
-  const bootTimer = window.setTimeout(reconcile, 2_500);
+  const bootTimer = window.setTimeout(reconcile, 2_000);
 
   return () => {
     disposed = true;
     window.clearTimeout(bootTimer);
-    document.removeEventListener("visibilitychange", onVis);
     unsub();
     stopSensor();
   };

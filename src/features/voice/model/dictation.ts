@@ -13,6 +13,9 @@ import { denoiseVoicePcm } from "./sonoraAudio";
 import { isFillerOnly } from "./voiceEcho";
 import { isWebClient } from "../../../platform/web/mode";
 import { appLog } from "../../../shared/appLog";
+import { isComputerUseRequest } from "../../chat/model/incuClient";
+import { isSpatialHudOpen, isSpatialHudOpenVoicePhrase } from "../../spatial/model/spatialHudCatalog";
+import { isSpatialTourStartPhrase } from "../../spatial/model/spatialVoiceTour";
 
 /*
  * Dictation into a chat box: record the microphone, cut it into phrases at the
@@ -426,7 +429,18 @@ export class Dictation {
           // No sentence near it to belong to, in hands-free, which hears the room (the owner,
           // 2026-11-11: "I'm" alone was typed and sent): a lone word or two is noise unless it is
           // a send word or a plain answer. The mic button is pressed on purpose: kept there.
-          else if (this.events.commandWords?.() && !isSendWord(text) && !isPlainAnswer(text)) {
+          // Keep explicit voice commands, Spatial Air-Menu commands ("open items", "open menu",
+          // "brief me", "pass", "read", "draft"), and computer-use commands ("open x") intact!
+          else if (
+            this.events.commandWords?.() &&
+            !isSendWord(text) &&
+            !isPlainAnswer(text) &&
+            !isSpatialHudOpen() &&
+            !isSpatialHudOpenVoicePhrase(text) &&
+            !isSpatialTourStartPhrase(text) &&
+            matchVoiceCommand(text) === null &&
+            !isComputerUseRequest(text)
+          ) {
             appLog("voice.noise_dropped", `speech=${phrase.speechMs} chars=${text.length} lone=true`);
             text = "";
           }

@@ -233,13 +233,11 @@ function RepliesSection({
             disabled={prefs.voiceSource === "system" && !speechAvailable()}
             onClick={() => {
               logSpeech("try", { what: "reply-voice", allowedBy: "settings-try" });
+              const useMp = prefs.voiceSource === "mediapipe" && supportsMediaPipeAudioWasm();
               void speak("This is how replies will sound. Do you want me to go on?", {
                 voiceName: prefs.speechVoice || undefined,
-                source: prefs.voiceSource,
-                engineVoice:
-                  prefs.voiceSource === "mediapipe"
-                    ? prefs.mediapipeTtsVoice || mpSpec.defaultVoice
-                    : prefs.engineVoice,
+                source: useMp ? "mediapipe" : prefs.voiceSource === "mediapipe" ? "engine" : prefs.voiceSource,
+                engineVoice: useMp ? prefs.mediapipeTtsVoice || mpSpec.defaultVoice : prefs.engineVoice,
                 mediapipeModel: prefs.mediapipeTtsModel,
               });
             }}

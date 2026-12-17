@@ -26,6 +26,7 @@ import {
   DwellTracker,
   ensureHandLandmarker,
   getHandTrackerState,
+  openSpatialCameraStream,
   refreshCachedHandModel,
   SpatialHandSession,
   subscribeHandTrackerState,
@@ -60,37 +61,9 @@ import {
 } from "../model/spatialVoiceTour";
 import { SpatialTileGlyph } from "./SpatialTileGlyph";
 
-/** Subtle WebAudio chime on spatial open/click (zero external files, respects Sound toggle). */
-function playSpatialChime(kind: "open" | "back" | "gesture"): void {
-  try {
-    const AudioCtx =
-      window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-    if (!AudioCtx) return;
-    const ctx = new AudioCtx();
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.type = "sine";
-    const now = ctx.currentTime;
-    if (kind === "open") {
-      osc.frequency.setValueAtTime(520, now);
-      osc.frequency.exponentialRampToValueAtTime(780, now + 0.09);
-    } else if (kind === "back") {
-      osc.frequency.setValueAtTime(520, now);
-      osc.frequency.exponentialRampToValueAtTime(360, now + 0.08);
-    } else {
-      osc.frequency.setValueAtTime(640, now);
-      osc.frequency.exponentialRampToValueAtTime(640, now + 0.07);
-    }
-    gain.gain.setValueAtTime(0.08, now);
-    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.14);
-    osc.connect(gain);
-    gain.connect(ctx.destination);
-    osc.start(now);
-    osc.stop(now + 0.15);
-    window.setTimeout(() => void ctx.close().catch(() => undefined), 220);
-  } catch {
-    // ignore WebAudio autoplay restrictions
-  }
+/** Silent UI interaction — zero synthetic MIDI/WebAudio beeps. */
+function playSpatialChime(_kind: "open" | "back" | "gesture"): void {
+  // Intentionally silent per owner preference ("no midi").
 }
 
 const ARC_OFFSETS_LEFT = [24, 6, 0, 8, 28];
@@ -460,16 +433,8 @@ function SpatialGestureHudActive({
 
     const start = async () => {
       try {
-        if (navigator.mediaDevices?.getUserMedia) {
-          stream = await navigator.mediaDevices.getUserMedia({
-            video: {
-              facingMode: "user",
-              width: { ideal: 960 },
-              height: { ideal: 540 },
-              frameRate: { ideal: 24, max: 30 },
-            },
-            audio: false,
-          });
+        if (typeof navigator.mediaDevices?.getUserMedia === "function") {
+          stream = await openSpatialCameraStream();
           if (cancelled) {
             stream.getTracks().forEach((t) => t.stop());
             return;
@@ -484,6 +449,7 @@ function SpatialGestureHudActive({
         }
       } catch (err) {
         if (!cancelled) {
+          appLog("spatial.hud_camera_error", String(err).slice(0, 140));
           setCameraError(
             `Camera access blocked (${err instanceof Error ? err.message : "check macOS Camera permission"}). Voice & mouse still work.`,
           );
@@ -1079,28 +1045,31 @@ function SpatialGestureHudActive({
             </div>
         </>
 
-        {/* Living 3D Expressive Uma Companion (Idle Blob on bar ↔ Half-Human in center ↔ Perched Blob below opened app box!) */}
-        <div
-          className="pointer-events-none absolute z-20 -translate-x-1/2 -translate-y-1/2 transition-[left,top,width,height] duration-500 ease-[cubic-bezier(0.22,1,0.36,1)]"
-          style={{
-            left: umaStage.left,
-            top: umaStage.top,
-            width: umaStage.size,
-            height: umaStage.size,
-          }}
-        >
-          <Suspense fallback={null}>
-            <ExpressiveBlobAvatar
-              emotion={umaStage.emotion}
-              morph={umaStage.morph}
-              speaking={tourActive}
-              lookAt={umaLookAt}
-              compact
-              width={umaStage.size}
-              height={umaStage.size}
-            />
-          </Suspense>
-        </div>
+        {/* Living 3D Expressive Uma Companion — floats to perch below opened corner apps or center on active gesture;
+            when silent & idle on desktop, Watchman's minimized bar already carries the 3D Blob cleanly! */}
+        {(openCornerTiles.length > 0 || tourActive || Boolean(cursor) || !standalone) ? (
+          <div
+            className="pointer-events-none absolute z-20 -translate-x-1/2 -translate-y-1/2 transition-[left,top,width,height] duration-500 ease-[cubic-bezier(0.22,1,0.36,1)]"
+            style={{
+              left: umaStage.left,
+              top: umaStage.top,
+              width: umaStage.size,
+              height: umaStage.size,
+            }}
+          >
+            <Suspense fallback={null}>
+              <ExpressiveBlobAvatar
+                emotion={umaStage.emotion}
+                morph={umaStage.morph}
+                speaking={tourActive}
+                lookAt={umaLookAt}
+                compact
+                width={umaStage.size}
+                height={umaStage.size}
+              />
+            </Suspense>
+          </div>
+        ) : null}
 
         {/* Glowing White Fingertip Pointer Dot + Radial Dwell Ring (exact look from screenshot!) */}
         {cursor ? (

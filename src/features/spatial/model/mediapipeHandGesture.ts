@@ -240,6 +240,29 @@ async function createRealHandLandmarker(
   });
 }
 
+/**
+ * Opens the user's webcam safely on macOS WKWebView & Windows WebView2.
+ * macOS FaceTime/Continuity cameras throw `OverconstrainedError: Invalid constraint`
+ * when given strict `facingMode` or `frameRate.max` constraints, so we try gentle ideal
+ * dimensions first and fall back immediately to plain `{ video: true, audio: false }`.
+ */
+export async function openSpatialCameraStream(): Promise<MediaStream> {
+  if (typeof navigator === "undefined" || !navigator.mediaDevices?.getUserMedia) {
+    throw new Error("Camera API unavailable");
+  }
+  try {
+    return await navigator.mediaDevices.getUserMedia({
+      video: { width: { ideal: 640 }, height: { ideal: 360 } },
+      audio: false,
+    });
+  } catch {
+    return await navigator.mediaDevices.getUserMedia({
+      video: true,
+      audio: false,
+    });
+  }
+}
+
 /** Detects Apple WebKit (Safari / macOS WKWebView) where MediaPipe GPU video textures silently fail. */
 function isWebKitEngine(): boolean {
   if (typeof navigator === "undefined") return false;

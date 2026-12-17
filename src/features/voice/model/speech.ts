@@ -418,6 +418,30 @@ const streamSources = new Set<AudioBufferSourceNode>();
  * in a bounded 2-worker sliding window so sentences land back-to-back on `cursor` with zero
  * audible pauses after punctuation while never flooding the GPU with unbounded requests.
  */
+const MEDIAPIPE_ONLY_VOICES = new Set([
+  "freya",
+  "claire",
+  "lukas",
+  "alba",
+  "marius",
+  "javert",
+  "jean",
+  "fantine",
+  "cosette",
+  "eponine",
+  "azelma",
+]);
+
+function safeEngineVoice(requested: string | undefined): string {
+  const clean = (requested ?? "").trim();
+  if (!clean) return "";
+  if (MEDIAPIPE_ONLY_VOICES.has(clean.toLowerCase())) {
+    const pref = (loadVoicePreferences().engineVoice ?? "").trim();
+    return MEDIAPIPE_ONLY_VOICES.has(pref.toLowerCase()) ? "" : pref;
+  }
+  return clean;
+}
+
 async function streamWithEngine(parts: string[], mine: number, options: SpeakOptions, item: Item): Promise<void> {
   const abort = new AbortController();
   engineAbort = abort;
@@ -472,15 +496,16 @@ async function streamWithEngine(parts: string[], mine: number, options: SpeakOpt
   };
 
   const useMediaPipe = options.source === "mediapipe" && supportsMediaPipeAudioWasm();
+  const effectiveVoice = useMediaPipe ? voice : safeEngineVoice(voice);
   const mpModel = options.mediapipeModel ?? loadVoicePreferences().mediapipeTtsModel;
   const synthStream = (sentence: string): AsyncGenerator<Float32Array> =>
     useMediaPipe
       ? mediapipeSynthesizeStream(sentence, {
           modelId: mpModel,
-          voiceId: voice || undefined,
+          voiceId: effectiveVoice || undefined,
           signal: abort.signal,
         })
-      : synthesizeStream(sentence, voice, abort.signal);
+      : synthesizeStream(sentence, effectiveVoice, abort.signal);
 
   /** Collect all streamed PCM chunks for a prefetched sentence in parallel worker slot #2. */
   const collectPart = async (partIndex: number): Promise<Float32Array[]> => {
@@ -562,7 +587,11 @@ async function streamWithEngine(parts: string[], mine: number, options: SpeakOpt
         appLog("speech.mediapipe_fallback", `left=${parts.length - i} error=${String(error).slice(0, 160)}`);
         item.note(`mediapipe: ${String(error)}`);
         item.source = "engine";
-        return streamWithEngine(parts.slice(i), mine, { ...options, source: "engine" }, item);
+        return streamWithEngine(parts.slice(i), mine, { ...options, source: "engine", engineVoice: safeEngineVoice(options.engineVoice) }, item);
+      }
+      if (effectiveVoice && error instanceof EngineSpeakError && error.status === 400 && /no voice/i.test(error.message)) {
+        appLog("speech.voice_reset_default", `rejected=${effectiveVoice}`);
+        return streamWithEngine(parts.slice(i), mine, { ...options, source: "engine", engineVoice: "" }, item);
       }
       if (placed === 0 && error instanceof EngineSpeakError && error.status === 404) return speakWithEngine(parts, mine, options, item);
       return afterEngineFailed(parts.slice(i), mine, options, error, item);

@@ -157,7 +157,31 @@ function pickWakeTargetParticipant(): VoiceSurfaceParticipant | null {
 function handleStandbyWake(match: WakeWordMatch): void {
   const target = pickWakeTargetParticipant();
   if (!target) return;
+  const rem = match.remainder.trim();
+  // "Open items" / "Open menu" / "Show menu" / "Brief me" spoken in standby:
+  // turn ON default Voice Mode (so the 3D Blob sits on the minimized bar listening),
+  // minimize Watchman onto the bar, and open the transparent desktop Air Menu!
+  if (isSpatialTourStartPhrase(rem) || isSpatialHudOpenVoicePhrase(rem)) {
+    target.openFromWake("");
+    openSpatialHud(null);
+    if (isSpatialTourStartPhrase(rem) && !isWebClient()) {
+      window.setTimeout(() => {
+        void emit(SPATIAL_HUD_VOICE_EVENT, { startTour: true }).catch(() => undefined);
+      }, 650);
+    }
+    return;
+  }
   target.openFromWake(match.remainder);
+}
+
+// Allow gesture wake / openSpatialHud() to automatically turn ON default Voice Mode so the
+// 3D Expressive Blob sits on the minimized bar ready to listen!
+if (typeof window !== "undefined") {
+  window.addEventListener("watchman:spatial-ensure-voice-mode", () => {
+    if (voicePanelOwner || handsFreeFollow.active) return;
+    const target = pickWakeTargetParticipant();
+    if (target) target.openFromWake("");
+  });
 }
 
 let wakeStandbyRun = 0;
@@ -503,7 +527,7 @@ function createVoiceDictation(deps: DictationFlowDeps): Dictation {
         deps.updateOwnerTalking();
       },
       deaf: () => effectPlaying(),
-      commandWords: () => Boolean(deps.dictationRef.current?.listening || (deps.voiceModeRef.current && deps.autoRef.current)),
+      commandWords: () => deps.voiceModeRef.current && deps.autoRef.current,
     },
     () => languageCode(dictationLanguage()),
     openVoiceOrLiveDecodedAudio,

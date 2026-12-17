@@ -78,9 +78,23 @@ export function parseAvatarPreferences(raw: string | null): AvatarPreferences {
   };
 }
 
+const MIGRATED_3D_BLOB_KEY = "watchman.voice.avatar.expressive3d.v1";
+
 function readRaw(): string | null {
   try {
-    return localStorage.getItem(KEY);
+    const raw = localStorage.getItem(KEY);
+    // One-time upgrade for existing installs still holding the old default VRoid with no custom VRM files:
+    // switches default Uma to the new living 3D Expressive Blob (users can still pick VRoid in Settings).
+    if (raw && !localStorage.getItem(MIGRATED_3D_BLOB_KEY)) {
+      localStorage.setItem(MIGRATED_3D_BLOB_KEY, "1");
+      const parsed = parseAvatarPreferences(raw);
+      if (parsed.kind === "vroid" && !parsed.character && parsed.folders.length === 0 && parsed.files.length === 0) {
+        const upgraded = JSON.stringify({ ...parsed, kind: "blob" });
+        localStorage.setItem(KEY, upgraded);
+        return upgraded;
+      }
+    }
+    return raw;
   } catch {
     return null;
   }
