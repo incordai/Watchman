@@ -23,8 +23,8 @@ import { PermissionSetup } from "../../features/permissions/ui/PermissionSetup";
 import { ReminderNotices } from "../../features/sessions/ui/ReminderNotices";
 import { mountSpatialGestureWake } from "../../features/spatial/model/spatialGestureWake";
 import {
-  closeSpatialHud,
   SPATIAL_HUD_WORKSPACE_ACTION_EVENT,
+  syncSpatialHudClosedFromOverlay,
   WATCHMAN_SPATIAL_CHAT_PROMPT_EVENT,
 } from "../../features/spatial/model/spatialHudCatalog";
 import {
@@ -73,22 +73,12 @@ export function WorkspaceNoticesAndModals({ model }: { model: WorkspaceModel }) 
     });
 
     void listen("spatial-hud:closed", () => {
-      closeSpatialHud();
+      syncSpatialHudClosedFromOverlay();
     }).then((u) => {
       unlistenClosed = u;
     });
 
-    // Normal behavior: when the full Watchman workspace window comes into focus,
-    // automatically hide the floating Air Menu items so standby gesture wake resumes cleanly.
-    const onMainFocus = () => {
-      if (document.visibilityState === "visible") {
-        closeSpatialHud();
-      }
-    };
-    window.addEventListener("focus", onMainFocus);
-
     return () => {
-      window.removeEventListener("focus", onMainFocus);
       unmountWake();
       unlistenAction?.();
       unlistenClosed?.();

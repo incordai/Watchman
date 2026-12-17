@@ -781,7 +781,10 @@ export function isSpatialHudOpen(): boolean {
   return hudState.open;
 }
 
+let lastHudOpenedAt = 0;
+
 export function openSpatialHud(submenuTileId: string | null = null): void {
+  lastHudOpenedAt = Date.now();
   appLog("spatial.hud_open", submenuTileId ? `submenu=${submenuTileId}` : "root");
   writeSpatialHudOpenFlag(true);
   if (hasTauriDesktopRuntime() && !isRunningInSpatialHudWindow()) {
@@ -818,6 +821,26 @@ export function closeSpatialHud(): void {
     if (isRunningInSpatialHudWindow()) {
       void emit("spatial-hud:closed", {}).catch(() => undefined);
     }
+  }
+  if (!hudState.open) return;
+  appLog("spatial.hud_close");
+  emitHudState({ open: false, activeSubmenuTileId: null, statusBanner: "" });
+}
+
+/**
+ * Called by the main window when Rust emits `"spatial-hud:closed"`.
+ * Updates local state cleanly (restarting standby gesture wake) WITHOUT calling
+ * `spatial_hud_close` back into Rust, and ignores stale teardown events arriving
+ * within 600 ms of a brand-new `openSpatialHud()`.
+ */
+export function syncSpatialHudClosedFromOverlay(): void {
+  if (Date.now() - lastHudOpenedAt < 600) return;
+  try {
+    if (typeof localStorage !== "undefined") {
+      localStorage.setItem(SPATIAL_HUD_OPEN_STORAGE_KEY, "0");
+    }
+  } catch {
+    // ignore storage errors
   }
   if (!hudState.open) return;
   appLog("spatial.hud_close");
