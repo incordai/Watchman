@@ -49,7 +49,7 @@ export const MEDIAPIPE_TTS_MODELS: Readonly<Record<MediaPipeTtsModelId, MediaPip
     defaultVoice: "af_heart",
     gpuUrl: "https://huggingface.co/litert-community/Kokoro-82M/resolve/main/kokoro_int8_gpu_fp16.litertlm",
     cpuUrl: "https://huggingface.co/litert-community/Kokoro-82M/resolve/main/kokoro_int8_fp16.litertlm",
-    approxMB: 90,
+    approxMB: 281,
     fallbackVoices: [
       "af_heart",
       "af_bella",
@@ -71,7 +71,7 @@ export const MEDIAPIPE_TTS_MODELS: Readonly<Record<MediaPipeTtsModelId, MediaPip
     defaultVoice: "freya",
     gpuUrl: "https://huggingface.co/litert-community/phonon-31m-en/resolve/main/phonon_int8.litertlm",
     cpuUrl: "https://huggingface.co/litert-community/phonon-31m-en/resolve/main/phonon_int8.litertlm",
-    approxMB: 36,
+    approxMB: 83,
     fallbackVoices: ["freya"],
   },
   "pocket-tts": {
@@ -81,7 +81,7 @@ export const MEDIAPIPE_TTS_MODELS: Readonly<Record<MediaPipeTtsModelId, MediaPip
     defaultVoice: "alba",
     gpuUrl: "https://huggingface.co/litert-community/pocket-tts/resolve/main/pocket_tts_en_int8.litertlm",
     cpuUrl: "https://huggingface.co/litert-community/pocket-tts/resolve/main/pocket_tts_en_int8.litertlm",
-    approxMB: 105,
+    approxMB: 155,
     fallbackVoices: ["alba", "marius", "javert", "jean", "fantine", "cosette", "eponine", "azelma"],
   },
 };
