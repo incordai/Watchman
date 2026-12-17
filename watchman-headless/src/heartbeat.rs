@@ -159,6 +159,7 @@ pub fn discover_account_tokens(home: Option<&Path>) -> (Vec<PathBuf>, Option<Pat
 enum FailureClass {
     QuotaOrAuth,
     ModelOrEffort,
+    ContentFilter,
     Timeout,
     Transient,
     Other,
@@ -177,9 +178,10 @@ fn classify_failure(attempt_stderr: &[u8], stream_path: &Path) -> FailureClass {
     let stderr_lower = String::from_utf8_lossy(&attempt_stderr[err_start..]).to_ascii_lowercase();
     // Only inspect a compact tail of stream_path for explicit error payloads — never match generic
     // words like "internal" or bare status codes inside normal agent tool output/code.
-    let stream_tail = read_tail_lower(stream_path, 1024);
+    let stream_tail = read_tail_lower(stream_path, 2048);
     let stream_has_error = stream_tail.contains("\"error\"")
         || stream_tail.contains("\"type\":\"error\"")
+        || stream_tail.contains("\"status\":\"error\"")
         || stream_tail.contains("error:");
     let combined = if stream_has_error {
         format!("{stderr_lower}\n{stream_tail}")
@@ -187,6 +189,15 @@ fn classify_failure(attempt_stderr: &[u8], stream_path: &Path) -> FailureClass {
         stderr_lower.clone()
     };
 
+    if combined.contains("content safety filter")
+        || combined.contains("safety filters")
+        || combined.contains("content_filter")
+        || combined.contains("blocked by safety")
+        || combined.contains("content moderation")
+        || combined.contains("output retries exhausted")
+    {
+        return FailureClass::ContentFilter;
+    }
     if combined.contains("print timeout")
         || combined.contains("deadline_exceeded")
         || combined.contains("deadline exceeded")
@@ -748,9 +759,10 @@ where
         };
 
         match class {
-            // Never rotate OAuth accounts on print-timeout / deadline_exceeded — escalate directly
-            // to fallback_model (if configured & different) or stop cleanly.
-            FailureClass::Timeout => {
+            // Never rotate OAuth accounts on print-timeout / deadline_exceeded or provider
+            // content-safety-filter refusals — escalate directly to fallback_model (cross-vendor
+            // when configured) or stop cleanly.
+            FailureClass::Timeout | FailureClass::ContentFilter => {
                 if escalate_fallback(&mut model_used, &mut fallback_triggered, &mut account_idx) {
                     continue;
                 }

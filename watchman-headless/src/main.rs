@@ -1186,4 +1186,73 @@ mod tests {
         assert!(report.fallback_triggered);
         assert_eq!(report.model_used, "gemini-4-hydrogen");
     }
+
+    #[test]
+    fn heartbeat_escalates_content_safety_filter_to_fallback_instead_of_account_rotation() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let mut tokens = Vec::new();
+        for idx in 0..3 {
+            let dir = tmp.path().join(format!("0{idx}_acct"));
+            std::fs::create_dir_all(&dir).unwrap();
+            let tok = dir.join("antigravity-oauth-token");
+            std::fs::write(&tok, format!("TOK_{idx}")).unwrap();
+            tokens.push(tok);
+        }
+        let active = tmp.path().join("active-token");
+        #[cfg(windows)]
+        let prog = PathBuf::from("cmd");
+        #[cfg(not(windows))]
+        let prog = PathBuf::from("sh");
+
+        let spec = HeartbeatSpec {
+            program: prog,
+            workdir: tmp.path().to_path_buf(),
+            env: BTreeMap::new(),
+            primary_model: "claude-opus-5-5-high".to_string(),
+            fallback_model: Some("gemini-4-hydrogen".to_string()),
+            idle_timeout_secs: 10,
+            max_retries: 1,
+            phase_timeout_secs: Some(30),
+            stream_log: tmp.path().join("cf_out.jsonl"),
+            stderr_log: tmp.path().join("cf_err.log"),
+            heartbeat_log: tmp.path().join("cf_hb.json"),
+            account_tokens: tokens,
+            active_token_dest: Some(active),
+        };
+
+        let report = run_with_heartbeat(&spec, |model| {
+            #[cfg(windows)]
+            {
+                if model == "claude-opus-5-5-high" {
+                    vec![
+                        "/C".into(),
+                        "echo error: A response attempt was blocked by content safety filters 1>&2 & exit /b 3".into(),
+                    ]
+                } else {
+                    vec!["/C".into(), "echo ok-cross-vendor-fallback".into()]
+                }
+            }
+            #[cfg(not(windows))]
+            {
+                if model == "claude-opus-5-5-high" {
+                    vec![
+                        "-c".into(),
+                        "echo '{\"event\":\"result\",\"result\":{\"status\":\"ERROR\",\"error\":\"agent executor error: A response attempt was blocked by content safety filters\"}}'; exit 3".into(),
+                    ]
+                } else {
+                    vec!["-c".into(), "echo ok-cross-vendor-fallback".into()]
+                }
+            }
+        })
+        .expect("content filter escalates to fallback");
+
+        assert_eq!(report.exit_code, 0);
+        assert_eq!(report.attempts, 2);
+        assert_eq!(
+            report.account_switches, 0,
+            "content safety filter must escalate to cross-vendor fallback model, not rotate OAuth accounts"
+        );
+        assert!(report.fallback_triggered);
+        assert_eq!(report.model_used, "gemini-4-hydrogen");
+    }
 }
