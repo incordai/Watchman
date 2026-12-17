@@ -1,0 +1,167 @@
+// Copyright (c) 2026-2027 Incord Ai.
+// https://incord.ai
+//
+// SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
+/**
+ * Direct Microphone Voice Command Listener for the standalone Spatial Air-HUD window (`air-hud.html`).
+ *
+ * Why this runs inside `spatial-hud` itself:
+ *   When the Air Menu opens, Watchman minimizes its main window onto the floating bar (`goToBar()`).
+ *   On macOS, hiding the main WKWebView window causes Apple WebKit to throttle/suspend that hidden
+ *   window's `AudioWorklet` microphone thread. Running this lightweight listener directly inside
+ *   the visible, focused `spatial-hud` overlay guarantees 100% responsive voice commands ("Brief me",
+ *   "Pass", "Read", "Draft", "Projects", "X", "YouTube", "Option A", "Back", "Close menu") via the
+ *   exact same `inmem` STT pipeline as the main app, even when the main window is minimized!
+ */
+
+import { appLog } from "../../../shared/appLog";
+import { openMicrophone, type Capture } from "../../voice/model/dictation";
+import { denoiseVoicePcm } from "../../voice/model/sonoraAudio";
+import { isSpeaking, saidRecently, wordsBeingSaid } from "../../voice/model/speech";
+import { isVoiceEcho } from "../../voice/model/voiceEcho";
+import { languageCode, transcribePhrase } from "../../voice/model/voiceEngine";
+import { dictationLanguage } from "../../voice/model/voicePreferences";
+import { isNonSpeech, PhraseSegmenter, toPcm16 } from "../../voice/model/voiceSegmenter";
+import {
+  setSpatialHudBanner,
+  tryHandleSpatialHudVoice,
+} from "./spatialHudCatalog";
+import { tryHandleSpatialTourVoice } from "./spatialVoiceTour";
+
+const HUD_VOICE_KEEP_WORDS: readonly string[] = [
+  "brief me",
+  "read all",
+  "pass",
+  "next",
+  "skip",
+  "read",
+  "draft",
+  "reply",
+  "post",
+  "projects",
+  "chat",
+  "youtube",
+  "spotify",
+  "github",
+  "gmail",
+  "apple tv",
+  "drive",
+  "chatgpt",
+  "option a",
+  "option b",
+  "option c",
+  "option d",
+  "back",
+  "close",
+  "close menu",
+  "open",
+];
+
+const HUD_VOICE_PROMPT =
+  "Short Air Menu voice commands: brief me, pass, next, read, draft, post, projects, chat, X, YouTube, Spotify, GitHub, Gmail, Apple TV, Google Drive, option A, option B, option C, back, close menu.";
+
+export interface SpatialHudVoiceMicDeps {
+  openMic?: typeof openMicrophone;
+  transcribe?: typeof transcribePhrase;
+  denoise?: typeof denoiseVoicePcm;
+  handleTour?: typeof tryHandleSpatialTourVoice;
+  handleHud?: typeof tryHandleSpatialHudVoice;
+  speakingNow?: () => boolean;
+}
+
+/**
+ * Starts a self-contained microphone listener for the visible `spatial-hud` window.
+ * Returns a synchronous stop function that immediately releases the microphone tracks.
+ */
+export function startSpatialHudVoiceMic(deps: SpatialHudVoiceMicDeps = {}): () => void {
+  const openMic = deps.openMic ?? openMicrophone;
+  const transcribe = deps.transcribe ?? transcribePhrase;
+  const denoise = deps.denoise ?? denoiseVoicePcm;
+  const handleTour = deps.handleTour ?? tryHandleSpatialTourVoice;
+  const handleHud = deps.handleHud ?? tryHandleSpatialHudVoice;
+  const speakingNow = deps.speakingNow ?? isSpeaking;
+
+  let stopped = false;
+  let capture: Capture | null = null;
+  let inFlight = 0;
+
+  const segmenter = new PhraseSegmenter({
+    minLevel: 0.004,
+    aboveFloor: 2.2,
+    voicing: 0.38,
+    minVoicedMs: 110,
+    minCommandMs: 75,
+    preRollMs: 480,
+    silenceMs: 460,
+    maxMs: 6_000,
+  });
+
+  const handleSamples = async (samples: Float32Array) => {
+    if (stopped || inFlight >= 1) return;
+    inFlight += 1;
+    try {
+      const rawPcm = toPcm16(samples);
+      const cleaned = await denoise(rawPcm).catch(() => ({ pcm: rawPcm, denoised: false }));
+      if (stopped) return;
+      const lang = languageCode(dictationLanguage());
+      const rawText = await transcribe(
+        cleaned.pcm,
+        lang,
+        HUD_VOICE_PROMPT,
+        "",
+        HUD_VOICE_KEEP_WORDS,
+      ).catch(() => "");
+      if (stopped) return;
+      const text = rawText.trim();
+      if (!text || isNonSpeech(text)) return;
+      if (isVoiceEcho(text, saidRecently(), wordsBeingSaid())) {
+        appLog("spatial.hud_voice_echo_dropped", `chars=${text.length}`);
+        return;
+      }
+      appLog("spatial.hud_voice_heard", `text=${JSON.stringify(text.slice(0, 80))}`);
+      const tourRes = await handleTour(text);
+      if (tourRes.handled) {
+        appLog("spatial.hud_voice_handled", `kind=tour summary=${tourRes.summary ?? "ok"}`);
+        return;
+      }
+      const hudRes = await handleHud(text);
+      if (hudRes.handled) {
+        appLog("spatial.hud_voice_handled", `kind=hud summary=${hudRes.summary ?? "ok"}`);
+        if (hudRes.summary) setSpatialHudBanner(hudRes.summary);
+      }
+    } finally {
+      inFlight = Math.max(0, inFlight - 1);
+    }
+  };
+
+  void openMic((samples) => {
+    if (stopped || speakingNow()) return;
+    for (const phrase of segmenter.push(samples)) {
+      void handleSamples(phrase.samples);
+    }
+  })
+    .then((cap) => {
+      if (stopped) {
+        cap.stop();
+        return;
+      }
+      capture = cap;
+      appLog("spatial.hud_voice_ready");
+    })
+    .catch((err) => {
+      appLog("spatial.hud_voice_unavailable", String(err).slice(0, 140));
+    });
+
+  return () => {
+    stopped = true;
+    if (capture) {
+      try {
+        capture.stop();
+      } catch {
+        // ignore teardown errors
+      }
+      capture = null;
+    }
+  };
+}

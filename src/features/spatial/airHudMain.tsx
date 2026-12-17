@@ -13,6 +13,7 @@ import {
   openSpatialHud,
   tryHandleSpatialHudVoice,
 } from "./model/spatialHudCatalog";
+import { startSpatialHudVoiceMic } from "./model/spatialHudVoiceMic";
 import { startSpatialVoiceTour, tryHandleSpatialTourVoice } from "./model/spatialVoiceTour";
 import "../../styles/index.css";
 
@@ -27,7 +28,11 @@ installNativeContextMenuGuard();
 
 // Start open immediately inside the dedicated transparent overlay window.
 openSpatialHud(null);
+// Run a direct microphone voice listener inside this visible overlay window so voice
+// commands work 100% reliably on macOS even while the main Watchman window is hidden on the bar!
+const stopHudVoiceMic = startSpatialHudVoiceMic();
 window.addEventListener("beforeunload", () => {
+  stopHudVoiceMic();
   closeSpatialHud();
 });
 

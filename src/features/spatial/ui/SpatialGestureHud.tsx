@@ -262,6 +262,7 @@ function SpatialGestureHudActive({
 
   const sessionRef = useRef(new SpatialHandSession(650, 1800, 550));
   const lastActionTriggeredAtRef = useRef(0);
+  const lastTargetTriggerRef = useRef<{ id: string; at: number }>({ id: "", at: 0 });
   const dwellRef = useRef(new DwellTracker(prefs.dwellMs, 1800));
   useEffect(() => {
     dwellRef.current.setDwellMs(prefs.dwellMs);
@@ -338,6 +339,13 @@ function SpatialGestureHudActive({
 
   const triggerTargetById = useCallback(
     (targetId: string) => {
+      const now = performance.now();
+      // Per-target 2.5 s debounce so hovering/pinching an icon never fires 3 duplicate tabs!
+      if (lastTargetTriggerRef.current.id === targetId && now - lastTargetTriggerRef.current.at < 2_500) {
+        return;
+      }
+      lastTargetTriggerRef.current = { id: targetId, at: now };
+      dwellRef.current.reset();
       const cur = latestRef.current;
       if (targetId === "back") {
         triggerBack();

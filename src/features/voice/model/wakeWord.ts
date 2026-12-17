@@ -589,6 +589,9 @@ export class WakeWordListener {
 
   private async handlePhrase(samples: Float32Array): Promise<void> {
     if (!this.running || this.stopping) return;
+    // While the visible standalone `spatial-hud` overlay is open, its own direct mic listener
+    // (`spatialHudVoiceMic.ts`) handles voice commands directly so there are zero duplicate STT calls.
+    if (isSpatialHudOpen() && !isWebClient()) return;
     if (this.inFlight >= 1) return; // Never queue a backlog of wake clips.
     this.inFlight += 1;
     try {
