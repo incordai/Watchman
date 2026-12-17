@@ -16,6 +16,7 @@ import {
   handleAgentApp,
   type AppSessionListing,
 } from "../../features/agent-app/model/agentApp";
+import { INCU_OPERATOR_SESSION_ID } from "../../features/agent-app/model/watchmanOperatorBridge";
 import {
   handleAgentTool,
   isAgentToolAction,
@@ -188,7 +189,19 @@ async function dispatchControlPayload(payload: ControlPayload, input: Orchestrat
     );
   }
   if (payload.namespace !== "app") throw new Error("Unknown CLI namespace");
-  const source = input.sessionsRef.current.find((s) => s.id === payload.sessionId);
+  const isIncuOperator = payload.sessionId === INCU_OPERATOR_SESSION_ID;
+  const source: Session | undefined = isIncuOperator
+    ? ({
+        id: INCU_OPERATOR_SESSION_ID,
+        title: "Incu Watchman Operator",
+        cwd: input.projectCwdRef.current || input.sessionsRef.current[0]?.cwd || "",
+        harness: "claude",
+        model: "",
+        runtimeMode: "default",
+        blocks: [],
+        busy: false,
+      } as unknown as Session)
+    : input.sessionsRef.current.find((s) => s.id === payload.sessionId);
   if (!source || source.inboxAsk || source.orchestrationLeadId) {
     throw new Error("This session cannot use the Watchman app CLI");
   }

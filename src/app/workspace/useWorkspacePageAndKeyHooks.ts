@@ -14,6 +14,10 @@ import { useWorkspaceKeys } from "../hooks/useWorkspaceKeys";
 import { useRailHistory } from "../hooks/useRailHistory";
 import { useListNavigation } from "../hooks/useListNavigation";
 import { usePageNavigation } from "../hooks/usePageNavigation";
+import {
+  WATCHMAN_OPERATOR_ACTIONS,
+  registerWatchmanOperatorUI,
+} from "../../features/agent-app/model/watchmanOperatorBridge";
 import { useInboxActivity } from "../../features/inbox/hooks/useInboxUnseen";
 import { IS_MAC } from "../../platform/tauri/platform";
 import { isFilesystemTab } from "../../features/workspace/model/layout";
@@ -300,6 +304,55 @@ function useListNavAndWorkspaceKeys(opts: {
     spaceViewOpenRef: core.spaceViewOpenRef, settingsOpenRef: core.settingsOpenRef,
     filePickerOpenRef: core.filePickerOpenRef, whatsNewVersionRef: core.whatsNewVersionRef,
   });
+
+  useEffect(() => {
+    const activeSurfaceName = () => {
+      if (core.settingsOpenRef.current) return "settings";
+      if (core.notesViewOpenRef.current) return "notes";
+      if (core.memoryViewOpenRef.current) return "memory";
+      if (core.chatViewOpenRef.current) return "chat";
+      if (core.networkViewOpenRef.current) return "network";
+      if (core.inboxViewOpenRef.current) return "inbox";
+      if (core.searchViewOpenRef.current) return "search";
+      if (core.automationsViewOpenRef.current) return "automations";
+      if (core.designViewOpenRef.current) return "design";
+      return "workspace";
+    };
+    registerWatchmanOperatorUI({
+      getState: () => ({
+        activeSurface: activeSurfaceName(),
+        projectCwd: core.projectCwdRef.current,
+        openSessionsCount: core.sessionsRef.current.length,
+        settingsOpen: core.settingsOpenRef.current,
+        notesOpen: core.notesViewOpenRef.current,
+        memoryOpen: core.memoryViewOpenRef.current,
+        chatOpen: core.chatViewOpenRef.current,
+        networkOpen: core.networkViewOpenRef.current,
+        inboxOpen: core.inboxViewOpenRef.current,
+        automationsOpen: core.automationsViewOpenRef.current,
+        designOpen: core.designViewOpenRef.current,
+        searchOpen: core.searchViewOpenRef.current,
+        availableActions: WATCHMAN_OPERATOR_ACTIONS,
+      }),
+      openChat: pageNav.onOpenChat,
+      openWorkspace: pageNav.showWorkspace,
+      openNotes: pageNav.onOpenNotes,
+      openMemory: pageNav.onOpenMemory,
+      openNetwork: pageNav.onOpenNetwork,
+      openInbox: pageNav.onOpenInbox,
+      openSearch: pageNav.onOpenSearch,
+      openAutomations: pageNav.onOpenAutomations,
+      openDesign: pageNav.onOpenDesign,
+      openSettings: pageNav.openSettings,
+      toggleTerminal: tabAndSession.onToggleProjectTerminal,
+      openCommandPalette: pageNav.onOpenCommandPalette,
+      openSession: async (sessionId: string) => {
+        pageNav.showWorkspace();
+        await tabAndSession.onSelectHistorySession(sessionId);
+      },
+    });
+    return () => registerWatchmanOperatorUI(null);
+  }, [core, pageNav, tabAndSession]);
 
   return { ...listNav, actions };
 }

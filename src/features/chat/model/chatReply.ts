@@ -95,6 +95,16 @@ import {
   isIncuSessionActive,
   tryFastIncuPlan,
 } from "./incuClient";
+import {
+  OPTION_DISAMBIGUATION_PROMPT_RULE,
+  detectAndStoreAmbiguousRequest,
+  resolveOptionDisambiguationReply,
+} from "./optionDisambiguation";
+import {
+  incuTaskQueue,
+  splitCompoundIncuTasks,
+  tryHandleIncuQueueCommand,
+} from "./incuTaskQueue";
 import { computerUseVision, getComputerUseSpatialGroundingBlock } from "./computerUseVision";
 import { buildScopedAppNotesPrompt } from "./appNotes";
 import { normalizeAccentText } from "./accentNormalizer";
@@ -497,6 +507,7 @@ async function buildReplyPromptInput(params: {
   }
   const instructionParts = [
     baseInstructions,
+    OPTION_DISAMBIGUATION_PROMPT_RULE,
     computerUseQuiet ? COMPUTER_USE_QUIET_MODE_RULE : "",
     incuSessionLine,
     appScopedNotesBlock,
@@ -617,7 +628,110 @@ export async function produceReply(req: ReplyRequest, hooks: ReplyHooks, turn: R
   // Zero-LLM instant FIFO Computer-Use fast path (~50ms, 0 cloud tokens, 0 DNA questions):
   // executes chained browser/site/search/app/undo/organize commands sequentially and keeps
   // active browser + site context connected across turns.
+  // Voice/Chat Option A / Option B / Option C Disambiguation + Jarhead-Style Multi-Task Incu Queue:
+  // 0) 0-token queue controls ("what is in the queue?", "cancel task 2", "clear queue")
+  // 1) Resolve pending Option A/B/C reply (including spontaneous LLM-generated Option A/B/C choices)
+  // 2) Split & execute compound multi-task requests across screen + background lanes
+  // 3) Detect single-task multi-asset ambiguity (e.g. Chrome open + Watchman available for a Twitter/X post or URL)
   if (req.scope.chatWindow) {
+    const rawUserMsg = req.text || req.asked;
+    const chatKey = req.chatId || "default";
+
+    const queueCmd = await tryHandleIncuQueueCommand(rawUserMsg);
+    if (queueCmd.matched) {
+      turn.streamed = queueCmd.reply;
+      for (const t of queueCmd.toolsUsed) {
+        if (!turn.toolsUsed.includes(t)) turn.toolsUsed.push(t);
+      }
+      turn.parts.push({ label: "Incu Multi-Task Queue · Instant (0 tokens)", note: queueCmd.toolsUsed.join(", ") });
+      hooks.onText(queueCmd.reply);
+      return rememberAssistantReply(req.chatId, queueCmd.reply);
+    }
+
+    const resolvedChoice = await resolveOptionDisambiguationReply({
+      chatId: chatKey,
+      userText: rawUserMsg,
+      lastAssistantText: findLastAssistantReply(req.history, req.chatId) ?? undefined,
+    });
+    if (resolvedChoice.kind === "cancelled") {
+      turn.streamed = resolvedChoice.reply;
+      turn.parts.push({ label: "Option disambiguation · Cancelled (0 tokens)", note: "User cancelled" });
+      hooks.onText(resolvedChoice.reply);
+      return rememberAssistantReply(req.chatId, resolvedChoice.reply);
+    }
+    if (resolvedChoice.kind === "executed") {
+      turn.streamed = resolvedChoice.reply;
+      for (const t of resolvedChoice.toolsUsed) {
+        if (!turn.toolsUsed.includes(t)) turn.toolsUsed.push(t);
+      }
+      turn.parts.push({
+        label: `Selected Option ${resolvedChoice.chosenLetter} · Instant (0 tokens)`,
+        note: resolvedChoice.toolsUsed.join(", "),
+      });
+      hooks.onText(resolvedChoice.reply);
+      return rememberAssistantReply(req.chatId, resolvedChoice.reply);
+    }
+    if (resolvedChoice.kind === "clarified") {
+      turn.parts.push({
+        label: `Resolved Option ${resolvedChoice.chosenLetter}`,
+        note: resolvedChoice.chosenLabel,
+      });
+      req = {
+        ...req,
+        text: resolvedChoice.clarifiedPrompt,
+        asked: resolvedChoice.clarifiedPrompt,
+      };
+    } else {
+      const clauses = splitCompoundIncuTasks(rawUserMsg);
+      if (clauses.length >= 2) {
+        const queued = incuTaskQueue.enqueueClauses(clauses);
+        const batch = await incuTaskQueue.runBatch({ chatId: chatKey, tasks: queued });
+        for (const t of batch.toolsUsed) {
+          if (!turn.toolsUsed.includes(t)) turn.toolsUsed.push(t);
+        }
+        if (batch.waitingChoice || batch.remainingForLlm.length === 0) {
+          const replyText = batch.summaryReply || "Completed queued tasks.";
+          turn.streamed = replyText;
+          turn.parts.push({
+            label: `Incu Multi-Task Queue · ${batch.completed.length}/${queued.length} done (0 tokens)`,
+            note: batch.toolsUsed.join(", ") || "Multi-task queue",
+          });
+          hooks.onText(replyText);
+          return rememberAssistantReply(req.chatId, replyText);
+        }
+        // Fast steps already ran; hand ONLY the remaining complex queued step(s) to the LLM with carried context!
+        const doneContext = batch.completed.length
+          ? `Already completed earlier queued steps (do NOT repeat them):\n${batch.completed.map((t) => `- #${t.index}: ${t.name} (${t.reply ?? "done"})`).join("\n")}\n\n`
+          : "";
+        const pendingContext = batch.remainingForLlm
+          .map(
+            (t) =>
+              `- #${t.index}: ${t.rawText}${t.inheritedBrowser ? ` [use browser="${t.inheritedBrowser}"]` : ""}`,
+          )
+          .join("\n");
+        const handoff = `${doneContext}Execute the remaining queued task(s) in order:\n${pendingContext}`;
+        turn.parts.push({
+          label: `Incu Multi-Task Queue · ${batch.completed.length} instant, ${batch.remainingForLlm.length} handed to AI`,
+          note: batch.toolsUsed.join(", ") || "Multi-task queue",
+        });
+        req = { ...req, text: handoff, asked: handoff };
+      } else {
+        const ambiguous = detectAndStoreAmbiguousRequest({
+          chatId: chatKey,
+          userText: rawUserMsg,
+        });
+        if (ambiguous) {
+          turn.streamed = ambiguous.reply;
+          turn.parts.push({
+            label: "Clarifying options (Option A / B / C · 0 tokens)",
+            note: `${ambiguous.pending.options.length} choices`,
+          });
+          hooks.onText(ambiguous.reply);
+          return rememberAssistantReply(req.chatId, ambiguous.reply);
+        }
+      }
+    }
+
     const fastIncu = await tryFastIncuPlan(req.text || req.asked);
     if (fastIncu.matched) {
       turn.streamed = fastIncu.reply;

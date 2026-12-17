@@ -147,13 +147,14 @@ const ACTIONS: [&str; 19] = [
     "kill_job",
     "reap_zombies",
 ];
-const APP_ACTIONS: [&str; 13] = [
+const APP_ACTIONS: [&str; 23] = [
     "models.list",
     "sessions.list",
     "sessions.read",
     "sessions.send",
     "sessions.draft",
     "sessions.start",
+    "sessions.open",
     "worktrees.list",
     "worktrees.create",
     "folders.list",
@@ -161,6 +162,15 @@ const APP_ACTIONS: [&str; 13] = [
     "notes.list",
     "notes.read",
     "notes.write",
+    "notes.open",
+    "notes.create_explainer",
+    "notes.surgical_edit",
+    "notes.revisions",
+    "notes.restore_revision",
+    "app.state",
+    "app.navigate",
+    "graph.open",
+    "whiteboard.open",
 ];
 /// Watchman's terminal and browser, which every Watchman-run agent may use
 /// without /operator (owner Ravi, 2026-10-24). `control.rs` request_grant lets
@@ -563,6 +573,19 @@ In a thread enabled by /operator:
                   Or use "newFolderName":"Research" to create a folder.
   notes.list     {"limit":30,"offset":0}  Titles and short previews only.
   notes.read     {"id":"..."}  Full body of one note.
+  notes.open     {"id":"...","query":"..."}  Open a note/page in Watchman Notes UI.
+  notes.create_explainer {"title":"...","body":"...","tags":["explainer"]}
+                  Create & open an Interactive Explainer Page.
+  notes.surgical_edit {"id":"...","instruction":"...","sectionId":"...","replacement":"...","forceLocal":false}
+                  Edit ONLY one section/panel of a document via Haru's surgical guard (0 untouched sections changed).
+  notes.revisions {"id":"..."}  List saved revision snapshots of a note.
+  notes.restore_revision {"id":"...","revisionId":"..."}  Restore a note revision safely.
+  sessions.open  {"sessionId":"..."}  Switch Watchman UI to a coding session.
+  app.state      {}  Inspect Watchman's current active surface, project, and available Operator actions.
+  app.navigate   {"surface":"chat|sessions|notes|memory|graph|whiteboard|team|live|inbox|search|automations|design|settings|browser|terminal","section":"...","url":"..."}
+                  Navigate Watchman's UI directly to any surface or Settings section.
+  graph.open     {"layout":"radial|layered|3d|force","query":"..."}  Open Watchman Memory Graph v2.
+  whiteboard.open {"url":"..."}  Open Watchman Whiteboard.
   notes.write    {"title":"Plan","body":"Markdown","tags":["work"]}
                   Create a note linked to this session and project. Omit title
                   to derive it from the body. Use {"id":"...","body":"..."}

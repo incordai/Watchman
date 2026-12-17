@@ -302,6 +302,10 @@ pub(crate) fn ensure_running(app: &AppHandle) -> Result<IncuStatus, String> {
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(stderr_cfg);
+    if let Some((endpoint, token)) = crate::control::issue_incu_operator_grant(app) {
+        cmd.env("WATCHMAN_CONTROL_ENDPOINT", endpoint)
+            .env("WATCHMAN_CONTROL_TOKEN", token);
+    }
     crate::hide_window_console(&mut cmd);
 
     let mut child = cmd

@@ -3,7 +3,7 @@
 //
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { OverlayNav } from "../../../app/shell/TitleBar";
 import { WindowControls } from "../../../app/shell/WindowControls";
 import { useLockOverscroll } from "../../../shared/hooks/useLockOverscroll";
@@ -24,6 +24,16 @@ type Props = {
 // Survives closing and reopening Memory within one run, like Automations'
 // selection does.
 let rememberedPage: MemoryPageId = "overview";
+
+const MEMORY_OPEN_TAB_EVENT = "watchman:memory-open-tab";
+
+/** Switch MemoryView to a specific tab (e.g. "graph") even if MemoryView is not yet mounted. */
+export function requestMemoryPage(id: MemoryPageId): void {
+  rememberedPage = id;
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new CustomEvent<MemoryPageId>(MEMORY_OPEN_TAB_EVENT, { detail: id }));
+  }
+}
 
 export function MemoryView({
   besideRail = false,
@@ -48,6 +58,19 @@ export function MemoryView({
     setPageId(id);
     split.showDetail();
   };
+
+  useEffect(() => {
+    const onOpenTab = (event: Event) => {
+      const next = (event as CustomEvent<MemoryPageId>).detail;
+      if (next && MEMORY_PAGES.some((entry) => entry.id === next)) {
+        rememberedPage = next;
+        setPageId(next);
+        split.showDetail();
+      }
+    };
+    window.addEventListener(MEMORY_OPEN_TAB_EVENT, onOpenTab);
+    return () => window.removeEventListener(MEMORY_OPEN_TAB_EVENT, onOpenTab);
+  }, [split]);
 
   return (
     <div

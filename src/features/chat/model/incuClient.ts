@@ -17,6 +17,17 @@ import { invoke } from "@tauri-apps/api/core";
 import { isWebClient } from "../../../platform/web/mode";
 import { openInBrowserTab } from "../../browser/model/browserTabs";
 import { loadOpenLinksInWatchman } from "../../settings/model/displayPrefs";
+import {
+  WATCHMAN_OPERATOR_ACTIONS,
+  createExplainerPageViaOperator,
+  getWatchmanOperatorUI,
+  navigateWatchmanSurface,
+  normalizeWatchmanSurface,
+  openNoteInWatchmanUI,
+  restoreNoteRevisionViaOperator,
+  surgicalEditNoteViaOperator,
+} from "../../agent-app/model/watchmanOperatorBridge";
+import { listNoteRevisions } from "../../notes/model/noteRevisions";
 import { normalizeAccentText } from "./accentNormalizer";
 import {
   computerUseVision,
@@ -704,6 +715,177 @@ const WATCHMAN_OPERATOR_BROWSER_TOOLS = new Set([
   "browser_close",
 ]);
 
+const WATCHMAN_OPERATOR_APP_TOOLS = new Set([
+  "watchman_operator",
+  "watchman_navigate",
+  "watchman_state",
+  "watchman_open_note",
+  "watchman_create_explainer",
+  "watchman_surgical_edit",
+  "watchman_open_graph",
+  "watchman_open_whiteboard",
+  "watchman_open_settings",
+]);
+
+function resolveWatchmanAppOpenTarget(rawName: unknown): { surface: string; section?: string } | null {
+  const clean = typeof rawName === "string" ? rawName.trim().toLowerCase() : "";
+  if (!clean || isWatchmanBrowserTarget(clean)) return null;
+  if (clean === "watchman" || clean === "watchman app") {
+    return { surface: "workspace" };
+  }
+  const m = /^watchman\s+(.+)$/i.exec(clean);
+  if (!m) return null;
+  const sub = m[1].trim();
+  const normalized = normalizeWatchmanSurface(sub);
+  if (normalized) return { surface: normalized };
+  if (/^settings?\b/.test(sub)) {
+    const section = sub.replace(/^settings?\s*/i, "").trim() || undefined;
+    return { surface: "settings", section };
+  }
+  return null;
+}
+
+async function runWatchmanAppOperatorTool(
+  tool: string,
+  args: Record<string, unknown>,
+): Promise<{ ok: boolean; text: string; raw: IncuCallResponse }> {
+  const makeOk = (payload: unknown): { ok: boolean; text: string; raw: IncuCallResponse } => {
+    const text = typeof payload === "string" ? payload : JSON.stringify(payload);
+    return { ok: true, text, raw: { ok: true, content: [{ type: "text", text }] } };
+  };
+  const makeErr = (msg: string): { ok: boolean; text: string; raw: IncuCallResponse } => ({
+    ok: false,
+    text: msg,
+    raw: { ok: false, isError: true, error: msg },
+  });
+
+  try {
+    // Normalize shortcut tool names into canonical Watchman Operator `(action, input)`
+    let action = tool === "watchman_operator" ? String(args.action ?? "").trim() : "";
+    let input: Record<string, unknown> =
+      args.input && typeof args.input === "object" && !Array.isArray(args.input)
+        ? (args.input as Record<string, unknown>)
+        : args;
+
+    if (!action) {
+      if (tool === "watchman_navigate") action = "app.navigate";
+      else if (tool === "watchman_state") action = "app.state";
+      else if (tool === "watchman_open_note") action = "notes.open";
+      else if (tool === "watchman_create_explainer") action = "notes.create_explainer";
+      else if (tool === "watchman_surgical_edit") action = "notes.surgical_edit";
+      else if (tool === "watchman_open_graph") action = "graph.open";
+      else if (tool === "watchman_open_whiteboard") action = "whiteboard.open";
+      else if (tool === "watchman_open_settings") {
+        action = "app.navigate";
+        input = { surface: "settings", section: args.section };
+      }
+    }
+
+    switch (action) {
+      case "app.state": {
+        const ui = getWatchmanOperatorUI();
+        return makeOk(
+          ui
+            ? ui.getState()
+            : { activeSurface: "unknown", availableActions: WATCHMAN_OPERATOR_ACTIONS },
+        );
+      }
+      case "app.navigate": {
+        const surface = String(input.surface ?? input.page ?? input.target ?? "").trim();
+        if (!surface) return makeErr("app.navigate requires surface");
+        const res = await navigateWatchmanSurface({
+          surface,
+          section: typeof input.section === "string" ? input.section : undefined,
+          url: typeof input.url === "string" ? input.url : undefined,
+          layout: typeof input.layout === "string" ? input.layout : undefined,
+          query: typeof input.query === "string" ? input.query : undefined,
+        });
+        return makeOk(res);
+      }
+      case "graph.open": {
+        const res = await navigateWatchmanSurface({
+          surface: "graph",
+          layout: typeof input.layout === "string" ? input.layout : undefined,
+          query: typeof input.query === "string" ? input.query : undefined,
+        });
+        return makeOk(res);
+      }
+      case "whiteboard.open": {
+        const res = await navigateWatchmanSurface({
+          surface: "whiteboard",
+          url: typeof input.url === "string" ? input.url : undefined,
+        });
+        return makeOk(res);
+      }
+      case "sessions.open": {
+        const sessionId = String(input.sessionId ?? input.session_id ?? "").trim();
+        if (!sessionId) return makeErr("sessions.open requires sessionId");
+        const ui = getWatchmanOperatorUI();
+        if (!ui) return makeErr("Watchman UI navigation bridge is not mounted.");
+        await ui.openSession(sessionId);
+        return makeOk({ ok: true, sessionId });
+      }
+      case "notes.open": {
+        const res = await openNoteInWatchmanUI({
+          id: typeof input.id === "string" ? input.id : undefined,
+          query: typeof input.query === "string" ? input.query : undefined,
+        });
+        return makeOk(res);
+      }
+      case "notes.create_explainer": {
+        const res = await createExplainerPageViaOperator({
+          title: typeof input.title === "string" ? input.title : undefined,
+          body: typeof input.body === "string" ? input.body : undefined,
+          tags: Array.isArray(input.tags)
+            ? input.tags.filter((t): t is string => typeof t === "string")
+            : undefined,
+        });
+        return makeOk(res);
+      }
+      case "notes.surgical_edit": {
+        const id = String(input.id ?? "").trim();
+        if (!id) return makeErr("notes.surgical_edit requires id");
+        const res = await surgicalEditNoteViaOperator({
+          id,
+          instruction: typeof input.instruction === "string" ? input.instruction : undefined,
+          sectionId:
+            typeof input.sectionId === "string"
+              ? input.sectionId
+              : typeof input.section_id === "string"
+                ? input.section_id
+                : undefined,
+          replacement: typeof input.replacement === "string" ? input.replacement : undefined,
+          forceLocal: input.forceLocal === true || input.force_local === true,
+        });
+        return makeOk(res);
+      }
+      case "notes.revisions": {
+        const id = String(input.id ?? "").trim();
+        if (!id) return makeErr("notes.revisions requires id");
+        const revisions = listNoteRevisions(id).map((r) => ({
+          id: r.id,
+          savedAt: r.savedAt,
+          title: r.title,
+          label: r.label,
+        }));
+        return makeOk({ id, count: revisions.length, revisions });
+      }
+      case "notes.restore_revision": {
+        const id = String(input.id ?? "").trim();
+        const revisionId = String(input.revisionId ?? input.revision_id ?? "").trim();
+        if (!id || !revisionId) return makeErr("notes.restore_revision requires id and revisionId");
+        const res = await restoreNoteRevisionViaOperator({ id, revisionId });
+        return makeOk(res);
+      }
+      default:
+        // Forward any remaining Watchman Operator actions (sessions.*, worktrees.*, folders.*, models.*) to incu's native watchman_operator bridge.
+        return invokeIncuRaw("watchman_operator", { action, input });
+    }
+  } catch (err) {
+    return makeErr(err instanceof Error ? err.message : String(err));
+  }
+}
+
 async function resolveWatchmanBrowserTabId(
   driver: WatchmanBrowserOperatorDriver,
   explicitTab?: unknown,
@@ -987,9 +1169,22 @@ async function callIncuToolRaw(
     );
   }
 
+  // Direct Watchman App Operator Mode tools (navigate Watchman surfaces, Explainer Pages, Haru surgical edits, Memory Graph v2, Whiteboard, Revision History)
+  if (WATCHMAN_OPERATOR_APP_TOOLS.has(tool)) {
+    return runWatchmanAppOperatorTool(tool, effectiveArgs);
+  }
+
   // Direct Watchman Browser Operator Mode tools (DOM read/click/type/navigate/tabs inside Watchman's own browser)
   if (WATCHMAN_OPERATOR_BROWSER_TOOLS.has(tool)) {
     return runWatchmanBrowserOperatorTool(tool, effectiveArgs);
+  }
+
+  // Opening Watchman surfaces ("open Watchman settings", "open Watchman notes", "open Watchman graph") routes directly to Watchman Operator!
+  if (tool === "open_app") {
+    const wmTarget = resolveWatchmanAppOpenTarget(effectiveArgs.name);
+    if (wmTarget) {
+      return runWatchmanAppOperatorTool("watchman_navigate", wmTarget);
+    }
   }
 
   // Opening Watchman's own built-in browser ("open Watchman browser") routes directly into Watchman Browser tabs!
@@ -1802,7 +1997,23 @@ export async function tryFastIncuPlan(raw: string): Promise<FastIncuResult> {
     return { matched: true, ok: true, reply: "Stopped computer use.", toolsUsed: ["incu.stop"] };
   }
 
-  // 1a. 0-ms Instant local navigation grammar (scroll, page scroll, again, a little more, next/prev tab, zoom, press chord, literal type)
+  // 1a. Watchman App Operator instant voice/chat commands ("open Watchman settings", "open Memory Graph", "open Watchman notes", "open Hang Live", "open Whiteboard")
+  const wmNavMatch =
+    /^(?:please\s+)?(?:open|go\s+to|switch\s+to|show)\s+(?:watchman\s+)?(settings|memory\s+graph|knowledge\s+graph|whiteboard|hang\s+live|team\s+chat|automations|watchman\s+notes|watchman\s+pages|watchman\s+inbox|watchman\s+memory|watchman\s+chat)(?:\s+in\s+watchman)?[.!?]*$/i.exec(
+      norm,
+    );
+  if (wmNavMatch && getWatchmanOperatorUI()) {
+    const rawTarget = wmNavMatch[1].replace(/^watchman\s+/i, "").trim();
+    const res = await runWatchmanAppOperatorTool("watchman_navigate", { surface: rawTarget });
+    return {
+      matched: true,
+      ok: res.ok,
+      reply: res.ok ? `Opened ${rawTarget} in Watchman.` : res.text,
+      toolsUsed: ["watchman.operator.navigate"],
+    };
+  }
+
+  // 1b. 0-ms Instant local navigation grammar (scroll, page scroll, again, a little more, next/prev tab, zoom, press chord, literal type)
   const instant = matchInstantCommand(norm);
   if (instant) {
     const res = await callIncuTool(instant.tool, instant.arguments);

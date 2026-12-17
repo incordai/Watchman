@@ -205,6 +205,7 @@ export interface WatchmanActionCall {
     | "watchman_browser_read"
     | "watchman_browser_act"
     | "watchman_browser_tabs"
+    | "watchman_operator"
     | "computer_clipboard_set"
     | "computer_file_open"
     | "computer_file_write"
@@ -1316,6 +1317,9 @@ export async function fetchPersonalContextWithData(
       '{"tool":"watchman_browser_read","args":{}}',
       '{"tool":"watchman_browser_act","args":{"action":"click","text":"Sign in"}}',
       '{"tool":"watchman_browser_tabs","args":{}}',
+      '{"tool":"watchman_operator","args":{"action":"app.navigate","input":{"surface":"graph"}}}',
+      '{"tool":"watchman_operator","args":{"action":"notes.create_explainer","input":{"title":"System Architecture"}}}',
+      '{"tool":"watchman_operator","args":{"action":"notes.surgical_edit","input":{"id":"<noteId>","instruction":"Update only the Auth section to mention refresh rotation"}}}',
       '{"tool":"computer_social_post","args":{"platform":"x","text":"<REQUIRED non-empty drafted post caption — gather context/memory first and write a real post with #hashtags, NEVER leave text blank!>","image_path":"Desktop/chart.png","browser":"Brave Browser"}}',
       '{"tool":"computer_clipboard_set","args":{"text":"<text to copy>"}}',
       '{"tool":"computer_file_open","args":{"path":"Documents/proposal.pdf"}}',
@@ -1744,6 +1748,7 @@ const ALLOWED_ACTIONS = new Set<WatchmanActionCall["tool"]>([
   "watchman_browser_read",
   "watchman_browser_act",
   "watchman_browser_tabs",
+  "watchman_operator",
   "computer_clipboard_set",
   "computer_file_open",
   "computer_file_write",
@@ -2080,6 +2085,9 @@ export async function runWatchmanActionCalls(
         if (!res.ok) throw new Error(res.text);
       } else if (call.tool === "watchman_browser_tabs") {
         const res = await callIncuTool("watchman_browser_tabs", call.args);
+        if (!res.ok) throw new Error(res.text);
+      } else if (call.tool === "watchman_operator") {
+        const res = await callIncuTool("watchman_operator", call.args);
         if (!res.ok) throw new Error(res.text);
       } else if (call.tool === "computer_clipboard_set") {
         const text = String(call.args.text ?? "");

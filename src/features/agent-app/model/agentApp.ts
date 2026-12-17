@@ -36,7 +36,17 @@ import type { Worktree, Worktrees } from "../../source-control/model/worktrees";
 import { pathKey } from "../../../shared/lib/paths";
 import type { SplitDir } from "../../workspace/model/layout";
 import { consumeOperatorCommand } from "../../sessions/model/operatorCommand";
+import { listNoteRevisions } from "../../notes/model/noteRevisions";
 import { sessionConversationPage } from "./sessionConversation";
+import {
+  WATCHMAN_OPERATOR_ACTIONS,
+  createExplainerPageViaOperator,
+  getWatchmanOperatorUI,
+  navigateWatchmanSurface,
+  openNoteInWatchmanUI,
+  restoreNoteRevisionViaOperator,
+  surgicalEditNoteViaOperator,
+} from "./watchmanOperatorBridge";
 
 export type AppSessionListing = {
   id: string;
@@ -113,6 +123,16 @@ const FIELDS = new Map<string, readonly string[]>([
   ["notes.list", ["limit", "offset"]],
   ["notes.read", ["id"]],
   ["notes.write", ["id", "title", "body", "tags"]],
+  ["notes.open", ["id", "query"]],
+  ["notes.create_explainer", ["title", "body", "tags"]],
+  ["notes.surgical_edit", ["id", "instruction", "sectionId", "replacement", "forceLocal"]],
+  ["notes.revisions", ["id"]],
+  ["notes.restore_revision", ["id", "revisionId"]],
+  ["sessions.open", ["sessionId"]],
+  ["app.state", []],
+  ["app.navigate", ["surface", "section", "url", "layout", "query"]],
+  ["graph.open", ["layout", "query"]],
+  ["whiteboard.open", ["url", "board"]],
 ]);
 
 function fields(action: string, input: Record<string, unknown>) {
@@ -535,6 +555,91 @@ export async function handleAgentApp(
         sourceSessionId: source.id,
         ...(looksLikeProject(source.cwd) ? { sourceCwd: source.cwd } : {}),
       });
+    }
+    case "app.state": {
+      const ui = getWatchmanOperatorUI();
+      if (!ui) {
+        return {
+          activeSurface: "unknown",
+          projectCwd: source.cwd,
+          openSessionsCount: 0,
+          availableActions: WATCHMAN_OPERATOR_ACTIONS,
+        };
+      }
+      return ui.getState();
+    }
+    case "app.navigate": {
+      const surface = requiredString(input.surface, "surface", 64);
+      const section = optionalString(input.section, "section", 64);
+      const url = optionalString(input.url, "url", 2048);
+      const layout = optionalString(input.layout, "layout", 32);
+      const query = optionalString(input.query, "query", 256);
+      return navigateWatchmanSurface({ surface, section, url, layout, query });
+    }
+    case "sessions.open": {
+      const sessionId = requiredString(input.sessionId, "sessionId", 256);
+      const ui = getWatchmanOperatorUI();
+      if (!ui) throw new Error("Watchman UI navigation bridge is not mounted.");
+      await ui.openSession(sessionId);
+      return { ok: true, sessionId };
+    }
+    case "notes.open": {
+      const id = optionalString(input.id, "id", 256);
+      const query = optionalString(input.query, "query", 256);
+      return openNoteInWatchmanUI({ id, query });
+    }
+    case "notes.create_explainer": {
+      const title = optionalString(input.title, "title", 200);
+      const body = input.body === undefined ? undefined : noteBody(input.body);
+      const tags = input.tags === undefined ? undefined : noteTags(input.tags);
+      return createExplainerPageViaOperator({
+        title,
+        body,
+        tags,
+        ...(looksLikeProject(source.cwd) ? { cwd: source.cwd } : {}),
+      });
+    }
+    case "notes.surgical_edit": {
+      const id = requiredString(input.id, "id", 256);
+      const instruction = optionalString(input.instruction, "instruction", 4000);
+      const sectionId = optionalString(input.sectionId, "sectionId", 128);
+      const replacement =
+        input.replacement === undefined ? undefined : noteBody(input.replacement);
+      if (input.forceLocal !== undefined && typeof input.forceLocal !== "boolean") {
+        throw new Error("forceLocal must be a boolean");
+      }
+      return surgicalEditNoteViaOperator({
+        id,
+        instruction,
+        sectionId,
+        replacement,
+        forceLocal: input.forceLocal === true,
+      });
+    }
+    case "notes.revisions": {
+      const id = requiredString(input.id, "id", 256);
+      const revisions = listNoteRevisions(id).map((r) => ({
+        id: r.id,
+        savedAt: r.savedAt,
+        title: r.title,
+        label: r.label,
+        chars: r.body.length,
+      }));
+      return { id, count: revisions.length, revisions };
+    }
+    case "notes.restore_revision": {
+      const id = requiredString(input.id, "id", 256);
+      const revisionId = requiredString(input.revisionId, "revisionId", 128);
+      return restoreNoteRevisionViaOperator({ id, revisionId });
+    }
+    case "graph.open": {
+      const layout = optionalString(input.layout, "layout", 32);
+      const query = optionalString(input.query, "query", 256);
+      return navigateWatchmanSurface({ surface: "graph", layout, query });
+    }
+    case "whiteboard.open": {
+      const url = optionalString(input.url, "url", 2048);
+      return navigateWatchmanSurface({ surface: "whiteboard", url });
     }
   }
 }

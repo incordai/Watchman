@@ -1,0 +1,472 @@
+// Copyright (c) 2026-2027 Incord Ai.
+// https://incord.ai
+//
+// SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
+/**
+ * Topic: Unified Watchman App Operator Bridge (UI Navigation + New Features + Incu Connection)
+ *
+ * Connects Watchman's live app surfaces and new capabilities to ALL Operator entry points:
+ *   1. Coding-session `/operator` CLI (`agentApp.ts` / `control.rs`)
+ *   2. `incu` binary loopback Operator grant (`__incu_operator__`)
+ *   3. `incuClient.ts` Watchman App Operator fast-path & `personalTools.ts` (`watchman_operator`)
+ *
+ * Covers:
+ *   - Surface navigation (`chat`, `sessions`, `notes`/`pages`, `memory`, `graph`, `whiteboard`,
+ *     `team`/`network`, `live`, `browser`, `inbox`, `search`, `automations`, `design`, `settings`, `terminal`)
+ *   - Interactive Explainer Pages (`notes.create_explainer`, `notes.open`)
+ *   - Haru Surgical Single-Section Document Editing (`notes.surgical_edit`)
+ *   - Note Revision History (`notes.revisions`, `notes.restore_revision`)
+ *   - Memory Graph v2 (`graph.open`)
+ *   - Whiteboard Multi-Board (`whiteboard.open`)
+ */
+
+import { invoke } from "@tauri-apps/api/core";
+import { NOTES_CHANGED_EVENT, getNote, loadNotes, upsertNote, type Note } from "../../notes";
+import { EXPLAINER_PAGE_TEMPLATE } from "../../notes/model/explainerPage";
+import { listNoteRevisions, recordNoteRevision } from "../../notes/model/noteRevisions";
+import {
+  applySurgicalSectionEdit,
+  haruSurgicalEditDocument,
+} from "../../notes/model/surgicalDocEdit";
+import { openInBrowserTab } from "../../browser/model/browserTabs";
+import { requestMemoryPage } from "../../memory/ui/MemoryView";
+import type { SettingsSectionId } from "../../settings/model/settings";
+
+export const WATCHMAN_SELECT_NOTE_EVENT = "watchman:select-note";
+export const WATCHMAN_OPEN_LIVE_EVENT = "watchman:open-live";
+export const INCU_OPERATOR_SESSION_ID = "__incu_operator__";
+
+export type WatchmanSurface =
+  | "chat"
+  | "sessions"
+  | "workspace"
+  | "projects"
+  | "notes"
+  | "pages"
+  | "memory"
+  | "graph"
+  | "whiteboard"
+  | "team"
+  | "network"
+  | "live"
+  | "inbox"
+  | "search"
+  | "automations"
+  | "design"
+  | "settings"
+  | "browser"
+  | "terminal"
+  | "command-palette";
+
+export interface WatchmanOperatorState {
+  activeSurface: string;
+  projectCwd: string;
+  openSessionsCount: number;
+  settingsOpen: boolean;
+  notesOpen: boolean;
+  memoryOpen: boolean;
+  chatOpen: boolean;
+  networkOpen: boolean;
+  inboxOpen: boolean;
+  automationsOpen: boolean;
+  designOpen: boolean;
+  searchOpen: boolean;
+  availableActions: readonly string[];
+}
+
+export interface WatchmanOperatorUI {
+  getState(): WatchmanOperatorState;
+  openChat(): void;
+  openWorkspace(): void;
+  openNotes(): void;
+  openMemory(): void;
+  openNetwork(): void;
+  openInbox(): void;
+  openSearch(): void;
+  openAutomations(): void;
+  openDesign(): void;
+  openSettings(section?: SettingsSectionId): void;
+  toggleTerminal(): void;
+  openCommandPalette(): void;
+  openSession(sessionId: string): Promise<void>;
+}
+
+export const WATCHMAN_OPERATOR_ACTIONS = [
+  "models.list",
+  "sessions.list",
+  "sessions.read",
+  "sessions.send",
+  "sessions.draft",
+  "sessions.start",
+  "sessions.open",
+  "worktrees.list",
+  "worktrees.create",
+  "folders.list",
+  "folders.move",
+  "notes.list",
+  "notes.read",
+  "notes.write",
+  "notes.open",
+  "notes.create_explainer",
+  "notes.surgical_edit",
+  "notes.revisions",
+  "notes.restore_revision",
+  "app.state",
+  "app.navigate",
+  "graph.open",
+  "whiteboard.open",
+] as const;
+
+let activeOperatorUI: WatchmanOperatorUI | null = null;
+
+export function registerWatchmanOperatorUI(ui: WatchmanOperatorUI | null): void {
+  activeOperatorUI = ui;
+}
+
+export function getWatchmanOperatorUI(): WatchmanOperatorUI | null {
+  return activeOperatorUI;
+}
+
+const SETTINGS_SECTIONS = new Set<string>([
+  "general",
+  "providers",
+  "appearance",
+  "voice",
+  "connectors",
+  "inbox",
+  "worktrees",
+  "companies",
+  "design",
+  "models",
+  "account",
+  "memory",
+  "security",
+  "privacy",
+  "devices",
+]);
+
+export function normalizeWatchmanSurface(raw: string): WatchmanSurface | null {
+  const s = raw.trim().toLowerCase().replace(/[_\s]+/g, "-");
+  if (!s) return null;
+  if (s === "chat" || s === "uma" || s === "assistant") return "chat";
+  if (s === "sessions" || s === "session" || s === "coding" || s === "code") return "sessions";
+  if (s === "workspace" || s === "home" || s === "main") return "workspace";
+  if (s === "projects" || s === "project") return "projects";
+  if (s === "notes" || s === "note" || s === "pages" || s === "page" || s === "docs" || s === "doc")
+    return "notes";
+  if (s === "graph" || s === "memory-graph" || s === "knowledge-graph") return "graph";
+  if (s === "memory" || s === "brain") return "memory";
+  if (s === "whiteboard" || s === "board" || s === "canvas") return "whiteboard";
+  if (s === "live" || s === "hang-live" || s === "hang" || s === "call" || s === "meeting")
+    return "live";
+  if (s === "team" || s === "team-chat" || s === "network" || s === "teams") return "network";
+  if (s === "inbox" || s === "mail" || s === "email") return "inbox";
+  if (s === "search" || s === "find") return "search";
+  if (s === "automations" || s === "automation" || s === "jobs" || s === "cron")
+    return "automations";
+  if (s === "design" || s === "studio") return "design";
+  if (s === "settings" || s === "setting" || s === "preferences" || s === "prefs")
+    return "settings";
+  if (s === "browser" || s === "watchman-browser" || s === "web") return "browser";
+  if (s === "terminal" || s === "shell") return "terminal";
+  if (s === "command-palette" || s === "commands" || s === "palette") return "command-palette";
+  return null;
+}
+
+export async function navigateWatchmanSurface(params: {
+  surface: string;
+  section?: string;
+  url?: string;
+  layout?: string;
+  query?: string;
+}): Promise<{ ok: boolean; surface: string; detail: string }> {
+  const ui = activeOperatorUI;
+  const surface = normalizeWatchmanSurface(params.surface);
+  if (!surface) {
+    throw new Error(
+      `Unknown Watchman surface "${params.surface}". Supported: chat, sessions, notes, memory, graph, whiteboard, team, live, inbox, search, automations, design, settings, browser, terminal.`,
+    );
+  }
+  if (!ui && surface !== "browser" && surface !== "whiteboard") {
+    throw new Error("Watchman UI navigation bridge is not mounted in this window.");
+  }
+
+  switch (surface) {
+    case "chat":
+      ui!.openChat();
+      return { ok: true, surface, detail: "Opened Watchman Chat." };
+    case "sessions":
+    case "workspace":
+    case "projects":
+      ui!.openWorkspace();
+      return { ok: true, surface, detail: "Switched to Watchman coding workspace." };
+    case "notes":
+    case "pages":
+      ui!.openNotes();
+      return { ok: true, surface: "notes", detail: "Opened Watchman Pages & Notes." };
+    case "graph":
+      requestMemoryPage("graph");
+      ui!.openMemory();
+      if (typeof window !== "undefined" && (params.layout || params.query)) {
+        window.dispatchEvent(
+          new CustomEvent("watchman:graph-focus", {
+            detail: { layout: params.layout, query: params.query },
+          }),
+        );
+      }
+      return { ok: true, surface: "graph", detail: "Opened Watchman Memory Graph v2." };
+    case "memory":
+      ui!.openMemory();
+      return { ok: true, surface: "memory", detail: "Opened Watchman Memory." };
+    case "network":
+    case "team":
+      ui!.openNetwork();
+      return { ok: true, surface: "network", detail: "Opened Watchman Team & Network." };
+    case "live":
+      ui!.openNetwork();
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(new CustomEvent(WATCHMAN_OPEN_LIVE_EVENT));
+      }
+      return { ok: true, surface: "live", detail: "Opened Watchman Hang Live." };
+    case "inbox":
+      ui!.openInbox();
+      return { ok: true, surface: "inbox", detail: "Opened Watchman Inbox." };
+    case "search":
+      ui!.openSearch();
+      return { ok: true, surface: "search", detail: "Opened Watchman Search." };
+    case "automations":
+      ui!.openAutomations();
+      return { ok: true, surface: "automations", detail: "Opened Watchman Automations." };
+    case "design":
+      ui!.openDesign();
+      return { ok: true, surface: "design", detail: "Opened Watchman Design." };
+    case "settings": {
+      const sec = params.section?.trim().toLowerCase();
+      const validSec = sec && SETTINGS_SECTIONS.has(sec) ? (sec as SettingsSectionId) : undefined;
+      ui!.openSettings(validSec);
+      return {
+        ok: true,
+        surface: "settings",
+        detail: validSec ? `Opened Watchman Settings (${validSec}).` : "Opened Watchman Settings.",
+      };
+    }
+    case "terminal":
+      ui!.toggleTerminal();
+      return { ok: true, surface: "terminal", detail: "Toggled Watchman project terminal." };
+    case "command-palette":
+      ui!.openCommandPalette();
+      return { ok: true, surface: "command-palette", detail: "Opened Watchman Command Palette." };
+    case "browser": {
+      const targetUrl = params.url?.trim() || "https://google.com";
+      const tabId = await openInBrowserTab(targetUrl);
+      return {
+        ok: true,
+        surface: "browser",
+        detail: tabId
+          ? `Opened Watchman Browser tab (${tabId}) at ${targetUrl}.`
+          : `Opened ${targetUrl} in Watchman Browser.`,
+      };
+    }
+    case "whiteboard": {
+      let url = params.url?.trim();
+      if (!url) {
+        try {
+          const started = await invoke<string | { url?: string }>("whiteboard_open", {});
+          url = typeof started === "string" ? started : started?.url;
+        } catch {
+          // Fallback: if no dedicated Tauri whiteboard_open command exists, open the local board URL if known.
+          url = undefined;
+        }
+      }
+      if (url) {
+        await openInBrowserTab(url);
+        return { ok: true, surface: "whiteboard", detail: `Opened Watchman Whiteboard (${url}).` };
+      }
+      ui?.openChat();
+      return {
+        ok: true,
+        surface: "whiteboard",
+        detail: "Opened Watchman Chat ready for Whiteboard mode.",
+      };
+    }
+  }
+}
+
+export async function openNoteInWatchmanUI(params: {
+  id?: string;
+  query?: string;
+}): Promise<{ ok: boolean; note?: { id: string; title: string }; detail: string }> {
+  const ui = activeOperatorUI;
+  const notes = await loadNotes();
+  let target: Note | undefined;
+  if (params.id?.trim()) {
+    target = notes.find((n) => n.id === params.id!.trim());
+  }
+  if (!target && params.query?.trim()) {
+    const q = params.query.trim().toLowerCase();
+    target =
+      notes.find((n) => n.title.toLowerCase() === q) ??
+      notes.find((n) => n.title.toLowerCase().includes(q));
+  }
+  ui?.openNotes();
+  if (target && typeof window !== "undefined") {
+    window.dispatchEvent(
+      new CustomEvent(WATCHMAN_SELECT_NOTE_EVENT, { detail: { id: target.id } }),
+    );
+    return {
+      ok: true,
+      note: { id: target.id, title: target.title },
+      detail: `Opened note "${target.title}" in Watchman Pages & Notes.`,
+    };
+  }
+  return {
+    ok: true,
+    detail: params.id || params.query
+      ? "Opened Watchman Pages & Notes (exact note not found)."
+      : "Opened Watchman Pages & Notes.",
+  };
+}
+
+export async function createExplainerPageViaOperator(params: {
+  title?: string;
+  body?: string;
+  tags?: string[];
+  cwd?: string;
+}): Promise<{ ok: boolean; note: Note }> {
+  const title = params.title?.trim() || "System Explainer";
+  const body = params.body?.trim() || EXPLAINER_PAGE_TEMPLATE;
+  const tags =
+    Array.isArray(params.tags) && params.tags.length > 0
+      ? params.tags
+      : ["explainer", "page"];
+  const id = `explainer-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+  const saved = await upsertNote({
+    id,
+    title,
+    body,
+    tags,
+    ...(params.cwd ? { sourceCwd: params.cwd } : {}),
+  });
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new Event(NOTES_CHANGED_EVENT));
+    activeOperatorUI?.openNotes();
+    window.dispatchEvent(
+      new CustomEvent(WATCHMAN_SELECT_NOTE_EVENT, { detail: { id: saved.id } }),
+    );
+  }
+  return { ok: true, note: saved };
+}
+
+export async function surgicalEditNoteViaOperator(params: {
+  id: string;
+  instruction?: string;
+  sectionId?: string;
+  replacement?: string;
+  forceLocal?: boolean;
+}): Promise<Record<string, unknown>> {
+  const note = await getNote(params.id);
+  if (!note) {
+    throw new Error(`Note "${params.id}" not found.`);
+  }
+
+  // Path A: Direct surgical replacement/diff supplied -> splice & verify untouched sections immediately.
+  if (typeof params.replacement === "string" && params.replacement.trim()) {
+    const targetId = params.sectionId?.trim() || "sec-0";
+    const spliced = applySurgicalSectionEdit({
+      body: note.body,
+      sectionId: targetId,
+      replacement: params.replacement,
+    });
+    if (!spliced.ok) {
+      throw new Error(spliced.error ?? spliced.guard.reason ?? "Surgical guard rejected patch.");
+    }
+    recordNoteRevision(note.id, note.title, note.body, `Before operator patch (${spliced.guard.targetTitle})`);
+    const saved = await upsertNote({
+      id: note.id,
+      title: note.title,
+      body: spliced.nextBody,
+      tags: note.tags,
+    });
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(new Event(NOTES_CHANGED_EVENT));
+    }
+    return {
+      ok: true,
+      mode: "direct_splice",
+      noteId: saved.id,
+      title: saved.title,
+      guard: spliced.guard,
+    };
+  }
+
+  // Path B: Natural-language instruction -> Haru local scoper & $0 editor (with surgical escalation fallback).
+  const instruction = params.instruction?.trim();
+  if (!instruction) {
+    throw new Error("notes.surgical_edit requires either `instruction` or `replacement`.");
+  }
+  const res = await haruSurgicalEditDocument({
+    title: note.title,
+    body: note.body,
+    instruction,
+    explicitSectionId: params.sectionId?.trim() || undefined,
+    forceLocal: params.forceLocal === true,
+  });
+  if (!res.ok) {
+    throw new Error(res.reason ?? "Haru surgical edit failed.");
+  }
+  if (res.mode === "haru_local" && res.nextBody && res.guard) {
+    recordNoteRevision(note.id, note.title, note.body, `Before Haru edit (${res.targetTitle})`);
+    const saved = await upsertNote({
+      id: note.id,
+      title: note.title,
+      body: res.nextBody,
+      tags: note.tags,
+    });
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(new Event(NOTES_CHANGED_EVENT));
+    }
+    return {
+      ok: true,
+      mode: "haru_local",
+      noteId: saved.id,
+      title: saved.title,
+      targetSectionId: res.targetSectionId,
+      targetTitle: res.targetTitle,
+      guard: res.guard,
+      reason: res.reason,
+    };
+  }
+  return {
+    ok: true,
+    mode: "needs_escalation",
+    noteId: note.id,
+    title: note.title,
+    targetSectionId: res.targetSectionId,
+    targetTitle: res.targetTitle,
+    escalationPrompt: res.escalationPrompt,
+    reason: res.reason,
+  };
+}
+
+export async function restoreNoteRevisionViaOperator(params: {
+  id: string;
+  revisionId: string;
+}): Promise<{ ok: boolean; note: Note; restoredRevisionId: string }> {
+  const note = await getNote(params.id);
+  if (!note) throw new Error(`Note "${params.id}" not found.`);
+  const revs = listNoteRevisions(params.id);
+  const rev = revs.find((r) => r.id === params.revisionId);
+  if (!rev) throw new Error(`Revision "${params.revisionId}" not found for note "${params.id}".`);
+  recordNoteRevision(note.id, note.title, note.body, "Before operator restore");
+  const saved = await upsertNote({
+    id: note.id,
+    title: rev.title,
+    body: rev.body,
+    tags: note.tags,
+  });
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new Event(NOTES_CHANGED_EVENT));
+  }
+  return { ok: true, note: saved, restoredRevisionId: rev.id };
+}

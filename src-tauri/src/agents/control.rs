@@ -18,6 +18,8 @@ use serde_json::{json, Value};
 use tauri::{AppHandle, Emitter, Manager, State};
 
 const APP_TURN_INACTIVE: &str = "Watchman app access is inactive. Use /operator once in this thread to enable it, then call the CLI during an active agent turn. Retrying this request now will not enable access.";
+/// Persistent Watchman Operator grant identity for the supervised `incu` desktop agent.
+pub const INCU_OPERATOR_SESSION_ID: &str = "__incu_operator__";
 /// The agent tools (`control_cli.rs` TOOL_ACTIONS) need no /operator, only a
 /// turn of this session that is running now.
 const TOOL_TURN_INACTIVE: &str = "Watchman's terminal and browser work only during an active agent turn of a Watchman session. Retrying this request now will not enable access.";
@@ -249,6 +251,9 @@ fn request_grant(
     .cloned()
     .ok_or("Connection revoked or unauthorized")?;
     if namespace == "app" {
+        if grant.session == INCU_OPERATOR_SESSION_ID {
+            return Ok(grant);
+        }
         let tool = crate::control_cli::TOOL_ACTIONS.contains(&action);
         let worker = host.workers.contains_key(&grant.session);
         let turn = host
@@ -277,6 +282,7 @@ pub fn init(app: &AppHandle) -> Result<(), String> {
         inner: inner.clone(),
     });
     let app = app.clone();
+    let init_handle = app.clone();
     std::thread::spawn(move || {
         // Limit concurrent readers, including unauthenticated sockets.
         let (tx, rx) = mpsc::sync_channel::<TcpStream>(32);
@@ -298,7 +304,59 @@ pub fn init(app: &AppHandle) -> Result<(), String> {
             let _ = tx.try_send(stream);
         }
     });
+    let _ = issue_incu_operator_grant(&init_handle);
     Ok(())
+}
+
+fn incu_operator_bridge_file() -> Option<PathBuf> {
+    std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .map(|h| PathBuf::from(h).join(".incord").join("watchman-operator.json"))
+}
+
+fn write_incu_operator_bridge_file(endpoint: &str, token: &str) {
+    let Some(path) = incu_operator_bridge_file() else {
+        return;
+    };
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let payload = json!({
+        "endpoint": endpoint,
+        "token": token,
+        "pid": std::process::id(),
+    });
+    if let Ok(text) = serde_json::to_string_pretty(&payload) {
+        let _ = std::fs::write(&path, text);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
+        }
+    }
+}
+
+/// Issue (or reuse) a persistent loopback Watchman Operator grant for `incu`
+/// and publish it to `~/.incord/watchman-operator.json` (0600 on Unix) so both
+/// supervised `incu http` and external `incu serve` can operate Watchman natively.
+pub fn issue_incu_operator_grant(app: &AppHandle) -> Option<(String, String)> {
+    let host = app.try_state::<ControlHost>()?;
+    let window_label = app
+        .webview_windows()
+        .keys()
+        .next()
+        .cloned()
+        .unwrap_or_else(|| "main".to_string());
+    let mut inner = host.inner.lock().ok()?;
+    inner.prepare_app_grant(INCU_OPERATOR_SESSION_ID, &window_label, "");
+    let token = inner
+        .app_grants
+        .get(INCU_OPERATOR_SESSION_ID)
+        .map(|g| g.token.clone())?;
+    let endpoint = host.endpoint.clone();
+    drop(inner);
+    write_incu_operator_bridge_file(&endpoint, &token);
+    Some((endpoint, token))
 }
 
 fn serve(mut stream: TcpStream, app: &AppHandle, inner: &Arc<Mutex<Inner>>) {

@@ -131,6 +131,7 @@ export function formatIntakeEnvelope(
     "",
     INTAKE_JSON_MARKER,
     "// Pre-processed by Watchman/Haru intake. `original_message` is authoritative if it ever differs from `rewritten_request`.",
+    "// Option A/B/C Disambiguation Rule: If >= 2 valid targets/paths exist and guessing risks picking the wrong one, ask with crisp Option A / Option B [/ Option C] choices so the user can answer effortlessly by voice or text.",
     ...(surgicalRule ? [surgicalRule] : []),
     serialize(),
     INTAKE_JSON_END,

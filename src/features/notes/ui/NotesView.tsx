@@ -4,7 +4,7 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
 import { File } from "../../../shared/ui/icons";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { OverlayNav } from "../../../app/shell/TitleBar";
 import { WindowControls } from "../../../app/shell/WindowControls";
 import { usePhoneSplit } from "../../../app/mobile/phoneSplit";
@@ -52,6 +52,18 @@ export function NotesView({
   // out on arrival when no note is open.
   const split = usePhoneSplit(selectedId === null);
   useEscapeToClose(onClose);
+
+  useEffect(() => {
+    const onSelectNote = (event: Event) => {
+      const id = (event as CustomEvent<{ id?: string }>).detail?.id;
+      if (typeof id === "string" && id.trim()) {
+        setSelectedId(id.trim());
+        split.showDetail();
+      }
+    };
+    window.addEventListener("watchman:select-note", onSelectNote);
+    return () => window.removeEventListener("watchman:select-note", onSelectNote);
+  }, [setSelectedId, split]);
 
   const visible = useMemo(() => filterNotes(notes, query), [notes, query]);
 
