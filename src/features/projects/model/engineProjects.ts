@@ -221,6 +221,21 @@ function registerRemembered(folder: string): void {
 onProjectRemembered(registerRemembered);
 
 /**
+ * Strip a project's Proxy brief & Auditor folder in Inmem WITHOUT deleting its archived memory DB
+ * (used when the owner archives/removes a project from the sidebar so automations stop immediately).
+ */
+export async function removeEngineProjectAutomations(folder: string): Promise<void> {
+  const normalized = normalizeProjectPath(folder);
+  try {
+    await engineJson(ENGINE_API.registry.removeProject, {
+      json: { path: normalized, automations_only: true },
+    });
+  } catch {
+    // Engine offline or older build — local builtin setups are still cleaned.
+  }
+}
+
+/**
  * Permanently remove a project from the local Inmem engine by folder path:
  * retires it from the registry, releases all open DB locks, writes a max-compression
  * `.tar.zst` backup in `<data>/backups/removed-projects/`, and deletes its data folder

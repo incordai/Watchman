@@ -44,6 +44,8 @@ import {
 } from "../../features/projects/model/recents";
 import { forgetProjectLocation } from "../../features/projects/model/projectLocation";
 import { rebaseProjectData, removeProjectData } from "../../features/projects/model/projectData";
+import { removeEngineProjectAutomations } from "../../features/projects/model/engineProjects";
+import { forgetProjectBuiltinSetups } from "../../features/automations/model/builtinSetups";
 import type { ProjectTerminalDock as ProjectTerminal } from "../../features/projects/model/projectTerminal";
 import { loadProjectSidebarTab } from "../../features/settings/model/projectSidebarTab";
 import type { SidebarTabId } from "../../features/settings/model/appearance";
@@ -396,6 +398,12 @@ export function useProjectActions(input: ProjectActionsInput) {
             void forgetHarnessSession(id, session.id);
           }
         }
+        // Even on sidebar Remove (Archive), close & strip this project's Proxy and Auditor automations
+        // in Inmem immediately so removed projects never leave orphan Proxy/Auditor entries running!
+        forgetProjectBuiltinSetups(normalized);
+        void removeEngineProjectAutomations(normalized)
+          .catch(() => undefined)
+          .finally(() => forgetProjectBuiltinSetups(normalized));
       }
 
       let nextTabs = tabs.filter((tab) => !projectTabIds.has(tab.id));
