@@ -1,0 +1,1026 @@
+// Copyright (c) 2026-2027 Incord Ai.
+// https://incord.ai
+//
+// SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
+/**
+ * Topic: Module 2 — Unified Spatial Air-HUD Menu, Hierarchical Sub-Menus & Voice/Gesture Router
+ *
+ * Powers the floating icon menu overlay (matching the Spatial Air-HUD design) driven identically
+ * by BOTH MediaPipe hand pointing/pinch/dwell gestures AND voice commands ("show menu", "open items",
+ * "projects", "open x", "post", "search", "option A", "back", "close menu"):
+ *   - Root curved Left & Right icon arcs: Projects, Chat, Pages/Notes, YouTube, Spotify,
+ *     X (Twitter), GitHub, Gmail, Apple TV, Google Drive (+ user-customizable tiles).
+ *   - Drill-down Sub-Menus with Option A/B/C/D badges:
+ *       * Projects → dynamically lists every real project in Watchman's recent projects folder!
+ *       * X (Twitter) → Open X, Create Post, Search X, Notifications
+ *       * Chat → New Chat, Open Chat, Draft Document / Page, Hands-Free Voice
+ *       * Gmail → Open Gmail, Compose Email, Search Inbox, Unread
+ *       * Apple TV → Open Apple TV, Search New Movies (Visual A/B/C), Watch Now
+ *       * YouTube → Open YouTube, Search Videos, Subscriptions, Music
+ *       * Spotify → Open Spotify, Play/Pause, Next Track, Search
+ *       * GitHub → Open GitHub, Pull Requests, Notifications, Repositories
+ *       * Google Drive → Open Drive, Recent Files, New Doc, Search
+ *       * Pages & Notes → All Notes & Pages, New Explainer Page, Memory Graph, Whiteboard
+ */
+
+import { invoke } from "@tauri-apps/api/core";
+import { isWebClient } from "../../../platform/web/mode";
+import { appLog } from "../../../shared/appLog";
+import {
+  getWatchmanOperatorUI,
+  navigateWatchmanSurface,
+  type WatchmanSurface,
+} from "../../agent-app/model/watchmanOperatorBridge";
+import { openInBrowserTab } from "../../browser/model/browserTabs";
+import { loadRecents } from "../../projects/model/recents";
+
+export type SpatialTileKind = "site" | "app" | "surface" | "submenu" | "project" | "prompt" | "incu_key";
+export type SpatialRailSide = "left" | "right";
+
+export interface SpatialSubAction {
+  id: string;
+  label: string;
+  subtitle?: string;
+  /** Keywords matched when the user speaks this sub-menu item by voice. */
+  voiceAliases?: readonly string[];
+  kind: "site" | "app" | "surface" | "project" | "prompt" | "incu_key";
+  /** URL (`site`), app name (`app`), surface (`surface`), folder path (`project`), chat prompt (`prompt`), or media key (`incu_key`). */
+  target: string;
+  fallbackUrl?: string;
+}
+
+export interface SpatialTile {
+  id: string;
+  label: string;
+  kind: SpatialTileKind;
+  /** Primary target when opened directly (or fallback if no sub-menu). */
+  target: string;
+  fallbackUrl?: string;
+  /** Voice keywords that match this root tile when the menu is open (e.g. "twitter", "x", "projects"). */
+  voiceAliases?: readonly string[];
+  /** Static sub-menu actions (or `"dynamic:projects"` for live Watchman project list). */
+  subActions?: readonly SpatialSubAction[];
+  dynamicSubmenu?: "projects";
+  glyph:
+    | "projects"
+    | "x"
+    | "chatgpt"
+    | "youtube"
+    | "spotify"
+    | "github"
+    | "gmail"
+    | "appletv"
+    | "drive"
+    | "notes"
+    | "graph"
+    | "whiteboard"
+    | "sessions"
+    | "chat"
+    | "claude"
+    | "brave"
+    | "slack"
+    | "terminal"
+    | "custom";
+  bg: string;
+  fg: string;
+  badgeDot?: string;
+}
+
+export const WATCHMAN_SPATIAL_CHAT_PROMPT_EVENT = "watchman:spatial-chat-prompt";
+
+export const BUILTIN_SPATIAL_TILES: readonly SpatialTile[] = [
+  // Left Arc defaults: Projects, Chat, X, YouTube, Spotify
+  {
+    id: "projects",
+    label: "Projects",
+    kind: "submenu",
+    target: "projects",
+    voiceAliases: ["project", "projects", "workspace", "workspaces", "folders", "code"],
+    dynamicSubmenu: "projects",
+    glyph: "projects",
+    bg: "linear-gradient(145deg, #2563EB, #1D4ED8)",
+    fg: "#FFFFFF",
+  },
+  {
+    id: "chat",
+    label: "Chat",
+    kind: "submenu",
+    target: "chat",
+    voiceAliases: ["chat", "uma", "uma chat", "assistant", "ai chat"],
+    subActions: [
+      {
+        id: "chat-open",
+        label: "Open Uma Chat",
+        subtitle: "Continue your current conversation",
+        voiceAliases: ["open", "open chat", "continue"],
+        kind: "surface",
+        target: "chat",
+      },
+      {
+        id: "chat-doc",
+        label: "Draft a Document / Page",
+        subtitle: "Create an interactive Watchman explainer page",
+        voiceAliases: ["draft", "document", "page", "write doc"],
+        kind: "prompt",
+        target: "Draft a structured explainer document for me. Ask me the topic first.",
+      },
+      {
+        id: "chat-notes",
+        label: "Notes & Pages",
+        subtitle: "Browse saved docs & revisions",
+        voiceAliases: ["notes", "pages"],
+        kind: "surface",
+        target: "notes",
+      },
+      {
+        id: "chat-graph",
+        label: "Memory Graph",
+        subtitle: "Visual knowledge graph & architecture",
+        voiceAliases: ["graph", "memory", "memory graph"],
+        kind: "surface",
+        target: "graph",
+      },
+      {
+        id: "chat-whiteboard",
+        label: "Whiteboard",
+        subtitle: "Visual diagram & drawing studio",
+        voiceAliases: ["whiteboard", "board", "draw"],
+        kind: "surface",
+        target: "whiteboard",
+      },
+    ],
+    glyph: "chat",
+    bg: "linear-gradient(145deg, #7C3AED, #5B21B6)",
+    fg: "#FFFFFF",
+  },
+  {
+    id: "x",
+    label: "X (Twitter)",
+    kind: "submenu",
+    target: "https://x.com",
+    voiceAliases: ["x", "twitter", "x.com", "tweet", "social"],
+    subActions: [
+      {
+        id: "x-post",
+        label: "Create Post",
+        subtitle: "Open X compose box / draft a tweet",
+        voiceAliases: ["post", "tweet", "compose", "create post", "new post", "draft"],
+        kind: "site",
+        target: "https://x.com/compose/post",
+      },
+      {
+        id: "x-search",
+        label: "Search X",
+        subtitle: "Explore & search trending posts",
+        voiceAliases: ["search", "explore", "find", "trending"],
+        kind: "site",
+        target: "https://x.com/explore",
+      },
+      {
+        id: "x-home",
+        label: "Open X Home",
+        subtitle: "Browse your timeline feed",
+        voiceAliases: ["open", "home", "feed", "timeline"],
+        kind: "site",
+        target: "https://x.com/home",
+      },
+      {
+        id: "x-notifications",
+        label: "Notifications",
+        subtitle: "Check mentions & replies",
+        voiceAliases: ["notifications", "mentions", "alerts"],
+        kind: "site",
+        target: "https://x.com/notifications",
+      },
+    ],
+    glyph: "x",
+    bg: "#0B0B0D",
+    fg: "#FFFFFF",
+  },
+  {
+    id: "youtube",
+    label: "YouTube",
+    kind: "submenu",
+    target: "https://www.youtube.com",
+    voiceAliases: ["youtube", "yt", "videos", "video"],
+    subActions: [
+      {
+        id: "yt-home",
+        label: "Open YouTube",
+        subtitle: "Home feed",
+        voiceAliases: ["open", "home", "feed"],
+        kind: "site",
+        target: "https://www.youtube.com",
+      },
+      {
+        id: "yt-search",
+        label: "Search YouTube",
+        subtitle: "Ask Uma to search & pick a video",
+        voiceAliases: ["search", "find", "look up"],
+        kind: "prompt",
+        target: "Open YouTube and search for videos. Ask me what to search for.",
+      },
+      {
+        id: "yt-subs",
+        label: "Subscriptions",
+        subtitle: "Latest uploads from your channels",
+        voiceAliases: ["subscriptions", "subs", "channels"],
+        kind: "site",
+        target: "https://www.youtube.com/feed/subscriptions",
+      },
+      {
+        id: "yt-music",
+        label: "YouTube Music",
+        subtitle: "Listen to playlists & mixes",
+        voiceAliases: ["music", "songs", "playlist"],
+        kind: "site",
+        target: "https://music.youtube.com",
+      },
+    ],
+    glyph: "youtube",
+    bg: "#FFFFFF",
+    fg: "#FF0000",
+  },
+  {
+    id: "spotify",
+    label: "Spotify",
+    kind: "submenu",
+    target: "Spotify",
+    fallbackUrl: "https://open.spotify.com",
+    voiceAliases: ["spotify", "music", "songs"],
+    subActions: [
+      {
+        id: "spotify-open",
+        label: "Open Spotify",
+        subtitle: "Launch desktop app",
+        voiceAliases: ["open", "launch", "start"],
+        kind: "app",
+        target: "Spotify",
+        fallbackUrl: "https://open.spotify.com",
+      },
+      {
+        id: "spotify-play",
+        label: "Play / Pause",
+        subtitle: "Toggle music playback",
+        voiceAliases: ["play", "pause", "toggle"],
+        kind: "incu_key",
+        target: "space",
+      },
+      {
+        id: "spotify-search",
+        label: "Search Music",
+        subtitle: "Open Spotify search",
+        voiceAliases: ["search", "find"],
+        kind: "site",
+        target: "https://open.spotify.com/search",
+      },
+    ],
+    glyph: "spotify",
+    bg: "#121212",
+    fg: "#1ED760",
+  },
+  // Right Arc defaults: GitHub, Gmail, Apple TV, Google Drive, ChatGPT
+  {
+    id: "github",
+    label: "GitHub",
+    kind: "submenu",
+    target: "https://github.com",
+    voiceAliases: ["github", "git", "repos", "prs", "pull requests"],
+    subActions: [
+      {
+        id: "gh-home",
+        label: "Open GitHub",
+        subtitle: "Dashboard & activity",
+        voiceAliases: ["open", "home", "dashboard"],
+        kind: "site",
+        target: "https://github.com",
+      },
+      {
+        id: "gh-prs",
+        label: "Pull Requests",
+        subtitle: "Open & review PRs",
+        voiceAliases: ["pr", "prs", "pull requests", "reviews"],
+        kind: "site",
+        target: "https://github.com/pulls",
+      },
+      {
+        id: "gh-notifs",
+        label: "Notifications",
+        subtitle: "Issues & mentions",
+        voiceAliases: ["notifications", "alerts", "inbox"],
+        kind: "site",
+        target: "https://github.com/notifications",
+      },
+      {
+        id: "gh-repos",
+        label: "Repositories",
+        subtitle: "Your code repositories",
+        voiceAliases: ["repos", "repositories", "code"],
+        kind: "site",
+        target: "https://github.com/?tab=repositories",
+      },
+    ],
+    glyph: "github",
+    bg: "#FFFFFF",
+    fg: "#181717",
+  },
+  {
+    id: "gmail",
+    label: "Email (Gmail)",
+    kind: "submenu",
+    target: "https://mail.google.com",
+    voiceAliases: ["gmail", "email", "mail", "inbox"],
+    subActions: [
+      {
+        id: "gmail-inbox",
+        label: "Open Inbox",
+        subtitle: "Check latest emails",
+        voiceAliases: ["open", "inbox", "check", "read"],
+        kind: "site",
+        target: "https://mail.google.com/mail/u/0/#inbox",
+      },
+      {
+        id: "gmail-compose",
+        label: "Compose Email",
+        subtitle: "Start a new email draft",
+        voiceAliases: ["compose", "write", "new", "send", "draft"],
+        kind: "site",
+        target: "https://mail.google.com/mail/u/0/#inbox?compose=new",
+      },
+      {
+        id: "gmail-unread",
+        label: "Unread Emails",
+        subtitle: "Filter unread messages",
+        voiceAliases: ["unread", "new mail"],
+        kind: "site",
+        target: "https://mail.google.com/mail/u/0/#search/is%3Aunread",
+      },
+      {
+        id: "gmail-search",
+        label: "Search Email",
+        subtitle: "Ask Uma to search your inbox",
+        voiceAliases: ["search", "find"],
+        kind: "prompt",
+        target: "Search my emails and summarize the most important ones.",
+      },
+    ],
+    glyph: "gmail",
+    bg: "#FFFFFF",
+    fg: "#EA4335",
+  },
+  {
+    id: "appletv",
+    label: "Apple TV",
+    kind: "submenu",
+    target: "TV",
+    fallbackUrl: "https://tv.apple.com",
+    voiceAliases: ["apple tv", "tv", "movies", "shows", "watch"],
+    subActions: [
+      {
+        id: "tv-open",
+        label: "Open Apple TV",
+        subtitle: "Launch TV app on Mac",
+        voiceAliases: ["open", "launch", "watch"],
+        kind: "app",
+        target: "TV",
+        fallbackUrl: "https://tv.apple.com",
+      },
+      {
+        id: "tv-movies",
+        label: "Search New Movies",
+        subtitle: "Scan Apple TV & suggest Option A / B / C",
+        voiceAliases: ["search", "movies", "new movies", "suggest", "recommend"],
+        kind: "prompt",
+        target: "Open Apple TV and search for new movies, then give me Option A, B, and C from what is on screen.",
+      },
+      {
+        id: "tv-web",
+        label: "Apple TV Web",
+        subtitle: "Open tv.apple.com in browser",
+        voiceAliases: ["web", "browser"],
+        kind: "site",
+        target: "https://tv.apple.com",
+      },
+    ],
+    glyph: "appletv",
+    bg: "linear-gradient(145deg, #EF4444, #B91C1C)",
+    fg: "#FFFFFF",
+  },
+  {
+    id: "drive",
+    label: "Google Drive",
+    kind: "submenu",
+    target: "https://drive.google.com",
+    voiceAliases: ["drive", "google drive", "files", "docs"],
+    subActions: [
+      {
+        id: "drive-home",
+        label: "Open Drive",
+        subtitle: "My Drive files & folders",
+        voiceAliases: ["open", "home", "files"],
+        kind: "site",
+        target: "https://drive.google.com/drive/my-drive",
+      },
+      {
+        id: "drive-recent",
+        label: "Recent Files",
+        subtitle: "Jump to recently edited docs",
+        voiceAliases: ["recent", "latest"],
+        kind: "site",
+        target: "https://drive.google.com/drive/recent",
+      },
+      {
+        id: "drive-newdoc",
+        label: "New Google Doc",
+        subtitle: "Create a blank document",
+        voiceAliases: ["new", "doc", "new doc", "document", "create"],
+        kind: "site",
+        target: "https://docs.new",
+      },
+    ],
+    glyph: "drive",
+    bg: "#FFFFFF",
+    fg: "#1A73E8",
+  },
+  {
+    id: "chatgpt",
+    label: "ChatGPT",
+    kind: "site",
+    target: "https://chatgpt.com",
+    voiceAliases: ["chatgpt", "gpt", "openai"],
+    glyph: "chatgpt",
+    bg: "#FFFFFF",
+    fg: "#0B0B0D",
+  },
+  // Extra built-in tiles users can swap onto either rail in Customize
+  {
+    id: "notes",
+    label: "Pages & Notes",
+    kind: "surface",
+    target: "notes",
+    voiceAliases: ["notes", "pages", "docs"],
+    glyph: "notes",
+    bg: "linear-gradient(145deg, #B91C1C, #7F1D1D)",
+    fg: "#FFFFFF",
+  },
+  {
+    id: "graph",
+    label: "Memory Graph",
+    kind: "surface",
+    target: "graph",
+    voiceAliases: ["graph", "memory", "memory graph"],
+    glyph: "graph",
+    bg: "linear-gradient(145deg, #4F46E5, #7C3AED)",
+    fg: "#FFFFFF",
+  },
+  {
+    id: "whiteboard",
+    label: "Whiteboard",
+    kind: "surface",
+    target: "whiteboard",
+    voiceAliases: ["whiteboard", "board", "canvas"],
+    glyph: "whiteboard",
+    bg: "linear-gradient(145deg, #0EA5E9, #2563EB)",
+    fg: "#FFFFFF",
+  },
+  {
+    id: "sessions",
+    label: "Coding Sessions",
+    kind: "surface",
+    target: "sessions",
+    voiceAliases: ["sessions", "coding", "workspace"],
+    glyph: "sessions",
+    bg: "linear-gradient(145deg, #10B981, #047857)",
+    fg: "#FFFFFF",
+  },
+  {
+    id: "claude",
+    label: "Claude",
+    kind: "site",
+    target: "https://claude.ai",
+    voiceAliases: ["claude", "anthropic"],
+    glyph: "claude",
+    bg: "#F5EFE6",
+    fg: "#C15F3C",
+  },
+  {
+    id: "brave",
+    label: "Brave Browser",
+    kind: "app",
+    target: "Brave Browser",
+    fallbackUrl: "https://search.brave.com",
+    voiceAliases: ["brave", "browser"],
+    glyph: "brave",
+    bg: "#FFFFFF",
+    fg: "#FB542B",
+  },
+  {
+    id: "slack",
+    label: "Slack",
+    kind: "app",
+    target: "Slack",
+    fallbackUrl: "https://app.slack.com",
+    voiceAliases: ["slack", "team chat"],
+    glyph: "slack",
+    bg: "#4A154B",
+    fg: "#FFFFFF",
+  },
+  {
+    id: "terminal",
+    label: "Terminal",
+    kind: "surface",
+    target: "terminal",
+    voiceAliases: ["terminal", "shell"],
+    glyph: "terminal",
+    bg: "#18181B",
+    fg: "#4ADE80",
+  },
+];
+
+export const DEFAULT_LEFT_RAIL_IDS = ["projects", "chat", "x", "youtube", "spotify"];
+export const DEFAULT_RIGHT_RAIL_IDS = ["github", "gmail", "appletv", "drive", "chatgpt"];
+
+export interface SpatialHudPrefs {
+  leftIds: string[];
+  rightIds: string[];
+  customTiles: SpatialTile[];
+  dwellMs: number;
+  soundEnabled: boolean;
+  openSitesInWatchmanBrowser: boolean;
+  closeOnWatchmanSurface: boolean;
+}
+
+const PREFS_KEY = "watchman.spatialHud.prefs.v2";
+
+const DEFAULT_PREFS: SpatialHudPrefs = {
+  leftIds: [...DEFAULT_LEFT_RAIL_IDS],
+  rightIds: [...DEFAULT_RIGHT_RAIL_IDS],
+  customTiles: [],
+  dwellMs: 650,
+  soundEnabled: true,
+  openSitesInWatchmanBrowser: false,
+  closeOnWatchmanSurface: true,
+};
+
+const prefListeners = new Set<() => void>();
+
+export function loadSpatialHudPrefs(): SpatialHudPrefs {
+  try {
+    if (typeof localStorage === "undefined") return { ...DEFAULT_PREFS };
+    const raw = localStorage.getItem(PREFS_KEY);
+    if (!raw) return { ...DEFAULT_PREFS };
+    const parsed = JSON.parse(raw) as Partial<SpatialHudPrefs>;
+    return {
+      leftIds: Array.isArray(parsed.leftIds) && parsed.leftIds.length > 0 ? parsed.leftIds : [...DEFAULT_LEFT_RAIL_IDS],
+      rightIds: Array.isArray(parsed.rightIds) && parsed.rightIds.length > 0 ? parsed.rightIds : [...DEFAULT_RIGHT_RAIL_IDS],
+      customTiles: Array.isArray(parsed.customTiles) ? parsed.customTiles : [],
+      dwellMs: typeof parsed.dwellMs === "number" ? Math.max(300, Math.min(1800, parsed.dwellMs)) : DEFAULT_PREFS.dwellMs,
+      soundEnabled: typeof parsed.soundEnabled === "boolean" ? parsed.soundEnabled : DEFAULT_PREFS.soundEnabled,
+      openSitesInWatchmanBrowser: Boolean(parsed.openSitesInWatchmanBrowser),
+      closeOnWatchmanSurface:
+        typeof parsed.closeOnWatchmanSurface === "boolean" ? parsed.closeOnWatchmanSurface : true,
+    };
+  } catch {
+    return { ...DEFAULT_PREFS };
+  }
+}
+
+export function saveSpatialHudPrefs(patch: Partial<SpatialHudPrefs>): SpatialHudPrefs {
+  const next: SpatialHudPrefs = { ...loadSpatialHudPrefs(), ...patch };
+  try {
+    if (typeof localStorage !== "undefined") {
+      localStorage.setItem(PREFS_KEY, JSON.stringify(next));
+    }
+  } catch {
+    // ignore storage errors
+  }
+  for (const l of prefListeners) l();
+  return next;
+}
+
+export function subscribeSpatialHudPrefs(listener: () => void): () => void {
+  prefListeners.add(listener);
+  return () => prefListeners.delete(listener);
+}
+
+export function getAllSpatialTiles(prefs: SpatialHudPrefs = loadSpatialHudPrefs()): SpatialTile[] {
+  return [...BUILTIN_SPATIAL_TILES, ...prefs.customTiles];
+}
+
+export function resolveRailTiles(ids: readonly string[], prefs: SpatialHudPrefs = loadSpatialHudPrefs()): SpatialTile[] {
+  const byId = new Map(getAllSpatialTiles(prefs).map((t) => [t.id, t]));
+  return ids.map((id) => byId.get(id)).filter((t): t is SpatialTile => Boolean(t));
+}
+
+export function addCustomSpatialTile(
+  label: string,
+  kind: "site" | "app" | "surface",
+  target: string,
+  side: SpatialRailSide = "right",
+): SpatialHudPrefs {
+  const cleanLabel = label.trim() || target.trim();
+  const cleanTarget = target.trim();
+  const id = `custom-${cleanLabel.toLowerCase().replace(/[^a-z0-9]+/g, "-")}-${Date.now().toString(36).slice(-4)}`;
+  const tile: SpatialTile = {
+    id,
+    label: cleanLabel,
+    kind,
+    target: kind === "site" && !/^https?:\/\//i.test(cleanTarget) ? `https://${cleanTarget}` : cleanTarget,
+    voiceAliases: [cleanLabel.toLowerCase()],
+    glyph: "custom",
+    bg: "linear-gradient(145deg, #27272A, #18181B)",
+    fg: "#FFFFFF",
+  };
+  const current = loadSpatialHudPrefs();
+  const customTiles = [...current.customTiles, tile];
+  const leftIds = side === "left" ? [...current.leftIds, id] : current.leftIds;
+  const rightIds = side === "right" ? [...current.rightIds, id] : current.rightIds;
+  return saveSpatialHudPrefs({ customTiles, leftIds, rightIds });
+}
+
+/** Resolves a tile's live sub-menu actions (including dynamic project folders!). */
+export function resolveSubActionsForTile(tile: SpatialTile): SpatialSubAction[] {
+  if (tile.dynamicSubmenu === "projects") {
+    const uiProjects = getWatchmanOperatorUI()?.listProjects?.() ?? [];
+    const seen = new Set<string>();
+    const actions: SpatialSubAction[] = [];
+
+    const addProject = (cwd: string, name?: string) => {
+      const cleanPath = cwd.trim();
+      if (!cleanPath) return;
+      const key = cleanPath.toLowerCase().replace(/[\\/]+$/, "");
+      if (seen.has(key)) return;
+      seen.add(key);
+      const base =
+        (name && name.trim()) ||
+        cleanPath.replace(/[\\/]+$/, "").split(/[\\/]/).pop() ||
+        cleanPath;
+      actions.push({
+        id: `project-${actions.length}-${base.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`,
+        label: base,
+        subtitle: cleanPath,
+        voiceAliases: [base.toLowerCase(), `open ${base.toLowerCase()}`],
+        kind: "project",
+        target: cleanPath,
+      });
+    };
+
+    for (const p of uiProjects) addProject(p.cwd, p.name);
+    for (const r of loadRecents()) addProject(r.path);
+
+    if (actions.length === 0) {
+      actions.push({
+        id: "projects-workspace",
+        label: "Open Workspace",
+        subtitle: "Browse coding sessions & folders",
+        voiceAliases: ["workspace", "open", "sessions"],
+        kind: "surface",
+        target: "workspace",
+      });
+    }
+    return actions.slice(0, 8);
+  }
+
+  return tile.subActions ? [...tile.subActions] : [];
+}
+
+/* -------------------------------------------------------------------------- */
+/*  Global Spatial Air-HUD Open + Active Sub-Menu Bus (Gesture + Voice Sync)  */
+/* -------------------------------------------------------------------------- */
+
+export interface SpatialHudUiState {
+  open: boolean;
+  activeSubmenuTileId: string | null;
+  statusBanner: string;
+}
+
+let hudState: SpatialHudUiState = {
+  open: false,
+  activeSubmenuTileId: null,
+  statusBanner: "",
+};
+
+const stateListeners = new Set<() => void>();
+
+function emitHudState(patch: Partial<SpatialHudUiState>): void {
+  hudState = { ...hudState, ...patch };
+  for (const l of stateListeners) l();
+}
+
+export function getSpatialHudUiState(): SpatialHudUiState {
+  return hudState;
+}
+
+export function subscribeSpatialHudUiState(listener: () => void): () => void {
+  stateListeners.add(listener);
+  return () => stateListeners.delete(listener);
+}
+
+export function isSpatialHudOpen(): boolean {
+  return hudState.open;
+}
+
+export function openSpatialHud(submenuTileId: string | null = null): void {
+  appLog("spatial.hud_open", submenuTileId ? `submenu=${submenuTileId}` : "root");
+  emitHudState({
+    open: true,
+    activeSubmenuTileId: submenuTileId,
+    statusBanner: submenuTileId ? "" : "Point at any icon, pinch, or say an item name",
+  });
+}
+
+export function closeSpatialHud(): void {
+  if (!hudState.open) return;
+  appLog("spatial.hud_close");
+  emitHudState({ open: false, activeSubmenuTileId: null, statusBanner: "" });
+}
+
+export function toggleSpatialHud(): void {
+  if (hudState.open) closeSpatialHud();
+  else openSpatialHud();
+}
+
+export function openSpatialSubmenu(tileId: string | null): void {
+  emitHudState({ open: true, activeSubmenuTileId: tileId });
+}
+
+export function setSpatialHudBanner(text: string): void {
+  emitHudState({ statusBanner: text });
+}
+
+/* -------------------------------------------------------------------------- */
+/*  Action Execution (Watchman Projects, Surfaces, Chat Prompts, Incu Apps)   */
+/* -------------------------------------------------------------------------- */
+
+export interface SpatialExecuteResult {
+  ok: boolean;
+  summary: string;
+  shouldCloseHud?: boolean;
+  openedSubmenuId?: string;
+}
+
+async function callIncu(tool: string, args: Record<string, unknown>): Promise<boolean> {
+  if (isWebClient()) return false;
+  try {
+    const res = await invoke<{ ok?: boolean }>("incu_call", {
+      tool,
+      arguments: args,
+    });
+    return res?.ok !== false;
+  } catch {
+    return false;
+  }
+}
+
+export async function executeSpatialSubAction(
+  action: SpatialSubAction,
+  prefs: SpatialHudPrefs = loadSpatialHudPrefs(),
+): Promise<SpatialExecuteResult> {
+  appLog("spatial.subaction_trigger", `id=${action.id} kind=${action.kind} target=${action.target.slice(0, 80)}`);
+
+  if (action.kind === "project") {
+    const ui = getWatchmanOperatorUI();
+    if (ui?.selectProject) {
+      ui.selectProject(action.target);
+      ui.openWorkspace();
+      return {
+        ok: true,
+        summary: `Switched to project ${action.label}`,
+        shouldCloseHud: true,
+      };
+    }
+    const nav = await navigateWatchmanSurface({ surface: "workspace" });
+    return {
+      ok: nav.ok,
+      summary: nav.ok ? `Opened ${action.label}` : `Could not open ${action.label}`,
+      shouldCloseHud: nav.ok,
+    };
+  }
+
+  if (action.kind === "surface") {
+    const nav = await navigateWatchmanSurface({ surface: action.target as WatchmanSurface });
+    return {
+      ok: nav.ok,
+      summary: nav.ok ? `Opened ${action.label}` : `Could not open ${action.label}`,
+      shouldCloseHud: nav.ok && prefs.closeOnWatchmanSurface,
+    };
+  }
+
+  if (action.kind === "prompt") {
+    await navigateWatchmanSurface({ surface: "chat" });
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(
+        new CustomEvent(WATCHMAN_SPATIAL_CHAT_PROMPT_EVENT, {
+          detail: { prompt: action.target, label: action.label },
+        }),
+      );
+    }
+    return {
+      ok: true,
+      summary: `Sent "${action.label}" to Uma`,
+      shouldCloseHud: true,
+    };
+  }
+
+  if (action.kind === "incu_key") {
+    const ok = await callIncu("key_press", { key: action.target });
+    return {
+      ok,
+      summary: ok ? `${action.label}` : `Could not trigger ${action.label}`,
+    };
+  }
+
+  if (action.kind === "site") {
+    if (prefs.openSitesInWatchmanBrowser) {
+      openInBrowserTab(action.target, action.label);
+      return {
+        ok: true,
+        summary: `Opened ${action.label} in Watchman Browser`,
+        shouldCloseHud: true,
+      };
+    }
+    const viaIncu = await callIncu("open_url", { url: action.target });
+    if (viaIncu) {
+      return { ok: true, summary: `Opened ${action.label}` };
+    }
+    try {
+      window.open(action.target, "_blank", "noopener,noreferrer");
+      return { ok: true, summary: `Opened ${action.label}` };
+    } catch {
+      return { ok: false, summary: `Failed to open ${action.label}` };
+    }
+  }
+
+  // Native desktop app (`Spotify`, `TV`, `Brave Browser`, `Slack`)
+  const launched = await callIncu("open_app", { app: action.target });
+  if (launched) {
+    return { ok: true, summary: `Launched ${action.label}` };
+  }
+  if (action.fallbackUrl) {
+    const viaUrl = await callIncu("open_url", { url: action.fallbackUrl });
+    if (viaUrl) return { ok: true, summary: `Opened ${action.label} on Web` };
+    try {
+      window.open(action.fallbackUrl, "_blank", "noopener,noreferrer");
+      return { ok: true, summary: `Opened ${action.label} on Web` };
+    } catch {
+      // fall through
+    }
+  }
+  return { ok: false, summary: `Could not launch ${action.label}` };
+}
+
+export async function executeSpatialTile(
+  tile: SpatialTile,
+  prefs: SpatialHudPrefs = loadSpatialHudPrefs(),
+): Promise<SpatialExecuteResult> {
+  const subs = resolveSubActionsForTile(tile);
+  if (tile.kind === "submenu" || subs.length > 0) {
+    openSpatialSubmenu(tile.id);
+    setSpatialHudBanner(`${tile.label} — pick an action or say Option A / B / C`);
+    return {
+      ok: true,
+      summary: `Opened ${tile.label} menu`,
+      openedSubmenuId: tile.id,
+    };
+  }
+
+  return executeSpatialSubAction(
+    {
+      id: tile.id,
+      label: tile.label,
+      kind: tile.kind as SpatialSubAction["kind"],
+      target: tile.target,
+      fallbackUrl: tile.fallbackUrl,
+    },
+    prefs,
+  );
+}
+
+/* -------------------------------------------------------------------------- */
+/*  Unified Voice Router for Spatial Air-HUD ("show menu", "open items", etc.)*/
+/* -------------------------------------------------------------------------- */
+
+const OPEN_MENU_RE =
+  /^(?:hey\s+uma\s*,?\s*)?(?:please\s+)?(?:show|open|launch|start)\s+(?:the\s+)?(?:menu|items|app\s+menu|apps\s+menu|all\s+items|all\s+apps|air\s+menu|air\s+hud|spatial\s+menu|spatial\s+hud|gesture\s+menu|gesture\s+hud|hand\s+menu)\s*[.!?]*$/i;
+
+const CLOSE_MENU_RE =
+  /^(?:close|hide|exit|dismiss)\s+(?:the\s+)?(?:menu|items|air\s+menu|air\s+hud|spatial\s+menu|spatial\s+hud|gesture\s+menu|hud)\s*[.!?]*$/i;
+
+const BACK_MENU_RE = /^(?:back|go\s+back|main\s+menu|root\s+menu|previous)\s*[.!?]*$/i;
+
+const OPTION_LETTER_RE = /^(?:option|choose|pick|select|open)?\s*([a-h]|1|2|3|4|5|6|7|8)\s*[.!?]*$/i;
+
+function normVoice(raw: string): string {
+  return raw
+    .toLowerCase()
+    .replace(/['’]/g, "")
+    .replace(/[^a-z0-9.\s]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+export function isSpatialHudOpenVoicePhrase(utterance: string): boolean {
+  return OPEN_MENU_RE.test(utterance.trim());
+}
+
+/**
+ * Handles voice utterances for the Spatial Air-HUD:
+ *   1. Anywhere: "show menu" / "open items" / "open air menu" opens the HUD!
+ *   2. While HUD is open:
+ *        - "close menu" / "exit hud" closes it
+ *        - "back" / "main menu" returns from sub-menu to root icons
+ *        - In a sub-menu: "option A" / "1" / "post" / "search" / "<project name>" executes that item!
+ *        - At root menu: "projects" / "open x" / "twitter" / "gmail" / "youtube" / "apple tv" opens that sub-menu!
+ * Returns `{ handled: true, summary }` if consumed by the Spatial HUD, or `{ handled: false }`.
+ */
+export async function tryHandleSpatialHudVoice(
+  utterance: string,
+  prefs: SpatialHudPrefs = loadSpatialHudPrefs(),
+): Promise<{ handled: boolean; summary?: string }> {
+  const clean = normVoice(utterance);
+  if (!clean) return { handled: false };
+
+  if (OPEN_MENU_RE.test(utterance.trim())) {
+    openSpatialHud(null);
+    return { handled: true, summary: "Opened Spatial Air-Menu" };
+  }
+
+  if (!hudState.open) {
+    return { handled: false };
+  }
+
+  if (CLOSE_MENU_RE.test(utterance.trim())) {
+    closeSpatialHud();
+    return { handled: true, summary: "Closed Spatial Air-Menu" };
+  }
+
+  if (hudState.activeSubmenuTileId && BACK_MENU_RE.test(utterance.trim())) {
+    openSpatialSubmenu(null);
+    setSpatialHudBanner("Main menu — point or say an app name");
+    return { handled: true, summary: "Returned to main menu" };
+  }
+
+  const allTiles = getAllSpatialTiles(prefs);
+  const visibleRootTiles = [
+    ...resolveRailTiles(prefs.leftIds, prefs),
+    ...resolveRailTiles(prefs.rightIds, prefs),
+  ];
+
+  // If currently inside a sub-menu, match Option A/B/C/1/2/3 or sub-action label/alias
+  if (hudState.activeSubmenuTileId) {
+    const parent = allTiles.find((t) => t.id === hudState.activeSubmenuTileId);
+    if (parent) {
+      const subs = resolveSubActionsForTile(parent);
+      const letterMatch = clean.match(OPTION_LETTER_RE);
+      if (letterMatch?.[1]) {
+        const tok = letterMatch[1].toLowerCase();
+        const idx = tok >= "1" && tok <= "8" ? Number(tok) - 1 : tok.charCodeAt(0) - "a".charCodeAt(0);
+        if (idx >= 0 && idx < subs.length) {
+          const res = await executeSpatialSubAction(subs[idx]!, prefs);
+          setSpatialHudBanner(res.summary);
+          if (res.shouldCloseHud) closeSpatialHud();
+          return { handled: true, summary: res.summary };
+        }
+      }
+
+      const stripped = clean.replace(/^(?:open|launch|start|create|go to|switch to)\s+/, "");
+      const subHit = subs.find((s) => {
+        const lbl = normVoice(s.label);
+        if (lbl === stripped || lbl === clean || stripped.includes(lbl) || lbl.includes(stripped)) {
+          return true;
+        }
+        return (s.voiceAliases ?? []).some((a) => {
+          const na = normVoice(a);
+          return na === stripped || na === clean || stripped.includes(na);
+        });
+      });
+      if (subHit) {
+        const res = await executeSpatialSubAction(subHit, prefs);
+        setSpatialHudBanner(res.summary);
+        if (res.shouldCloseHud) closeSpatialHud();
+        return { handled: true, summary: res.summary };
+      }
+    }
+  }
+
+  // Match any visible root icon by name or voice alias (works from root OR lets you jump straight between sub-menus!)
+  const strippedRoot = clean.replace(/^(?:open|show|launch|go to)\s+/, "");
+  const rootHit = visibleRootTiles.find((t) => {
+    const lbl = normVoice(t.label);
+    if (lbl === strippedRoot || lbl === clean) return true;
+    return (t.voiceAliases ?? []).some((a) => {
+      const na = normVoice(a);
+      return na === strippedRoot || na === clean;
+    });
+  });
+
+  if (rootHit) {
+    const res = await executeSpatialTile(rootHit, prefs);
+    setSpatialHudBanner(res.summary);
+    if (res.shouldCloseHud) closeSpatialHud();
+    return { handled: true, summary: res.summary };
+  }
+
+  return { handled: false };
+}

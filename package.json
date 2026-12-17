@@ -70,6 +70,7 @@
     "@lezer/common": "^1.5.2",
     "@lezer/highlight": "^1.2.3",
     "@mediapipe/tasks-audio": "^1.4.0",
+    "@mediapipe/tasks-vision": "^1.4.0",
     "@moq/clock": "^0.22.0",
     "@moq/hang": "^0.22.0",
     "@moq/net": "^0.22.1",

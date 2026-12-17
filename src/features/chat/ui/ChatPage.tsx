@@ -45,6 +45,7 @@ import {
   type ChatState,
 } from "../model/chatStore";
 import { ADD_TO_CHAT_EVENT, acknowledgeQuoteRequest, type AddToChatRequest, type QuoteRequest } from "../../sessions/model/quoteDraft";
+import { WATCHMAN_SPATIAL_CHAT_PROMPT_EVENT } from "../../spatial/model/spatialHudCatalog";
 import { ProxyChat } from "../../automations/ui/builtin/ConsoleChat";
 import { TeamChat } from "./TeamChat";
 import { LiveBroadcastIcon } from "../../live/ui/LiveBroadcastIcon";
@@ -165,7 +166,20 @@ function useBrowserScreenshotAttach(
       setQuoteRequest({ id: quoteId.current, text: request.text, mode: request.mode, imagePaths: request.imagePaths });
     };
     window.addEventListener(ADD_TO_CHAT_EVENT, attachScreenshot);
-    return () => window.removeEventListener(ADD_TO_CHAT_EVENT, attachScreenshot);
+    const handleSpatialPrompt = (event: Event) => {
+      const detail = (event as CustomEvent<{ prompt?: string }>).detail;
+      const prompt = detail?.prompt?.trim();
+      if (!prompt) return;
+      rememberedTarget = null;
+      setTargetState(null);
+      quoteId.current += 1;
+      setQuoteRequest({ id: quoteId.current, text: prompt, mode: "plain" });
+    };
+    window.addEventListener(WATCHMAN_SPATIAL_CHAT_PROMPT_EVENT, handleSpatialPrompt);
+    return () => {
+      window.removeEventListener(ADD_TO_CHAT_EVENT, attachScreenshot);
+      window.removeEventListener(WATCHMAN_SPATIAL_CHAT_PROMPT_EVENT, handleSpatialPrompt);
+    };
   }, [browserBar, chatWindow, quoteId, setTargetState, setQuoteRequest]);
 }
 

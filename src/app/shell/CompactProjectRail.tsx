@@ -17,9 +17,11 @@ import {
   PanelLeft,
   Search,
   Settings,
+  Sparkles,
   StickyNote,
   Zap,
 } from "../../shared/ui/icons";
+import { openSpatialHud } from "../../features/spatial/model/spatialHudCatalog";
 import { useRef, useState } from "react";
 import { MOD } from "../../platform/tauri/platform";
 import { collectRailProjects, type RecentProject } from "../../features/projects/model/recents";
@@ -244,6 +246,7 @@ export function CompactProjectRail(p: CompactRailProps) {
             owner, 2026-10-26), drawn as one of the rail's own buttons; the
             full rail has it beside its logo (ProjectRail.tsx). */}
         <CompactRailAction label={theme.label} icon={theme.icon} onClick={theme.toggle} />
+        <CompactRailAction label="Air Menu" shortcut={`${MOD}⇧G`} icon={Sparkles} onClick={() => openSpatialHud()} />
         <CompactRailAction label="Settings" shortcut={`${MOD},`} tooltip={false} icon={Settings} onClick={p.onOpenSettings} />
       </div>
       {inboxMenu.element}

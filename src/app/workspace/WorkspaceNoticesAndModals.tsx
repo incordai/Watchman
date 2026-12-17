@@ -3,6 +3,7 @@
 //
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
+import { lazy, Suspense } from "react";
 import { ApprovalToasts } from "../../features/sessions/ui/ApprovalToasts";
 import { HarnessUpdateNotice } from "../../features/providers/ui/HarnessUpdateNotice";
 import { WhatsNewDialog } from "../shell/WhatsNewDialog";
@@ -19,6 +20,10 @@ import { MobileDisconnectPopup } from "../mobile/MobileDisconnectPopup";
 import { PermissionSetup } from "../../features/permissions/ui/PermissionSetup";
 import { ReminderNotices } from "../../features/sessions/ui/ReminderNotices";
 import type { WorkspaceModel } from "./useWorkspaceController";
+
+const SpatialGestureHud = lazy(() =>
+  import("../../features/spatial/ui/SpatialGestureHud").then((m) => ({ default: m.SpatialGestureHud })),
+);
 
 export function WorkspaceNoticesAndModals({ model }: { model: WorkspaceModel }) {
   const { core, derived, tabAndSession, turnAndAgent, pageAndKeys } = model;
@@ -67,6 +72,9 @@ export function WorkspaceNoticesAndModals({ model }: { model: WorkspaceModel }) 
         />
       ) : null}
       <SandboxSetupCard />
+      <Suspense fallback={null}>
+        <SpatialGestureHud />
+      </Suspense>
     </>
   );
 }

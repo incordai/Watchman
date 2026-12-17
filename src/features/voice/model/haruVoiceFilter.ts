@@ -23,6 +23,8 @@
 import { ENGINE_API } from "../../../config/engineApi";
 import { fetchEngine } from "../../memory/model/memoryEngine";
 import { isComputerUseRequest } from "../../chat/model/incuClient";
+import { isSpatialHudOpen, isSpatialHudOpenVoicePhrase } from "../../spatial/model/spatialHudCatalog";
+import { isSpatialTourStartPhrase } from "../../spatial/model/spatialVoiceTour";
 import { loadPersonalPhrases } from "./personalPhrases";
 import { extractBtwVoicePrefix, matchVoiceCommand } from "./voiceCommands";
 import { loadVoicePreferences } from "./voicePreferences";
@@ -312,6 +314,9 @@ export async function evaluateVoiceInputForAutoSend(
   const clean = draft.trim();
   if (!clean) {
     return { allow: true, reason: "empty", source: "empty" };
+  }
+  if (isSpatialHudOpen() || isSpatialHudOpenVoicePhrase(clean) || isSpatialTourStartPhrase(clean)) {
+    return { allow: true, reason: "voice_command", source: "fast_allow" };
   }
 
   // Stage 1: 0 ms fast-allow for direct assistant address, voice commands, and computer-use actions.

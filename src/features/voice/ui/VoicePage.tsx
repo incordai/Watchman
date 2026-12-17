@@ -38,6 +38,19 @@ import {
   refreshCachedMediaPipeTtsModels,
   subscribeMediaPipeTtsState,
 } from "../model/mediapipeTts";
+import {
+  ensureHandLandmarker,
+  getHandTrackerState,
+  HAND_LANDMARKER_APPROX_MB,
+  refreshCachedHandModel,
+  subscribeHandTrackerState,
+} from "../../spatial/model/mediapipeHandGesture";
+import {
+  loadSpatialHudPrefs,
+  openSpatialHud,
+  saveSpatialHudPrefs,
+  subscribeSpatialHudPrefs,
+} from "../../spatial/model/spatialHudCatalog";
 import { speak, speechAvailable, speechVoices } from "../model/speech";
 import { logSpeech } from "../model/speechLog";
 import { DEFAULT_ENGINE_VOICE, fetchEngineVoices } from "../model/engineSpeech";
@@ -233,6 +246,102 @@ function RepliesSection({
           >
             Try
           </button>
+        </span>
+      </SettingRow>
+    </Card>
+  );
+}
+
+function SpatialAirHudCard() {
+  const tracker = useSyncExternalStore(
+    subscribeHandTrackerState,
+    getHandTrackerState,
+    getHandTrackerState,
+  );
+  const hudPrefs = JSON.parse(
+    useSyncExternalStore(
+      subscribeSpatialHudPrefs,
+      () => JSON.stringify(loadSpatialHudPrefs()),
+      () => JSON.stringify(loadSpatialHudPrefs()),
+    ),
+  ) as ReturnType<typeof loadSpatialHudPrefs>;
+  const isBusy = tracker.status === "downloading" || tracker.status === "loading";
+
+  useEffect(() => {
+    void refreshCachedHandModel();
+  }, []);
+
+  const statusText =
+    tracker.status === "downloading"
+      ? `Downloading ${tracker.progressPct}% (~${HAND_LANDMARKER_APPROX_MB} MB)`
+      : tracker.status === "loading"
+        ? `Loading ${tracker.delegate ?? "Vision"}…`
+        : tracker.status === "ready"
+          ? `Ready · ${tracker.delegate ?? "CPU"}`
+          : tracker.status === "error"
+            ? `Error: ${tracker.error.slice(0, 90)}`
+            : tracker.cached
+              ? "Cached offline (~7.5 MB)"
+              : `Not downloaded (~${HAND_LANDMARKER_APPROX_MB} MB)`;
+
+  return (
+    <Card
+      title="Spatial Air-Menu (MediaPipe Hand Pointing + Voice)"
+      description="Open floating app, project, chat, and sub-menus (Projects folder, X Post/Search, Gmail, Apple TV, YouTube, Spotify) by hand pointing + dwell/pinch OR by saying “show menu” / “open items”."
+    >
+      <SettingRow
+        label="Launch Spatial Air-Menu"
+        description="Shortcut: Cmd/Ctrl + Shift + G, sidebar Air Menu button, or say “show menu” / “open items”."
+      >
+        <span className="flex flex-wrap items-center gap-2">
+          <span
+            title={tracker.error || undefined}
+            className={`rounded-sm px-2 py-0.5 text-[11px] font-medium ${
+              tracker.status === "ready"
+                ? "bg-emerald-500/15 text-emerald-400"
+                : tracker.status === "error"
+                  ? "bg-red-500/15 text-red-400"
+                  : "bg-content/10 text-content/70"
+            }`}
+          >
+            {statusText}
+          </span>
+          <button
+            type="button"
+            disabled={isBusy}
+            onClick={() => void ensureHandLandmarker().catch(() => undefined)}
+            className="h-7 rounded-md border border-content/15 px-2.5 text-[12px] text-content/85 hover:border-content/30 hover:bg-content/10 disabled:opacity-40"
+          >
+            {tracker.status === "ready" ? "Reload" : tracker.cached ? "Load Model" : "Download Model"}
+          </button>
+          <button
+            type="button"
+            onClick={() => openSpatialHud()}
+            className="h-7 rounded-md bg-accent px-3 text-[12px] font-medium text-white hover:opacity-90"
+          >
+            Open Air Menu
+          </button>
+        </span>
+      </SettingRow>
+      <SettingRow
+        label="Point hold-to-open speed"
+        description="How long to point your index finger at an icon to open it without pinching or speaking."
+      >
+        <span className="flex items-center gap-1.5">
+          {[450, 650, 900].map((ms) => (
+            <button
+              key={ms}
+              type="button"
+              onClick={() => saveSpatialHudPrefs({ dwellMs: ms })}
+              className={`h-7 rounded-md border px-2.5 text-[12px] ${
+                hudPrefs.dwellMs === ms
+                  ? "border-accent bg-accent/15 text-accent"
+                  : "border-content/15 text-content/75 hover:bg-content/10"
+              }`}
+            >
+              {ms}ms
+            </button>
+          ))}
         </span>
       </SettingRow>
     </Card>
@@ -464,6 +573,7 @@ export function VoicePage() {
             description: "Google Realtime Voice, STT, TTS & Live (Free API with automatic local fallback) plus on-device Incord voice models.",
             content: (
               <div className="space-y-6">
+                <SpatialAirHudCard />
                 <MediaPipeLocalTtsCard prefs={prefs} />
                 <GoogleCloudVoiceCard pool={apiPool} onToggleGeminiTts={handleToggleGeminiTts} />
                 <Card

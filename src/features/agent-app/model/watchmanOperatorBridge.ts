@@ -99,6 +99,7 @@ export interface WatchmanOperatorUI {
   toggleTerminal(): void;
   openCommandPalette(): void;
   openSession(sessionId: string): Promise<void>;
+  selectProject?(cwd: string): void;
   listProjects?(): Array<{ cwd: string; name: string }>;
   listProjectSessions?(projectQuery?: string): Promise<WatchmanOperatorSessionEntry[]>;
 }

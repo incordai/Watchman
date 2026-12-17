@@ -82,6 +82,16 @@ import { workNarrator } from "../model/workNarration";
 import { clearError, reportError } from "../../notifications/model/errorNotices";
 import { heardOverTheVoice, isFillerOnly, isVoiceEcho } from "../model/voiceEcho";
 import { isComputerUseRequest } from "../../chat/model/incuClient";
+import {
+  isSpatialHudOpen,
+  isSpatialHudOpenVoicePhrase,
+  tryHandleSpatialHudVoice,
+} from "../../spatial/model/spatialHudCatalog";
+import {
+  getSpatialTourState,
+  isSpatialTourStartPhrase,
+  tryHandleSpatialTourVoice,
+} from "../../spatial/model/spatialVoiceTour";
 import { prewarmQueuedTurn } from "../../chat/model/haruQueuePrewarm";
 import { greetedBefore, greetingLine } from "../model/voiceGreeting";
 import { firstName } from "../model/acknowledgements";
@@ -334,6 +344,31 @@ type DictationFlowDeps = {
 
 function handleDictationText(text: string, deps: DictationFlowDeps) {
   clearError("voice:dictation");
+  // Unified Spatial Air-HUD + Guided Voice Briefing ("brief me" / "read all" / "show menu" /
+  // "open items" / "pass" / "read" / "draft" / "open <project>" / "option A" / "back" / "close"):
+  if (
+    isSpatialTourStartPhrase(text) ||
+    getSpatialTourState().active ||
+    isSpatialHudOpenVoicePhrase(text) ||
+    isSpatialHudOpen()
+  ) {
+    void (async () => {
+      const tourRes = await tryHandleSpatialTourVoice(text);
+      if (tourRes.handled) {
+        appLog("voice.spatial_tour_command", `summary=${tourRes.summary ?? "ok"}`);
+        return;
+      }
+      const hudRes = await tryHandleSpatialHudVoice(text);
+      if (hudRes.handled) {
+        appLog("voice.spatial_hud_command", `summary=${hudRes.summary ?? "ok"}`);
+        stopSpeaking();
+        return;
+      }
+      // If Air-HUD is open but the user spoke a normal non-menu phrase, fall through to router.
+      deps.routerRef.current?.heard(text);
+    })();
+    return;
+  }
   const recent = deps.voiceTalking.current || Date.now() - deps.voiceDoneAt.current < ECHO_AFTER_MS;
   if (recent && !isSendWordOnly(text)) {
     const handsFree = deps.voiceModeRef.current && deps.autoRef.current;

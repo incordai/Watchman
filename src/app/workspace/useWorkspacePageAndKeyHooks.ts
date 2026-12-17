@@ -361,6 +361,9 @@ function useListNavAndWorkspaceKeys(opts: {
         }
         await tabAndSession.onSelectHistorySession(sessionId);
       },
+      selectProject: (cwd: string) => {
+        tabAndSession.onSelectProject(cwd);
+      },
       listProjects: () => {
         const seen = new Set<string>();
         const out: Array<{ cwd: string; name: string }> = [];

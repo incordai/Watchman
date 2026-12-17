@@ -32,6 +32,7 @@ import { WorkspaceMainStage } from "./WorkspaceMainStage";
 import { WorkspacePageSurfaces } from "./WorkspacePageSurfaces";
 import { WorkspaceFooterAndDialogs } from "./WorkspaceFooterAndDialogs";
 import { WorkspaceNoticesAndModals } from "./WorkspaceNoticesAndModals";
+import { toggleSpatialHud } from "../../features/spatial/model/spatialHudCatalog";
 import type { WorkspaceModel } from "./useWorkspaceController";
 
 function renderWorkspaceTitleBar(model: WorkspaceModel) {
@@ -246,6 +247,16 @@ export function WorkspaceShell({ model }: { model: WorkspaceModel }) {
     setActiveVoiceSurface(activeVoiceSurface);
   }, [activeVoiceSurface]);
   useEffect(() => () => setActiveVoiceSurface(null), []);
+  useEffect(() => {
+    const onSpatialShortcut = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === "g") {
+        e.preventDefault();
+        toggleSpatialHud();
+      }
+    };
+    window.addEventListener("keydown", onSpatialShortcut);
+    return () => window.removeEventListener("keydown", onSpatialShortcut);
+  }, []);
 
   return (
     <OrchestrationActions.Provider value={turnAndAgent.orchestrationActions}>
