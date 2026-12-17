@@ -13,11 +13,14 @@
  * Pause / Sound / Customize / Fullscreen / Close controls.
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { Maximize2, Minimize2, Pause, Play, SlidersHorizontal, X } from "../../../shared/ui/icons";
 import { listEmailItems } from "../../inbox/model/agentMailInbox";
 import type { InboxItem } from "../../inbox/model/githubTasks";
 import { stopSpeaking } from "../../voice/model/speech";
+import type { ExpressiveEmotionId } from "../../voice/ui/blob/expressiveBlobShaders";
+
+const ExpressiveBlobAvatar = lazy(() => import("../../voice/ui/blob/ExpressiveBlobAvatar"));
 import {
   DwellTracker,
   ensureHandLandmarker,
@@ -98,6 +101,13 @@ const CORNER_SLOTS = [
   "right-20 top-16",
   "bottom-16 right-20",
 ] as const;
+/** Where the 3D Uma Blob smoothly flies and perches right below each opened corner app window. */
+const CORNER_UMA_PERCH: readonly { left: string; top: string }[] = [
+  { left: "21%", top: "59%" }, // right below Top-Left corner box
+  { left: "21%", top: "90%" }, // right below Bottom-Left corner box
+  { left: "79%", top: "59%" }, // right below Top-Right corner box
+  { left: "79%", top: "90%" }, // right below Bottom-Right corner box
+];
 const DEFAULT_DASHBOARD_IDS = ["projects", "gmail", "x", "spotify"] as const;
 
 function prefsSnapshot(): string {
@@ -606,6 +616,66 @@ function SpatialGestureHudActive({
 
   const ringCircumference = 2 * Math.PI * 19;
 
+  // Living 3D Uma Choreography inside the Spatial Air-HUD:
+  //   1. Silent / idle (no hand, no open apps, no tour) -> calm 3D Blob sitting quietly on bottom dock
+  //   2. Hand gesture / active circle (no corner apps docked yet) -> rises to center as Half-Human Uma tracking your finger
+  //   3. App opened in a corner box -> morphs to 3D Blob, flies over, and sits perched right below that opened app box!
+  //   4. Guided Voice Tour -> glides toward the currently spoken icon rail!
+  const umaStage = useMemo((): {
+    left: string;
+    top: string;
+    size: number;
+    morph: number;
+    emotion: ExpressiveEmotionId;
+  } => {
+    if (zoomingTile) {
+      return { left: "50%", top: "50%", size: 120, morph: 0.95, emotion: "delighted" };
+    }
+    if (openCornerTiles.length > 0) {
+      const latestSlotIdx = (openCornerTiles.length - 1) % CORNER_UMA_PERCH.length;
+      const perch = CORNER_UMA_PERCH[latestSlotIdx]!;
+      return {
+        left: perch.left,
+        top: perch.top,
+        size: 108,
+        morph: 0.88,
+        emotion: pinching ? "delighted" : "warm",
+      };
+    }
+    if (tourActive && tourTileId) {
+      const onLeft = leftTiles.some((t) => t.id === tourTileId);
+      return {
+        left: onLeft ? "26%" : "74%",
+        top: "52%",
+        size: 152,
+        morph: 0.15,
+        emotion: "warm",
+      };
+    }
+    if (cursor) {
+      return {
+        left: "50%",
+        top: "50%",
+        size: 184,
+        morph: 0.0,
+        emotion: pinching ? "delighted" : hoveredId ? "curious" : "listening",
+      };
+    }
+    // Silent & idle -> rests calmly as compact breathing 3D Blob on the bottom dock bar
+    return {
+      left: "50%",
+      top: "83%",
+      size: 92,
+      morph: 1.0,
+      emotion: "calm",
+    };
+  }, [cursor, hoveredId, leftTiles, openCornerTiles.length, pinching, tourActive, tourTileId, zoomingTile]);
+
+  const umaLookAt = useMemo(() => {
+    if (!cursor) return null;
+    return { x: cursor.x * 2 - 1, y: -(cursor.y * 2 - 1) };
+  }, [cursor]);
+
   return (
     <div
       className="fixed inset-0 z-[120] flex items-center justify-center bg-black/75 p-4 backdrop-blur-md"
@@ -954,6 +1024,29 @@ function SpatialGestureHudActive({
               })}
             </div>
         </>
+
+        {/* Living 3D Expressive Uma Companion (Idle Blob on bar ↔ Half-Human in center ↔ Perched Blob below opened app box!) */}
+        <div
+          className="pointer-events-none absolute z-20 -translate-x-1/2 -translate-y-1/2 transition-[left,top,width,height] duration-500 ease-[cubic-bezier(0.22,1,0.36,1)]"
+          style={{
+            left: umaStage.left,
+            top: umaStage.top,
+            width: umaStage.size,
+            height: umaStage.size,
+          }}
+        >
+          <Suspense fallback={null}>
+            <ExpressiveBlobAvatar
+              emotion={umaStage.emotion}
+              morph={umaStage.morph}
+              speaking={tourActive}
+              lookAt={umaLookAt}
+              compact
+              width={umaStage.size}
+              height={umaStage.size}
+            />
+          </Suspense>
+        </div>
 
         {/* Glowing White Fingertip Pointer Dot + Radial Dwell Ring (exact look from screenshot!) */}
         {cursor ? (

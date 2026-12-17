@@ -3,11 +3,13 @@
 //
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
-import type { ReactNode, Ref } from "react";
+import { lazy, Suspense, type ReactNode, type Ref } from "react";
 import { WorkBlob, type BlobColours, type WorkState } from "./blob/WorkBlob";
 import { VoiceAvatar } from "./avatar/VoiceAvatar";
 import type { StageSize } from "../model/avatar";
 import type { Said, Side } from "../model/gestures";
+
+const ExpressiveBlobAvatar = lazy(() => import("./blob/ExpressiveBlobAvatar"));
 
 /*
  * Where voice mode's figure stands: the owner's VRoid character, or the blob,
@@ -93,17 +95,31 @@ export function VoiceStage({
                 className="origin-bottom will-change-transform"
                 style={{ width: size.blob, height: size.blob }}
               >
-                <WorkBlob
-                  state={state}
-                  status={status}
-                  size={size.blob}
-                  readout={false}
-                  clip={false}
-                  glow={false}
-                  colours={colours}
-                  steady
-                  calm={size.blob < 100}
-                />
+                <Suspense
+                  fallback={
+                    <WorkBlob
+                      state={state}
+                      status={status}
+                      size={size.blob}
+                      readout={false}
+                      clip={false}
+                      glow={false}
+                      colours={colours}
+                      steady
+                      calm={size.blob < 100}
+                    />
+                  }
+                >
+                  <ExpressiveBlobAvatar
+                    state={state}
+                    speaking={speaking}
+                    muted={muted}
+                    level={level}
+                    compact={size.blob < 120}
+                    width={size.blob}
+                    height={size.blob}
+                  />
+                </Suspense>
               </div>
             </div>
           }

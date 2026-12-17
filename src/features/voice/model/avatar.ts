@@ -44,9 +44,9 @@ export interface AvatarPreferences {
 const KEY = "watchman.voice.avatar";
 const CHANGE_EVENT = "watchman:voice-avatar";
 
-/** Nothing chosen: the bundled character with the bundled clips (`voiceSources`). */
+/** Nothing chosen: the living 3D Expressive Uma (Half-Human ↔ Blob). */
 export const DEFAULT_AVATAR: AvatarPreferences = {
-  kind: "vroid",
+  kind: "blob",
   folders: [],
   files: [],
   character: "",
@@ -70,8 +70,8 @@ export function parseAvatarPreferences(raw: string | null): AvatarPreferences {
   // offered, is read as nothing: the clips choose themselves, by the moment
   // and the reply's words (model/gestures.ts; the owner, 2026-11-01).
   return {
-    // The blob only when chosen: anything else reads as the default, a character.
-    kind: saved.kind === "blob" ? "blob" : "vroid",
+    // Living 3D Expressive Uma (Half-Human ↔ Blob) by default; VRoid when explicitly chosen.
+    kind: saved.kind === "vroid" ? "vroid" : "blob",
     folders: strings(saved.folders),
     files: strings(saved.files),
     character: typeof saved.character === "string" ? saved.character : "",

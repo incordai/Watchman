@@ -113,8 +113,8 @@ function VoiceAvatarKindRow({ Row, supported, vroid }: { Row: Row; supported: bo
       label="Voice avatar"
       description={
         supported
-          ? "What stands in voice mode: a VRoid character that moves and talks, or the blob."
-          : "The phone and browser show the blob: characters are files on your computer."
+          ? "Default Uma: living 3D Expressive Avatar (morphs smoothly between Half-Human when active and calm 3D Blob when silent), or switch to a VRoid character."
+          : "Living 3D Expressive Uma (Half-Human ↔ Blob)."
       }
     >
       <SearchableSelect
@@ -124,7 +124,7 @@ function VoiceAvatarKindRow({ Row, supported, vroid }: { Row: Row; supported: bo
         value={vroid ? "vroid" : "blob"}
         disabled={!supported}
         options={[
-          { value: "blob", label: "Blob" },
+          { value: "blob", label: "3D Expressive Uma (Blob ↔ Human)" },
           { value: "vroid", label: "VRoid character" },
         ]}
         onChange={(value) => updateAvatarPreferences((p) => ({ ...p, kind: value === "vroid" ? "vroid" : "blob" }))}

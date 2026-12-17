@@ -219,12 +219,13 @@ describe("asking for the clip already playing", () => {
 });
 
 describe("the saved choice", () => {
-  it("is the bundled character until the owner picks otherwise, and survives junk", () => {
-    expect(DEFAULT_AVATAR).toMatchObject({ kind: "vroid", character: "", folders: [], files: [] });
+  it("defaults to the 3D expressive blob until the owner picks VRoid, and survives junk", () => {
+    expect(DEFAULT_AVATAR).toMatchObject({ kind: "blob", character: "", folders: [], files: [] });
     expect(parseAvatarPreferences(null)).toEqual(DEFAULT_AVATAR);
     expect(parseAvatarPreferences("{oops")).toEqual(DEFAULT_AVATAR);
     expect(parseAvatarPreferences('"vroid"')).toEqual(DEFAULT_AVATAR);
-    expect(parseAvatarPreferences('{"kind":"dragon"}').kind).toBe("vroid");
+    expect(parseAvatarPreferences('{"kind":"dragon"}').kind).toBe("blob");
+    expect(parseAvatarPreferences('{"kind":"vroid"}').kind).toBe("vroid");
     expect(parseAvatarPreferences('{"kind":"blob"}').kind).toBe("blob");
   });
 
@@ -239,7 +240,7 @@ describe("the saved choice", () => {
     // What the owner had saved (2026-11-01): the switch on, the talking pose pinned to a laugh.
     const old = parseAvatarPreferences(
       JSON.stringify({
-        kind: "vroid",
+        kind: "blob",
         folders: [],
         files: [],
         character: "",
