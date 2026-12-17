@@ -1071,31 +1071,30 @@ function SpatialGestureHudActive({
             </div>
         </>
 
-        {/* Living 3D Expressive Uma Companion — floats to perch below opened corner apps or center on active gesture;
-            when silent & idle on desktop, Watchman's minimized bar already carries the 3D Blob cleanly! */}
-        {(openCornerTiles.length > 0 || tourActive || Boolean(cursor) || !standalone) ? (
-          <div
-            className="pointer-events-none absolute z-20 -translate-x-1/2 -translate-y-1/2 transition-[left,top,width,height] duration-500 ease-[cubic-bezier(0.22,1,0.36,1)]"
-            style={{
-              left: umaStage.left,
-              top: umaStage.top,
-              width: umaStage.size,
-              height: umaStage.size,
-            }}
-          >
-            <Suspense fallback={null}>
-              <ExpressiveBlobAvatar
-                emotion={umaStage.emotion}
-                morph={umaStage.morph}
-                speaking={tourActive}
-                lookAt={umaLookAt}
-                compact
-                width={umaStage.size}
-                height={umaStage.size}
-              />
-            </Suspense>
-          </div>
-        ) : null}
+        {/* Living 3D Expressive Uma Companion — ALWAYS visible in the center of the Air Menu
+            (both voice-only and gesture modes), gliding up from the MiniBar on open and perching
+            below any opened corner app window! */}
+        <div
+          className="pointer-events-none absolute z-20 -translate-x-1/2 -translate-y-1/2 transition-[left,top,width,height] duration-500 ease-[cubic-bezier(0.22,1,0.36,1)]"
+          style={{
+            left: umaStage.left,
+            top: umaStage.top,
+            width: umaStage.size,
+            height: umaStage.size,
+          }}
+        >
+          <Suspense fallback={null}>
+            <ExpressiveBlobAvatar
+              emotion={umaStage.emotion}
+              morph={umaStage.morph}
+              speaking={tourActive}
+              lookAt={umaLookAt}
+              compact
+              width={umaStage.size}
+              height={umaStage.size}
+            />
+          </Suspense>
+        </div>
 
         {/* Glowing White Fingertip Pointer Dot + Radial Dwell Ring (exact look from screenshot!) */}
         {cursor ? (
