@@ -242,8 +242,6 @@ fn build_harness_args(
                 "--dangerously-bypass-approvals-and-sandbox".to_string(),
                 "--skip-git-repo-check".to_string(),
                 "--json".to_string(),
-                "-c".to_string(),
-                "features.code_mode_host=false".to_string(),
                 "-C".to_string(),
                 workdir.display().to_string(),
             ];
@@ -1396,7 +1394,7 @@ mod tests {
         assert!(args.contains(&"--skip-git-repo-check".to_string()));
         assert!(args.contains(&"--dangerously-bypass-approvals-and-sandbox".to_string()));
         assert!(args.contains(&"--json".to_string()));
-        assert!(args.contains(&"features.code_mode_host=false".to_string()));
+        assert!(!args.contains(&"features.code_mode_host=false".to_string()));
         assert!(args.contains(&"gpt-6.3-astra".to_string()));
         assert!(args.contains(&"model_reasoning_effort=high".to_string()));
         assert_eq!(args.last().map(String::as_str), Some("Solve task"));
