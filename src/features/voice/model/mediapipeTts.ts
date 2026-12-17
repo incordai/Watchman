@@ -27,7 +27,7 @@ import { ENGINE_SAMPLE_RATE, paceFor } from "./engineSpeech";
 import { fullWords } from "./speakable";
 
 export type MediaPipeTtsModelId = "kokoro" | "phonon" | "pocket-tts";
-export type MediaPipeDelegate = "GPU" | "CPU";
+export type MediaPipeDelegate = "GPU" | "CPU" | "NATIVE";
 export type MediaPipeTtsStatus = "idle" | "downloading" | "loading" | "ready" | "error";
 
 export interface MediaPipeTtsModelSpec {
@@ -184,6 +184,42 @@ export function setMediaPipeTtsTestBackend(backend: MediaPipeTtsTestBackend | nu
     lastRtf: null,
     error: "",
   });
+}
+
+/**
+ * Minimal 49-byte valid WebAssembly module containing one Relaxed-SIMD opcode
+ * (`i8x16.relaxed_swizzle` = `0xfd 0x80 0x02`).
+ *
+ * `@mediapipe/tasks-audio@1.4.0`'s `audio_wasm_internal.wasm` is compiled with `-mrelaxed-simd`.
+ * Chromium (Windows WebView2, Chrome, Edge) and Firefox validate this module cleanly (`true`),
+ * whereas Apple Safari / macOS WKWebView rejects Relaxed-SIMD at module compile time (`false`).
+ */
+const WASM_RELAXED_SIMD_PROBE = new Uint8Array([
+  0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+  0x01, 0x05, 0x01, 0x60, 0x00, 0x01, 0x7b,
+  0x03, 0x02, 0x01, 0x00,
+  0x0a, 0x2b, 0x01, 0x29, 0x00,
+  0xfd, 0x0c, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0xfd, 0x0c, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0xfd, 0x80, 0x02,
+  0x0b,
+]);
+
+let cachedRelaxedSimdSupport: boolean | null = null;
+
+/** Returns true when this WebView/browser can compile `@mediapipe/tasks-audio` Relaxed-SIMD WASM. */
+export function supportsMediaPipeAudioWasm(): boolean {
+  if (testBackend) return true;
+  if (cachedRelaxedSimdSupport !== null) return cachedRelaxedSimdSupport;
+  try {
+    cachedRelaxedSimdSupport =
+      typeof WebAssembly !== "undefined" &&
+      typeof WebAssembly.validate === "function" &&
+      WebAssembly.validate(WASM_RELAXED_SIMD_PROBE);
+  } catch {
+    cachedRelaxedSimdSupport = false;
+  }
+  return cachedRelaxedSimdSupport;
 }
 
 const NATIVE_WASM_JSPI =
@@ -410,7 +446,7 @@ async function loadModelBytesWithCache(
 
 async function createRealMediaPipeTts(
   modelBytes: Uint8Array,
-  delegate: MediaPipeDelegate,
+  delegate: "GPU" | "CPU",
   defaultVoiceId: string,
 ): Promise<TextToSpeech> {
   ensureWasmJspiCompatShim();
@@ -439,7 +475,7 @@ async function ensureMediaPipeTtsEngine(
   const boot = (async (): Promise<ActiveEngine> => {
     const spec = MEDIAPIPE_TTS_MODELS[modelId] ?? MEDIAPIPE_TTS_MODELS.kokoro;
     const preferGpu = hasWebGpuSupport() && spec.gpuUrl !== spec.cpuUrl;
-    const delegatesToTry: MediaPipeDelegate[] = preferGpu ? ["GPU", "CPU"] : ["CPU"];
+    const delegatesToTry: Array<"GPU" | "CPU"> = preferGpu ? ["GPU", "CPU"] : ["CPU"];
     let lastError: unknown = null;
 
     if (activeEngine) {
@@ -506,6 +542,21 @@ export async function preloadMediaPipeTts(
   modelId: MediaPipeTtsModelId = state.modelId,
   signal?: AbortSignal,
 ): Promise<MediaPipeTtsState> {
+  if (!supportsMediaPipeAudioWasm()) {
+    emitState({
+      status: "ready",
+      modelId: "kokoro",
+      delegate: "NATIVE",
+      progressPct: 100,
+      voices: [...MEDIAPIPE_TTS_MODELS.kokoro.fallbackVoices],
+      error: "",
+    });
+    appLog(
+      "voice.mediapipe_tts_native_engine",
+      "reason=webkit_no_relaxed_simd engine=inmem_kokoro",
+    );
+    return getMediaPipeTtsState();
+  }
   await ensureMediaPipeTtsEngine(modelId, signal);
   return getMediaPipeTtsState();
 }

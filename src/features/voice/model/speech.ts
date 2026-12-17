@@ -18,7 +18,12 @@
 import { appLog } from "../../../shared/appLog";
 import { sayableText, sentences } from "./speakable";
 import { ENGINE_SAMPLE_RATE, EngineSpeakError, synthesize, synthesizeStream, type EngineLane } from "./engineSpeech";
-import { cancelMediaPipeTts, mediapipeSynthesizeStream, type MediaPipeTtsModelId } from "./mediapipeTts";
+import {
+  cancelMediaPipeTts,
+  mediapipeSynthesizeStream,
+  supportsMediaPipeAudioWasm,
+  type MediaPipeTtsModelId,
+} from "./mediapipeTts";
 import { registerVoiceStopHandler } from "./voiceRouteState";
 import { tellSpeechOutcome, type SpeechResult } from "./speechOutcome";
 import { loadVoicePreferences, type VoiceSource } from "./voicePreferences";
@@ -466,7 +471,7 @@ async function streamWithEngine(parts: string[], mine: number, options: SpeakOpt
     return at.start;
   };
 
-  const useMediaPipe = options.source === "mediapipe";
+  const useMediaPipe = options.source === "mediapipe" && supportsMediaPipeAudioWasm();
   const mpModel = options.mediapipeModel ?? loadVoicePreferences().mediapipeTtsModel;
   const synthStream = (sentence: string): AsyncGenerator<Float32Array> =>
     useMediaPipe

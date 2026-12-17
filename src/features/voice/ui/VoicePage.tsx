@@ -37,6 +37,7 @@ import {
   preloadMediaPipeTts,
   refreshCachedMediaPipeTtsModels,
   subscribeMediaPipeTtsState,
+  supportsMediaPipeAudioWasm,
 } from "../model/mediapipeTts";
 import {
   ensureHandLandmarker,
@@ -354,17 +355,19 @@ function MediaPipeLocalTtsCard({ prefs }: { prefs: VoicePrefs }) {
     getMediaPipeTtsState,
     getMediaPipeTtsState,
   );
+  const wasmSupported = supportsMediaPipeAudioWasm();
   const spec = MEDIAPIPE_TTS_MODELS[prefs.mediapipeTtsModel] ?? MEDIAPIPE_TTS_MODELS.kokoro;
   const isCached = mp.cachedModels.includes(prefs.mediapipeTtsModel);
-  const isLoaded = mp.status === "ready" && mp.modelId === prefs.mediapipeTtsModel;
-  const isBusy = mp.status === "downloading" || mp.status === "loading";
+  const isLoaded = !wasmSupported || (mp.status === "ready" && mp.modelId === prefs.mediapipeTtsModel);
+  const isBusy = wasmSupported && (mp.status === "downloading" || mp.status === "loading");
 
   useEffect(() => {
-    void refreshCachedMediaPipeTtsModels();
-  }, []);
+    if (wasmSupported) void refreshCachedMediaPipeTtsModels();
+  }, [wasmSupported]);
 
-  const statusText =
-    mp.status === "downloading"
+  const statusText = !wasmSupported
+    ? "Ready · Native Local Kokoro-82M (macOS Rust Engine)"
+    : mp.status === "downloading"
       ? `Downloading ${mp.progressPct}% (${mp.downloadedMB}/${mp.totalMB} MB)`
       : mp.status === "loading"
         ? `Loading ${mp.delegate ?? "WASM"}…`
@@ -378,8 +381,12 @@ function MediaPipeLocalTtsCard({ prefs }: { prefs: VoicePrefs }) {
 
   return (
     <Card
-      title="MediaPipe Local Neural TTS (Free · On-Device · Streaming)"
-      description="Runs Google AI Edge / MediaPipe open-weight .litertlm speech models directly in Watchman via WebGPU/WASM — zero cloud cost, zero 30s limit, cached once for offline use."
+      title="Local Neural TTS (Free · On-Device · Streaming)"
+      description={
+        wasmSupported
+          ? "Runs Google AI Edge / MediaPipe open-weight .litertlm speech models directly in Watchman via WebGPU/WASM — zero cloud cost, zero 30s limit, cached once for offline use."
+          : "macOS WebKit does not support Wasm Relaxed-SIMD yet, so Watchman automatically runs your already-installed native Rust Kokoro-82M engine (zero duplicate download, zero cloud cost)."
+      }
     >
       <SettingRow
         label="Use MediaPipe Local TTS for replies"
@@ -423,24 +430,26 @@ function MediaPipeLocalTtsCard({ prefs }: { prefs: VoicePrefs }) {
           >
             {statusText}
           </span>
-          <button
-            type="button"
-            disabled={isBusy}
-            onClick={() => {
-              void preloadMediaPipeTts(prefs.mediapipeTtsModel).catch(() => undefined);
-            }}
-            className="h-7 rounded-md border border-content/15 px-2.5 text-[12px] text-content/85 hover:border-content/30 hover:bg-content/10 disabled:opacity-40"
-          >
-            {isLoaded ? "Reload" : isCached ? "Load" : "Download & Load"}
-          </button>
+          {wasmSupported ? (
+            <button
+              type="button"
+              disabled={isBusy}
+              onClick={() => {
+                void preloadMediaPipeTts(prefs.mediapipeTtsModel).catch(() => undefined);
+              }}
+              className="h-7 rounded-md border border-content/15 px-2.5 text-[12px] text-content/85 hover:border-content/30 hover:bg-content/10 disabled:opacity-40"
+            >
+              {isLoaded ? "Reload" : isCached ? "Load" : "Download & Load"}
+            </button>
+          ) : null}
           <button
             type="button"
             disabled={isBusy}
             onClick={() => {
               logSpeech("try", { what: "mediapipe-tts-test", allowedBy: "settings-try" });
-              void speak("MediaPipe local neural voice is live and streaming right on your device.", {
-                source: "mediapipe",
-                engineVoice: prefs.mediapipeTtsVoice || spec.defaultVoice,
+              void speak("Local neural voice is live and streaming right on your device.", {
+                source: wasmSupported ? "mediapipe" : "engine",
+                engineVoice: wasmSupported ? prefs.mediapipeTtsVoice || spec.defaultVoice : prefs.engineVoice || "af_heart",
                 mediapipeModel: prefs.mediapipeTtsModel,
               });
             }}
