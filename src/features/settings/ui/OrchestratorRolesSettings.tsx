@@ -101,10 +101,18 @@ function RoleRow({
   const fallback = leadDefault(role, installed, lead);
   const save = (next: RoleChoice | null) => saveRoleChoice(lead, role, next);
   const models = modelsFor(choice.harness);
+  // Builder and Reader may run on any installed CLI (e.g. Claude lead with Codex GPT or Antigravity Gemini worker);
+  // Planner is the lead itself, so its agent stays on `lead`.
+  const selectableAgents =
+    role === "planner"
+      ? [lead]
+      : roleAgents(role).filter((harness) => installed.includes(harness));
+  const showAgentPicker = role !== "planner" && selectableAgents.length > 1;
   // The model this role runs on by default on the chosen agent (the config's row, `roleDefaultFor`).
   const roleModelDefault = roleDefaultFor(role, choice.harness)?.model ?? "";
   const chosenModel = models.find((model) => cliModelId(model) === choice.model);
   const named = chosenModel?.name ?? resolvedModelName(models, choice.model || roleModelDefault, HARNESS_TITLE[choice.harness]);
+  const agentPrefix = choice.harness !== lead ? `${HARNESS_TITLE[choice.harness]} · ` : "";
   // The level by name, never the word "default" (`resolvedDefaults.ts`).
   const effort = `${choice.effort || resolvedEffortLabel(chosenModel)} effort`;
   const savedUnlisted =
@@ -126,8 +134,29 @@ function RoleRow({
       // One lead's rows show at a time, so the role alone names the row (the settings search index's id).
       id={`orchestrator-${role}`}
       label={text.label}
-      description={`${text.description} Now: ${named}, ${effort}${accountNote}.`}
+      description={`${text.description} Now: ${agentPrefix}${named}, ${effort}${accountNote}.`}
     >
+      {showAgentPicker ? (
+        <Select
+          label={`Agent for the ${text.label.toLowerCase()}`}
+          value={choice.harness}
+          onChange={(value) => {
+            const nextHarness = value as HarnessId;
+            if (nextHarness === choice.harness) return;
+            void refreshHarnessCatalogs([nextHarness]);
+            const nextDefault = roleDefaultFor(role, nextHarness);
+            save({
+              harness: nextHarness,
+              model: nextDefault?.model ?? "",
+              effort: nextDefault?.effort ?? choice.effort,
+            });
+          }}
+          options={selectableAgents.map((harness) => ({
+            value: harness,
+            label: HARNESS_TITLE[harness],
+          }))}
+        />
+      ) : null}
       <Select
         label={`Model for the ${text.label.toLowerCase()}`}
         value={choice.model === roleModelDefault || isModelSpec(choice.model) ? DEFAULT : choice.model || DEFAULT}

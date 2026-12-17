@@ -73,14 +73,17 @@ import { extractWhiteboardCalls, runWhiteboardCalls, shouldAutoWhiteboard } from
 import { judgeChatReply, recordReplyJudgeTurn, SELF_CORRECT_MESSAGE } from "./replyQualityJudge";
 import { recordAutoTaskBenchmark } from "../../settings/model/modelUserBenchmark";
 import {
+  extractDocumentTitleFromPromptOrBody,
   extractWatchmanActionCalls,
   extractWatchmanLiveToolCalls,
   fetchPersonalContextWithData,
+  isDocumentDraftRequest,
   mayBeWatchmanToolCall,
   runWatchmanActionCalls,
   runWatchmanLiveToolCalls,
   syncChatDetectedRelationshipAndMedia,
 } from "./personalTools";
+import { createExplainerPageViaOperator } from "../../agent-app/model/watchmanOperatorBridge";
 import { buildChatVisualsFromTurn, type ChatVisualPayload } from "./chatCardsData";
 import { buildProactiveUmaTopicContext } from "./umaLearning";
 import {
@@ -99,7 +102,12 @@ import {
   OPTION_DISAMBIGUATION_PROMPT_RULE,
   detectAndStoreAmbiguousRequest,
   resolveOptionDisambiguationReply,
+  tryOpenWatchmanSessionByVoice,
 } from "./optionDisambiguation";
+import {
+  parseVisualAppBrowseIntent,
+  runVisualAppBrowseAndOfferOptions,
+} from "./visualScreenOptions";
 import {
   incuTaskQueue,
   splitCompoundIncuTasks,
@@ -682,6 +690,49 @@ export async function produceReply(req: ReplyRequest, hooks: ReplyHooks, turn: R
         asked: resolvedChoice.clarifiedPrompt,
       };
     } else {
+      // 1b. Watchman Operator direct project/history session opener (with closed-loop UI verification & Option A/B/C)
+      const sessionOpen = await tryOpenWatchmanSessionByVoice({
+        chatId: chatKey,
+        userText: rawUserMsg,
+      });
+      if (sessionOpen.matched) {
+        turn.streamed = sessionOpen.reply;
+        for (const t of sessionOpen.toolsUsed) {
+          if (!turn.toolsUsed.includes(t)) turn.toolsUsed.push(t);
+        }
+        turn.parts.push({
+          label: sessionOpen.ok
+            ? "Watchman Operator · Verified (0 tokens)"
+            : "Watchman Operator · Verification failed",
+          note: sessionOpen.toolsUsed.join(", "),
+        });
+        hooks.onText(sessionOpen.reply);
+        return rememberAssistantReply(req.chatId, sessionOpen.reply);
+      }
+
+      // 1c. Visual-First App Discovery -> live screen OCR -> clickable Option A / Option B / Option C (0 tokens)
+      const visualBrowse = parseVisualAppBrowseIntent(rawUserMsg);
+      if (visualBrowse) {
+        const visualRes = await runVisualAppBrowseAndOfferOptions({
+          chatId: chatKey,
+          userText: rawUserMsg,
+          intent: visualBrowse,
+        });
+        turn.streamed = visualRes.reply;
+        for (const t of visualRes.toolsUsed) {
+          if (!turn.toolsUsed.includes(t)) turn.toolsUsed.push(t);
+        }
+        turn.parts.push({
+          label:
+            visualRes.optionsCount >= 2
+              ? `Visual Screen Options · ${visualRes.optionsCount} items (0 tokens)`
+              : "Visual Computer Use · Instant (0 tokens)",
+          note: visualRes.toolsUsed.join(", "),
+        });
+        hooks.onText(visualRes.reply);
+        return rememberAssistantReply(req.chatId, visualRes.reply);
+      }
+
       const clauses = splitCompoundIncuTasks(rawUserMsg);
       if (clauses.length >= 2) {
         const queued = incuTaskQueue.enqueueClauses(clauses);
@@ -871,6 +922,43 @@ export async function produceReply(req: ReplyRequest, hooks: ReplyHooks, turn: R
         notes.push(`Watchman action ${first.tool} failed: ${first.error}.`);
       } else if (!out) {
         out = "Done via Watchman personal tools.";
+      }
+    }
+
+    // Deterministic Document/Page safety net: if the user asked to draft/create a document/page
+    // and the model returned a full drafted body in chat WITHOUT invoking any document/notes tool,
+    // automatically save & open it as a real Watchman Explainer Page so the user gets a real editable doc!
+    const usedDocTool = wm.calls.some(
+      (c) =>
+        c.tool === "notes_write" ||
+        c.tool === "computer_file_write" ||
+        (c.tool === "watchman_operator" &&
+          /^notes\.(?:create_explainer|surgical_edit|write|open)$/i.test(String(c.args.action ?? ""))),
+    );
+    if (
+      !usedDocTool &&
+      req.scope.chatWindow &&
+      isDocumentDraftRequest(req.text || req.asked) &&
+      out.trim().length >= 180
+    ) {
+      try {
+        const docTitle = extractDocumentTitleFromPromptOrBody(req.text || req.asked, out);
+        const created = await createExplainerPageViaOperator({
+          title: docTitle,
+          body: out.trim(),
+        });
+        if (created.ok) {
+          if (!turn.toolsUsed.includes("watchman.operator.notes_create_explainer")) {
+            turn.toolsUsed.push("watchman.operator.notes_create_explainer");
+          }
+          turn.parts.push({
+            label: "Watchman Pages · Created & Opened",
+            note: created.note.title,
+          });
+          notes.push(`Saved & opened in Watchman Pages: **${created.note.title}**.`);
+        }
+      } catch {
+        // Non-fatal: keep drafted text in chat if note storage is unavailable.
       }
     }
 

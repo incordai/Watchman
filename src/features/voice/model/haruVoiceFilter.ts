@@ -30,7 +30,7 @@ import { loadWakeIdentity, matchWakeWord } from "./wakeWord";
 import { appLog } from "../../../shared/appLog";
 
 const MAX_RECENT_USER_TURNS = 4;
-const HARU_TIMEOUT_MS = 1_600;
+const HARU_TIMEOUT_MS = 2_400;
 const GLOBAL_SCOPE = "__global__";
 
 const recentTurnsByScope = new Map<string, string[]>();
@@ -105,6 +105,23 @@ export function recordUserVoiceContext(text: string, scope?: string | null): voi
   }
 }
 
+/**
+ * Seeds the recent-turn ring buffer from an existing chat or coding session's last 3-4 user
+ * messages so Haru immediately knows the active topic right after opening or switching chats.
+ */
+export function seedUserVoiceContext(turns: readonly string[], scope?: string | null): void {
+  const cleaned = turns
+    .map((t) => t.trim().replace(/\s+/g, " ").slice(0, 280))
+    .filter(Boolean)
+    .slice(-MAX_RECENT_USER_TURNS);
+  if (cleaned.length === 0) return;
+  const key = normalizeScope(scope);
+  recentTurnsByScope.set(key, cleaned);
+  if (key !== GLOBAL_SCOPE && (recentTurnsByScope.get(GLOBAL_SCOPE)?.length ?? 0) === 0) {
+    recentTurnsByScope.set(GLOBAL_SCOPE, [...cleaned]);
+  }
+}
+
 /** Returns up to the last 4 sent user turns for `scope` (falling back to global recent turns). */
 export function getRecentUserVoiceContext(scope?: string | null): string[] {
   const key = normalizeScope(scope);
@@ -125,19 +142,25 @@ const DIRECT_AI_ADDRESS_RE =
   /^\s*(?:hey|hi|ok|okay|yo)?\s*(?:uma|ooma|watchman|haru|assistant|claude|codex|gemini)\b/i;
 
 const SHORT_IN_CONTEXT_REPLY_RE =
-  /^\s*(?:yes|yeah|yep|yup|no|nope|nah|ok|okay|sure|fine|good|great|thanks|thank you|go ahead|do it|fix it|run it|push it|ship it|build it|test it|try again|continue|proceed|looks good|sounds good|all good|that one|the first one|the second one|both|neither|correct|exactly|right)[.!?,]*\s*$/i;
+  /^\s*(?:yes|yeah|yep|yup|no|nope|nah|ok|okay|sure|fine|good|great|thanks|thank you|go ahead|do it|fix it|run it|push it|ship it|build it|test it|try again|continue|proceed|looks good|sounds good|all good|that one|the first one|the second one|both|neither|correct|exactly|right|option\s+[a-d]|open\s+[a-d]|play\s+[a-d])[.!?,]*\s*$/i;
 
 const CLEAR_AI_WORK_RE =
-  /\b(?:fix|build|compile|deploy|commit|push|pull|merge|refactor|debug|test|vitest|cargo|pytest|docker|ssh|vps|github|git|branch|pr|api|endpoint|server|database|sql|bug|error|crash|stack\s*trace|file|folder|code|function|component|css|html|rust|python|typescript|react|tauri|watchman|inmem|incu|haru|sonora|rustpotter|harbor|benchmark|summarize|explain|analyze|search|draft|write|generate|create|refactor)\b/i;
+  /\b(?:fix|build|compile|deploy|commit|push|pull|merge|refactor|debug|test|vitest|cargo|pytest|docker|ssh|vps|github|git|branch|pr|api|endpoint|server|database|sql|bug|error|crash|stack\s*trace|file|folder|code|function|component|css|html|rust|python|typescript|react|tauri|watchman|inmem|incu|haru|sonora|rustpotter|harbor|benchmark|summarize|explain|analyze|search|draft|write|generate|create|orchestrator|session|whiteboard|memory\s+graph|inveda|codex|claude|gemini|opus|sonnet)\b/i;
+
+const EXPLICIT_AI_REQUEST_RE =
+  /^\s*(?:(?:can|could|would|will)\s+you\s+(?:please\s+)?(?:tell|show|explain|help|give|find|search|check|open|close|play|watch|list|compare|translate|calculate|define|write|summarize|draft|fix|build|run|make|create|read|look\s+up|send|schedule|remind)|(?:what|who|when|why|how|which)\s+(?:is|are|was|were|do|does|did|can|could|should|would|'s)\b|(?:tell|show|give|help)\s+me\b|(?:explain|summarize|compare|translate|calculate|define|list|check|find|search|look\s+up|remind\s+me|schedule|weather|news|price\s+of|stock\s+of|option\s+[a-d]|open\s+[a-d]|play\s+[a-d])\b)/i;
 
 const PHONE_CALL_PATTERNS: readonly RegExp[] = [
-  /^\s*(?:hello|hey|hi|haan|hanji)\s*[?,!.]+\s*(?:who(?:'s| is) this|yeah|yes|speaking|how are you|what(?:'s| is) up|bro|bhai|dude|man|mom|dad|honey|babe|baby|sir|ma'?am)\b/i,
-  /\b(?:i(?:'ll| will) call you (?:back|later)|call (?:you|me) (?:back|later)|give me a call|on the phone|i(?:'m| am) on a call|hang up|pick up the phone|bad reception|can you hear me now|you(?:'re| are) breaking up|put you on speaker|missed your call|calling from)\b/i,
-  /^\s*(?:hello\s*\?+|haan\s+bolo|haan\s+bhai|hello\s+speaking)\s*$/i,
+  /^\s*(?:hello|hey|hi|haan|hanji|ji|bolo)\s*[?,!.]+\s*(?:who(?:'s| is) this|yeah|yes|speaking|how are you|what(?:'s| is) up|bro|bhai|dude|man|mom|dad|honey|babe|baby|sir|ma'?am|bolo|kya\s+hua|kahan\s+ho|sun|suno)\b/i,
+  /^\s*(?:haan|hanji)\s+(?:bhai|bro|bolo|kya\s+hua|kahan\s+ho|sun|suno)\b/i,
+  /\b(?:i(?:'ll| will) call you (?:back|later)|call (?:you|me) (?:back|later|when)|give me a call|on the phone|i(?:'m| am) on (?:a |the )?(?:phone|call)|hang up|pick up the phone|bad reception|can you hear me(?: now)?|you(?:'re| are) breaking up|put you on speaker|missed your call|calling from|call karta|call karunga|phone pe|abhi call|baad mein (?:baat|call)|network nahi|awaaz nahi)\b/i,
+  /^\s*(?:hello\s*\?+|haan\s+bolo|haan\s+bhai|hello\s+speaking|haan\s+ji|haan\s+haan|hello\s+hello|are\s+you\s+there)\s*[.!?]*$/i,
+  /\b(?:on my way|almost there|where are you(?: right now)?|when are you coming|reach(?:ed)? (?:home|there)|text me|ping me|whatsapp me|send me (?:the |your )?(?:location|address|number)|talk to you later|catch you later|gotta go|have to go|keep in touch)\b/i,
 ];
 
 const SIDE_CONVERSATION_PATTERNS: readonly RegExp[] = [
-  /\b(?:hey\s+(?:mom|dad|honey|babe|baby|bro|bhai|man|dude|guys)|come here|close the door|lock the door|turn (?:on|off) the (?:light|lights|fan|ac|tv)|bring me|pass me|get me (?:some )?(?:water|coffee|tea|food)|what(?:'s| is) for (?:dinner|lunch|breakfast)|dinner is ready|lunch is ready|i(?:'m| am) coming in (?:a |five |ten )?minute|give me (?:a |five |ten )?minutes?|not now (?:please|i(?:'m| am))|talk to you later|see you (?:soon|later|tomorrow)|don't forget to buy|did you pick up)\b/i,
+  /\b(?:hey\s+(?:mom|dad|honey|babe|baby|bro|bhai|man|dude|guys|yaar|dost)|come here|close the door|lock the door|turn (?:on|off) the (?:light|lights|fan|ac|tv)|bring me|pass me|get me (?:some )?(?:water|coffee|tea|food)|what(?:'s| is) for (?:dinner|lunch|breakfast)|dinner is ready|lunch is ready|i(?:'m| am) coming in (?:a |five |ten )?minute|give me (?:a |five |ten )?minutes?|not now (?:please|i(?:'m| am))|see you (?:soon|later|tomorrow)|don't forget to buy|did you pick up|did you eat|khana|paani|chai|ek\s+minute|abhi\s+aata|theek\s+hai\s+bhai|accha\s+theek\s+hai|chalo\s+theek|baad\s+mein|ruk\s+ja|ruko|sun\s+na|kya\s+kar\s+rahe)\b/i,
+  /^\s*(?:yeah\s+yeah|uh\s*huh|mm\s*hmm|hm+|ok\s+ok|okay\s+okay|alright\s+alright|bye\s+bye|ok\s+bye|okay\s+bye|haan\s+theek\s+hai|accha\s+accha|theek\s+hai)\b/i,
 ];
 
 const STOP_WORDS = new Set([
@@ -203,6 +226,23 @@ function parseHaruJson(raw: string): HaruClassification | null {
           : "side_conversation";
     return { addressedToAi: obj.addressed_to_ai, reason };
   } catch {
+    // Resilient fallback when a tiny local Haru model emits plain key/value text instead of strict JSON.
+    const lower = trimmed.toLowerCase();
+    if (/\bphone[_\s]?call\b/.test(lower) || /"addressed_to_ai"\s*:\s*false/.test(lower)) {
+      return {
+        addressedToAi: false,
+        reason: /\bphone[_\s]?call\b/.test(lower) ? "phone_call" : "side_conversation",
+      };
+    }
+    if (/\bside[_\s]?conversation\b/.test(lower)) {
+      return { addressedToAi: false, reason: "side_conversation" };
+    }
+    if (/"addressed_to_ai"\s*:\s*true/.test(lower)) {
+      return {
+        addressedToAi: true,
+        reason: /\bnew[_\s]?ai[_\s]?request\b/.test(lower) ? "new_ai_request" : "on_topic",
+      };
+    }
     return null;
   }
 }
@@ -220,10 +260,10 @@ async function defaultClassifyWithHaru(
       : "(none yet)";
 
   const system = [
-    "You filter hands-free microphone input for a desktop AI assistant.",
-    "Decide if NEW_VOICE_INPUT is spoken TO the AI assistant (either continuing the recent commands OR starting a legitimate new AI/coding/computer request) vs a PHONE CALL, talking to ANOTHER PERSON in the room, or unrelated room chatter.",
-    "Be conservative about blocking: if it could plausibly be a real request for the AI, set addressed_to_ai=true.",
-    "If it is clearly a phone call or talking to someone else in the room, set addressed_to_ai=false.",
+    "You strictly filter hands-free microphone input for a desktop AI assistant so phone calls and room chatter NEVER disturb the AI.",
+    "Set addressed_to_ai=true ONLY if NEW_VOICE_INPUT clearly continues RECENT_USER_COMMANDS OR is an unmistakable direct question, coding instruction, or desktop command spoken TO an AI assistant.",
+    "If NEW_VOICE_INPUT has NO match with RECENT_USER_COMMANDS and sounds like a phone call, talking to another person, personal errands, casual human chat, Hindi/Hinglish side talk, or background speech, you MUST set addressed_to_ai=false.",
+    "When in doubt on off-topic human conversation, prefer addressed_to_ai=false (the user can always click Send anyway).",
     'Reply ONLY with JSON: {"addressed_to_ai":true|false,"reason":"on_topic"|"new_ai_request"|"phone_call"|"side_conversation"}',
   ].join(" ");
 
@@ -303,6 +343,7 @@ export async function evaluateVoiceInputForAutoSend(
   const hasPhoneCue = matchesAny(clean, PHONE_CALL_PATTERNS);
   const hasSideCue = matchesAny(clean, SIDE_CONVERSATION_PATTERNS);
   const hasAiWorkCue = CLEAR_AI_WORK_RE.test(clean);
+  const hasExplicitAiRequest = EXPLICIT_AI_REQUEST_RE.test(clean);
 
   // Stage 2: 0 ms fast-hold for unmistakable phone calls or room side-conversations
   // when completely unrelated to the last 3-4 commands and carrying no AI/work keywords.
@@ -328,11 +369,31 @@ export async function evaluateVoiceInputForAutoSend(
   }
 
   // Stage 3: Ambiguous utterance (neither clearly on-topic nor obviously an AI command) ->
-  // ask local Haru Mini-LLM with the last 3-4 user turns (fast ~150 ms, 1.6 s timeout, fail-open).
+  // ask local Haru Mini-LLM with the last 3-4 user turns (fast ~150 ms, 2.4 s timeout).
   const classifier = options?.classifyWithHaru ?? defaultClassifyWithHaru;
   const verdict = await classifier(clean, recentTurns).catch(() => null);
   if (!verdict) {
-    return { allow: true, reason: "fallback", source: "haru_fallback" };
+    // CRITICAL SAFETY: When Haru is offline/slow, NEVER blindly auto-send unrelated side-talk
+    // or phone chatter to the AI! Allow only if it matches the active chat topic (overlap >= 1)
+    // OR looks like an explicit AI question/request with zero phone/side cues; otherwise HOLD
+    // safely inside the input box so the user can still click "Send anyway" if intended.
+    if (!hasPhoneCue && !hasSideCue && (overlap >= 1 || hasExplicitAiRequest)) {
+      return { allow: true, reason: "fallback", source: "haru_fallback" };
+    }
+    const holdReason = hasPhoneCue ? "phone_call" : "side_conversation";
+    appLog(
+      "voice.haru_held",
+      `source=haru_fallback reason=${holdReason} overlap=${overlap} chars=${clean.length}`,
+    );
+    return {
+      allow: false,
+      reason: holdReason,
+      source: "haru_fallback",
+      label:
+        recentTurns.length > 0
+          ? "Held — unrelated to recent chat (not sent)"
+          : labelForHoldReason(holdReason),
+    };
   }
 
   if (verdict.addressedToAi) {

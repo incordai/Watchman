@@ -20,6 +20,11 @@
 import { getIncuSession } from "./incuClient";
 import { getCodingBridgeHost } from "./codingBridge";
 import { loadOpenLinksInWatchman } from "../../settings/model/displayPrefs";
+import { normalizeAccentText } from "./accentNormalizer";
+import {
+  findAndOpenWatchmanSession,
+  getWatchmanOperatorUI,
+} from "../../agent-app/model/watchmanOperatorBridge";
 
 export type OptionLetter = "A" | "B" | "C" | "D";
 
@@ -44,9 +49,11 @@ export interface PendingDisambiguation {
 }
 
 export const OPTION_DISAMBIGUATION_PROMPT_RULE = [
-  "DISAMBIGUATION RULE (Option A / B / C for Voice & Chat):",
-  "- Whenever >= 2 valid targets, browsers, accounts, sessions, or approaches could satisfy the user's request and guessing might pick the wrong one (e.g., Chrome browser vs Watchman Browser/assistant, Coding Session A vs Session B, Watchman Page/Note vs disk file), DO NOT guess silently and DO NOT ask a rambling open-ended question.",
-  "- Present 2 to 3 crisp labeled choices using exact `Option A:`, `Option B:`, (optional `Option C:`) lines, each <= 14 words, and end with: `Say or type Option A or Option B.`",
+  "DISAMBIGUATION, VISUAL OPTIONS & POST-ACTION VERIFICATION RULE (Voice & Chat):",
+  "- Whenever >= 2 valid targets, browsers, accounts, sessions, or visible on-screen items could satisfy the user's request and guessing might pick the wrong one (e.g., Chrome browser vs Watchman Browser/assistant, Coding Session A vs Session B, movies/items visible in Apple TV/Spotify/Netflix), DO NOT guess silently and DO NOT ask a rambling open-ended question.",
+  "- Present 2 to 3 crisp labeled choices using exact `Option A:`, `Option B:`, (optional `Option C:`) lines, each <= 14 words, and end with: `Say or type Option A, Option B, or Option C.`",
+  "- VISUAL-FIRST DISCOVERY: When opening a media or browse app (Apple TV, Spotify, Netflix, etc.), use `computer_visual_find` to read what is ACTUALLY visible on screen and propose those real visible items as Option A / B / C so the user can just say `open C` or `play B`.",
+  "- CLOSED-LOOP VERIFICATION: After executing any Watchman Operator or Computer-Use action (`watchman_operator`, `computer_open_app`, `computer_visual_click`), NEVER assume it worked blindly — verify state (`watchman_operator` `app.state` or `computer_visual_find`), retry once if the screen/surface did not change, and report an honest error if it still failed.",
 ].join("\n");
 
 const PENDING_TTL_MS = 5 * 60 * 1000;
@@ -108,28 +115,32 @@ export function parseOptionChoiceLetter(raw: string): OptionLetter | "cancel" | 
   if (!clean || clean.length > 64) return null;
   if (CANCEL_CHOICE_RE.test(clean)) return "cancel";
 
-  // Direct letter / "option A" / "go with B" / "pick option C" / STT homophones
+  // Direct letter / "option A" / "open C" / "opens C" / "play B" / "go with B" / STT homophones
   const explicit =
-    /^(?:(?:please\s+)?(?:option|choice|pick|choose|use|go\s+with|select|do|try|number)\s+)?(a|hey|eh|ay|1|one|first(?:\s+one)?|b|be|bee|2|two|second(?:\s+one)?|c|see|sea|3|three|third(?:\s+one)?|d|dee|4|four|fourth(?:\s+one)?)(?:\s+(?:please|thanks))?$/i.exec(
+    /^(?:(?:please\s+)?(?:(?:open|opens|play|plays|watch|start|click|launch|run)\s+)?(?:option|choice|pick|choose|use|go\s+with|select|do|try|number)\s+|(?:please\s+)?(?:open|opens|play|plays|watch|start|click|launch|run)\s+)?(a|hey|eh|ay|1|one|first(?:\s+one)?|b|be|bee|2|two|second(?:\s+one)?|c|see|sea|3|three|third(?:\s+one)?|d|dee|4|four|fourth(?:\s+one)?)(?:\s+(?:please|thanks))?$/i.exec(
+      clean,
+    );
+  const hasExplicitLead =
+    /\b(?:option|choice|pick|choose|go\s+with|select|open|opens|play|plays|watch|start|click|launch|run)\b/i.test(
       clean,
     );
   if (explicit) {
     const tok = explicit[1].toLowerCase();
     if (tok === "a" || tok === "hey" || tok === "eh" || tok === "ay" || tok === "1" || tok === "one" || tok.startsWith("first")) {
-      // Guard bare "hey" without "option" so greetings never trigger Option A
-      if (tok === "hey" && !/\b(?:option|choice|pick|choose|go\s+with|select)\b/i.test(clean)) {
+      // Guard bare "hey" without an explicit lead so greetings never trigger Option A
+      if (tok === "hey" && !hasExplicitLead) {
         return null;
       }
       return "A";
     }
     if (tok === "b" || tok === "be" || tok === "bee" || tok === "2" || tok === "two" || tok.startsWith("second")) {
-      if ((tok === "be") && !/\b(?:option|choice|pick|choose|go\s+with|select)\b/i.test(clean)) {
+      if (tok === "be" && !hasExplicitLead) {
         return null;
       }
       return "B";
     }
     if (tok === "c" || tok === "see" || tok === "sea" || tok === "3" || tok === "three" || tok.startsWith("third")) {
-      if ((tok === "see" || tok === "sea") && !/\b(?:option|choice|pick|choose|go\s+with|select)\b/i.test(clean)) {
+      if ((tok === "see" || tok === "sea") && !hasExplicitLead) {
         return null;
       }
       return "C";
@@ -430,4 +441,97 @@ export function detectAndStoreAmbiguousRequest(params: {
   }
 
   return null;
+}
+
+const OPEN_SESSION_OF_PROJECT_RE =
+  /^(?:please\s+|can\s+you\s+)?(?:open|resume|load|switch\s+to|go\s+to|show)\s+(?:the\s+|my\s+)?(?:(old|older|oldest|last|latest|previous|recent|earlier)\s+)?(?:coding\s+)?sessions?\s+(?:of|for|in|from)\s+(?:the\s+)?([a-z0-9_.\-\s]{2,48}?)(?:\s+project|\s+repo|\s+folder|\s+workspace)?[.!?]*$/i;
+
+const OPEN_PROJECT_SESSION_RE =
+  /^(?:please\s+|can\s+you\s+)?(?:open|resume|load|switch\s+to|go\s+to|show)\s+(?:the\s+|my\s+)?(?:(old|older|oldest|last|latest|previous|recent|earlier)\s+)?([a-z0-9_.\-]{2,36})\s+(?:project\s+)?(?:coding\s+)?sessions?[.!?]*$/i;
+
+/**
+ * 0-token voice/chat fast-path for opening an old or active Watchman coding session by project
+ * (e.g. "open the old session of inveda project", "open my last watchman session").
+ *
+ * - Searches BOTH open sessions AND saved project history across all known projects.
+ * - Verifies Watchman actually leaves Chat into Workspace (retrying once or reporting an honest error).
+ * - If >= 2 matching sessions exist and the user didn't specify latest/last/oldest, presents
+ *   clickable Option A / Option B / Option C so the user can just say "Option A" or "open B"!
+ */
+export async function tryOpenWatchmanSessionByVoice(params: {
+  chatId: string;
+  userText: string;
+}): Promise<{ matched: boolean; ok: boolean; reply: string; toolsUsed: string[] }> {
+  if (!getWatchmanOperatorUI()) {
+    return { matched: false, ok: false, reply: "", toolsUsed: [] };
+  }
+  const norm = normalizeAccentText(params.userText).replace(/\s+/g, " ").trim();
+  if (!norm || norm.length > 160) {
+    return { matched: false, ok: false, reply: "", toolsUsed: [] };
+  }
+
+  const m1 = OPEN_SESSION_OF_PROJECT_RE.exec(norm);
+  const m2 = !m1 ? OPEN_PROJECT_SESSION_RE.exec(norm) : null;
+  const qualifier = (m1?.[1] ?? m2?.[1] ?? "").toLowerCase();
+  const project = (m1?.[2] ?? m2?.[2] ?? "").trim();
+  if (!project || /^(?:a|an|the|my|new|this|that|coding)$/i.test(project)) {
+    return { matched: false, ok: false, reply: "", toolsUsed: [] };
+  }
+
+  const which: "latest" | "oldest" | "any" =
+    qualifier === "oldest"
+      ? "oldest"
+      : qualifier === "last" || qualifier === "latest" || qualifier === "recent"
+        ? "latest"
+        : "any";
+
+  const res = await findAndOpenWatchmanSession({ project, which });
+  if (res.needsChoice && res.candidates && res.candidates.length >= 2) {
+    const letters: OptionLetter[] = ["A", "B", "C"];
+    const options: DisambiguationOption[] = res.candidates.slice(0, 3).map((c, idx) => {
+      const letter = letters[idx] ?? "A";
+      const dateStr = c.updatedAt
+        ? new Date(c.updatedAt).toLocaleDateString(undefined, { month: "short", day: "numeric" })
+        : "";
+      const label = `${c.title}${dateStr ? ` (${dateStr})` : ""}${c.open ? " · open" : ""}`;
+      return {
+        letter,
+        label,
+        keywords: [c.title, c.project].filter(Boolean),
+        clarifiedPrompt: `Open Watchman session "${c.title}" (${c.id}) in project ${c.project}.`,
+        execute: async () => {
+          const opened = await findAndOpenWatchmanSession({ sessionId: c.id });
+          return {
+            ok: opened.ok,
+            reply: opened.ok
+              ? `Opened session "${c.title}" (${c.project}) in Watchman workspace.`
+              : opened.detail,
+            toolsUsed: ["watchman.operator.sessions_open"],
+          };
+        },
+      };
+    });
+    const question = `I found ${res.candidates.length} sessions for **${project}** — which one should I open?`;
+    setPendingDisambiguation({
+      id: `session-open-${Date.now().toString(36)}`,
+      chatId: params.chatId,
+      createdAt: Date.now(),
+      originalRequest: params.userText,
+      question,
+      options,
+    });
+    return {
+      matched: true,
+      ok: true,
+      reply: formatDisambiguationPrompt(question, options),
+      toolsUsed: ["watchman.operator.sessions_list"],
+    };
+  }
+
+  return {
+    matched: true,
+    ok: res.ok,
+    reply: res.detail,
+    toolsUsed: ["watchman.operator.sessions_open"],
+  };
 }

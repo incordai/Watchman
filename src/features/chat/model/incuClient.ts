@@ -20,12 +20,14 @@ import { loadOpenLinksInWatchman } from "../../settings/model/displayPrefs";
 import {
   WATCHMAN_OPERATOR_ACTIONS,
   createExplainerPageViaOperator,
+  findAndOpenWatchmanSession,
   getWatchmanOperatorUI,
   navigateWatchmanSurface,
   normalizeWatchmanSurface,
   openNoteInWatchmanUI,
   restoreNoteRevisionViaOperator,
   surgicalEditNoteViaOperator,
+  verifyWatchmanSurfaceTransition,
 } from "../../agent-app/model/watchmanOperatorBridge";
 import { listNoteRevisions } from "../../notes/model/noteRevisions";
 import { normalizeAccentText } from "./accentNormalizer";
@@ -793,22 +795,47 @@ async function runWatchmanAppOperatorTool(
       case "app.navigate": {
         const surface = String(input.surface ?? input.page ?? input.target ?? "").trim();
         if (!surface) return makeErr("app.navigate requires surface");
-        const res = await navigateWatchmanSurface({
+        const navArgs = {
           surface,
           section: typeof input.section === "string" ? input.section : undefined,
           url: typeof input.url === "string" ? input.url : undefined,
           layout: typeof input.layout === "string" ? input.layout : undefined,
           query: typeof input.query === "string" ? input.query : undefined,
-        });
-        return makeOk(res);
+        };
+        const res = await navigateWatchmanSurface(navArgs);
+        const normalized = normalizeWatchmanSurface(surface);
+        if (
+          normalized &&
+          normalized !== "browser" &&
+          normalized !== "whiteboard" &&
+          normalized !== "terminal" &&
+          normalized !== "command-palette"
+        ) {
+          const check = await verifyWatchmanSurfaceTransition(normalized, async () => {
+            await navigateWatchmanSurface(navArgs);
+          });
+          if (!check.verified) {
+            return makeErr(
+              `Tried to navigate Watchman to "${surface}", but it stayed on "${check.actualSurface}".`,
+            );
+          }
+        }
+        return makeOk({ ...res, verified: true });
       }
       case "graph.open": {
-        const res = await navigateWatchmanSurface({
+        const navArgs = {
           surface: "graph",
           layout: typeof input.layout === "string" ? input.layout : undefined,
           query: typeof input.query === "string" ? input.query : undefined,
+        };
+        const res = await navigateWatchmanSurface(navArgs);
+        const check = await verifyWatchmanSurfaceTransition("memory", async () => {
+          await navigateWatchmanSurface(navArgs);
         });
-        return makeOk(res);
+        if (!check.verified) {
+          return makeErr(`Tried to open Memory Graph, but Watchman stayed on "${check.actualSurface}".`);
+        }
+        return makeOk({ ...res, verified: true });
       }
       case "whiteboard.open": {
         const res = await navigateWatchmanSurface({
@@ -817,13 +844,27 @@ async function runWatchmanAppOperatorTool(
         });
         return makeOk(res);
       }
-      case "sessions.open": {
-        const sessionId = String(input.sessionId ?? input.session_id ?? "").trim();
-        if (!sessionId) return makeErr("sessions.open requires sessionId");
+      case "sessions.list": {
         const ui = getWatchmanOperatorUI();
-        if (!ui) return makeErr("Watchman UI navigation bridge is not mounted.");
-        await ui.openSession(sessionId);
-        return makeOk({ ok: true, sessionId });
+        if (ui?.listProjectSessions) {
+          const query = String(input.project ?? input.query ?? "").trim() || undefined;
+          const sessions = await ui.listProjectSessions(query);
+          return makeOk({ ok: true, count: sessions.length, sessions });
+        }
+        return invokeIncuRaw("watchman_operator", { action, input });
+      }
+      case "sessions.open": {
+        const sessionId = String(input.sessionId ?? input.session_id ?? "").trim() || undefined;
+        const project = String(input.project ?? "").trim() || undefined;
+        const query = String(input.query ?? input.title ?? input.name ?? "").trim() || undefined;
+        const rawWhich = String(input.which ?? "").trim().toLowerCase();
+        const which =
+          rawWhich === "latest" || rawWhich === "oldest" || rawWhich === "any"
+            ? rawWhich
+            : undefined;
+        const res = await findAndOpenWatchmanSession({ sessionId, project, query, which });
+        if (!res.ok) return makeErr(res.detail);
+        return makeOk(res);
       }
       case "notes.open": {
         const res = await openNoteInWatchmanUI({
@@ -1814,6 +1855,14 @@ const SIMPLE_DESKTOP_APPS: ReadonlyArray<readonly [RegExp, string]> = [
   [/\bvscode\b|\bvs\s+code\b|\bvisual\s+studio\s+code\b/i, "Visual Studio Code"],
   [/\bpreview\b/i, "Preview"],
   [/\bmusic(?:\s+app)?\b|\bapple\s+music\b/i, "Music"],
+  [/\bapple\s+tv(?:\s+app|\+)?\b|\btv\s+app\b/i, "TV"],
+  [/\bnetflix\b/i, "Netflix"],
+  [/\bprime\s+video\b|\bamazon\s+prime(?:\s+video)?\b/i, "Prime Video"],
+  [/\bdisney(?:\s*\+|\s+plus)\b/i, "Disney+"],
+  [/\bpodcasts?(?:\s+app)?\b/i, "Podcasts"],
+  [/\b(?:apple\s+)?books(?:\s+app)?\b/i, "Books"],
+  [/\bapp\s+store\b/i, "App Store"],
+  [/\bvlc\b/i, "VLC"],
   [/\bpaint\b|\bmspaint\b|\bfreeform\b/i, "Paint"],
   [/\bnotepad\b/i, "Notepad"],
 ];

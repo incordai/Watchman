@@ -41,6 +41,7 @@ import { sessionConversationPage } from "./sessionConversation";
 import {
   WATCHMAN_OPERATOR_ACTIONS,
   createExplainerPageViaOperator,
+  findAndOpenWatchmanSession,
   getWatchmanOperatorUI,
   navigateWatchmanSurface,
   openNoteInWatchmanUI,
@@ -128,7 +129,7 @@ const FIELDS = new Map<string, readonly string[]>([
   ["notes.surgical_edit", ["id", "instruction", "sectionId", "replacement", "forceLocal"]],
   ["notes.revisions", ["id"]],
   ["notes.restore_revision", ["id", "revisionId"]],
-  ["sessions.open", ["sessionId"]],
+  ["sessions.open", ["sessionId", "project", "query", "which"]],
   ["app.state", []],
   ["app.navigate", ["surface", "section", "url", "layout", "query"]],
   ["graph.open", ["layout", "query"]],
@@ -577,11 +578,15 @@ export async function handleAgentApp(
       return navigateWatchmanSurface({ surface, section, url, layout, query });
     }
     case "sessions.open": {
-      const sessionId = requiredString(input.sessionId, "sessionId", 256);
-      const ui = getWatchmanOperatorUI();
-      if (!ui) throw new Error("Watchman UI navigation bridge is not mounted.");
-      await ui.openSession(sessionId);
-      return { ok: true, sessionId };
+      const sessionId = optionalString(input.sessionId, "sessionId", 256);
+      const project = optionalString(input.project, "project", 256);
+      const query = optionalString(input.query, "query", 256);
+      const rawWhich = optionalString(input.which, "which", 16);
+      const which =
+        rawWhich === "latest" || rawWhich === "oldest" || rawWhich === "any" ? rawWhich : undefined;
+      const res = await findAndOpenWatchmanSession({ sessionId, project, query, which });
+      if (!res.ok) throw new Error(res.detail);
+      return res;
     }
     case "notes.open": {
       const id = optionalString(input.id, "id", 256);

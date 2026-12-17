@@ -58,7 +58,7 @@ import {
   setSlotProviderAccountId,
 } from "../../providers/model/slotAccounts";
 import { bestAccountIdForHarness } from "../../../app/hooks/useCliFallback";
-import { noteApiRouteError, resetIncordCreditsForTest } from "../../providers/model/incordCredits";
+import { noteApiRouteError, refreshApiCredits, resetIncordCreditsForTest } from "../../providers/model/incordCredits";
 
 // The owner, 2026-11-25: in a Supervised session agy (on its CLI) only leads and plans; its editing tasks go to a
 // provider that can ask. Any provider whose adapter refuses a working turn in the mode is left out of the workers.
@@ -437,6 +437,50 @@ describe("logged-out, depleted, and limit-reached models are excluded from orche
     expect(bestAccountIdForHarness("antigravity", Date.now(), "antigravity:gemini-3-pro")).toBe(
       "account-fresh-sibling",
     );
+    localStorage.clear();
+  });
+
+  it("excludes paid API models without verified credits while keeping verified-credit and free-tier API models", async () => {
+    localStorage.clear();
+    vi.mocked(isHarnessAvailable).mockImplementation((id) => id === "codex" || id === "incode");
+    setHarnessModels("codex", [
+      { id: "codex:gpt-6.2-sol", nativeId: "gpt-6.2-sol", harness: "codex", name: "GPT-6.2-Sol" },
+    ]);
+    setHarnessModels("incode", [
+      { id: "incode:openrouter::openai/gpt-6.2", nativeId: "openrouter::openai/gpt-6.2", harness: "incode", name: "GPT-6.2" },
+      { id: "incode:openrouter::google/gemini-free:free", nativeId: "openrouter::google/gemini-free:free", harness: "incode", name: "Gemini Free" },
+      { id: "incode:atlascloud::deepseek-r1", nativeId: "atlascloud::deepseek-r1", harness: "incode", name: "DeepSeek R1" },
+      { id: "incode:openai::gpt-6.2-sol", nativeId: "openai::gpt-6.2-sol", harness: "incode", name: "OpenAI GPT-6.2" },
+      { id: "incode:gemini::gemini-3-flash", nativeId: "gemini::gemini-3-flash", harness: "incode", name: "Gemini 3 Flash" },
+    ]);
+
+    // Populate live credit readings directly via the real `refreshApiCredits` parser.
+    const realCredits = await vi.importActual<typeof import("../../providers/model/incordCredits")>(
+      "../../providers/model/incordCredits",
+    );
+    vi.mocked(refreshApiCredits).mockImplementationOnce(async () => {
+      await realCredits.refreshApiCredits(async () => ({
+        sources: [
+          { title: "OpenRouter API", route: "openrouter", left: 0, limited: true },
+          { title: "Atlas Cloud API", route: "atlascloud", left: 12.5, limited: true },
+          { title: "OpenAI API", route: "openai", left: null, limited: false, connected: true },
+          { title: "Google Gemini API", route: "gemini", left: null, limited: false, connected: true, free_tier: true },
+        ],
+      }));
+    });
+
+    const settings = await discoverOrchestrationSettings("codex", "full-access");
+    const ids = settings.choices.map((c) => c.model);
+    expect(ids).toContain("codex:gpt-6.2-sol");
+    // OpenRouter has $0 balance: paid model blocked, :free model allowed.
+    expect(ids).not.toContain("incode:openrouter::openai/gpt-6.2");
+    expect(ids).toContain("incode:openrouter::google/gemini-free:free");
+    // Atlas Cloud has verified $12.50 balance -> allowed.
+    expect(ids).toContain("incode:atlascloud::deepseek-r1");
+    // OpenAI paid API has unverified balance (left: null, free_tier: false) -> excluded when CLI leads.
+    expect(ids).not.toContain("incode:openai::gpt-6.2-sol");
+    // Gemini has active free_tier quota -> allowed.
+    expect(ids).toContain("incode:gemini::gemini-3-flash");
     localStorage.clear();
   });
 });

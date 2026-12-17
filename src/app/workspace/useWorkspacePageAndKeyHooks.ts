@@ -17,7 +17,14 @@ import { usePageNavigation } from "../hooks/usePageNavigation";
 import {
   WATCHMAN_OPERATOR_ACTIONS,
   registerWatchmanOperatorUI,
+  type WatchmanOperatorSessionEntry,
 } from "../../features/agent-app/model/watchmanOperatorBridge";
+import {
+  listSessionsByProject,
+  searchSessions,
+  type SessionSummary,
+} from "../../features/sessions/data/sessionStore";
+import { rememberProject } from "../../features/projects/model/recents";
 import { useInboxActivity } from "../../features/inbox/hooks/useInboxUnseen";
 import { IS_MAC } from "../../platform/tauri/platform";
 import { isFilesystemTab } from "../../features/workspace/model/layout";
@@ -31,7 +38,6 @@ import {
   sameProjectPath,
 } from "../../features/projects/model/recents";
 import type { Session } from "../../features/sessions/model/session";
-import type { SessionSummary } from "../../features/sessions/data/sessionStore";
 import { mainCheckoutInUse } from "../../features/source-control/model/worktreeActivity";
 import {
   historyWithLiveSessions,
@@ -347,8 +353,126 @@ function useListNavAndWorkspaceKeys(opts: {
       toggleTerminal: tabAndSession.onToggleProjectTerminal,
       openCommandPalette: pageNav.onOpenCommandPalette,
       openSession: async (sessionId: string) => {
+        const ensured = await tabAndSession.ensureOpenSession(sessionId).catch(() => undefined);
         pageNav.showWorkspace();
+        if (ensured?.cwd && looksLikeProject(ensured.cwd)) {
+          core.setProjectCwd(ensured.cwd);
+          core.setRecents(rememberProject(ensured.cwd));
+        }
         await tabAndSession.onSelectHistorySession(sessionId);
+      },
+      listProjects: () => {
+        const seen = new Set<string>();
+        const out: Array<{ cwd: string; name: string }> = [];
+        const add = (cwd: string | undefined) => {
+          if (!cwd || !looksLikeProject(cwd)) return;
+          const norm = cwd.replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
+          if (seen.has(norm)) return;
+          seen.add(norm);
+          out.push({ cwd, name: projectName(cwd) });
+        };
+        add(core.projectCwdRef.current);
+        for (const r of core.recents) add(r.path);
+        for (const s of core.sessionsRef.current) add(s.cwd);
+        return out;
+      },
+      listProjectSessions: async (projectQuery?: string) => {
+        const q = (projectQuery ?? "").trim().toLowerCase();
+        const tokens = q.split(/\s+/).filter((t) => t.length >= 2);
+        const matchesQuery = (text: string) => {
+          if (!q) return true;
+          const lower = text.toLowerCase();
+          if (lower.includes(q)) return true;
+          return tokens.length > 0 && tokens.every((tok) => lower.includes(tok));
+        };
+
+        const byId = new Map<string, WatchmanOperatorSessionEntry>();
+        const upsert = (entry: WatchmanOperatorSessionEntry) => {
+          const prev = byId.get(entry.id);
+          if (!prev || entry.open || entry.updatedAt > prev.updatedAt) {
+            byId.set(entry.id, prev ? { ...prev, ...entry, open: prev.open || entry.open } : entry);
+          }
+        };
+
+        // 1. Live open sessions
+        for (const s of core.sessionsRef.current) {
+          if (s.inboxAsk || s.orchestrationLeadId) continue;
+          const proj = projectName(s.cwd);
+          const hay = `${proj} ${s.cwd} ${s.title ?? ""}`;
+          if (!matchesQuery(hay)) continue;
+          upsert({
+            id: s.id,
+            title: s.title || proj,
+            cwd: s.cwd,
+            project: proj,
+            updatedAt: Date.now(),
+            open: true,
+          });
+        }
+
+        // 2. Loaded in-memory history
+        for (const h of core.history) {
+          const proj = projectName(h.cwd);
+          const hay = `${proj} ${h.cwd} ${h.title ?? ""}`;
+          if (!matchesQuery(hay)) continue;
+          upsert({
+            id: h.id,
+            title: h.title || proj,
+            cwd: h.cwd,
+            project: proj,
+            updatedAt: h.updatedAt ?? 0,
+            open: false,
+          });
+        }
+
+        // 3. Saved project history on disk for all matching known projects (crucial when project isn't currently selected!)
+        const projectCwds = new Set<string>();
+        if (looksLikeProject(core.projectCwdRef.current)) projectCwds.add(core.projectCwdRef.current);
+        for (const r of core.recents) {
+          if (looksLikeProject(r.path)) projectCwds.add(r.path);
+        }
+        const matchingCwds = [...projectCwds].filter((cwd) => !q || matchesQuery(`${projectName(cwd)} ${cwd}`));
+        const cwdsToScan = matchingCwds.length > 0 ? matchingCwds.slice(0, 8) : [...projectCwds].slice(0, 5);
+        await Promise.all(
+          cwdsToScan.map(async (cwd) => {
+            const rows = await listSessionsByProject(cwd).catch(() => []);
+            const proj = projectName(cwd);
+            for (const row of rows) {
+              const hay = `${proj} ${row.cwd || cwd} ${row.title ?? ""}`;
+              if (!matchesQuery(hay)) continue;
+              upsert({
+                id: row.id,
+                title: row.title || proj,
+                cwd: row.cwd || cwd,
+                project: proj,
+                updatedAt: row.updatedAt ?? 0,
+                open: false,
+              });
+            }
+          }),
+        );
+
+        // 4. Full-text session store search fallback when user named a topic/project not in recent list
+        if (byId.size === 0 && q) {
+          const searched = await searchSessions({
+            query: q,
+            searchOwner: "watchman-operator",
+            includeArchived: true,
+          }).catch(() => null);
+          for (const hit of (searched?.hits ?? []).slice(0, 12)) {
+            const proj = projectName(hit.cwd);
+            upsert({
+              id: hit.sessionId,
+              title: hit.title || proj,
+              cwd: hit.cwd,
+              project: proj,
+              updatedAt: hit.updatedAt ?? 0,
+              open: false,
+            });
+          }
+        }
+
+        return [...byId.values()].sort((a, b) => b.updatedAt - a.updatedAt);
       },
     });
     return () => registerWatchmanOperatorUI(null);

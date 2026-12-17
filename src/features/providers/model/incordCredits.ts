@@ -28,6 +28,8 @@ export type ApiCredit = {
   limited: boolean;
   /** True when the provider's API key is connected but the vendor exposes no live balance endpoint. */
   connected?: boolean;
+  /** True when the provider has an active free-tier key/quota (e.g. Gemini AI Studio Free or Z.ai Flash). */
+  freeTier?: boolean;
   /** This month's spending in USD, for a service that reports spending instead of a balance; null when unread. */
   spent?: number | null;
   error?: string;
@@ -48,6 +50,7 @@ export function readApiCredits(value: unknown): ApiCredit[] {
         left: number(entry.left),
         limited: entry.limited !== false,
         ...(entry.connected === true ? { connected: true } : {}),
+        ...(entry.free_tier === true || entry.freeTier === true ? { freeTier: true } : {}),
         ...("spent" in entry ? { spent: number(entry.spent) } : {}),
         ...(typeof entry.error === "string" ? { error: entry.error } : {}),
       },

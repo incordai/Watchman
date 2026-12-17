@@ -8,44 +8,99 @@ import {
   WATCHMAN_OPERATOR_ACTIONS,
   normalizeWatchmanSurface,
   registerWatchmanOperatorUI,
+  type WatchmanOperatorSessionEntry,
   type WatchmanOperatorUI,
 } from "./watchmanOperatorBridge";
 import { handleAgentApp, type AgentAppHost } from "./agentApp";
 import { callIncuTool, tryFastIncuPlan } from "../../chat/model/incuClient";
+import {
+  clearAllPendingDisambiguations,
+  resolveOptionDisambiguationReply,
+  tryOpenWatchmanSessionByVoice,
+} from "../../chat/model/optionDisambiguation";
+import {
+  extractDocumentTitleFromPromptOrBody,
+  fetchPersonalContextWithData,
+  isDocumentDraftRequest,
+} from "../../chat/model/personalTools";
 import type { Session } from "../../sessions/model/session";
 
-function makeMockUI() {
+function makeMockUI(opts?: {
+  stuckOnChat?: boolean;
+  sessions?: WatchmanOperatorSessionEntry[];
+}) {
   const calls: string[] = [];
+  let activeSurface = "chat";
+  const setSurface = (next: string) => {
+    if (!opts?.stuckOnChat) activeSurface = next;
+  };
   const ui: WatchmanOperatorUI = {
     getState: () => ({
-      activeSurface: "chat",
+      activeSurface,
       projectCwd: "/tmp/demo",
       openSessionsCount: 2,
-      settingsOpen: false,
-      notesOpen: false,
-      memoryOpen: false,
-      chatOpen: true,
-      networkOpen: false,
-      inboxOpen: false,
-      automationsOpen: false,
-      designOpen: false,
-      searchOpen: false,
+      settingsOpen: activeSurface === "settings",
+      notesOpen: activeSurface === "notes",
+      memoryOpen: activeSurface === "memory",
+      chatOpen: activeSurface === "chat",
+      networkOpen: activeSurface === "network",
+      inboxOpen: activeSurface === "inbox",
+      automationsOpen: activeSurface === "automations",
+      designOpen: activeSurface === "design",
+      searchOpen: activeSurface === "search",
       availableActions: WATCHMAN_OPERATOR_ACTIONS,
     }),
-    openChat: () => calls.push("chat"),
-    openWorkspace: () => calls.push("workspace"),
-    openNotes: () => calls.push("notes"),
-    openMemory: () => calls.push("memory"),
-    openNetwork: () => calls.push("network"),
-    openInbox: () => calls.push("inbox"),
-    openSearch: () => calls.push("search"),
-    openAutomations: () => calls.push("automations"),
-    openDesign: () => calls.push("design"),
-    openSettings: (sec) => calls.push(`settings:${sec ?? "default"}`),
+    openChat: () => {
+      calls.push("chat");
+      setSurface("chat");
+    },
+    openWorkspace: () => {
+      calls.push("workspace");
+      setSurface("workspace");
+    },
+    openNotes: () => {
+      calls.push("notes");
+      setSurface("notes");
+    },
+    openMemory: () => {
+      calls.push("memory");
+      setSurface("memory");
+    },
+    openNetwork: () => {
+      calls.push("network");
+      setSurface("network");
+    },
+    openInbox: () => {
+      calls.push("inbox");
+      setSurface("inbox");
+    },
+    openSearch: () => {
+      calls.push("search");
+      setSurface("search");
+    },
+    openAutomations: () => {
+      calls.push("automations");
+      setSurface("automations");
+    },
+    openDesign: () => {
+      calls.push("design");
+      setSurface("design");
+    },
+    openSettings: (sec) => {
+      calls.push(`settings:${sec ?? "default"}`);
+      setSurface("settings");
+    },
     toggleTerminal: () => calls.push("terminal"),
     openCommandPalette: () => calls.push("palette"),
     openSession: async (id) => {
       calls.push(`session:${id}`);
+      setSurface("workspace");
+    },
+    listProjectSessions: async (query?: string) => {
+      const all = opts?.sessions ?? [];
+      if (!query?.trim()) return all;
+      const q = query.trim().toLowerCase();
+      return all.filter((s) => `${s.project} ${s.title} ${s.cwd}`.toLowerCase().includes(q));
     },
   };
   return { ui, calls };
@@ -66,6 +121,7 @@ const dummyHost = {} as unknown as AgentAppHost;
 
 afterEach(() => {
   registerWatchmanOperatorUI(null);
+  clearAllPendingDisambiguations();
   vi.restoreAllMocks();
 });
 
@@ -122,5 +178,101 @@ describe("Watchman App Operator & Incu connection", () => {
     expect(res3.ok).toBe(true);
 
     expect(calls).toEqual(["notes", "settings:default", "memory"]);
+  });
+
+  it("opens a project's saved old session by name with closed-loop verification, or offers Option A/B/C when multiple exist", async () => {
+    const invedaSessions: WatchmanOperatorSessionEntry[] = [
+      {
+        id: "inv-2",
+        title: "NSE Chart & Scanner API",
+        cwd: "/Users/me/inveda",
+        project: "inveda",
+        updatedAt: Date.UTC(2026, 11, 16),
+        open: false,
+      },
+      {
+        id: "inv-1",
+        title: "Portfolio Risk Engine",
+        cwd: "/Users/me/inveda",
+        project: "inveda",
+        updatedAt: Date.UTC(2026, 11, 10),
+        open: false,
+      },
+    ];
+
+    // Single match -> opens directly and verifies transition out of Chat into Workspace
+    const single = makeMockUI({ sessions: [invedaSessions[0]!] });
+    registerWatchmanOperatorUI(single.ui);
+    const direct = await tryOpenWatchmanSessionByVoice({
+      chatId: "chat-inv",
+      userText: "open the old satio of inveda project",
+    });
+    expect(direct.matched).toBe(true);
+    expect(direct.ok).toBe(true);
+    expect(direct.reply).toContain("NSE Chart & Scanner API");
+    expect(single.calls).toEqual(["session:inv-2"]);
+
+    // Multiple matches -> offers Option A / Option B and opens chosen session on "open b"
+    const multi = makeMockUI({ sessions: invedaSessions });
+    registerWatchmanOperatorUI(multi.ui);
+    const offered = await tryOpenWatchmanSessionByVoice({
+      chatId: "chat-inv",
+      userText: "open the old session of inveda project",
+    });
+    expect(offered.matched).toBe(true);
+    expect(offered.ok).toBe(true);
+    expect(offered.reply).toContain("**Option A**: NSE Chart & Scanner API");
+    expect(offered.reply).toContain("**Option B**: Portfolio Risk Engine");
+
+    const picked = await resolveOptionDisambiguationReply({
+      chatId: "chat-inv",
+      userText: "open b",
+    });
+    expect(picked.kind).toBe("executed");
+    if (picked.kind === "executed") {
+      expect(picked.ok).toBe(true);
+      expect(picked.reply).toContain("Portfolio Risk Engine");
+    }
+    expect(multi.calls).toEqual(["session:inv-1"]);
+  });
+
+  it("retries once and reports an honest failure if Watchman stays stuck on Chat instead of switching to Workspace", async () => {
+    const stuck = makeMockUI({
+      stuckOnChat: true,
+      sessions: [
+        {
+          id: "inv-99",
+          title: "Inveda Research",
+          cwd: "/Users/me/inveda",
+          project: "inveda",
+          updatedAt: Date.UTC(2026, 11, 15),
+          open: false,
+        },
+      ],
+    });
+    registerWatchmanOperatorUI(stuck.ui);
+
+    const res = await tryOpenWatchmanSessionByVoice({
+      chatId: "chat-stuck",
+      userText: "open the old session of inveda project",
+    });
+    expect(res.matched).toBe(true);
+    expect(res.ok).toBe(false);
+    expect(res.reply).toContain('stayed on "chat"');
+    // Confirmed initial attempt + 1 retry (openWorkspace + openSession)
+    expect(stuck.calls).toEqual(["session:inv-99", "workspace", "session:inv-99"]);
+  });
+
+  it("detects document/page draft requests (including typos) and injects notes.create_explainer tool instructions", async () => {
+    expect(isDocumentDraftRequest("draft a dacument about our Q1 launch plan")).toBe(true);
+    expect(isDocumentDraftRequest("write an explainer page for Watchman architecture")).toBe(true);
+    expect(isDocumentDraftRequest("draft a tweet about AI")).toBe(false);
+
+    const ctx = await fetchPersonalContextWithData("draft a dacument about our Q1 launch plan");
+    expect(ctx.block).toContain("notes.create_explainer");
+    expect(ctx.block).toContain("notes.surgical_edit");
+    expect(extractDocumentTitleFromPromptOrBody("draft a document about Q1 launch plan", "# Q1 Launch Plan\n\nSummary")).toBe(
+      "Q1 Launch Plan",
+    );
   });
 });

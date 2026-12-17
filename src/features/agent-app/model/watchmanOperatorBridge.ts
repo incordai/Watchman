@@ -75,6 +75,15 @@ export interface WatchmanOperatorState {
   availableActions: readonly string[];
 }
 
+export interface WatchmanOperatorSessionEntry {
+  id: string;
+  title: string;
+  cwd: string;
+  project: string;
+  updatedAt: number;
+  open: boolean;
+}
+
 export interface WatchmanOperatorUI {
   getState(): WatchmanOperatorState;
   openChat(): void;
@@ -90,6 +99,8 @@ export interface WatchmanOperatorUI {
   toggleTerminal(): void;
   openCommandPalette(): void;
   openSession(sessionId: string): Promise<void>;
+  listProjects?(): Array<{ cwd: string; name: string }>;
+  listProjectSessions?(projectQuery?: string): Promise<WatchmanOperatorSessionEntry[]>;
 }
 
 export const WATCHMAN_OPERATOR_ACTIONS = [
@@ -446,6 +457,161 @@ export async function surgicalEditNoteViaOperator(params: {
     targetTitle: res.targetTitle,
     escalationPrompt: res.escalationPrompt,
     reason: res.reason,
+  };
+}
+
+async function waitUiFrame(): Promise<void> {
+  await new Promise<void>((resolve) => setTimeout(resolve, 40));
+}
+
+function surfaceMatchesExpected(actual: string, expected: string): boolean {
+  const a = actual.trim().toLowerCase();
+  const e = expected.trim().toLowerCase();
+  if (a === e) return true;
+  if ((e === "sessions" || e === "projects" || e === "workspace") && a === "workspace") return true;
+  if ((e === "pages" || e === "notes") && a === "notes") return true;
+  if ((e === "graph" || e === "memory") && a === "memory") return true;
+  if ((e === "team" || e === "live" || e === "network") && a === "network") return true;
+  return false;
+}
+
+/**
+ * Closed-loop UI verification for Watchman Operator actions:
+ * confirms the live Watchman window actually transitioned to `expectedSurface`,
+ * retries `retryAction` once if still stuck (e.g. stayed in Chat), and returns
+ * `{ verified: false }` if it still did not move so we NEVER report false success.
+ */
+export async function verifyWatchmanSurfaceTransition(
+  expectedSurface: string,
+  retryAction: () => Promise<void> | void,
+): Promise<{ verified: boolean; actualSurface: string; retried: boolean }> {
+  const ui = activeOperatorUI;
+  if (!ui) return { verified: false, actualSurface: "unmounted", retried: false };
+  await waitUiFrame();
+  let actual = ui.getState().activeSurface;
+  if (surfaceMatchesExpected(actual, expectedSurface)) {
+    return { verified: true, actualSurface: actual, retried: false };
+  }
+  await retryAction();
+  await waitUiFrame();
+  actual = ui.getState().activeSurface;
+  return {
+    verified: surfaceMatchesExpected(actual, expectedSurface),
+    actualSurface: actual,
+    retried: true,
+  };
+}
+
+export interface OpenWatchmanSessionResult {
+  ok: boolean;
+  verified: boolean;
+  retried?: boolean;
+  needsChoice?: boolean;
+  session?: WatchmanOperatorSessionEntry;
+  candidates?: WatchmanOperatorSessionEntry[];
+  detail: string;
+}
+
+/**
+ * Opens a Watchman coding session either by exact `sessionId` OR by project/title query
+ * (searching both open tabs and saved project history across all known projects), then
+ * runs closed-loop verification to confirm Watchman actually switched out of Chat into
+ * the coding workspace (retrying once if needed, or reporting an honest failure).
+ */
+export async function findAndOpenWatchmanSession(params: {
+  sessionId?: string;
+  project?: string;
+  query?: string;
+  which?: "latest" | "oldest" | "any";
+}): Promise<OpenWatchmanSessionResult> {
+  const ui = activeOperatorUI;
+  if (!ui) {
+    return {
+      ok: false,
+      verified: false,
+      detail: "Watchman UI navigation bridge is not mounted in this window.",
+    };
+  }
+
+  const openAndVerify = async (
+    targetId: string,
+    meta?: WatchmanOperatorSessionEntry,
+  ): Promise<OpenWatchmanSessionResult> => {
+    await ui.openSession(targetId);
+    const check = await verifyWatchmanSurfaceTransition("workspace", async () => {
+      ui.openWorkspace();
+      await ui.openSession(targetId);
+    });
+    if (!check.verified) {
+      return {
+        ok: false,
+        verified: false,
+        retried: check.retried,
+        session: meta,
+        detail: `Tried to open session "${meta?.title || targetId}", but Watchman stayed on "${check.actualSurface}" instead of switching to the workspace.`,
+      };
+    }
+    const label = meta
+      ? `"${meta.title}" (${meta.project})`
+      : targetId;
+    return {
+      ok: true,
+      verified: true,
+      retried: check.retried,
+      session: meta,
+      detail: `Opened session ${label} in Watchman workspace.`,
+    };
+  };
+
+  const explicitId = params.sessionId?.trim();
+  if (explicitId) {
+    return openAndVerify(explicitId);
+  }
+
+  const needle = (params.project || params.query || "").trim();
+  if (!needle) {
+    return {
+      ok: false,
+      verified: false,
+      detail: "sessions.open requires sessionId, project, or query.",
+    };
+  }
+
+  if (!ui.listProjectSessions) {
+    return {
+      ok: false,
+      verified: false,
+      detail: `Cannot search saved sessions for "${needle}" because session history listing is unavailable in this window.`,
+    };
+  }
+
+  const matches = await ui.listProjectSessions(needle);
+  if (matches.length === 0) {
+    return {
+      ok: false,
+      verified: false,
+      detail: `No open or saved Watchman coding sessions found matching "${needle}".`,
+    };
+  }
+
+  const sorted = [...matches].sort((a, b) => b.updatedAt - a.updatedAt);
+  if (params.which === "oldest") {
+    const oldest = sorted[sorted.length - 1]!;
+    return openAndVerify(oldest.id, oldest);
+  }
+  if (params.which === "latest" || sorted.length === 1) {
+    const top = sorted[0]!;
+    return openAndVerify(top.id, top);
+  }
+
+  // Multiple matching sessions found -> return top 3 candidates for crisp Option A / B / C selection!
+  const candidates = sorted.slice(0, 3);
+  return {
+    ok: true,
+    verified: true,
+    needsChoice: true,
+    candidates,
+    detail: `Found ${sorted.length} sessions matching "${needle}".`,
   };
 }
 

@@ -35,6 +35,10 @@ const ACCENT_PHRASE_RULES: ReadonlyArray<readonly [RegExp, string]> = [
   [/\b(?:remaind\s+me|remide\s+me|remine\s+me|remid\s+me)\b/gi, "remind me"],
 
   // Famous Social Media, Email & Apps (multi-word STT splits)
+  [/\b(?:appel\s+tv|aple\s+tv|apple\s+t\.?v\.?)\b/gi, "apple tv"],
+  [/\b(new|search(?:\s+for)?|find|watch|play|latest|good)\s+moves\b/gi, "$1 movies"],
+  [/\b(old|last|previous|latest|recent|open|coding)\s+(?:satio|sation|sestion|seshon)\b/gi, "$1 session"],
+  [/\b(?:satio|sation|sestion|seshon)\s+(of|for|in)\b/gi, "session $1"],
   [/\b(?:x\s+dot\s+com|ex\s+dot\s+com|eks\s+dot\s+com|x\s+com|ex\.com|eks\.com|xcom)\b/gi, "x.com"],
   [/\b(?:twitter\s+dot\s+com|twiter\s+dot\s+com|twtter\s+dot\s+com)\b/gi, "twitter.com"],
   [/\b(?:blue\s+sky)\b/gi, "bluesky"],
@@ -241,6 +245,11 @@ export const ACCENT_WORD_MAP: Readonly<Record<string, string>> = {
   doks: "docs",
   documnt: "document",
   dokumen: "document",
+  dacument: "document",
+  dacumet: "document",
+  dacumant: "document",
+  documet: "document",
+  documant: "document",
   uplod: "upload",
   uploed: "upload",
   apload: "upload",

@@ -317,6 +317,7 @@ type DictationFlowDeps = {
   sendWhenDone: MutableRefObject<boolean>;
   voiceDoneAt: MutableRefObject<number>;
   pausedForSpeech: MutableRefObject<boolean>;
+  heldByHaruRef: MutableRefObject<boolean>;
   micLevel: MutableRefObject<number>;
   cwdRef: MutableRefObject<string>;
   dictatedDraftRef: MutableRefObject<string>;
@@ -457,6 +458,13 @@ function createVoiceRouterInstance(
 ): VoiceRouter {
   return new VoiceRouter({
     write: (text) => {
+      // If the previous phrase was held by Haru as off-topic/phone-call speech, replace it
+      // cleanly instead of concatenating a phone call into the next real AI command.
+      if (deps.heldByHaruRef.current) {
+        deps.heldByHaruRef.current = false;
+        deps.dictatedDraftRef.current = "";
+        deps.handlers.current.clearDraft?.();
+      }
       deps.clearHeldNotice();
       deps.dictatedDraftRef.current = deps.dictatedDraftRef.current
         ? `${deps.dictatedDraftRef.current} ${text}`
@@ -510,9 +518,8 @@ function handleSpeakingFinished(deps: DictationFlowDeps) {
     if (deps.sendWhenDone.current) {
       deps.sendWhenDone.current = false;
       deps.showSendHold();
-      deps.unsent.current = false;
       deps.dictationRef.current?.stop();
-      deps.handlers.current.onSend?.();
+      deps.triggerGuardedAutoSend();
     }
     return;
   }
@@ -1013,10 +1020,14 @@ function useVoiceSendHold(
   const sendWhenDone = useRef(false);
   const voiceDoneAt = useRef(0);
   const pausedForSpeech = useRef(false);
+  const heldByHaruRef = useRef(false);
   const [sendHold, setSendHold] = useState({ talking: false, queued: false });
   const [heldNotice, setHeldNotice] = useState<{ label: string } | null>(null);
   const showSendHold = () => setSendHold({ talking: voiceTalking.current, queued: sendWhenDone.current });
-  const clearHeldNotice = () => setHeldNotice(null);
+  const clearHeldNotice = () => {
+    heldByHaruRef.current = false;
+    setHeldNotice(null);
+  };
 
   const updateOwnerTalking = () => {
     const handsFree = autoRef.current && voiceModeRef.current && !routerRef.current?.stopped;
@@ -1045,12 +1056,14 @@ function useVoiceSendHold(
         const latestDraft = (handlers.current.readDraft?.() || dictatedDraftRef.current).trim();
         if (!latestDraft) return;
         if (decision.allow) {
+          heldByHaruRef.current = false;
           setHeldNotice(null);
           recordUserVoiceContext(latestDraft, scopeRef.current ?? undefined);
           dictatedDraftRef.current = "";
           routerRef.current?.sendNow();
         } else {
           // Hold off-topic / phone-call speech inside the input box so the AI agent is never disturbed.
+          heldByHaruRef.current = true;
           setHeldNotice({ label: decision.label ?? "Held — sounds like a side conversation" });
         }
       })
@@ -1071,7 +1084,7 @@ function useVoiceSendHold(
   };
 
   return {
-    unsent, speaking, transcribing, voiceTalking, sendWhenDone, voiceDoneAt, pausedForSpeech,
+    unsent, speaking, transcribing, voiceTalking, sendWhenDone, voiceDoneAt, pausedForSpeech, heldByHaruRef,
     sendHold, heldNotice, clearHeldNotice, showSendHold, updateOwnerTalking, cancelSend, armSend, triggerGuardedAutoSend,
   };
 }

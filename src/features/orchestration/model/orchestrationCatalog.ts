@@ -15,7 +15,13 @@ import { apiSourcesSnapshot } from "../../settings/model/apiSources";
 import { validateOrchestrationSettings, type OrchestrationChoice } from "./orchestrationPlan";
 import { roleChoice, roleChoices, type RoleChoice } from "./orchestratorRoles";
 import { SUBAGENT_LIMIT_DEFAULT, fetchSubagentLimit } from "../../settings/model/subagentLimit";
-import { headroomOf, incodeDrivenTarget, modelDisabledReason, nearLimit } from "../../providers/model/cliFallback";
+import {
+  apiModelHasOrchestratorCredits,
+  headroomOf,
+  incodeDrivenTarget,
+  modelDisabledReason,
+  nearLimit,
+} from "../../providers/model/cliFallback";
 import { refreshApiCredits, refreshIncordCredits } from "../../providers/model/incordCredits";
 import {
   DEFAULT_PROVIDER_ACCOUNT_ID,
@@ -285,9 +291,13 @@ export async function discoverOrchestrationSettings(
   // The owner's sub-agent limit, as the engine keeps it (gap 6 of orchestration-check.md): the card
   // starts there and offers no more. The engine's default when it cannot say.
   const limit = (await fetchSubagentLimit().catch(() => SUBAGENT_LIMIT_DEFAULT)).value;
-  // Filter out logged-out, unavailable, 429, $0-credit, and limit-reached models before the lead sees the catalog.
+  // Filter out logged-out, unavailable, 429, $0-credit, unverified-credit API, and limit-reached models before the lead sees the catalog.
   // Also exclude Incode's CLI-wrapper duplicates (`incode:antigravity::*`, `incode:codex::*`, `incode:claude-code::*`)
   // whenever the lead is a native CLI (not Incode) or the wrapped CLI itself was refused by `runtimeMode`.
+  const leadApiRoute =
+    lead === "incode" && leadModel
+      ? leadModel.replace(/^incode:/i, "").split("::")[0]?.trim().toLowerCase()
+      : "";
   const selectableModels = filterSelectableOrchestrationModels(
     installed
       .filter(isHarnessAvailable)
@@ -296,10 +306,21 @@ export async function discoverOrchestrationSettings(
           .filter((entry) => {
             if (harness !== "incode") return true;
             const driven = incodeDrivenTarget(entry.nativeId ?? entry.id);
-            if (!driven) return true;
-            if (refused.has(driven.cli)) return false;
-            if (lead && lead !== "incode") return false;
-            return true;
+            if (driven) {
+              if (refused.has(driven.cli)) return false;
+              if (lead && lead !== "incode") return false;
+              return true;
+            }
+            const raw = (entry.nativeId ?? entry.id).replace(/^incode:/i, "").trim();
+            const sep = raw.indexOf("::");
+            const route = (sep > 0 ? raw.slice(0, sep) : raw).trim().toLowerCase();
+            const modelPart = (sep > 0 ? raw.slice(sep + 2) : "").trim();
+            // Keep the exact API route the owner explicitly chose as lead (if not errored/depleted);
+            // for every other API route, require verified credits or active free-tier quota.
+            if (lead === "incode" && leadApiRoute && route === leadApiRoute) {
+              return true;
+            }
+            return apiModelHasOrchestratorCredits(route, modelPart);
           })
           .map((entry) => ({ ...entry, harness })),
       ),

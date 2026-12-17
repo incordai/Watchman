@@ -132,6 +132,7 @@ import {
   triggerDailyBriefing,
 } from "../model/inagentClient";
 import { CHAT_VOICE_SCOPE } from "../../voice/model/voiceSurface";
+import { seedUserVoiceContext } from "../../voice/model/haruVoiceFilter";
 import { hasLastSpokenReply, isRepeatLastRequest, repeatLastReplyAloud } from "../../voice/model/readAloud";
 import { chatDateKey, dailyChatTitle, ensureTodayAssistantChat, isDailyAssistantChat, localDateKey } from "../model/dailyRollover";
 
@@ -746,6 +747,16 @@ function useChatPageController(params: {
 
   const activeChat = state.chats.find((c) => c.id === activeChatId) ?? null;
   const selectedChatDate = useMemo(() => chatDateKey(activeChat), [activeChat]);
+  useEffect(() => {
+    if (!activeChat) return;
+    const recentUserTurns = activeChat.messages
+      .filter((m) => m.role === "user" && m.text.trim().length > 0)
+      .slice(-4)
+      .map((m) => m.text);
+    if (recentUserTurns.length > 0) {
+      seedUserVoiceContext(recentUserTurns, CHAT_VOICE_SCOPE);
+    }
+  }, [activeChat?.id, activeChat?.messages.length]);
   const [runningChatId, setRunningChatId] = useState<string | null>(null);
   const dispatchingRef = useRef(false);
   const [queuedMessages, setQueuedMessages] = useState<QueuedChatMessage[]>([]);

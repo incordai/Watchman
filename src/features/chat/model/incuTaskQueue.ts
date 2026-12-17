@@ -75,6 +75,7 @@ const ATOMIC_SINGLE_TASK_PATTERNS: readonly RegExp[] = [
   /^open\s+and\s+organize\b/i,
   /^search\s+and\s+(?:open|play)\b/i,
   /^open\s+(?:chrome|brave|safari|edge|firefox|arc|google\s+chrome)(?:\s+window)?\s+and\s+(?:only\s+)?(?:x|x\.com|x\s+dot\s+com|twitter|twtter|bluesky|bsky|youtube|gmail|linkedin|reddit|github)\b/i,
+  /^open\s+(?:apple\s+tv(?:\s*\+)?|tv\s+app|spotify|(?:apple\s+)?music|netflix|prime\s+video|disney\s*\+?|podcasts?|app\s+store|(?:apple\s+)?books?)\s+and\s+(?:search|find|look\s+for|browse|show|watch|play|suggest|recommend)\b/i,
   /^open\s+notes?\s+and\s+(?:create|write|make)\b/i,
   /^open\s+calendar\s+and\s+(?:add|create|schedule)\b/i,
 ];

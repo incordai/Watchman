@@ -173,6 +173,7 @@ export const WATCHMAN_LIVE_TOOL_RULES = [
   '  • Lesson (learned preference / how to do a task): `{"tool":"record_lesson","args":{"topic":"paint job","lesson":"...","do_rule":"..."}}`',
   '  • Future Todo + Calendar reminder: `{"tool":"record_todo","args":{"topic":"launch","title":"...","due_iso":"2026-12-15T16:00:00Z","remind_minutes_before":15,"add_to_calendar":true}}`',
   '  • Undo / close / revert / reinstate last desktop action: `{"tool":"computer_undo","args":{"steps":1}}` · Open/close app, site, social post, organize files: `computer_open_app`, `computer_close_app`, `computer_open_url`, `computer_social_post`, `computer_file_write`, `computer_file_organize`, `computer_action`, `computer_stop`.',
+  '  • WATCHMAN DOCUMENTS & PAGES (MANDATORY when user asks to draft/write/create a document, page, explainer, proposal, report, spec, brief, or memo): ALWAYS save AND open it in Watchman Pages by emitting ONE ```watchman block with `{"tool":"watchman_operator","args":{"action":"notes.create_explainer","input":{"title":"<Document Title>","body":"<Full structured markdown document>"}}}` — NEVER leave a drafted document ONLY as plain chat text! When editing ONE part/section of an existing doc, ALWAYS use `{"tool":"watchman_operator","args":{"action":"notes.surgical_edit","input":{"id":"<noteId>","instruction":"<exact change>"}}}` so untouched sections are preserved.',
   "  • MULTI-ACCENT VOICE TOLERANCE (India, China, UK, US, Vietnam): Users frequently speak via voice STT with regional phonetic spellings (e.g. mistek/galat=mistake, lestion=lesson, andu/ribert/closs=undo/revert/close, vatsapp=whatsapp, veder/weda=weather, calender/shedule=calendar/schedule, crome/bruser=chrome/browser, pant/scach=paint/sketch, sech=search, foda=folder). ALWAYS interpret the intended action naturally and execute the matching tool.",
   "- NEVER say 'I cannot open Chrome/apps', 'I cannot organize folders', 'I cannot copy/paste', 'I cannot check live weather', 'I cannot read/write Watchman Notes', or 'I cannot start coding sessions' — you have Watchman Operator + Incu Computer Use ON by default; use `<watchman_live_personal_data>`, ```watchman_tool```, or ```watchman``` action blocks instead.",
   "- RESPONSE QUALITY: When Watchman provides live data (weather, market quotes, TrendKia news summaries/What-Why/Q&A, or SEC/PDF/research docs), ALWAYS write a crisp, readable 2–4 sentence executive summary synthesizing ALL of those signals together in plain language in THIS single turn (never ask the user to trigger a second AI draft/summary turn). For broad finance/market requests, cover the global picture (the user's DNA-tracked assets first, plus global indices, gold/commodities, currencies, and top movers — never fixate on a single coin). Never dump raw JSON, RSI/timestamp clutter, SEC accession IDs, or long noisy lists — the UI cards already show the visual chart, tabbed news/X feed, and document links.",
@@ -267,6 +268,36 @@ const MEDIA_SHARING_RE =
 
 const CODING_RE =
   /\b(?:cod(?:ing|er|e)\s+(?:work|status|statu\w*|session\w*|agent\w*|station\w*|task\w*|progress|update\w*|chat)|cosig\s+work|statu(?:s|rd)\s+of\s+(?:my\s+)?cod\w*|tell\s+(?:the\s+)?cod(?:er|ing\s+agent)|send\s+(?:to|this\s+to)\s+(?:the\s+)?(?:cod(?:er|ing)|station)|ask\s+(?:the\s+)?cod(?:er|ing\s+agent)|add\s+(?:this|that)\s+to\s+(?:the\s+)?cod(?:er|ing)|draft\s+(?:for|to)\s+(?:the\s+)?cod(?:er|ing)|active\s+(?:coding\s+)?stations?|what(?:'s| is)\s+(?:the\s+)?(?:cod(?:er|ing\s+agent)|station)\s+(?:doing|working)|check\s+(?:the\s+)?(?:coding|station|coder|work)\s+statu\w*)\b/i;
+
+const DOCUMENT_DRAFT_RE =
+  /\b(?:(?:draft|create|write|make|generate|prepare|build|compose|save)\s+(?:a\s+|an\s+|me\s+a\s+|me\s+an\s+|the\s+|new\s+)?(?:(?:explainer|architecture|design|product|technical|project|strategy|business|meeting|research|launch|one[- ]?page)\s+)?(?:document|doc|page|explainer|proposal|report|spec(?:ification)?|brief|memo|prd|rfc|whitepaper|plan\s+doc(?:ument)?|note)|answer\s+as\s+a\s+(?:page|doc(?:ument)?)|turn\s+(?:this|that)\s+into\s+a\s+(?:page|doc(?:ument)?)|edit\s+(?:only\s+)?(?:the\s+|one\s+)?(?:section|part)\s+of\s+(?:the\s+|that\s+)?(?:doc(?:ument)?|page|note))\b/i;
+
+/** True when the user asks to draft/create/edit a Watchman Document / Explainer Page (accent-tolerant). */
+export function isDocumentDraftRequest(message: string): boolean {
+  const norm = normalizeAccentText(message).trim();
+  if (norm.length < 6) return false;
+  // Don't hijack social post / email / WhatsApp reply drafts as Pages
+  if (/\b(?:tweet|twitter|x\.com|linkedin|whatsapp|e-?mail|gmail|reply)\b/i.test(norm) && !/\b(?:document|doc|page|explainer|report|proposal|spec|brief|memo|prd|rfc)\b/i.test(norm)) {
+    return false;
+  }
+  return DOCUMENT_DRAFT_RE.test(norm);
+}
+
+/** Derives a clean Page/Document title from the drafted markdown heading or the user's request. */
+export function extractDocumentTitleFromPromptOrBody(prompt: string, body: string): string {
+  const heading = /^\s*#{1,2}\s+(.+?)\s*$/m.exec(body);
+  if (heading?.[1]) {
+    const cleanH = heading[1].replace(/[*_`]+/g, "").trim();
+    if (cleanH.length >= 3 && cleanH.length <= 120) return cleanH;
+  }
+  const normPrompt = normalizeAccentText(prompt).replace(/\s+/g, " ").trim();
+  const about =
+    /\b(?:about|on|for|titled|called)\s+([a-zA-Z0-9][^.!?\n]{2,80})/i.exec(normPrompt)?.[1]?.trim();
+  if (about) {
+    return about.charAt(0).toUpperCase() + about.slice(1);
+  }
+  return "Draft Document";
+}
 
 /** Extracts an explicit city/place from a weather query (e.g. "weather in Mumbai", "Tokyo forecast"). */
 export function extractRequestedWeatherLocation(message: string): string | undefined {
@@ -765,8 +796,29 @@ export async function fetchPersonalContextWithData(
   fallbackLiveContext?: LiveSystemContext | null,
 ): Promise<{ block: string; researchRows: ResearchRowItem[]; liveWeather: LiveSystemWeather | null }> {
   const needs = detectPersonalToolNeeds(message);
-  if (!hasAnyPersonalToolNeed(needs)) {
+  const wantsDocument = isDocumentDraftRequest(message);
+  if (!hasAnyPersonalToolNeed(needs) && !wantsDocument) {
     return { block: "", researchRows: [], liveWeather: null };
+  }
+  if (!hasAnyPersonalToolNeed(needs) && wantsDocument) {
+    return {
+      block: [
+        "<watchman_live_personal_data>",
+        "DOCUMENT / PAGE REQUEST DETECTED — REQUIRED ACTION:",
+        "The user asked to draft, create, or edit a Watchman Document / Page. You MUST create and open it using Watchman's real Pages & Notes tool by including ONE fenced ```watchman``` JSON block:",
+        "```watchman",
+        '{"tool":"watchman_operator","args":{"action":"notes.create_explainer","input":{"title":"<Clear Document Title>","body":"<Complete structured Markdown document with headings, summary, and details>"}}}',
+        "```",
+        "If the user is editing ONLY ONE section of an existing document, call `notes.surgical_edit` instead so untouched sections are preserved:",
+        "```watchman",
+        '{"tool":"watchman_operator","args":{"action":"notes.surgical_edit","input":{"id":"<noteId>","instruction":"<exact section edit>"}}}',
+        "```",
+        "Write a concise 1-2 sentence confirmation in Chat alongside the tool block — Watchman will save the full document and open it in Watchman Pages automatically.",
+        "</watchman_live_personal_data>",
+      ].join("\n"),
+      researchRows: [],
+      liveWeather: null,
+    };
   }
 
   const requestedWeatherLoc = needs.weather ? extractRequestedWeatherLocation(message) : undefined;
@@ -1321,6 +1373,8 @@ export async function fetchPersonalContextWithData(
       '{"tool":"watchman_browser_act","args":{"action":"click","text":"Sign in"}}',
       '{"tool":"watchman_browser_tabs","args":{}}',
       '{"tool":"watchman_operator","args":{"action":"app.navigate","input":{"surface":"graph"}}}',
+      '{"tool":"watchman_operator","args":{"action":"sessions.list","input":{"project":"inveda"}}}',
+      '{"tool":"watchman_operator","args":{"action":"sessions.open","input":{"project":"inveda","which":"latest"}}}',
       '{"tool":"watchman_operator","args":{"action":"notes.create_explainer","input":{"title":"System Architecture"}}}',
       '{"tool":"watchman_operator","args":{"action":"notes.surgical_edit","input":{"id":"<noteId>","instruction":"Update only the Auth section to mention refresh rotation"}}}',
       '{"tool":"computer_visual_find","args":{"query":"Post"}}',

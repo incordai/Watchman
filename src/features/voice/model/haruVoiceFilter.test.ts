@@ -9,6 +9,7 @@ import {
   evaluateVoiceInputForAutoSend,
   getRecentUserVoiceContext,
   recordUserVoiceContext,
+  seedUserVoiceContext,
   type HaruClassification,
 } from "./haruVoiceFilter";
 
@@ -160,14 +161,44 @@ describe("haruVoiceFilter", () => {
     expect(decision.reason).toBe("new_ai_request");
   });
 
-  it("fails open cleanly when local Haru is offline or times out", async () => {
+  it("allows explicit AI questions when Haru is offline, but holds unrelated phone/room chatter safely", async () => {
     const haru = vi.fn(async (): Promise<HaruClassification | null> => null);
-    const decision = await evaluateVoiceInputForAutoSend("tell me something interesting about space", {
+    const question = await evaluateVoiceInputForAutoSend("tell me something interesting about space", {
       enabled: true,
       recentTurns: ["check build logs"],
       classifyWithHaru: haru,
     });
-    expect(decision.allow).toBe(true);
-    expect(decision.source).toBe("haru_fallback");
+    expect(question.allow).toBe(true);
+    expect(question.source).toBe("haru_fallback");
+
+    // Unrelated mobile/room side talk with 0 topic overlap and no AI request cue MUST be held even when Haru is offline!
+    const sideTalk = await evaluateVoiceInputForAutoSend(
+      "yeah I left the keys near the stairs next to the blue jacket",
+      {
+        enabled: true,
+        recentTurns: ["open Apple TV and search for new movies", "open the old session of inveda project"],
+        classifyWithHaru: haru,
+      },
+    );
+    expect(sideTalk.allow).toBe(false);
+    expect(sideTalk.source).toBe("haru_fallback");
+
+    // Hinglish / mobile phone talk is fast-held at 0 ms without even waking Haru
+    const hinglishPhone = await evaluateVoiceInputForAutoSend("haan bhai abhi aata hoon ek minute", {
+      enabled: true,
+      recentTurns: ["fix the orchestrator credits"],
+      classifyWithHaru: haru,
+    });
+    expect(hinglishPhone.allow).toBe(false);
+    expect(hinglishPhone.source).toBe("fast_hold");
+  });
+
+  it("seeds recent turns from existing chat history so Haru has immediate topic grounding", () => {
+    seedUserVoiceContext(["open inveda session", "check the trading chart", "deploy mac build"], "chat");
+    expect(getRecentUserVoiceContext("chat")).toEqual([
+      "open inveda session",
+      "check the trading chart",
+      "deploy mac build",
+    ]);
   });
 });

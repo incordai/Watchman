@@ -485,7 +485,64 @@ export function apiCompanyDisabledReason(route: string): ModelDisabledReason | n
   if (match.limited && match.left !== null && match.left <= MIN_API_BALANCE_USD) {
     return { badge: "No credits", detail: `${match.title} has $${Math.max(0, match.left).toFixed(2)} remaining.` };
   }
+  if (match.limited && match.left === null) {
+    return {
+      badge: "No credits",
+      detail: match.error?.trim() || `${match.title} credit balance could not be verified.`,
+    };
+  }
   return null;
+}
+
+/**
+ * Whether an API route + model has verified credits or an active free-tier quota for Orchestrator auto-selection.
+ * Reuses the existing `currentApiCredits()` / `currentIncordCredits()` snapshots (zero duplicate probes):
+ * - Always rejects routes with auth/429/402/depleted-balance errors (`apiCompanyDisabledReason`).
+ * - When live credit readings are present, requires either verified positive balance (`> MIN_API_BALANCE_USD`)
+ *   or an explicit free-tier model (`:free`, or `freeTier: true` with no errors) so Orchestrator never adds
+ *   paid API models without verified credits.
+ */
+export function apiModelHasOrchestratorCredits(route: string, modelPart = ""): boolean {
+  const clean = route.trim().toLowerCase();
+  if (!clean) return false;
+  const partLower = modelPart.trim().toLowerCase();
+  const isExplicitFreeModel = partLower.endsWith(":free");
+
+  if (clean === "incord") {
+    const incord = currentIncordCredits();
+    if (incord.status === "no-key") return false;
+    if (incord.status === "ok") return incord.usd > MIN_API_BALANCE_USD;
+    // Unread Incord balance: don't blindly add paid Manthan models when other credits were checked.
+    return currentApiCredits().length === 0;
+  }
+
+  const reason = apiCompanyDisabledReason(clean);
+  if (reason) {
+    if (reason.badge === "No credits" && isExplicitFreeModel) {
+      const match = currentApiCredits().find(
+        (c) => c.route?.toLowerCase() === clean || c.title.toLowerCase().startsWith(clean),
+      );
+      return !match?.error;
+    }
+    return false;
+  }
+
+  const credits = currentApiCredits();
+  if (credits.length === 0) return true;
+
+  const match = credits.find(
+    (c) => c.route?.toLowerCase() === clean || c.title.toLowerCase().startsWith(clean),
+  );
+  if (!match) return false;
+  if (match.error) return false;
+  if (match.left !== null) return match.left > MIN_API_BALANCE_USD || isExplicitFreeModel;
+  // Unmetered API (vendor exposes no balance endpoint): allow free-tier routes/models only.
+  if (isExplicitFreeModel) return true;
+  if (match.freeTier) {
+    if (clean === "zai") return partLower.includes("flash");
+    return true;
+  }
+  return false;
 }
 
 /** Topic: visible-but-disabled picker models */
