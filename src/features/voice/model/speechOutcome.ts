@@ -35,7 +35,7 @@ export type SpeechOutcome = {
   item: number;
   /** What it was: "reply", "voice-line", "acknowledgement", ... (speech.ts `SpeakOptions.what`). */
   what: string;
-  source: "engine" | "system";
+  source: "engine" | "mediapipe" | "system";
   result: SpeechResult;
   chars: number;
   /** What went wrong on the way, as when the engine failed and the system's voice said it instead. */

@@ -18,9 +18,10 @@
 import { appLog } from "../../../shared/appLog";
 import { sayableText, sentences } from "./speakable";
 import { ENGINE_SAMPLE_RATE, EngineSpeakError, synthesize, synthesizeStream, type EngineLane } from "./engineSpeech";
+import { cancelMediaPipeTts, mediapipeSynthesizeStream, type MediaPipeTtsModelId } from "./mediapipeTts";
 import { registerVoiceStopHandler } from "./voiceRouteState";
 import { tellSpeechOutcome, type SpeechResult } from "./speechOutcome";
-import type { VoiceSource } from "./voicePreferences";
+import { loadVoicePreferences, type VoiceSource } from "./voicePreferences";
 
 const listeners = new Set<(speaking: boolean) => void>();
 let run = 0;
@@ -118,10 +119,12 @@ export type SpeakOptions = {
   /** A system voice by name (the system path). */
   voiceName?: string;
   lang?: string;
-  /** "engine" speaks with the engine's voice; anything else, the system's. */
+  /** "engine" speaks with the engine's voice, "mediapipe" uses local MediaPipe neural TTS, else system voice. */
   source?: VoiceSource;
-  /** The engine voice; "" for its default. */
+  /** The engine or MediaPipe voice; "" for its default. */
   engineVoice?: string;
+  /** Optional MediaPipe `.litertlm` model override (`"kokoro"` | `"phonon"` | `"pocket-tts"`). */
+  mediapipeModel?: MediaPipeTtsModelId;
   /**
    * When the engine's voice fails: false says nothing more rather than change
    * voice (notifications, whose cue has already played: the owner, 2026-11-04,
@@ -152,14 +155,14 @@ export type SpeakOptions = {
 /** One thing being said, from `speak` to its single `speech.audio` line. */
 type Item = {
   readonly id: number;
-  source: "engine" | "system";
+  source: "engine" | "mediapipe" | "system";
   /** What went wrong on the way, kept for the line. */
   note: (detail: string) => void;
   /** The result, once; later calls do nothing. */
   end: (result: SpeechResult) => void;
 };
 
-function startItem(id: number, what: string, chars: number, source: "engine" | "system"): Item {
+function startItem(id: number, what: string, chars: number, source: "engine" | "mediapipe" | "system"): Item {
   const details: string[] = [];
   let ended = false;
   const item: Item = {
@@ -194,10 +197,12 @@ export function speak(words: string, options: SpeakOptions = {}): Promise<void> 
     let parts = 0;
     options = { ...options, onPart: (part) => told(part, parts++) };
   }
+  const useMediaPipe = options.source === "mediapipe" && typeof AudioContext !== "undefined";
   const engine = options.source === "engine" && typeof AudioContext !== "undefined";
-  const item = startItem(mine, options.what ?? "speech", text.length, engine ? "engine" : "system");
+  const initialSource: "engine" | "mediapipe" | "system" = useMediaPipe ? "mediapipe" : engine ? "engine" : "system";
+  const item = startItem(mine, options.what ?? "speech", text.length, initialSource);
   let said: Promise<void>;
-  if (engine) {
+  if (useMediaPipe || engine) {
     const parts = sentences(text);
     if (parts.length === 0) {
       item.end("empty");
@@ -461,10 +466,21 @@ async function streamWithEngine(parts: string[], mine: number, options: SpeakOpt
     return at.start;
   };
 
+  const useMediaPipe = options.source === "mediapipe";
+  const mpModel = options.mediapipeModel ?? loadVoicePreferences().mediapipeTtsModel;
+  const synthStream = (sentence: string): AsyncGenerator<Float32Array> =>
+    useMediaPipe
+      ? mediapipeSynthesizeStream(sentence, {
+          modelId: mpModel,
+          voiceId: voice || undefined,
+          signal: abort.signal,
+        })
+      : synthesizeStream(sentence, voice, abort.signal);
+
   /** Collect all streamed PCM chunks for a prefetched sentence in parallel worker slot #2. */
   const collectPart = async (partIndex: number): Promise<Float32Array[]> => {
     const chunks: Float32Array[] = [];
-    for await (const samples of synthesizeStream(parts[partIndex]!, voice, abort.signal)) {
+    for await (const samples of synthStream(parts[partIndex]!)) {
       if (run !== mine || abort.signal.aborted) break;
       chunks.push(samples);
     }
@@ -520,7 +536,7 @@ async function streamWithEngine(parts: string[], mine: number, options: SpeakOpt
           }
         }
       } else {
-        for await (const samples of synthesizeStream(parts[i]!, voice, abort.signal)) {
+        for await (const samples of synthStream(parts[i]!)) {
           if (run !== mine) return;
           const startAt = scheduleSamples(samples, i, first);
           if (first) {
@@ -537,6 +553,12 @@ async function streamWithEngine(parts: string[], mine: number, options: SpeakOpt
     } catch (error) {
       if (activeSuspend === suspendHandler) activeSuspend = null;
       if (run !== mine) return;
+      if (useMediaPipe) {
+        appLog("speech.mediapipe_fallback", `left=${parts.length - i} error=${String(error).slice(0, 160)}`);
+        item.note(`mediapipe: ${String(error)}`);
+        item.source = "engine";
+        return streamWithEngine(parts.slice(i), mine, { ...options, source: "engine" }, item);
+      }
       if (placed === 0 && error instanceof EngineSpeakError && error.status === 404) return speakWithEngine(parts, mine, options, item);
       return afterEngineFailed(parts.slice(i), mine, options, error, item);
     }
@@ -836,6 +858,7 @@ function cut() {
   run += 1;
   engineAbort?.abort();
   engineAbort = null;
+  cancelMediaPipeTts();
   try {
     playing?.stop();
   } catch {

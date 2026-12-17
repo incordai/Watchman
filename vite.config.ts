@@ -67,6 +67,64 @@ function moqHostedAssetsPlugin(): Plugin {
   };
 }
 
+/**
+ * Ships `@mediapipe/tasks-audio/wasm/*` (and `@mediapipe/tasks-vision/wasm/*` when installed)
+ * under `/mediapipe-wasm/audio/` and `/mediapipe-wasm/vision/` so macOS WKWebView and PWA run
+ * MediaPipe neural TTS, Hand/Gesture, and Face tasks 100% locally under strict CSP without CDN calls.
+ */
+function mediapipeHostedAssetsPlugin(): Plugin {
+  let root = "";
+  const collectWasmDirs = (): Array<{ prefix: string; name: string; fullPath: string }> => {
+    const baseDir = root || process.cwd();
+    const out: Array<{ prefix: string; name: string; fullPath: string }> = [];
+    const specs = [
+      { pkg: "@mediapipe/tasks-audio", prefix: "audio" },
+      { pkg: "@mediapipe/tasks-vision", prefix: "vision" },
+    ];
+    for (const { pkg, prefix } of specs) {
+      const wasmDir = join(baseDir, "node_modules", pkg, "wasm");
+      if (!existsSync(wasmDir)) continue;
+      for (const name of readdirSync(wasmDir)) {
+        // Ship standard non-module WASM pair (`*_wasm_internal.{js,wasm}`) to keep bundle lean
+        if (name.includes("_module_")) continue;
+        if (!name.endsWith(".wasm") && !name.endsWith(".js")) continue;
+        out.push({ prefix, name, fullPath: join(wasmDir, name) });
+      }
+    }
+    return out;
+  };
+  return {
+    name: "mediapipe-hosted-assets",
+    configResolved(config) {
+      root = config.root;
+    },
+    configureServer(server) {
+      const files = new Map(
+        collectWasmDirs().map((f) => [`${f.prefix}/${f.name}`, f.fullPath]),
+      );
+      server.middlewares.use("/mediapipe-wasm", (req, res, next) => {
+        const clean = (req.url || "").split("?")[0].replace(/^\/+/, "");
+        const hit = files.get(clean);
+        if (!hit) return next();
+        res.setHeader(
+          "Content-Type",
+          clean.endsWith(".wasm") ? "application/wasm" : "application/javascript; charset=utf-8",
+        );
+        res.end(readFileSync(hit));
+      });
+    },
+    buildStart() {
+      for (const { prefix, name, fullPath } of collectWasmDirs()) {
+        this.emitFile({
+          type: "asset",
+          fileName: `mediapipe-wasm/${prefix}/${name}`,
+          source: readFileSync(fullPath),
+        });
+      }
+    },
+  };
+}
+
 // @ts-expect-error process is a nodejs global
 const host = process.env.TAURI_DEV_HOST;
 
@@ -80,7 +138,7 @@ export default defineConfig(async ({ mode }) => {
 
   return {
     base: mode === "phone-link" ? phoneBase : "/",
-    plugins: [moqHostedAssetsPlugin(), react(), tailwindcss()],
+    plugins: [moqHostedAssetsPlugin(), mediapipeHostedAssetsPlugin(), react(), tailwindcss()],
     // Scale app CSS without changing the units used by layouts.
     css: {
       postcss: {

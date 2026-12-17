@@ -26,9 +26,12 @@ const LIVE_WORK_NARRATION_KEY = "watchman.voice.liveNarration";
 const WAKE_WORD_KEY = "watchman.voice.wakeWord";
 const NOISE_SUPPRESSION_KEY = "watchman.voice.noiseSuppression";
 const HARU_VOICE_FILTER_KEY = "watchman.voice.haruFilter";
+const MEDIAPIPE_TTS_MODEL_KEY = "watchman.voice.mediapipeTtsModel";
+const MEDIAPIPE_TTS_VOICE_KEY = "watchman.voice.mediapipeTtsVoice";
 
-/** Who speaks replies: the Incord engine's voice, or this computer's own. */
-export type VoiceSource = "engine" | "system";
+/** Who speaks replies: the Incord engine's voice, MediaPipe on-device neural TTS, or this computer's own. */
+export type VoiceSource = "engine" | "mediapipe" | "system";
+export type MediaPipeTtsModelPref = "kokoro" | "phonon" | "pocket-tts";
 
 /**
  * Hands-free sends the message once the speaker has been quiet this long, while
@@ -80,6 +83,10 @@ export interface VoicePreferences {
   noiseSuppression: boolean;
   /** Local Haru side-conversation guard: holds phone calls / talking to others in the input box instead of auto-sending. On by default. */
   haruVoiceFilter: boolean;
+  /** MediaPipe local neural TTS `.litertlm` model choice (`"kokoro"` | `"phonon"` | `"pocket-tts"`). */
+  mediapipeTtsModel: MediaPipeTtsModelPref;
+  /** Selected MediaPipe local TTS voice ID (or "" for model default e.g. `"af_heart"`). */
+  mediapipeTtsVoice: string;
 }
 
 function read(key: string): string | null {
@@ -99,6 +106,17 @@ function write(key: string, value: string) {
   window.dispatchEvent(new Event(CHANGE_EVENT));
 }
 
+function parseVoiceSource(raw: string | null): VoiceSource {
+  if (raw === "system") return "system";
+  if (raw === "mediapipe") return "mediapipe";
+  return "engine";
+}
+
+function parseMediaPipeModel(raw: string | null): MediaPipeTtsModelPref {
+  if (raw === "phonon" || raw === "pocket-tts") return raw;
+  return "kokoro";
+}
+
 export function loadVoicePreferences(): VoicePreferences {
   const readAloud = read(READ_ALOUD_KEY) === "true";
   const notifySpeak = read(NOTIFY_SPEAK_KEY);
@@ -111,10 +129,10 @@ export function loadVoicePreferences(): VoicePreferences {
       : AUTO_SEND_DEFAULT_MS,
     readAloud,
     speechVoice: read(SPEECH_VOICE_KEY) ?? "",
-    voiceSource: read(VOICE_SOURCE_KEY) === "system" ? "system" : "engine",
+    voiceSource: parseVoiceSource(read(VOICE_SOURCE_KEY)),
     engineVoice: read(ENGINE_VOICE_KEY) ?? "",
     notifySpeak: notifySpeak == null ? readAloud : notifySpeak === "true",
-    notifySource: read(NOTIFY_SOURCE_KEY) === "system" ? "system" : "engine",
+    notifySource: parseVoiceSource(read(NOTIFY_SOURCE_KEY)),
     notifyEngineVoice: read(NOTIFY_ENGINE_VOICE_KEY) ?? "",
     notifySpeechVoice: read(NOTIFY_SPEECH_VOICE_KEY) ?? "",
     clipSounds: read(CLIP_SOUNDS_KEY) !== "false",
@@ -122,6 +140,8 @@ export function loadVoicePreferences(): VoicePreferences {
     wakeWordEnabled: read(WAKE_WORD_KEY) !== "false",
     noiseSuppression: read(NOISE_SUPPRESSION_KEY) !== "false",
     haruVoiceFilter: read(HARU_VOICE_FILTER_KEY) !== "false",
+    mediapipeTtsModel: parseMediaPipeModel(read(MEDIAPIPE_TTS_MODEL_KEY)),
+    mediapipeTtsVoice: read(MEDIAPIPE_TTS_VOICE_KEY) ?? "",
   };
 }
 
@@ -142,6 +162,8 @@ export const saveLiveWorkNarration = (on: boolean) => write(LIVE_WORK_NARRATION_
 export const saveWakeWordEnabled = (on: boolean) => write(WAKE_WORD_KEY, String(on));
 export const saveNoiseSuppression = (on: boolean) => write(NOISE_SUPPRESSION_KEY, String(on));
 export const saveHaruVoiceFilter = (on: boolean) => write(HARU_VOICE_FILTER_KEY, String(on));
+export const saveMediaPipeTtsModel = (model: MediaPipeTtsModelPref) => write(MEDIAPIPE_TTS_MODEL_KEY, model);
+export const saveMediaPipeTtsVoice = (voice: string) => write(MEDIAPIPE_TTS_VOICE_KEY, voice);
 
 /** The language the model is told: the owner's choice, else the system's. */
 export const dictationLanguage = () =>
