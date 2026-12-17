@@ -33,20 +33,32 @@ import {
   type SpatialGestureKind,
 } from "../model/mediapipeHandGesture";
 import {
+  ensureFaceLandmarker,
+  extractHeadPose,
+  HeadNodShakeDetector,
+  type FaceLandmarkerLike,
+  type HeadGestureKind,
+} from "../model/mediapipeHeadGesture";
+import { goToBar } from "../../minibar/model/minibar";
+import {
   addCustomSpatialTile,
+  closeNativeSpatialTile,
   closeSpatialHud,
   executeSpatialSubAction,
   executeSpatialTile,
   getAllSpatialTiles,
   getSpatialHudUiState,
   loadSpatialHudPrefs,
+  minimizeNativeSpatialTile,
   openSpatialSubmenu,
+  registerSpatialHudCommandHandler,
   resolveRailTiles,
   resolveSubActionsForTile,
   saveSpatialHudPrefs,
   setSpatialHudBanner,
   subscribeSpatialHudPrefs,
   subscribeSpatialHudUiState,
+  type SpatialHudCommand,
   type SpatialSubAction,
   type SpatialTile,
 } from "../model/spatialHudCatalog";
@@ -160,6 +172,10 @@ function SpatialGestureHudActive({
   const [showCameraPreview, setShowCameraPreview] = useState(false);
   const [customizeOpen, setCustomizeOpen] = useState(false);
   const [openCornerIds, setOpenCornerIds] = useState<string[]>([]);
+  const [minimizedCornerIds, setMinimizedCornerIds] = useState<string[]>([]);
+  const [closeCycleIndex, setCloseCycleIndex] = useState<number | null>(null);
+  const [subCycleIndex, setSubCycleIndex] = useState(0);
+  const [headGestureBadge, setHeadGestureBadge] = useState<HeadGestureKind | null>(null);
   const [zoomingTile, setZoomingTile] = useState<SpatialTile | null>(null);
   const [liveEmails, setLiveEmails] = useState<InboxItem[]>([]);
   const [liveBtc, setLiveBtc] = useState<{ usd: number; change24h: number } | null>(null);
@@ -169,10 +185,12 @@ function SpatialGestureHudActive({
   // Sync voice-triggered sub-menus (`open x`, `projects`) straight into a docked corner slot!
   useEffect(() => {
     if (!activeSubmenuTileId) return;
+    setMinimizedCornerIds((prev) => prev.filter((id) => id !== activeSubmenuTileId));
     setOpenCornerIds((prev) => {
       if (prev.includes(activeSubmenuTileId)) return prev;
       return [...prev.slice(-3), activeSubmenuTileId];
     });
+    setSubCycleIndex(0);
   }, [activeSubmenuTileId]);
 
   // Live cursor + dwell state (rendered at tracking cadence)
@@ -203,15 +221,44 @@ function SpatialGestureHudActive({
         .slice(0, 4),
     [allTiles, openCornerIds],
   );
+  const minimizedCornerTiles = useMemo(
+    () =>
+      minimizedCornerIds
+        .map((id) => allTiles.find((t) => t.id === id))
+        .filter((t): t is SpatialTile => Boolean(t)),
+    [allTiles, minimizedCornerIds],
+  );
   const allCornerSubActions = useMemo(
     () => openCornerTiles.flatMap((t) => resolveSubActionsForTile(t)),
     [openCornerTiles],
+  );
+  // Focused corner tile for blinking sub-menu confirmation cycling (active submenu or most recently opened corner card)
+  const focusedCornerTile = useMemo(
+    () => activeSubmenuTile ?? openCornerTiles[openCornerTiles.length - 1] ?? null,
+    [activeSubmenuTile, openCornerTiles],
+  );
+  const focusedSubActions = useMemo(
+    () => (focusedCornerTile ? resolveSubActionsForTile(focusedCornerTile).slice(0, 4) : []),
+    [focusedCornerTile],
   );
   const activeSubActions = useMemo(
     () => (activeSubmenuTile ? resolveSubActionsForTile(activeSubmenuTile) : allCornerSubActions),
     [activeSubmenuTile, allCornerSubActions],
   );
   const hasDockedWindows = openCornerTiles.length > 0;
+
+  // Auto-exit blinking close mode when fewer than 2 windows remain open
+  useEffect(() => {
+    if (openCornerTiles.length < 2 && closeCycleIndex !== null) {
+      setCloseCycleIndex(null);
+    } else if (closeCycleIndex !== null && closeCycleIndex >= openCornerTiles.length) {
+      setCloseCycleIndex(0);
+    }
+  }, [closeCycleIndex, openCornerTiles.length]);
+
+  useEffect(() => {
+    setSubCycleIndex(0);
+  }, [focusedCornerTile?.id]);
 
   // Preload live Inbox emails + Bitcoin pulse for Orbit 4-card Spatial Dashboard
   useEffect(() => {
@@ -245,6 +292,11 @@ function SpatialGestureHudActive({
     activeSubmenuTile,
     activeSubActions,
     allCornerSubActions,
+    openCornerTiles,
+    focusedCornerTile,
+    focusedSubActions,
+    closeCycleIndex,
+    subCycleIndex,
     hasDockedWindows,
     customizeOpen,
   });
@@ -256,11 +308,17 @@ function SpatialGestureHudActive({
     activeSubmenuTile,
     activeSubActions,
     allCornerSubActions,
+    openCornerTiles,
+    focusedCornerTile,
+    focusedSubActions,
+    closeCycleIndex,
+    subCycleIndex,
     hasDockedWindows,
     customizeOpen,
   };
 
   const sessionRef = useRef(new SpatialHandSession(650, 1800, 550));
+  const headDetectorRef = useRef(new HeadNodShakeDetector());
   const lastActionTriggeredAtRef = useRef(0);
   const lastTargetTriggerRef = useRef<{ id: string; at: number }>({ id: "", at: 0 });
   const dwellRef = useRef(new DwellTracker(prefs.dwellMs, 1800));
@@ -332,10 +390,152 @@ function SpatialGestureHudActive({
 
   const triggerBack = useCallback(() => {
     if (latestRef.current.prefs.soundEnabled) playSpatialChime("back");
+    setCloseCycleIndex(null);
     setOpenCornerIds([]);
     openSpatialSubmenu(null);
     setSpatialHudBanner("All corner windows closed — point, pinch, or say an item");
   }, []);
+
+  const closeCornerTile = useCallback((tile: SpatialTile) => {
+    setOpenCornerIds((prev) => {
+      const next = prev.filter((x) => x !== tile.id);
+      if (latestRef.current.activeSubmenuTile?.id === tile.id) {
+        openSpatialSubmenu(next[next.length - 1] ?? null);
+      }
+      return next;
+    });
+    void closeNativeSpatialTile(tile).catch(() => undefined);
+  }, []);
+
+  /**
+   * Smart Stacked Close (triggered identically by ✊ Closed Fist in Air Menu OR Voice "close" / "close app"):
+   *   - 0 corner apps open -> close Air Menu
+   *   - 1 corner app open -> close that app immediately
+   *   - 2+ corner apps open -> enter Blinking Close-Target mode (Head Shake No / "no" cycles, Head Nod Yes / "yes" closes)
+   */
+  const handleSmartClose = useCallback((): { handled: boolean; summary: string } => {
+    const cur = latestRef.current;
+    lastActionTriggeredAtRef.current = performance.now();
+    if (cur.openCornerTiles.length === 0) {
+      appLog("spatial.smart_close", "mode=close_menu");
+      closeSpatialHud();
+      return { handled: true, summary: "Closed Air Menu" };
+    }
+    if (cur.openCornerTiles.length === 1) {
+      const only = cur.openCornerTiles[0]!;
+      appLog("spatial.smart_close", `mode=close_single tile=${only.id}`);
+      setCloseCycleIndex(null);
+      closeCornerTile(only);
+      setSpatialHudBanner(`Closed ${only.label}`);
+      return { handled: true, summary: `Closed ${only.label}` };
+    }
+    // 2+ corner apps open -> start blinking close selection!
+    const targetIdx = cur.closeCycleIndex ?? 0;
+    const target = cur.openCornerTiles[targetIdx % cur.openCornerTiles.length]!;
+    setCloseCycleIndex(targetIdx % cur.openCornerTiles.length);
+    headDetectorRef.current.reset();
+    appLog("spatial.smart_close", `mode=blink_select count=${cur.openCornerTiles.length} target=${target.id}`);
+    const msg = `Close ${target.label}? Nod Yes ↕️ / Say “Yes” · Shake No ↔️ / Say “No”`;
+    setSpatialHudBanner(msg);
+    return { handled: true, summary: msg };
+  }, [closeCornerTile]);
+
+  /**
+   * Minimize Last Opened App (triggered identically by 👎 Thumb Down in Air Menu OR Voice "minimize" / "minimize app"):
+   *   - 1+ corner apps open -> tuck the last opened app into the bottom dock (restorable chip)
+   *   - 0 corner apps open -> minimize Watchman to bar
+   */
+  const handleMinimizeLastApp = useCallback((): { handled: boolean; summary: string } => {
+    const cur = latestRef.current;
+    lastActionTriggeredAtRef.current = performance.now();
+    setCloseCycleIndex(null);
+    if (cur.openCornerTiles.length > 0) {
+      const last = cur.openCornerTiles[cur.openCornerTiles.length - 1]!;
+      appLog("spatial.minimize_last_app", `tile=${last.id}`);
+      setOpenCornerIds((prev) => {
+        const next = prev.filter((x) => x !== last.id);
+        if (cur.activeSubmenuTile?.id === last.id) {
+          openSpatialSubmenu(next[next.length - 1] ?? null);
+        }
+        return next;
+      });
+      setMinimizedCornerIds((prev) => (prev.includes(last.id) ? prev : [...prev, last.id]));
+      void minimizeNativeSpatialTile(last).catch(() => undefined);
+      const msg = `Minimized ${last.label} to dock — click or point its chip to restore`;
+      setSpatialHudBanner(msg);
+      return { handled: true, summary: msg };
+    }
+    appLog("spatial.minimize_last_app", "mode=watchman_to_bar");
+    closeSpatialHud();
+    void goToBar().catch(() => undefined);
+    return { handled: true, summary: "Minimized Watchman to bar" };
+  }, []);
+
+  /** Confirm Yes (Head Nod ↕️ OR Voice "yes" / "confirm") — closes blinking window OR runs blinking sub-menu option! */
+  const handleConfirmYes = useCallback((): { handled: boolean; summary?: string } => {
+    const cur = latestRef.current;
+    lastActionTriggeredAtRef.current = performance.now();
+    if (cur.closeCycleIndex !== null && cur.openCornerTiles.length > 0) {
+      const target = cur.openCornerTiles[cur.closeCycleIndex % cur.openCornerTiles.length]!;
+      appLog("spatial.confirm_yes", `mode=close_window tile=${target.id}`);
+      setCloseCycleIndex(null);
+      closeCornerTile(target);
+      const msg = `Closed ${target.label}`;
+      setSpatialHudBanner(msg);
+      return { handled: true, summary: msg };
+    }
+    if (cur.focusedSubActions.length > 0) {
+      const sub = cur.focusedSubActions[cur.subCycleIndex % cur.focusedSubActions.length]!;
+      appLog("spatial.confirm_yes", `mode=submenu sub=${sub.id}`);
+      void triggerSubAction(sub);
+      return { handled: true, summary: `Selected ${sub.label}` };
+    }
+    return { handled: false };
+  }, [closeCornerTile, triggerSubAction]);
+
+  /** Cycle No / Next (Head Shake ↔️ OR Voice "no" / "next" / "skip") — moves blinking focus to next window or next sub-menu item! */
+  const handleCycleNo = useCallback((): { handled: boolean; summary?: string } => {
+    const cur = latestRef.current;
+    if (cur.closeCycleIndex !== null && cur.openCornerTiles.length > 1) {
+      const nextIdx = (cur.closeCycleIndex + 1) % cur.openCornerTiles.length;
+      const nextTile = cur.openCornerTiles[nextIdx]!;
+      setCloseCycleIndex(nextIdx);
+      appLog("spatial.cycle_no", `mode=close_window next=${nextTile.id}`);
+      const msg = `Close ${nextTile.label}? Nod Yes ↕️ / Say “Yes” · Shake No ↔️ / Say “No”`;
+      setSpatialHudBanner(msg);
+      return { handled: true, summary: msg };
+    }
+    if (cur.focusedSubActions.length > 1) {
+      const nextIdx = (cur.subCycleIndex + 1) % cur.focusedSubActions.length;
+      const nextSub = cur.focusedSubActions[nextIdx]!;
+      const letter = OPTION_LETTERS[nextIdx] ?? String(nextIdx + 1);
+      setSubCycleIndex(nextIdx);
+      appLog("spatial.cycle_no", `mode=submenu next=${nextSub.id}`);
+      const msg = `Option ${letter}: ${nextSub.label}? Nod Yes ↕️ / Say “Yes” · Shake No ↔️ / Say “No”`;
+      setSpatialHudBanner(msg);
+      return { handled: true, summary: msg };
+    }
+    return { handled: false };
+  }, []);
+
+  // Register unified command handler so Voice ("yes", "no", "close", "minimize", "cancel") drives identical Air-HUD logic!
+  useEffect(() => {
+    return registerSpatialHudCommandHandler((cmd: SpatialHudCommand) => {
+      if (cmd === "close") return handleSmartClose();
+      if (cmd === "minimize_last") return handleMinimizeLastApp();
+      if (cmd === "confirm_yes") return handleConfirmYes();
+      if (cmd === "cycle_no") return handleCycleNo();
+      if (cmd === "cancel_mode") {
+        if (latestRef.current.closeCycleIndex !== null) {
+          setCloseCycleIndex(null);
+          setSpatialHudBanner("Cancelled close selection");
+          return { handled: true, summary: "Cancelled close selection" };
+        }
+        return { handled: false };
+      }
+      return { handled: false };
+    });
+  }, [handleConfirmYes, handleCycleNo, handleMinimizeLastApp, handleSmartClose]);
 
   const triggerTargetById = useCallback(
     (targetId: string) => {
@@ -353,8 +553,16 @@ function SpatialGestureHudActive({
       }
       if (targetId.startsWith("close-corner:")) {
         const id = targetId.slice(13);
-        setOpenCornerIds((prev) => prev.filter((x) => x !== id));
-        if (cur.activeSubmenuTile?.id === id) openSpatialSubmenu(null);
+        const tile = cur.openCornerTiles.find((t) => t.id === id);
+        if (tile) closeCornerTile(tile);
+        return;
+      }
+      if (targetId.startsWith("restore-min:")) {
+        const id = targetId.slice(12);
+        setMinimizedCornerIds((prev) => prev.filter((x) => x !== id));
+        setOpenCornerIds((prev) => (prev.includes(id) ? prev : [...prev.slice(-3), id]));
+        openSpatialSubmenu(id);
+        setSpatialHudBanner("Restored app window");
         return;
       }
       if (targetId.startsWith("tile:")) {
@@ -371,7 +579,7 @@ function SpatialGestureHudActive({
         if (sub) void triggerSubAction(sub);
       }
     },
-    [triggerBack, triggerSubAction, triggerTile],
+    [closeCornerTile, triggerBack, triggerSubAction, triggerTile],
   );
 
   const handleConfirmedGesture = useCallback(
@@ -383,25 +591,25 @@ function SpatialGestureHudActive({
       }
       const cur = latestRef.current;
       // STRICT 1 GESTURE = 1 TASK inside Air Menu:
-      //   - Open_Palm / Closed_Fist do NOTHING here (preventing relaxing-hand auto-close!).
-      //   - ONLY explicit Thumb_Down closes a docked corner card or closes the Air Menu.
-      //   - ONLY Thumb_Up / Two_Fingers / Three_Fingers pick Option A / B / C when a sub-menu is open.
-      if (gesture === "Thumb_Down") {
-        lastActionTriggeredAtRef.current = performance.now();
-        if (cur.hasDockedWindows || cur.activeSubmenuTile) {
-          triggerBack();
-        } else {
-          closeSpatialHud();
+      //   - ✊ Closed_Fist  -> Smart Stacked Close (0 apps -> close menu, 1 app -> close app, 2+ -> blinking close cycle)
+      //   - 👎 Thumb_Down   -> Minimize Last Opened App (or minimize Watchman to bar when 0 apps open)
+      //   - 👍 / ✌️ / 🤟    -> Direct Option A / B / C in active sub-menu (when not in close mode)
+      //   - 🖐️ Open_Palm    -> Does NOTHING here (only wakes Air Menu from standby)
+      if (gesture === "Closed_Fist") {
+        handleSmartClose();
+      } else if (gesture === "Thumb_Down") {
+        handleMinimizeLastApp();
+      } else if (cur.closeCycleIndex === null) {
+        if (gesture === "Thumb_Up" && cur.focusedSubActions[0]) {
+          void triggerSubAction(cur.focusedSubActions[0]);
+        } else if (gesture === "Two_Fingers" && cur.focusedSubActions[1]) {
+          void triggerSubAction(cur.focusedSubActions[1]);
+        } else if (gesture === "Three_Fingers" && cur.focusedSubActions[2]) {
+          void triggerSubAction(cur.focusedSubActions[2]);
         }
-      } else if (gesture === "Thumb_Up" && cur.activeSubmenuTile && cur.activeSubActions[0]) {
-        void triggerSubAction(cur.activeSubActions[0]);
-      } else if (gesture === "Two_Fingers" && cur.activeSubmenuTile && cur.activeSubActions[1]) {
-        void triggerSubAction(cur.activeSubActions[1]);
-      } else if (gesture === "Three_Fingers" && cur.activeSubmenuTile && cur.activeSubActions[2]) {
-        void triggerSubAction(cur.activeSubActions[2]);
       }
     },
-    [triggerBack, triggerSubAction],
+    [handleMinimizeLastApp, handleSmartClose, triggerSubAction],
   );
 
   // Keyboard shortcuts: Esc closes sub-menu first, then HUD
@@ -476,7 +684,10 @@ function SpatialGestureHudActive({
       if (cancelled) return;
 
       let lastInferAt = 0;
+      let lastFaceInferAt = 0;
       let lastTs = 0;
+      let faceLandmarker: FaceLandmarkerLike | null = null;
+      let faceLoadStarted = false;
       let frameCount = 0;
       let fpsWindowStart = performance.now();
       let handPresent = false;
@@ -510,8 +721,8 @@ function SpatialGestureHudActive({
         lastTs = ts;
 
         let obs: HandFrameObservation;
+        let inputEl: HTMLVideoElement | HTMLCanvasElement = video;
         try {
-          let inputEl: HTMLVideoElement | HTMLCanvasElement = video;
           if (inferCtx) {
             inferCtx.drawImage(video, 0, 0, inferCanvas.width, inferCanvas.height);
             inputEl = inferCanvas;
@@ -540,6 +751,48 @@ function SpatialGestureHudActive({
               });
           }
           return;
+        }
+
+        // Lazy low-CPU Head Nod (Yes ↕️) / Head Shake (No ↔️) tracking (~7.5 FPS)
+        // ONLY runs when a corner sub-menu or Blinking Close-Target selection is active!
+        const curState = latestRef.current;
+        const needsHeadConfirm = curState.closeCycleIndex !== null || curState.hasDockedWindows;
+        if (needsHeadConfirm) {
+          if (!faceLandmarker && !faceLoadStarted) {
+            faceLoadStarted = true;
+            void ensureFaceLandmarker(abort.signal)
+              .then((fl) => {
+                if (!cancelled) faceLandmarker = fl;
+              })
+              .catch(() => {
+                faceLoadStarted = false;
+              });
+          } else if (faceLandmarker && now - lastFaceInferAt >= 135) {
+            lastFaceInferAt = now;
+            try {
+              const faceRes = faceLandmarker.detectForVideo(inputEl, ts);
+              const faceLm = faceRes.faceLandmarks?.[0] ?? null;
+              const pose = faceLm ? extractHeadPose(faceLm) : null;
+              const headGesture = headDetectorRef.current.update(pose, now);
+              if (headGesture) {
+                appLog("spatial.head_gesture", headGesture);
+                setHeadGestureBadge(headGesture);
+                window.setTimeout(
+                  () => setHeadGestureBadge((cur) => (cur === headGesture ? null : cur)),
+                  1_300,
+                );
+                if (headGesture === "Nod_Yes") {
+                  handleConfirmYes();
+                } else {
+                  handleCycleNo();
+                }
+              }
+            } catch {
+              // ignore transient face frame errors
+            }
+          }
+        } else {
+          headDetectorRef.current.reset();
         }
 
         handPresent = obs.detected;
@@ -606,9 +859,10 @@ function SpatialGestureHudActive({
         stream.getTracks().forEach((t) => t.stop());
       }
       sessionRef.current.reset();
+      headDetectorRef.current.reset();
       dwellRef.current.reset();
     };
-  }, [handleConfirmedGesture, prefs.gestureWakeEnabled, triggerTargetById]);
+  }, [handleConfirmYes, handleConfirmedGesture, handleCycleNo, prefs.gestureWakeEnabled, triggerTargetById]);
 
   const toggleRailTile = (tileId: string, side: "left" | "right") => {
     const key = side === "left" ? "leftIds" : "rightIds";
@@ -649,10 +903,10 @@ function SpatialGestureHudActive({
   }, []);
 
   // Living 3D Uma Choreography inside the Spatial Air-HUD:
-  //   1. Frame 0 on open -> starts at MiniBar bottom dock (`top: 90%`) so it glides up seamlessly
-  //   2. Air Menu open (voice or gesture) -> sits in the CENTER of the app circle as the ONE living blob/avatar
-  //   3. App opened in a corner box -> morphs to 3D Blob, flies over, and sits perched right below that opened app box!
-  //   4. Guided Voice Tour -> glides toward the currently spoken icon rail!
+  //   1. Active in CENTER of the Air Menu -> FULL colorful living 3D Blob (`morph: 1.0`)!
+  //      (Half-Human `morph: 0.0` is strictly for idle/resting, NOT the active center blob.)
+  //   2. App opened in a corner box -> active 3D Blob flies over and perches right below that opened app box!
+  //   3. Guided Voice Tour -> active 3D Blob glides toward the currently spoken icon rail!
   const umaStage = useMemo((): {
     left: string;
     top: string;
@@ -670,7 +924,7 @@ function SpatialGestureHudActive({
       };
     }
     if (zoomingTile) {
-      return { left: "50%", top: "50%", size: 120, morph: 0.95, emotion: "delighted" };
+      return { left: "50%", top: "50%", size: 120, morph: 1.0, emotion: "delighted" };
     }
     if (openCornerTiles.length > 0) {
       const latestSlotIdx = (openCornerTiles.length - 1) % CORNER_UMA_PERCH.length;
@@ -679,8 +933,8 @@ function SpatialGestureHudActive({
         left: perch.left,
         top: perch.top,
         size: 108,
-        morph: 0.88,
-        emotion: pinching ? "delighted" : "warm",
+        morph: 1.0,
+        emotion: closeCycleIndex !== null ? "curious" : pinching ? "delighted" : "warm",
       };
     }
     if (tourActive && tourTileId) {
@@ -689,7 +943,7 @@ function SpatialGestureHudActive({
         left: onLeft ? "26%" : "74%",
         top: "52%",
         size: 152,
-        morph: 0.15,
+        morph: 1.0,
         emotion: "warm",
       };
     }
@@ -698,19 +952,19 @@ function SpatialGestureHudActive({
         left: "50%",
         top: "50%",
         size: 184,
-        morph: 0.0,
+        morph: 1.0,
         emotion: pinching ? "delighted" : hoveredId ? "curious" : "listening",
       };
     }
-    // Air Menu open via voice or palm wake -> SAME blob rises from the bar right into the center of the circle!
+    // Air Menu open in center (voice or gesture) -> active colorful 3D Blob!
     return {
       left: "50%",
       top: "50%",
       size: 176,
-      morph: 0.25,
+      morph: 1.0,
       emotion: "calm",
     };
-  }, [blobEntered, cursor, hoveredId, leftTiles, openCornerTiles.length, pinching, tourActive, tourTileId, zoomingTile]);
+  }, [blobEntered, closeCycleIndex, cursor, hoveredId, leftTiles, openCornerTiles.length, pinching, tourActive, tourTileId, zoomingTile]);
 
   const umaLookAt = useMemo(() => {
     if (!cursor) return null;
@@ -756,6 +1010,17 @@ function SpatialGestureHudActive({
           {gestureLabel !== "None" ? (
             <span className="rounded-md bg-indigo-500/30 px-2 py-0.5 text-[11px] font-medium text-indigo-100 backdrop-blur-md">
               {gestureLabel.replace("_", " ")}
+            </span>
+          ) : null}
+          {headGestureBadge ? (
+            <span
+              className={`rounded-md px-2 py-0.5 text-[11px] font-semibold backdrop-blur-md ${
+                headGestureBadge === "Nod_Yes"
+                  ? "bg-emerald-500/35 text-emerald-100"
+                  : "bg-amber-500/35 text-amber-100"
+              }`}
+            >
+              {headGestureBadge === "Nod_Yes" ? "↕️ Nod Yes" : "↔️ Shake No"}
             </span>
           ) : null}
         </div>
@@ -816,15 +1081,27 @@ function SpatialGestureHudActive({
               const subs = resolveSubActionsForTile(tile);
               const isLightCard = tile.id === "gmail" || tile.id === "github" || tile.id === "drive";
               const closeTargetId = `close-corner:${tile.id}`;
+              const isCloseBlinkTarget =
+                closeCycleIndex !== null && closeCycleIndex % openCornerTiles.length === slotIdx;
+              const isFocusedSubmenuCard =
+                closeCycleIndex === null && focusedCornerTile?.id === tile.id && subs.length > 0;
               return (
                 <div
                   key={tile.id}
                   className={`pointer-events-auto absolute ${slotClass} w-[276px] max-h-[38%] overflow-y-auto rounded-[22px] border p-3.5 shadow-[0_24px_60px_rgba(0,0,0,0.55)] backdrop-blur-2xl transition-all duration-200 ${
-                    isLightCard
-                      ? "border-white/40 bg-white/92 text-zinc-900"
-                      : "border-white/15 bg-[#12151E]/88 text-white"
-                  }`}
+                    isCloseBlinkTarget
+                      ? "border-red-400 ring-2 ring-red-400 shadow-[0_0_38px_rgba(248,113,113,0.75)] animate-pulse"
+                      : isLightCard
+                        ? "border-white/40"
+                        : "border-white/15"
+                  } ${isLightCard ? "bg-white/92 text-zinc-900" : "bg-[#12151E]/88 text-white"}`}
                 >
+                  {isCloseBlinkTarget ? (
+                    <div className="mb-2 flex items-center justify-between rounded-xl bg-red-500/90 px-2.5 py-1 text-[11px] font-semibold text-white shadow">
+                      <span>Close {tile.label}?</span>
+                      <span>Yes ↕️ · No ↔️</span>
+                    </div>
+                  ) : null}
                   <div
                     className={`mx-auto mb-2 h-1 w-9 rounded-full ${
                       isLightCard ? "bg-zinc-300" : "bg-white/25"
@@ -846,12 +1123,9 @@ function SpatialGestureHudActive({
                       ref={registerTarget(closeTargetId)}
                       type="button"
                       title={`Close ${tile.label} card`}
-                      onClick={() => {
-                        setOpenCornerIds((prev) => prev.filter((x) => x !== tile.id));
-                        if (activeSubmenuTileId === tile.id) openSpatialSubmenu(null);
-                      }}
+                      onClick={() => closeCornerTile(tile)}
                       className={`flex size-6 shrink-0 items-center justify-center rounded-full text-[13px] transition-colors ${
-                        hoveredId === closeTargetId
+                        hoveredId === closeTargetId || isCloseBlinkTarget
                           ? "bg-red-500 text-white"
                           : isLightCard
                             ? "text-zinc-400 hover:bg-zinc-200 hover:text-zinc-800"
@@ -888,12 +1162,15 @@ function SpatialGestureHudActive({
                     </div>
                   ) : null}
 
-                  {/* Compact pointable & voice-selectable sub-menu items (Option A/B/C/D) */}
+                  {/* Compact pointable, head-nod/shake-confirmable & voice-selectable sub-menu items (Option A/B/C/D) */}
                   <div className="space-y-1.5">
                     {subs.slice(0, 4).map((sub, idx) => {
                       const targetId = `sub:${sub.id}`;
                       const isHover = hoveredId === targetId;
                       const isFlash = flashId === targetId;
+                      const visibleCount = Math.min(4, subs.length);
+                      const isBlinkFocus =
+                        isFocusedSubmenuCard && subCycleIndex % Math.max(1, visibleCount) === idx;
                       const letter = OPTION_LETTERS[idx] ?? String(idx + 1);
                       return (
                         <button
@@ -908,24 +1185,43 @@ function SpatialGestureHudActive({
                                 ? isLightCard
                                   ? "bg-zinc-900 text-white ring-1 ring-zinc-900"
                                   : "bg-white/25 text-white ring-1 ring-white"
-                                : isLightCard
-                                  ? "bg-zinc-100/90 text-zinc-900 hover:bg-zinc-200/90"
-                                  : "bg-white/8 text-white/90 hover:bg-white/15"
+                                : isBlinkFocus
+                                  ? isLightCard
+                                    ? "bg-cyan-50 text-zinc-900 ring-2 ring-cyan-500 shadow-[0_0_16px_rgba(6,182,212,0.45)] animate-pulse"
+                                    : "bg-cyan-500/20 text-white ring-2 ring-cyan-400 shadow-[0_0_18px_rgba(34,211,238,0.55)] animate-pulse"
+                                  : isLightCard
+                                    ? "bg-zinc-100/90 text-zinc-900 hover:bg-zinc-200/90"
+                                    : "bg-white/8 text-white/90 hover:bg-white/15"
                           }`}
                         >
                           <span
                             className={`flex size-5 shrink-0 items-center justify-center rounded-md text-[10.5px] font-bold ${
-                              isLightCard
-                                ? isHover
-                                  ? "bg-white/20 text-white"
-                                  : "bg-zinc-200 text-zinc-700"
-                                : "bg-white/15 text-white"
+                              isBlinkFocus
+                                ? "bg-cyan-500 text-white"
+                                : isLightCard
+                                  ? isHover
+                                    ? "bg-white/20 text-white"
+                                    : "bg-zinc-200 text-zinc-700"
+                                  : "bg-white/15 text-white"
                             }`}
                           >
                             {letter}
                           </span>
                           <div className="min-w-0 flex-1">
-                            <div className="truncate text-[12px] font-semibold">{sub.label}</div>
+                            <div className="flex items-center justify-between gap-1.5">
+                              <span className="truncate text-[12px] font-semibold">{sub.label}</span>
+                              {isBlinkFocus ? (
+                                <span
+                                  className={`shrink-0 rounded px-1 py-0.5 text-[9px] font-semibold ${
+                                    isLightCard
+                                      ? "bg-cyan-100 text-cyan-800"
+                                      : "bg-cyan-400/25 text-cyan-200"
+                                  }`}
+                                >
+                                  Yes ↕️
+                                </span>
+                              ) : null}
+                            </div>
                             {sub.subtitle ? (
                               <div
                                 className={`truncate text-[10px] ${
@@ -941,6 +1237,41 @@ function SpatialGestureHudActive({
                     })}
                   </div>
                 </div>
+              );
+            })}
+          </div>
+        ) : null}
+
+        {/* Minimized Corner App Chips (tucked via 👎 Thumb Down or Voice "minimize" — point or click to restore!) */}
+        {minimizedCornerTiles.length > 0 ? (
+          <div className="absolute bottom-5 left-5 z-20 flex flex-wrap items-center gap-2">
+            {minimizedCornerTiles.map((tile) => {
+              const targetId = `restore-min:${tile.id}`;
+              const isHover = hoveredId === targetId;
+              return (
+                <button
+                  key={tile.id}
+                  ref={registerTarget(targetId)}
+                  type="button"
+                  title={`Restore ${tile.label}`}
+                  onClick={() => triggerTargetById(targetId)}
+                  className={`flex items-center gap-2 rounded-full border px-3 py-1.5 text-[11.5px] font-medium text-white shadow-lg backdrop-blur-xl transition-all ${
+                    isHover
+                      ? "border-cyan-400 bg-cyan-500/35 ring-2 ring-cyan-400"
+                      : "border-white/20 bg-black/65 hover:bg-black/80"
+                  }`}
+                >
+                  <span
+                    style={{ background: tile.bg, color: tile.fg }}
+                    className="flex size-5 items-center justify-center rounded-md"
+                  >
+                    <span className="scale-[0.5]">
+                      <SpatialTileGlyph tile={tile} />
+                    </span>
+                  </span>
+                  <span>{tile.label}</span>
+                  <span className="text-[10px] text-white/55">↑</span>
+                </button>
               );
             })}
           </div>

@@ -30,6 +30,10 @@ import {
 import { tryHandleSpatialTourVoice } from "./spatialVoiceTour";
 
 const HUD_VOICE_KEEP_WORDS: readonly string[] = [
+  "yes",
+  "no",
+  "confirm",
+  "cancel",
   "brief me",
   "read all",
   "pass",
@@ -54,12 +58,15 @@ const HUD_VOICE_KEEP_WORDS: readonly string[] = [
   "option d",
   "back",
   "close",
+  "close app",
   "close menu",
+  "minimize",
+  "minimize app",
   "open",
 ];
 
 const HUD_VOICE_PROMPT =
-  "Short Air Menu voice commands: brief me, pass, next, read, draft, post, projects, chat, X, YouTube, Spotify, GitHub, Gmail, Apple TV, Google Drive, option A, option B, option C, back, close menu.";
+  "Short Air Menu voice commands: yes, no, confirm, cancel, brief me, pass, next, read, draft, post, projects, chat, X, YouTube, Spotify, GitHub, Gmail, Apple TV, Google Drive, option A, option B, option C, back, close, close app, close menu, minimize, minimize app.";
 
 export interface SpatialHudVoiceMicDeps {
   openMic?: typeof openMicrophone;

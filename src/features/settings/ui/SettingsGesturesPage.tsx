@@ -22,11 +22,11 @@ import {
 
 const VOICE_COMPANION_COMMANDS = [
   { phrase: "“Open items” / “Show menu”", action: "Summon the transparent Air Menu over your screen (auto-minimizes Watchman onto the bar)" },
-  { phrase: "“Brief me” / “Read all”", action: "Start the Guided Voice Briefing across your Projects, Emails, and live Bitcoin/X pulse" },
-  { phrase: "“Pass” / “Read” / “Draft”", action: "Glide to the next app, read your latest email aloud, or draft a post/reply" },
-  { phrase: "“Minimize app” / “Go to bar”", action: "Hide Watchman into the compact floating bar with Uma's 3D Blob standing ready" },
-  { phrase: "“Option A” / “Option B” / “Option C”", action: "Pick a sub-menu item hands-free" },
-  { phrase: "“Back” / “Close menu”", action: "Dismiss docked corner cards or close the Air Menu" },
+  { phrase: "“Close” / “Close app” / “Close menu”", action: "0 apps open → close Air Menu · 1 app → close it · 2+ apps → blink windows so Yes/No picks which to close" },
+  { phrase: "“Yes” / “No” / “Next”", action: "Confirm the blinking window or sub-menu item (“Yes”), or move blinking focus to the next one (“No” / “Next”)" },
+  { phrase: "“Minimize” / “Minimize app”", action: "Tuck the last opened corner app into the dock (or hide Watchman onto the floating bar)" },
+  { phrase: "“Option A” / “Option B” / “Option C”", action: "Pick a sub-menu item directly hands-free" },
+  { phrase: "“Brief me” / “Pass” / “Read” / “Draft”", action: "Guided Voice Briefing across Projects, Emails, and live Bitcoin/X pulse" },
 ] as const;
 
 export function SettingsGesturesPage() {

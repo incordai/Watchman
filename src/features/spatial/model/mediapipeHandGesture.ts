@@ -398,7 +398,7 @@ export class OneEuroFilter2D {
 /* -------------------------------------------------------------------------- */
 
 export interface SpatialGestureGuideItem {
-  id: SpatialGestureKind;
+  id: SpatialGestureKind | "Nod_Yes" | "Shake_No";
   emoji: string;
   label: string;
   standbyAction: string;
@@ -429,24 +429,41 @@ export const SPATIAL_GESTURE_GUIDE: readonly SpatialGestureGuideItem[] = [
     emoji: "🤏",
     label: "Pinch (Thumb + Index)",
     standbyAction: "—",
-    menuAction: "Click the hovered icon or button (cursor locks steady while pinching)",
+    menuAction: "Click the hovered icon or button (keep other fingers open so it never conflicts with Closed Fist)",
     voiceEquivalent: "“Open” / “Select”",
   },
   {
     id: "Closed_Fist",
     emoji: "✊",
-    label: "Closed Fist",
+    label: "Closed Fist (Smart Close)",
     standbyAction: "Hold ~0.7 s while full Watchman app is open to minimize onto the floating bar",
-    menuAction: "— (relaxing/curling your hand after a click will never close the menu)",
-    voiceEquivalent: "“Minimize app” / “Go to bar”",
+    menuAction:
+      "0 apps open → close Air Menu · 1 app open → close that app · 2+ apps open → blink windows so Head Shake No / Nod Yes picks which to close",
+    voiceEquivalent: "“Close” / “Close app” / “Close menu”",
   },
   {
     id: "Thumb_Down",
     emoji: "👎",
-    label: "Thumb Down",
+    label: "Thumb Down (Minimize)",
     standbyAction: "—",
-    menuAction: "Hold ~0.65 s to go Back or close the Air Menu",
-    voiceEquivalent: "“Back” / “Close menu”",
+    menuAction: "Minimize the last opened corner app into the Air Menu dock (or minimize Watchman to bar when 0 apps open)",
+    voiceEquivalent: "“Minimize” / “Minimize app”",
+  },
+  {
+    id: "Nod_Yes",
+    emoji: "↕️",
+    label: "Head Nod (Yes)",
+    standbyAction: "—",
+    menuAction: "Confirm the blinking window to close OR trigger the blinking sub-menu option (backup when pointer isn’t steady)",
+    voiceEquivalent: "“Yes” / “Confirm”",
+  },
+  {
+    id: "Shake_No",
+    emoji: "↔️",
+    label: "Head Shake (No / Next)",
+    standbyAction: "—",
+    menuAction: "Move the blinking highlight to the next open window or next sub-menu option (A → B → C → D)",
+    voiceEquivalent: "“No” / “Next” / “Skip”",
   },
   {
     id: "Thumb_Up",
@@ -454,7 +471,7 @@ export const SPATIAL_GESTURE_GUIDE: readonly SpatialGestureGuideItem[] = [
     label: "Thumb Up",
     standbyAction: "—",
     menuAction: "Select Option A in the active sub-menu",
-    voiceEquivalent: "“Option A” / “Confirm”",
+    voiceEquivalent: "“Option A”",
   },
   {
     id: "Two_Fingers",
@@ -530,6 +547,31 @@ function isThumbExtended(lm: readonly NormalizedLandmark[]): boolean {
 }
 
 /**
+ * Returns true when ALL four fingers (index, middle, ring, pinky) are curled into a fist.
+ * Critical separation between `Closed_Fist` (✊) and `Pinch` (🤏):
+ * When making a fist, the thumb naturally rests close to the curled index tip (`pinchRatio < 0.34`),
+ * which previously caused a closed fist to misclassify as a Pinch click. Checking `isClosedFistPose`
+ * first guarantees a clenched fist NEVER triggers Pinch and cleanly classifies as `Closed_Fist`
+ * (or `Thumb_Up` / `Thumb_Down` if the thumb is extended vertically).
+ */
+export function isClosedFistPose(lm: readonly NormalizedLandmark[]): boolean {
+  if (lm.length < 21) return false;
+  const indexUp = isFingerExtended(lm, 8, 6, 5);
+  const middleUp = isFingerExtended(lm, 12, 10, 9);
+  const ringUp = isFingerExtended(lm, 16, 14, 13);
+  const pinkyUp = isFingerExtended(lm, 20, 18, 17);
+  if (indexUp || middleUp || ringUp || pinkyUp) return false;
+
+  const wrist = lm[0]!;
+  const indexTip = lm[8]!;
+  const indexPip = lm[6]!;
+  const indexMcp = lm[5]!;
+  const cosIndex = jointStraightness(indexMcp, indexPip, indexTip);
+  const curledCloseToPalm = dist2D(wrist, indexTip) <= dist2D(wrist, indexPip) * 1.12;
+  return curledCloseToPalm || cosIndex < 0.55;
+}
+
+/**
  * Classifies 21-point MediaPipe hand landmarks into crisp, deterministic spatial gestures.
  * Zero extra model download needed — runs in < 0.05 ms per frame!
  */
@@ -538,7 +580,8 @@ export function classifyHandGesture(
   pinching: boolean,
 ): SpatialGestureKind {
   if (lm.length < 21) return "None";
-  if (pinching) return "Pinch";
+  const fistPose = isClosedFistPose(lm);
+  if (pinching && !fistPose) return "Pinch";
 
   const indexUp = isFingerExtended(lm, 8, 6, 5);
   const middleUp = isFingerExtended(lm, 12, 10, 9);
@@ -729,7 +772,11 @@ export class SpatialHandSession {
     this.lastStableCursor = cursor;
 
     let pinchClick = false;
-    if (!this.pinching && pinchRatio <= PINCH_ENTER_RATIO) {
+    const fistPose = isClosedFistPose(landmarks);
+    if (fistPose) {
+      // Closed Fist (✊) MUST NEVER be confused with Pinch (🤏) even when thumb curls near index!
+      this.pinching = false;
+    } else if (!this.pinching && pinchRatio <= PINCH_ENTER_RATIO) {
       this.pinching = true;
       if (nowMs - this.lastPinchClickAt >= this.pinchCooldownMs) {
         this.lastPinchClickAt = nowMs;

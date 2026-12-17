@@ -1046,6 +1046,55 @@ export async function executeSpatialTile(
   );
 }
 
+export async function closeNativeSpatialTile(tile: SpatialTile): Promise<boolean> {
+  if (tile.kind === "app") {
+    return callIncu("quit_app", { name: tile.target });
+  }
+  const appSub = tile.subActions?.find((s) => s.kind === "app");
+  if (appSub) {
+    return callIncu("quit_app", { name: appSub.target });
+  }
+  return false;
+}
+
+export async function minimizeNativeSpatialTile(tile: SpatialTile): Promise<boolean> {
+  const appName =
+    tile.kind === "app"
+      ? tile.target
+      : tile.subActions?.find((s) => s.kind === "app")?.target ?? null;
+  if (!appName) return false;
+  return callIncu("close_window", { app: appName });
+}
+
+export type SpatialHudCommand =
+  | "close"
+  | "minimize_last"
+  | "confirm_yes"
+  | "cycle_no"
+  | "cancel_mode";
+
+export type SpatialHudCommandHandler = (
+  cmd: SpatialHudCommand,
+) => Promise<{ handled: boolean; summary?: string }> | { handled: boolean; summary?: string };
+
+let activeHudCommandHandler: SpatialHudCommandHandler | null = null;
+
+export function registerSpatialHudCommandHandler(handler: SpatialHudCommandHandler | null): () => void {
+  activeHudCommandHandler = handler;
+  return () => {
+    if (activeHudCommandHandler === handler) activeHudCommandHandler = null;
+  };
+}
+
+export async function dispatchSpatialHudCommand(
+  cmd: SpatialHudCommand,
+): Promise<{ handled: boolean; summary?: string }> {
+  if (activeHudCommandHandler) {
+    return activeHudCommandHandler(cmd);
+  }
+  return { handled: false };
+}
+
 /* -------------------------------------------------------------------------- */
 /*  Unified Voice Router for Spatial Air-HUD ("show menu", "open items", etc.)*/
 /* -------------------------------------------------------------------------- */
@@ -1053,8 +1102,20 @@ export async function executeSpatialTile(
 const OPEN_MENU_RE =
   /^(?:hey\s+uma\s*,?\s*)?(?:please\s+)?(?:show|open|launch|start)\s+(?:the\s+)?(?:menu|items|app\s+menu|apps\s+menu|all\s+items|all\s+apps|air\s+menu|air\s+hud|spatial\s+menu|spatial\s+hud|gesture\s+menu|gesture\s+hud|hand\s+menu)\s*[.!?]*$/i;
 
-const CLOSE_MENU_RE =
-  /^(?:close|hide|exit|dismiss)\s+(?:the\s+)?(?:menu|items|air\s+menu|air\s+hud|spatial\s+menu|spatial\s+hud|gesture\s+menu|hud)\s*[.!?]*$/i;
+const CLOSE_MENU_EXPLICIT_RE =
+  /^(?:close|hide|exit|dismiss)\s+(?:the\s+)?(?:menu|items|air\s+menu|air\s+hud|spatial\s+menu|spatial\s+hud|gesture\s+menu|hud|all)\s*[.!?]*$/i;
+
+const SMART_CLOSE_RE =
+  /^(?:please\s+)?(?:close|close\s+(?:this|it|app|window|this\s+app|this\s+window|the\s+app|the\s+window))\s*[.!?]*$/i;
+
+const CONFIRM_YES_RE =
+  /^(?:yes|yeah|yep|yup|confirm|do\s+it|ok|okay|sure|close\s+it|open\s+it|select\s+it|that\s+one)\s*[.!?]*$/i;
+
+const CYCLE_NO_RE =
+  /^(?:no|nope|nah|next|skip|pass|other|other\s+one|next\s+one|switch|not\s+this)\s*[.!?]*$/i;
+
+const CANCEL_MODE_RE =
+  /^(?:cancel|stop\s+closing|never\s*mind|keep\s+open)\s*[.!?]*$/i;
 
 const BACK_MENU_RE = /^(?:back|go\s+back|main\s+menu|root\s+menu|previous)\s*[.!?]*$/i;
 
@@ -1070,7 +1131,7 @@ function normVoice(raw: string): string {
 }
 
 const MINIMIZE_APP_RE =
-  /^(?:hey\s+uma\s*,?\s*)?(?:please\s+)?(?:minimize(?:\s+(?:the\s+)?(?:app|watchman|window))?|hide\s+(?:the\s+)?(?:app|watchman|window)|go\s+to\s+(?:the\s+)?(?:mini\s*)?bar|mini\s*bar|compact\s+mode|tuck\s+(?:the\s+)?app)\s*[.!?]*$/i;
+  /^(?:hey\s+uma\s*,?\s*)?(?:please\s+)?(?:minimize(?:\s+(?:the\s+)?(?:last\s+)?(?:app|watchman|window|this))?|hide\s+(?:the\s+)?(?:last\s+)?(?:app|watchman|window)|go\s+to\s+(?:the\s+)?(?:mini\s*)?bar|mini\s*bar|compact\s+mode|tuck\s+(?:the\s+)?(?:last\s+)?app)\s*[.!?]*$/i;
 
 export function isSpatialHudOpenVoicePhrase(utterance: string): boolean {
   return OPEN_MENU_RE.test(utterance.trim());
@@ -1084,7 +1145,11 @@ export function isMinimizeAppVoicePhrase(utterance: string): boolean {
  * Handles voice utterances for the Spatial Air-HUD:
  *   1. Anywhere: "show menu" / "open items" / "open air menu" opens the HUD!
  *   2. While HUD is open:
- *        - "close menu" / "exit hud" closes it
+ *        - "yes" / "confirm" / "close it" / "open it" confirms blinking Close-Target or blinking Sub-Menu item
+ *        - "no" / "next" / "skip" / "pass" advances blinking highlight to next open app or next sub-menu item
+ *        - "close" / "close app" runs Smart Stacked Close (0 apps → close menu, 1 app → close app, 2+ → blink cycle)
+ *        - "close menu" / "exit hud" closes the entire Air Menu immediately
+ *        - "minimize" / "minimize app" / "minimize last app" tucks the last opened corner app (or minimizes Watchman to bar)
  *        - "back" / "main menu" returns from sub-menu to root icons
  *        - In a sub-menu: "option A" / "1" / "post" / "search" / "<project name>" executes that item!
  *        - At root menu: "projects" / "open x" / "twitter" / "gmail" / "youtube" / "apple tv" opens that sub-menu!
@@ -1106,9 +1171,39 @@ export async function tryHandleSpatialHudVoice(
     return { handled: false };
   }
 
-  if (CLOSE_MENU_RE.test(utterance.trim())) {
+  if (CLOSE_MENU_EXPLICIT_RE.test(utterance.trim())) {
     closeSpatialHud();
     return { handled: true, summary: "Closed Spatial Air-Menu" };
+  }
+
+  if (CANCEL_MODE_RE.test(utterance.trim())) {
+    const res = await dispatchSpatialHudCommand("cancel_mode");
+    if (res.handled) return res;
+  }
+
+  if (CONFIRM_YES_RE.test(utterance.trim())) {
+    const res = await dispatchSpatialHudCommand("confirm_yes");
+    if (res.handled) return res;
+  }
+
+  if (CYCLE_NO_RE.test(utterance.trim())) {
+    const res = await dispatchSpatialHudCommand("cycle_no");
+    if (res.handled) return res;
+  }
+
+  if (SMART_CLOSE_RE.test(utterance.trim())) {
+    const res = await dispatchSpatialHudCommand("close");
+    if (res.handled) return res;
+    closeSpatialHud();
+    return { handled: true, summary: "Closed Spatial Air-Menu" };
+  }
+
+  if (MINIMIZE_APP_RE.test(utterance.trim())) {
+    const res = await dispatchSpatialHudCommand("minimize_last");
+    if (res.handled) return res;
+    closeSpatialHud();
+    void goToBar().catch(() => undefined);
+    return { handled: true, summary: "Minimized Watchman to bar" };
   }
 
   if (hudState.activeSubmenuTileId && BACK_MENU_RE.test(utterance.trim())) {

@@ -11,8 +11,10 @@ import {
   getSpatialHudUiState,
   isSpatialHudOpenVoicePhrase,
   openSpatialHud,
+  registerSpatialHudCommandHandler,
   resolveSubActionsForTile,
   tryHandleSpatialHudVoice,
+  type SpatialHudCommand,
 } from "./spatialHudCatalog";
 
 afterEach(() => {
@@ -98,5 +100,32 @@ describe("Module 2 — Unified Spatial Air-Menu (Gesture + Voice + Sub-Menus)", 
     expect(selectProject).toHaveBeenCalledWith("/Users/test/Desktop/Projects/inveda");
     expect(openWorkspace).toHaveBeenCalled();
     expect(getSpatialHudUiState().open).toBe(false);
+  });
+
+  it("routes voice 'close', 'minimize app', 'yes', 'no', and 'cancel' through the Air-HUD command bus", async () => {
+    const received: SpatialHudCommand[] = [];
+    const unreg = registerSpatialHudCommandHandler((cmd) => {
+      received.push(cmd);
+      return { handled: true, summary: `handled:${cmd}` };
+    });
+    try {
+      openSpatialHud();
+      expect((await tryHandleSpatialHudVoice("close")).summary).toBe("handled:close");
+      expect((await tryHandleSpatialHudVoice("no")).summary).toBe("handled:cycle_no");
+      expect((await tryHandleSpatialHudVoice("next")).summary).toBe("handled:cycle_no");
+      expect((await tryHandleSpatialHudVoice("yes")).summary).toBe("handled:confirm_yes");
+      expect((await tryHandleSpatialHudVoice("minimize last app")).summary).toBe("handled:minimize_last");
+      expect((await tryHandleSpatialHudVoice("cancel")).summary).toBe("handled:cancel_mode");
+      expect(received).toEqual([
+        "close",
+        "cycle_no",
+        "cycle_no",
+        "confirm_yes",
+        "minimize_last",
+        "cancel_mode",
+      ]);
+    } finally {
+      unreg();
+    }
   });
 });

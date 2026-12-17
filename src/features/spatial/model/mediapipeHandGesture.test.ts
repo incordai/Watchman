@@ -119,6 +119,15 @@ describe("Module 2 — MediaPipe Hand Landmarker & Spatial Gesture Engine", () =
     expect(classifyHandGesture(makeHand({ thumbMode: "up" }), false)).toBe("Thumb_Up");
     expect(classifyHandGesture(makeHand({ thumbMode: "down" }), false)).toBe("Thumb_Down");
     expect(classifyHandGesture(makeHand({ thumbMode: "tucked" }), false)).toBe("Closed_Fist");
+    // Critical real-webcam case: Closed Fist where thumb touches curled index (low pinchRatio!) MUST stay Closed_Fist, NEVER Pinch!
+    const fistWithThumbOnIndex = makeHand({ thumbMode: "pinch" });
+    expect(computePinchRatio(fistWithThumbOnIndex)).toBeLessThan(0.25);
+    expect(classifyHandGesture(fistWithThumbOnIndex, true)).toBe("Closed_Fist");
+    const fistSession = new SpatialHandSession(200, 1200, 300);
+    const fistFrame = fistSession.update(fistWithThumbOnIndex, 100);
+    expect(fistFrame.pinching).toBe(false);
+    expect(fistFrame.pinchClick).toBe(false);
+    expect(fistFrame.gesture).toBe("Closed_Fist");
     expect(classifyHandGesture(makeHand({ indexUp: true, middleUp: true }), false)).toBe("Two_Fingers");
     expect(
       classifyHandGesture(makeHand({ indexUp: true, middleUp: true, ringUp: true }), false),

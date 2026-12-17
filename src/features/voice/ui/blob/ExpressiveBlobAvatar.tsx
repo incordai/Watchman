@@ -9,10 +9,9 @@
  * Adapted from Sumit's MIT-licensed Three.js GLSL shader avatar (`expressiveBlobShaders.ts`),
  * rendered with alpha transparency so Uma floats directly over Watchman's workspace,
  * minimized bar (`BarVoice.tsx`), and Spatial Air-HUD (`SpatialGestureHud.tsx`):
- *   - Silent / idle / minimized → smoothly morphs into compact living 3D Blob (`uMorph = 1.0`)
- *   - Active / listening / gesturing / speaking → rises & morphs into Expressive Half-Human
- *     (`uMorph = 0.0`) with glowing SDF eyes tracking the user's pointer or hand cursor live
- *   - Perched below an opened app corner window → compact Blob/Half-Blob (`uMorph = 0.85`)
+ *   - Silent / idle / resting → calm Expressive Half-Human (`uMorph = 0.0`)
+ *   - Active / in center of Air Menu / gesturing / speaking / perched below an opened app →
+ *     living multi-color 3D Blob Orb (`uMorph = 1.0`) with iridescent aurora flow
  */
 
 import { useEffect, useRef } from "react";
@@ -70,40 +69,40 @@ export function resolveExpressiveMood(opts: {
   morph?: number;
 }): { emotionId: ExpressiveEmotionId; morphTarget: number } {
   let emotionId: ExpressiveEmotionId = "calm";
-  let morphTarget = 1.0;
+  let morphTarget = 0.0;
 
   if (opts.speaking) {
     emotionId = opts.state === "done" ? "delighted" : "warm";
-    morphTarget = 0.0;
+    morphTarget = 1.0;
   } else if (opts.muted) {
     emotionId = "calm";
-    morphTarget = 1.0;
+    morphTarget = 0.0;
   } else {
     switch (opts.state) {
       case "idle":
-        // Idle & silent → calm breathing 3D Blob sitting quietly until called or gestured
+        // Idle & silent → calm Half-Human resting until activated
         emotionId = "calm";
-        morphTarget = 1.0;
+        morphTarget = 0.0;
         break;
       case "thinking":
         emotionId = "curious";
-        morphTarget = 0.65;
+        morphTarget = 1.0;
         break;
       case "writing":
         emotionId = "curious";
-        morphTarget = 0.25;
+        morphTarget = 1.0;
         break;
       case "running":
         emotionId = "listening";
-        morphTarget = 0.0;
+        morphTarget = 1.0;
         break;
       case "blocked":
         emotionId = "startled";
-        morphTarget = 0.0;
+        morphTarget = 1.0;
         break;
       case "done":
         emotionId = "delighted";
-        morphTarget = 0.0;
+        morphTarget = 1.0;
         break;
     }
   }
