@@ -60,6 +60,10 @@ export interface SegmenterOptions {
   /** The pitch range searched, in Hz. */
   minPitchHz: number;
   maxPitchHz: number;
+  /** Consecutive voiced frames required to fire `onOnset` (~90 ms at 30 ms frames). */
+  onsetFrames?: number;
+  /** Fires once per phrase as soon as `onsetFrames` consecutive voiced frames are confirmed. */
+  onOnset?: (voicedMs: number) => void;
 }
 
 export const DEFAULTS: SegmenterOptions = {
@@ -134,6 +138,8 @@ export class PhraseSegmenter {
   private phrase: Float32Array[] = [];
   private inPhrase = false;
   private voicedFrames = 0;
+  private consecutiveVoiced = 0;
+  private onsetFired = false;
   private sinceVoiced = 0;
   /** Frames of pre-roll at the front of the phrase under way. */
   private leadFrames = 0;
@@ -228,14 +234,28 @@ export class PhraseSegmenter {
       this.leadFrames = this.preRoll.length;
       this.preRoll = [];
       this.voicedFrames = 1;
+      this.consecutiveVoiced = 1;
+      this.onsetFired = false;
       this.sinceVoiced = 0;
+      const needed = Math.max(1, this.o.onsetFrames ?? 3);
+      if (this.consecutiveVoiced >= needed && !this.onsetFired) {
+        this.onsetFired = true;
+        this.o.onOnset?.(this.consecutiveVoiced * this.o.frameMs);
+      }
       return null;
     }
     this.phrase.push(f);
     if (voiced) {
       this.voicedFrames++;
+      this.consecutiveVoiced++;
       this.sinceVoiced = 0;
+      const needed = Math.max(1, this.o.onsetFrames ?? 3);
+      if (this.consecutiveVoiced >= needed && !this.onsetFired) {
+        this.onsetFired = true;
+        this.o.onOnset?.(this.consecutiveVoiced * this.o.frameMs);
+      }
     } else {
+      this.consecutiveVoiced = 0;
       this.sinceVoiced++;
     }
     if (this.sinceVoiced >= this.frames(this.o.silenceMs) || this.phrase.length >= this.frames(this.o.maxMs)) {
@@ -251,6 +271,8 @@ export class PhraseSegmenter {
     this.inPhrase = false;
     this.phrase = [];
     this.voicedFrames = 0;
+    this.consecutiveVoiced = 0;
+    this.onsetFired = false;
     this.sinceVoiced = 0;
     if (voiced < this.frames(this.o.minCommandMs)) return null;
     const out = new Float32Array(frames.length * this.frameLen);

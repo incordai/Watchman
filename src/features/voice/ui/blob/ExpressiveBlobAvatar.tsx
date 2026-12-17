@@ -383,20 +383,20 @@ export function ExpressiveBlobAvatar({
       smoothAudio = damp(smoothAudio, rawAudio, 12, dt);
 
       headUniforms.uTime.value = elapsed;
-      headUniforms.uFlowTime.value += dt * (0.28 + smoothAudio * 1.1);
+      headUniforms.uFlowTime.value += dt * (0.78 + smoothAudio * 1.15);
       currentWaveSpeed = damp(currentWaveSpeed, preset.spikeSpeed + smoothAudio * 0.65, 3.6, dt);
       headUniforms.uWaveTime.value += dt * currentWaveSpeed;
 
       const morph = damp(headUniforms.uMorph.value, mood.morphTarget, 4.6, dt);
       headUniforms.uMorph.value = morph;
 
-      headUniforms.uBodySpikes.value = damp(headUniforms.uBodySpikes.value, 0.78 + smoothAudio * 0.42, 7.0, dt);
+      headUniforms.uBodySpikes.value = damp(headUniforms.uBodySpikes.value, 0.84 + smoothAudio * 0.42, 7.0, dt);
       headUniforms.uSpikeGain.value = damp(headUniforms.uSpikeGain.value, preset.spikeGain + smoothAudio * 0.38, 5.0, dt);
       headUniforms.uSpikeDroop.value = damp(headUniforms.uSpikeDroop.value, preset.spikeDroop, 4.5, dt);
       headUniforms.uCrownSpikes.value = damp(headUniforms.uCrownSpikes.value, preset.crownSpikes, 6.5, dt);
       headUniforms.uJawSpikes.value = damp(headUniforms.uJawSpikes.value, preset.jawSpikes, 5.5, dt);
       headUniforms.uDeflatedSag.value = damp(headUniforms.uDeflatedSag.value, preset.deflatedSag, 4.5, dt);
-      headUniforms.uBloom.value = damp(headUniforms.uBloom.value, preset.bloom + smoothAudio * 0.14, 5.0, dt);
+      headUniforms.uBloom.value = damp(headUniforms.uBloom.value, Math.max(0.18, preset.bloom) + smoothAudio * 0.16, 5.0, dt);
 
       const bounceWave = Math.sin(elapsed * preset.bounceFreq);
       const delightSquash = preset.id === "delighted" ? bounceWave * 0.03 : 0;
@@ -415,10 +415,25 @@ export function ExpressiveBlobAvatar({
       headUniforms.uHeadDrop.value = damp(headUniforms.uHeadDrop.value, preset.headDrop, 5.0, dt);
       headUniforms.uShoulderLift.value = damp(headUniforms.uShoulderLift.value, preset.shoulderLift, 5.0, dt);
 
-      targetC1.set(preset.colors[0]);
-      targetC2.set(preset.colors[1]);
-      targetC3.set(preset.colors[2]);
-      targetC4.set(preset.colors[3]);
+      // Continuously breathe & orbit rich iridescent multi-colors on idle so all 4
+      // shader stops vividly flow and shift (cyan -> violet -> emerald -> coral -> gold -> magenta).
+      if (mood.emotionId === "calm") {
+        const baseCycle = elapsed * 0.085;
+        targetC1.setHSL((0.46 + baseCycle) % 1, 0.92, 0.58);
+        targetC2.setHSL((0.76 + baseCycle * 1.18) % 1, 0.90, 0.62);
+        targetC3.setHSL((0.95 + baseCycle * 0.86) % 1, 0.92, 0.60);
+        targetC4.setHSL((0.14 + baseCycle * 1.32) % 1, 0.94, 0.58);
+      } else {
+        targetC1.set(preset.colors[0]);
+        targetC2.set(preset.colors[1]);
+        targetC3.set(preset.colors[2]);
+        targetC4.set(preset.colors[3]);
+        const drift = Math.sin(elapsed * 0.55) * 0.045;
+        targetC1.offsetHSL(drift, 0.08, 0.02);
+        targetC2.offsetHSL(-drift * 1.2, 0.08, 0.02);
+        targetC3.offsetHSL(drift * 1.4, 0.08, 0.02);
+        targetC4.offsetHSL(-drift * 0.9, 0.08, 0.02);
+      }
       const cRate = 1 - Math.exp(-4.5 * dt);
       headUniforms.uColor1.value.lerp(targetC1, cRate);
       headUniforms.uColor2.value.lerp(targetC2, cRate);

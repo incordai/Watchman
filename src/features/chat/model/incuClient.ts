@@ -43,6 +43,14 @@ import {
 import { matchInstantCommand, resetInstantCommandMemory } from "./instantCommands";
 import { StuckLoopDetector } from "./computerUseLoop";
 import { runNativeWindowGeometryAction } from "../../live/model/liveScreenSources";
+import {
+  getCurrentDuplexTurnId,
+  isDuplexTurnLive,
+  markIncuDriving,
+  markSyntheticInputWindow,
+  onDuplexInterrupt,
+  recordTurnTool,
+} from "../../voice/model/duplexTurnFence";
 
 export type IncuExecutionMode = "dry_run" | "background" | "drive" | "guide";
 
@@ -195,6 +203,48 @@ let incuSession: IncuSessionState = {
 
 /** Strict FIFO promise chain so back-to-back Incu calls execute cleanly in order without racing. */
 let incuQueueTail: Promise<unknown> = Promise.resolve();
+
+const INCU_DRIVING_TOOLS = new Set([
+  "click",
+  "double_click",
+  "right_click",
+  "click_element",
+  "visual_click",
+  "type",
+  "type_text",
+  "key",
+  "hotkey",
+  "press",
+  "drag",
+  "scroll",
+  "open_app",
+  "open_url",
+  "focus_window",
+  "browser_open",
+]);
+
+function cancelledByTurnFence(): { ok: boolean; text: string; raw: IncuCallResponse } {
+  return {
+    ok: false,
+    text: "Cancelled: turn interrupted by user.",
+    raw: { ok: false, isError: true, error: "turn_interrupted" },
+  };
+}
+
+let incuFenceSubscribed = false;
+function ensureIncuFenceSubscription(): void {
+  if (incuFenceSubscribed) return;
+  incuFenceSubscribed = true;
+  onDuplexInterrupt((ev) => {
+    if (
+      ev.reason === "physical_takeover_esc" ||
+      ev.reason === "physical_takeover_mouse" ||
+      ev.reason === "barge_in_onset"
+    ) {
+      void stopIncuComputerUse().catch(() => false);
+    }
+  });
+}
 
 export function enqueueIncuWork<T>(fn: () => Promise<T>): Promise<T> {
   const next = incuQueueTail.then(fn, fn);
@@ -1271,18 +1321,57 @@ async function callIncuToolRaw(
     }
   }
 
+  ensureIncuFenceSubscription();
+  const boundTurnId = getCurrentDuplexTurnId();
+  if (!isDuplexTurnLive(boundTurnId)) {
+    return cancelledByTurnFence();
+  }
+
   const shouldVisualVerify = !testOverrideCaller && VISUALLY_VERIFIED_TOOLS.has(tool) && effectiveArgs.resolve_only !== true;
   const beforeVisual = shouldVisualVerify
     ? await computerUseVision.captureNow(720).catch(() => null)
     : null;
 
-  let res = await invokeIncuRaw(tool, effectiveArgs);
+  if (!isDuplexTurnLive(boundTurnId)) {
+    return cancelledByTurnFence();
+  }
 
-  // If a prior Drive action yielded on human mouse/key input, auto-resume once
-  // for this fresh user-initiated request so opening URLs/apps never stalls.
-  if (!res.ok && !testOverrideCaller && /paused:\s*human/i.test(res.text)) {
-    await setIncuModeConfig({ resume_yield: true });
+  const driving = INCU_DRIVING_TOOLS.has(tool);
+  const targetWindowHint =
+    (typeof effectiveArgs.browser === "string" && effectiveArgs.browser.trim()) ||
+    (typeof effectiveArgs.name === "string" && effectiveArgs.name.trim()) ||
+    requestedWindowHint ||
+    sess.activeApp;
+
+  let res: { ok: boolean; text: string; raw: IncuCallResponse };
+  if (driving) {
+    markIncuDriving(true, targetWindowHint);
+    markSyntheticInputWindow(180);
+    recordTurnTool(tool, targetWindowHint);
+  }
+  try {
     res = await invokeIncuRaw(tool, effectiveArgs);
+
+    // If a prior Drive action yielded on human mouse/key input, auto-resume once
+    // for this fresh user-initiated request so opening URLs/apps never stalls
+    // (unless this turn itself was just interrupted by a physical takeover).
+    if (!res.ok && !testOverrideCaller && /paused:\s*human/i.test(res.text) && isDuplexTurnLive(boundTurnId)) {
+      await setIncuModeConfig({ resume_yield: true });
+      if (!isDuplexTurnLive(boundTurnId)) {
+        return cancelledByTurnFence();
+      }
+      if (driving) markSyntheticInputWindow(180);
+      res = await invokeIncuRaw(tool, effectiveArgs);
+    }
+  } finally {
+    if (driving) {
+      markIncuDriving(false);
+      recordTurnTool(null);
+    }
+  }
+
+  if (!isDuplexTurnLive(boundTurnId)) {
+    return cancelledByTurnFence();
   }
 
   if (res.ok && shouldVisualVerify) {
@@ -1347,7 +1436,13 @@ export async function callIncuTool(
   tool: string,
   argumentsObj: Record<string, unknown> = {},
 ): Promise<{ ok: boolean; text: string; raw: IncuCallResponse }> {
-  return enqueueIncuWork(() => callIncuToolRaw(tool, argumentsObj));
+  const boundTurnId = getCurrentDuplexTurnId();
+  return enqueueIncuWork(async () => {
+    if (!isDuplexTurnLive(boundTurnId)) {
+      return cancelledByTurnFence();
+    }
+    return callIncuToolRaw(tool, argumentsObj);
+  });
 }
 
 /**
@@ -1358,7 +1453,11 @@ export async function callIncuReversible(
   tool: string,
   argumentsObj: Record<string, unknown>,
 ): Promise<{ ok: boolean; text: string; raw: IncuCallResponse }> {
+  const boundTurnId = getCurrentDuplexTurnId();
   return enqueueIncuWork(async () => {
+    if (!isDuplexTurnLive(boundTurnId)) {
+      return cancelledByTurnFence();
+    }
     let prevClipboard: string | null = null;
     let prevFile: { exists: boolean; content: string } | null = null;
 

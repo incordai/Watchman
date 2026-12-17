@@ -49,6 +49,7 @@ import {
   saveSpatialHudPrefs,
   subscribeSpatialHudPrefs,
 } from "../../spatial/model/spatialHudCatalog";
+import { SPATIAL_GESTURE_GUIDE } from "../../spatial/model/mediapipeHandGesture";
 import { saveNotifySpeak } from "../../voice/model/voicePreferences";
 import { setQuickComposerShortcut } from "../../quick-composer/model/quickComposer";
 import { quickComposerShortcutLabel } from "../../quick-composer/model/quickComposerShortcut";
@@ -285,17 +286,34 @@ function GeneralGestureRow() {
     () => loadSpatialHudPrefs().gestureWakeEnabled,
   );
   return (
-    <Row
-      id="hand-gestures"
-      label="Hand gestures"
-      description="Raise your Open Palm to summon the transparent Air Menu over your screen without clicking a button. Turn this off to keep the camera completely off — voice commands like “open items”, “show menu”, and “brief me” still open it anytime."
-    >
-      <Toggle
+    <>
+      <Row
+        id="hand-gestures"
         label="Hand gestures"
-        on={gestureOn}
-        onChange={(next) => saveSpatialHudPrefs({ gestureWakeEnabled: next })}
-      />
-    </Row>
+        description="Raise your Open Palm to summon the transparent Air Menu over your screen without clicking a button. Turn this off to keep the camera completely off — voice commands like “open items”, “show menu”, “minimize app”, and “brief me” still work anytime. See Settings › Gestures for the full guide."
+      >
+        <Toggle
+          label="Hand gestures"
+          on={gestureOn}
+          onChange={(next) => saveSpatialHudPrefs({ gestureWakeEnabled: next })}
+        />
+      </Row>
+      <div className="grid grid-cols-2 gap-2 px-4 pb-3 pt-1 sm:grid-cols-4">
+        {SPATIAL_GESTURE_GUIDE.map((g) => (
+          <div
+            key={g.id}
+            title={`${g.label}: ${g.menuAction}`}
+            className="flex items-center gap-2 rounded-lg border border-content/10 bg-content/[0.03] px-2.5 py-1.5"
+          >
+            <span aria-hidden className="text-[16px] leading-none">{g.emoji}</span>
+            <div className="min-w-0">
+              <div className="truncate text-[11.5px] font-medium text-content">{g.label}</div>
+              <div className="truncate text-[10px] text-content/55">{g.voiceEquivalent}</div>
+            </div>
+          </div>
+        ))}
+      </div>
+    </>
   );
 }
 

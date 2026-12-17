@@ -78,7 +78,17 @@ export function WorkspaceNoticesAndModals({ model }: { model: WorkspaceModel }) 
       unlistenClosed = u;
     });
 
+    // Normal behavior: when the full Watchman workspace window comes into focus,
+    // automatically hide the floating Air Menu items so standby gesture wake resumes cleanly.
+    const onMainFocus = () => {
+      if (document.visibilityState === "visible") {
+        closeSpatialHud();
+      }
+    };
+    window.addEventListener("focus", onMainFocus);
+
     return () => {
+      window.removeEventListener("focus", onMainFocus);
       unmountWake();
       unlistenAction?.();
       unlistenClosed?.();

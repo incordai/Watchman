@@ -8,8 +8,11 @@ import { emit, listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { Eye, GripVertical } from "../../../shared/ui/icons";
 import {
+  isSpatialHudOpenCrossWindow,
   loadSpatialHudPrefs,
   saveSpatialHudPrefs,
+  SPATIAL_HUD_OPEN_STATE_EVENT,
+  SPATIAL_HUD_OPEN_STORAGE_KEY,
   subscribeSpatialHudPrefs,
 } from "../../spatial/model/spatialHudCatalog";
 import {
@@ -169,6 +172,38 @@ export function MiniBar() {
     () => loadSpatialHudPrefs().gestureWakeEnabled,
     () => loadSpatialHudPrefs().gestureWakeEnabled,
   );
+  // While the transparent Air-HUD is open, the SINGLE 3D blob moves from this bar into
+  // the center of the Air Menu (never rendering two blobs at once), then returns on close.
+  const [airHudOpen, setAirHudOpen] = useState<boolean>(() => isSpatialHudOpenCrossWindow());
+  useEffect(() => {
+    let live = true;
+    let unlistenOpen: (() => void) | null = null;
+    let unlistenClosed: (() => void) | null = null;
+    void listen<boolean>(SPATIAL_HUD_OPEN_STATE_EVENT, ({ payload }) => {
+      if (live) setAirHudOpen(Boolean(payload));
+    }).then(
+      (fn) => (live ? (unlistenOpen = fn) : fn()),
+      () => undefined,
+    );
+    void listen("spatial-hud:closed", () => {
+      if (live) setAirHudOpen(false);
+    }).then(
+      (fn) => (live ? (unlistenClosed = fn) : fn()),
+      () => undefined,
+    );
+    const onStorage = (ev: StorageEvent) => {
+      if (ev.key === SPATIAL_HUD_OPEN_STORAGE_KEY) {
+        setAirHudOpen(ev.newValue === "1");
+      }
+    };
+    window.addEventListener("storage", onStorage);
+    return () => {
+      live = false;
+      unlistenOpen?.();
+      unlistenClosed?.();
+      window.removeEventListener("storage", onStorage);
+    };
+  }, []);
   const label = barLabel(status, voice, outside);
   const busy = status.working + outside.length > 0 || (voice != null && voice.state !== "idle");
   return (
@@ -181,12 +216,15 @@ export function MiniBar() {
         />
       ) : null}
       {/* Standing on the bar: the figure's feet on the pill's top edge (the
-          column's gap taken back, as BarPet does). Without voice mode the
-          owner's pet runs that edge instead. */}
+          column's gap taken back, as BarPet does). When the transparent Air Menu
+          is open, the blob moves off the bar into the center of the Air Menu so
+          there is only ever ONE blob on screen. */}
       {voice ? (
-        <div className="flex justify-center" style={{ marginBottom: -GAP_PX }}>
-          <BarVoiceBlob voice={voice} />
-        </div>
+        airHudOpen ? null : (
+          <div className="flex justify-center" style={{ marginBottom: -GAP_PX }}>
+            <BarVoiceBlob voice={voice} />
+          </div>
+        )
       ) : (
         <BarPet
           width={PILL_PX}

@@ -25,6 +25,7 @@ import { listEmailItems, openEmailItem } from "../../inbox/model/agentMailInbox"
 import type { InboxItem } from "../../inbox/model/githubTasks";
 import { loadNotes } from "../../notes";
 import { speak, stopSpeaking } from "../../voice/model/speech";
+import { loadVoicePreferences } from "../../voice/model/voicePreferences";
 import {
   closeSpatialHud,
   executeSpatialSubAction,
@@ -116,7 +117,14 @@ function defaultSpeak(text: string): void {
     tourDeps.speakText(text);
     return;
   }
-  void speak(text);
+  const prefs = loadVoicePreferences();
+  void speak(text, {
+    source: prefs.voiceSource,
+    engineVoice: prefs.engineVoice,
+    voiceName: prefs.speechVoice || undefined,
+    lang: prefs.language || undefined,
+    what: "spatial-tour",
+  });
 }
 
 function defaultStopSpeech(): void {

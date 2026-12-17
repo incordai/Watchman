@@ -68,9 +68,8 @@ function moqHostedAssetsPlugin(): Plugin {
 }
 
 /**
- * Ships `@mediapipe/tasks-audio/wasm/*` (and `@mediapipe/tasks-vision/wasm/*` when installed)
- * under `/mediapipe-wasm/audio/` and `/mediapipe-wasm/vision/` so macOS WKWebView and PWA run
- * MediaPipe neural TTS, Hand/Gesture, and Face tasks 100% locally under strict CSP without CDN calls.
+ * Ships `@mediapipe/tasks-vision/wasm/*` under `/mediapipe-wasm/vision/` so macOS WKWebView
+ * and PWA run MediaPipe Hand/Gesture and Face tasks 100% locally under strict CSP without CDN calls.
  */
 function mediapipeHostedAssetsPlugin(): Plugin {
   let root = "";
@@ -78,7 +77,6 @@ function mediapipeHostedAssetsPlugin(): Plugin {
     const baseDir = root || process.cwd();
     const out: Array<{ prefix: string; name: string; fullPath: string }> = [];
     const specs = [
-      { pkg: "@mediapipe/tasks-audio", prefix: "audio" },
       { pkg: "@mediapipe/tasks-vision", prefix: "vision" },
     ];
     for (const { pkg, prefix } of specs) {

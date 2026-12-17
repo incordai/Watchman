@@ -397,8 +397,103 @@ export class OneEuroFilter2D {
 /*  21-Landmark Geometry: Pinch Ratio & Deterministic Gesture Classifier      */
 /* -------------------------------------------------------------------------- */
 
+export interface SpatialGestureGuideItem {
+  id: SpatialGestureKind;
+  emoji: string;
+  label: string;
+  standbyAction: string;
+  menuAction: string;
+  voiceEquivalent: string;
+}
+
+/** Single source of truth for Settings › Gestures and General gesture icons guide. */
+export const SPATIAL_GESTURE_GUIDE: readonly SpatialGestureGuideItem[] = [
+  {
+    id: "Open_Palm",
+    emoji: "🖐️",
+    label: "Open Palm",
+    standbyAction: "Hold ~0.35 s to open the transparent Air Menu (auto-minimizes app to bar)",
+    menuAction: "Pause / silence active voice playback or briefing tour",
+    voiceEquivalent: "“Open items” / “Show menu”",
+  },
+  {
+    id: "Pointing",
+    emoji: "☝️",
+    label: "Index Point",
+    standbyAction: "Raise & hold index finger to summon Air Menu",
+    menuAction: "Move the glowing air cursor smoothly; hold over any icon to open it",
+    voiceEquivalent: "Say any app name (“X”, “Projects”, “YouTube”)",
+  },
+  {
+    id: "Pinch",
+    emoji: "🤏",
+    label: "Pinch (Thumb + Index)",
+    standbyAction: "—",
+    menuAction: "Instant Air-Click on the hovered icon, option card, or close button (cursor locks steady while pinching)",
+    voiceEquivalent: "“Open” / “Select”",
+  },
+  {
+    id: "Closed_Fist",
+    emoji: "✊",
+    label: "Closed Fist",
+    standbyAction: "Hold ~0.5 s while Watchman full app is open to minimize onto the floating bar",
+    menuAction: "Close docked corner card (Go Back) or close the Air Menu",
+    voiceEquivalent: "“Minimize app” / “Go to bar” / “Close menu”",
+  },
+  {
+    id: "Thumb_Up",
+    emoji: "👍",
+    label: "Thumb Up",
+    standbyAction: "—",
+    menuAction: "Confirm or trigger Option A in the active sub-menu",
+    voiceEquivalent: "“Option A” / “Confirm”",
+  },
+  {
+    id: "Two_Fingers",
+    emoji: "✌️",
+    label: "Two Fingers (Peace)",
+    standbyAction: "—",
+    menuAction: "Trigger Option B in the active sub-menu",
+    voiceEquivalent: "“Option B”",
+  },
+  {
+    id: "Three_Fingers",
+    emoji: "🤟",
+    label: "Three Fingers",
+    standbyAction: "—",
+    menuAction: "Trigger Option C in the active sub-menu",
+    voiceEquivalent: "“Option C”",
+  },
+  {
+    id: "Thumb_Down",
+    emoji: "👎",
+    label: "Thumb Down",
+    standbyAction: "—",
+    menuAction: "Go Back or dismiss the Air Menu",
+    voiceEquivalent: "“Back” / “Close menu”",
+  },
+];
+
 function dist2D(a: NormalizedLandmark, b: NormalizedLandmark): number {
   return Math.hypot(a.x - b.x, a.y - b.y);
+}
+
+/** 3D cosine similarity at the PIP joint (`mcp -> pip` vs `pip -> tip`): ~1.0 when straight, <0.45 when curled. */
+function jointStraightness(
+  mcp: NormalizedLandmark,
+  pip: NormalizedLandmark,
+  tip: NormalizedLandmark,
+): number {
+  const v1x = pip.x - mcp.x;
+  const v1y = pip.y - mcp.y;
+  const v1z = (pip.z ?? 0) - (mcp.z ?? 0);
+  const v2x = tip.x - pip.x;
+  const v2y = tip.y - pip.y;
+  const v2z = (tip.z ?? 0) - (pip.z ?? 0);
+  const m1 = Math.hypot(v1x, v1y, v1z);
+  const m2 = Math.hypot(v2x, v2y, v2z);
+  if (m1 < 1e-4 || m2 < 1e-4) return 0;
+  return (v1x * v2x + v1y * v2y + v1z * v2z) / (m1 * m2);
 }
 
 /** Computes thumb-tip (#4) to index-tip (#8) distance normalized by palm scale (#0 ↔ #9). */
@@ -418,10 +513,12 @@ function isFingerExtended(
   const tip = lm[tipIdx]!;
   const pip = lm[pipIdx]!;
   const mcp = lm[mcpIdx]!;
-  // A finger is extended when its tip is noticeably farther from the wrist than both its PIP and MCP joints.
+  // Hybrid 3D joint-angle + wrist-distance check: stays rock-solid even when hand tilts toward the camera.
+  const cosAngle = jointStraightness(mcp, pip, tip);
   const dTip = dist2D(wrist, tip);
   const dPip = dist2D(wrist, pip);
   const dMcp = dist2D(wrist, mcp);
+  if (cosAngle > 0.62 && dTip > dPip * 1.02) return true;
   return dTip > dPip * 1.07 && dTip > dMcp * 1.15;
 }
 
@@ -492,6 +589,10 @@ export function classifyHandGesture(
 
 const PINCH_ENTER_RATIO = 0.34;
 const PINCH_EXIT_RATIO = 0.46;
+const PINCH_PRELOCK_RATIO = 0.56;
+const CURSOR_DEADZONE = 0.0075;
+const MISSING_HAND_GRACE_MS = 220;
+const GESTURE_VOTE_WINDOW = 5;
 const ACTIONABLE_GESTURES = new Set<SpatialGestureKind>([
   "Open_Palm",
   "Thumb_Up",
@@ -502,9 +603,14 @@ const ACTIONABLE_GESTURES = new Set<SpatialGestureKind>([
 ]);
 
 export class SpatialHandSession {
-  private readonly smoother = new OneEuroFilter2D(1.7, 0.09, 1.0);
+  // Lower minCutoff (0.9) + beta (0.04) keeps hovering rock-solid while preserving snappy large sweeps.
+  private readonly smoother = new OneEuroFilter2D(0.9, 0.04, 1.0);
   private pinching = false;
   private lastPinchClickAt = 0;
+
+  private lastStableCursor: Point2D | null = null;
+  private lastSeenAt = 0;
+  private gestureHistory: SpatialGestureKind[] = [];
 
   private heldGesture: SpatialGestureKind = "None";
   private heldSince = 0;
@@ -520,18 +626,64 @@ export class SpatialHandSession {
   reset(): void {
     this.smoother.reset();
     this.pinching = false;
+    this.lastStableCursor = null;
+    this.lastSeenAt = 0;
+    this.gestureHistory = [];
     this.heldGesture = "None";
     this.heldSince = 0;
   }
 
+  private stabilizeGesture(raw: SpatialGestureKind): SpatialGestureKind {
+    // Pinch & Pointing respond immediately; other static hold gestures use 5-frame majority voting
+    // so a single noisy frame never resets the hold timer!
+    if (raw === "Pinch") {
+      this.gestureHistory = [raw];
+      return raw;
+    }
+    this.gestureHistory.push(raw);
+    if (this.gestureHistory.length > GESTURE_VOTE_WINDOW) {
+      this.gestureHistory.shift();
+    }
+    if (this.gestureHistory.length < 3) return raw;
+    const counts = new Map<SpatialGestureKind, number>();
+    let best: SpatialGestureKind = raw;
+    let bestCount = 0;
+    for (const g of this.gestureHistory) {
+      const c = (counts.get(g) ?? 0) + 1;
+      counts.set(g, c);
+      if (c > bestCount) {
+        bestCount = c;
+        best = g;
+      }
+    }
+    return bestCount >= Math.ceil(this.gestureHistory.length / 2) ? best : raw;
+  }
+
   /**
-   * Maps camera-space hand landmarks (with subtle edge margin expansion so reaching corners
+   * Maps camera-space hand landmarks (with subtle edge margin expansion so reaching icons
    * feels effortless without stretching your arm off-camera) into mirrored HUD coordinates.
    */
   update(landmarks: readonly NormalizedLandmark[] | null, nowMs: number): HandFrameObservation {
     if (!landmarks || landmarks.length < 21) {
+      // 220 ms persistence grace prevents single-frame CPU tracking blips from vanishing
+      // the cursor or resetting the user's dwell progress ring mid-hover.
+      if (this.lastStableCursor && this.lastSeenAt > 0 && nowMs - this.lastSeenAt <= MISSING_HAND_GRACE_MS) {
+        return {
+          detected: true,
+          cursor: this.lastStableCursor,
+          rawTip: this.lastStableCursor,
+          pinchRatio: 1,
+          pinching: this.pinching,
+          pinchClick: false,
+          gesture: this.heldGesture,
+          confirmedGesture: null,
+          landmarks: null,
+        };
+      }
       this.smoother.reset();
       this.pinching = false;
+      this.lastStableCursor = null;
+      this.gestureHistory = [];
       this.heldGesture = "None";
       return {
         detected: false,
@@ -546,14 +698,36 @@ export class SpatialHandSession {
       };
     }
 
+    this.lastSeenAt = nowMs;
     const indexTip = landmarks[8]!;
-    // Expand [0.12..0.88] -> [0..1] so pointing at left/right curved app rails is effortless!
+    // Expand [0.15..0.85] -> [0..1] so gentle wrist motion reaches both inner icon arcs comfortably!
     const mirroredX = 1 - indexTip.x;
-    const expand = (v: number) => Math.max(0, Math.min(1, (v - 0.1) / 0.8));
+    const expand = (v: number) => Math.max(0, Math.min(1, (v - 0.15) / 0.7));
     const rawTip: Point2D = { x: expand(mirroredX), y: expand(indexTip.y) };
-    const cursor = this.smoother.filter(rawTip, nowMs);
 
     const pinchRatio = computePinchRatio(landmarks);
+    const filtered = this.smoother.filter(rawTip, nowMs);
+
+    // Micro-deadzone + Pinch-Lock stabilization:
+    //   - Ignore tiny <0.0075 tremor when hovering still
+    //   - When thumb closes toward index (`pinchRatio < 0.56`), damp cursor drift heavily
+    //     so the index finger curling down to pinch never slips off the aimed icon!
+    let cursor = filtered;
+    if (this.lastStableCursor) {
+      const dx = filtered.x - this.lastStableCursor.x;
+      const dy = filtered.y - this.lastStableCursor.y;
+      const dist = Math.hypot(dx, dy);
+      if (dist < CURSOR_DEADZONE) {
+        cursor = this.lastStableCursor;
+      } else if (this.pinching || pinchRatio < PINCH_PRELOCK_RATIO) {
+        cursor = {
+          x: this.lastStableCursor.x + dx * 0.18,
+          y: this.lastStableCursor.y + dy * 0.18,
+        };
+      }
+    }
+    this.lastStableCursor = cursor;
+
     let pinchClick = false;
     if (!this.pinching && pinchRatio <= PINCH_ENTER_RATIO) {
       this.pinching = true;
@@ -565,7 +739,8 @@ export class SpatialHandSession {
       this.pinching = false;
     }
 
-    const gesture = classifyHandGesture(landmarks, this.pinching);
+    const rawGesture = classifyHandGesture(landmarks, this.pinching);
+    const gesture = this.stabilizeGesture(rawGesture);
 
     let confirmedGesture: SpatialGestureKind | null = null;
     if (ACTIONABLE_GESTURES.has(gesture)) {

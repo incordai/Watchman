@@ -66,14 +66,14 @@ function playSpatialChime(_kind: "open" | "back" | "gesture"): void {
   // Intentionally silent per owner preference ("no midi").
 }
 
-const ARC_OFFSETS_LEFT = [24, 6, 0, 8, 28];
-const ARC_OFFSETS_RIGHT = [-24, -6, 0, -8, -28];
+const ARC_OFFSETS_LEFT = [34, 10, 0, 10, 34];
+const ARC_OFFSETS_RIGHT = [-34, -10, 0, -10, -34];
 const OPTION_LETTERS = ["A", "B", "C", "D", "E", "F", "G", "H"] as const;
 const CORNER_SLOTS = [
-  "left-20 top-16",
-  "bottom-16 left-20",
-  "right-20 top-16",
-  "bottom-16 right-20",
+  "left-12 top-16",
+  "bottom-16 left-12",
+  "right-12 top-16",
+  "bottom-16 right-12",
 ] as const;
 /** Where the 3D Uma Blob smoothly flies and perches right below each opened corner app window. */
 const CORNER_UMA_PERCH: readonly { left: string; top: string }[] = [
@@ -631,9 +631,17 @@ function SpatialGestureHudActive({
 
   const ringCircumference = 2 * Math.PI * 19;
 
+  // Smooth bar -> center glide: on initial open, the SINGLE blob starts at the bottom bar
+  // position (matching MiniBar right as MiniBar hides its blob) and rises into the center!
+  const [blobEntered, setBlobEntered] = useState(false);
+  useEffect(() => {
+    const id = requestAnimationFrame(() => setBlobEntered(true));
+    return () => cancelAnimationFrame(id);
+  }, []);
+
   // Living 3D Uma Choreography inside the Spatial Air-HUD:
-  //   1. Silent / idle (no hand, no open apps, no tour) -> calm 3D Blob sitting quietly on bottom dock
-  //   2. Hand gesture / active circle (no corner apps docked yet) -> rises to center as Half-Human Uma tracking your finger
+  //   1. Frame 0 on open -> starts at MiniBar bottom dock (`top: 90%`) so it glides up seamlessly
+  //   2. Air Menu open (voice or gesture) -> sits in the CENTER of the app circle as the ONE living blob/avatar
   //   3. App opened in a corner box -> morphs to 3D Blob, flies over, and sits perched right below that opened app box!
   //   4. Guided Voice Tour -> glides toward the currently spoken icon rail!
   const umaStage = useMemo((): {
@@ -643,6 +651,15 @@ function SpatialGestureHudActive({
     morph: number;
     emotion: ExpressiveEmotionId;
   } => {
+    if (!blobEntered) {
+      return {
+        left: "50%",
+        top: "90%",
+        size: 92,
+        morph: 1.0,
+        emotion: "calm",
+      };
+    }
     if (zoomingTile) {
       return { left: "50%", top: "50%", size: 120, morph: 0.95, emotion: "delighted" };
     }
@@ -676,15 +693,15 @@ function SpatialGestureHudActive({
         emotion: pinching ? "delighted" : hoveredId ? "curious" : "listening",
       };
     }
-    // Silent & idle -> rests calmly as compact breathing 3D Blob on the bottom dock bar
+    // Air Menu open via voice or palm wake -> SAME blob rises from the bar right into the center of the circle!
     return {
       left: "50%",
-      top: "83%",
-      size: 92,
-      morph: 1.0,
+      top: "50%",
+      size: 176,
+      morph: 0.25,
       emotion: "calm",
     };
-  }, [cursor, hoveredId, leftTiles, openCornerTiles.length, pinching, tourActive, tourTileId, zoomingTile]);
+  }, [blobEntered, cursor, hoveredId, leftTiles, openCornerTiles.length, pinching, tourActive, tourTileId, zoomingTile]);
 
   const umaLookAt = useMemo(() => {
     if (!cursor) return null;
@@ -922,14 +939,14 @@ function SpatialGestureHudActive({
 
         {/* Left & Right Curved Icon Rails (always accessible — smoothly shrink to edge when corner windows are open!) */}
         <>
-            {/* Left Curved Icon Rail */}
+            {/* Left Curved Icon Rail (~20% closer to center for effortless low-travel hand pointing) */}
             <div
               className={`absolute top-1/2 z-10 flex -translate-y-1/2 flex-col gap-5 transition-all duration-300 ${
                 zoomingTile
-                  ? "left-7 opacity-20"
+                  ? "left-[18%] opacity-20"
                   : hasDockedWindows
-                    ? "left-2 scale-[0.72] opacity-65 hover:opacity-100"
-                    : "left-7 opacity-100"
+                    ? "left-3 scale-[0.72] opacity-65 hover:opacity-100"
+                    : "left-[18%] opacity-100"
               }`}
             >
               {leftTiles.map((tile, idx) => {
@@ -987,10 +1004,10 @@ function SpatialGestureHudActive({
             <div
               className={`absolute top-1/2 z-10 flex -translate-y-1/2 flex-col items-end gap-5 transition-all duration-300 ${
                 zoomingTile
-                  ? "right-7 opacity-20"
+                  ? "right-[18%] opacity-20"
                   : hasDockedWindows
-                    ? "right-2 scale-[0.72] opacity-65 hover:opacity-100"
-                    : "right-7 opacity-100"
+                    ? "right-3 scale-[0.72] opacity-65 hover:opacity-100"
+                    : "right-[18%] opacity-100"
               }`}
             >
               {rightTiles.map((tile, idx) => {

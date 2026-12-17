@@ -92,6 +92,30 @@ export interface SpatialTile {
 export const WATCHMAN_SPATIAL_CHAT_PROMPT_EVENT = "watchman:spatial-chat-prompt";
 export const SPATIAL_HUD_WORKSPACE_ACTION_EVENT = "spatial-hud:workspace-action";
 export const SPATIAL_HUD_VOICE_EVENT = "spatial-hud:voice";
+export const SPATIAL_HUD_OPEN_STATE_EVENT = "spatial-hud:open-state";
+export const SPATIAL_HUD_OPEN_STORAGE_KEY = "watchman.spatialHud.open.v1";
+
+function writeSpatialHudOpenFlag(open: boolean): void {
+  try {
+    if (typeof localStorage !== "undefined") {
+      localStorage.setItem(SPATIAL_HUD_OPEN_STORAGE_KEY, open ? "1" : "0");
+    }
+  } catch {
+    // ignore storage errors
+  }
+  if (hasTauriDesktopRuntime()) {
+    void emit(SPATIAL_HUD_OPEN_STATE_EVENT, open).catch(() => undefined);
+  }
+}
+
+export function isSpatialHudOpenCrossWindow(): boolean {
+  if (hudState.open) return true;
+  try {
+    return typeof localStorage !== "undefined" && localStorage.getItem(SPATIAL_HUD_OPEN_STORAGE_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
 
 export function isRunningInSpatialHudWindow(): boolean {
   if (typeof window === "undefined") return false;
@@ -759,6 +783,7 @@ export function isSpatialHudOpen(): boolean {
 
 export function openSpatialHud(submenuTileId: string | null = null): void {
   appLog("spatial.hud_open", submenuTileId ? `submenu=${submenuTileId}` : "root");
+  writeSpatialHudOpenFlag(true);
   if (hasTauriDesktopRuntime() && !isRunningInSpatialHudWindow()) {
     // 1. Automatically turn ON default Voice Mode so Uma's 3D Blob sits on the minimized bar listening!
     window.dispatchEvent(new CustomEvent("watchman:spatial-ensure-voice-mode"));
@@ -787,6 +812,7 @@ export function openSpatialHud(submenuTileId: string | null = null): void {
 }
 
 export function closeSpatialHud(): void {
+  writeSpatialHudOpenFlag(false);
   if (hasTauriDesktopRuntime()) {
     void invoke("spatial_hud_close").catch(() => undefined);
     if (isRunningInSpatialHudWindow()) {
@@ -1021,8 +1047,15 @@ function normVoice(raw: string): string {
     .trim();
 }
 
+const MINIMIZE_APP_RE =
+  /^(?:hey\s+uma\s*,?\s*)?(?:please\s+)?(?:minimize(?:\s+(?:the\s+)?(?:app|watchman|window))?|hide\s+(?:the\s+)?(?:app|watchman|window)|go\s+to\s+(?:the\s+)?(?:mini\s*)?bar|mini\s*bar|compact\s+mode|tuck\s+(?:the\s+)?app)\s*[.!?]*$/i;
+
 export function isSpatialHudOpenVoicePhrase(utterance: string): boolean {
   return OPEN_MENU_RE.test(utterance.trim());
+}
+
+export function isMinimizeAppVoicePhrase(utterance: string): boolean {
+  return MINIMIZE_APP_RE.test(utterance.trim());
 }
 
 /**

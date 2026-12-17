@@ -21,6 +21,11 @@ import {
   setPendingDisambiguation,
   type DisambiguationOption,
 } from "./optionDisambiguation";
+import {
+  getCurrentDuplexTurnId,
+  isDuplexTurnLive,
+  onDuplexInterrupt,
+} from "../../voice/model/duplexTurnFence";
 
 export type IncuTaskLane = "screen" | "background";
 
@@ -301,13 +306,13 @@ export class IncuTaskQueue {
   }
 
   /** Cancel all pending, running, and waiting tasks. */
-  cancelAll(): number {
+  cancelAll(reason = "Cleared by user"): number {
     let count = 0;
     const now = Date.now();
     for (const t of this.tasks) {
       if (t.status === "queued" || t.status === "running" || t.status === "waiting_choice") {
         t.status = "cancelled";
-        t.error = "Cleared by user";
+        t.error = reason;
         t.finishedAt = now;
         count += 1;
       }
@@ -417,9 +422,17 @@ export class IncuTaskQueue {
 
     const bgTasks = params.tasks.filter((t) => t.lane === "background" && !t.dependsOn);
     const screenTasks = params.tasks.filter((t) => t.lane === "screen" || Boolean(t.dependsOn));
+    const batchTurnId = getCurrentDuplexTurnId();
 
     const runOne = async (task: IncuQueuedTask, inheritedBrowser?: string): Promise<string | undefined> => {
       if (task.status !== "queued") return inheritedBrowser;
+      if (!isDuplexTurnLive(batchTurnId)) {
+        task.status = "cancelled";
+        task.error = "Interrupted by user takeover / barge-in";
+        task.finishedAt = Date.now();
+        this.notify();
+        return inheritedBrowser;
+      }
       if (inheritedBrowser && !task.inheritedBrowser && DEPENDENT_BROWSER_ACTION_RE.test(task.rawText)) {
         task.inheritedBrowser = inheritedBrowser;
       }
@@ -495,7 +508,14 @@ export class IncuTaskQueue {
 
     let carriedBrowser: string | undefined;
     for (const task of screenTasks) {
-      if (waitingChoice) break;
+      if (waitingChoice || !isDuplexTurnLive(batchTurnId)) {
+        if (!isDuplexTurnLive(batchTurnId) && task.status === "queued") {
+          task.status = "cancelled";
+          task.error = "Interrupted by user takeover / barge-in";
+          task.finishedAt = Date.now();
+        }
+        continue;
+      }
       if (task.status !== "queued") continue;
       carriedBrowser = await runOne(task, carriedBrowser);
       if (failed.includes(task)) break;
@@ -526,6 +546,20 @@ export class IncuTaskQueue {
 }
 
 export const incuTaskQueue = new IncuTaskQueue();
+
+// Instant local takeover / barge-in revocation: cancel queued Incu tasks immediately
+// whenever the user double-presses Escape, physically grabs the mouse, or barges in.
+onDuplexInterrupt((ev) => {
+  if (
+    incuTaskQueue.hasActiveTasks() &&
+    (ev.reason === "physical_takeover_esc" ||
+      ev.reason === "physical_takeover_mouse" ||
+      ev.reason === "barge_in_onset" ||
+      ev.reason === "barge_in_command")
+  ) {
+    incuTaskQueue.cancelAll(`Interrupted (${ev.reason})`);
+  }
+});
 
 /**
  * 0-token voice/chat queue commands ("what is in the queue?", "incu status", "cancel task 2", "clear queue").

@@ -8,7 +8,11 @@ import ReactDOM from "react-dom/client";
 import { listen } from "@tauri-apps/api/event";
 import { installNativeContextMenuGuard } from "../../shared/lib/nativeContextMenu";
 import { SpatialGestureHud } from "./ui/SpatialGestureHud";
-import { openSpatialHud, tryHandleSpatialHudVoice } from "./model/spatialHudCatalog";
+import {
+  closeSpatialHud,
+  openSpatialHud,
+  tryHandleSpatialHudVoice,
+} from "./model/spatialHudCatalog";
 import { startSpatialVoiceTour, tryHandleSpatialTourVoice } from "./model/spatialVoiceTour";
 import "../../styles/index.css";
 
@@ -23,6 +27,9 @@ installNativeContextMenuGuard();
 
 // Start open immediately inside the dedicated transparent overlay window.
 openSpatialHud(null);
+window.addEventListener("beforeunload", () => {
+  closeSpatialHud();
+});
 
 // Receive voice commands & tour triggers forwarded from Watchman's main window.
 void listen<{ text?: string; startTour?: boolean; submenuTileId?: string | null }>(

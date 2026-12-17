@@ -55,6 +55,7 @@ export type SettingsSectionId =
   | "design"
   | "research"
   | "voice"
+  | "gestures"
   | "local-models"
   | "providers"
   | "skills"
@@ -151,6 +152,15 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
     keywords: "shortcut hotkey keyboard binding",
     // A phone has no keyboard shortcuts, and the overrides are saved to the
     // desktop window's menu (`keybindings_set_overrides`, not carried).
+    phone: false,
+  },
+  {
+    id: "gestures",
+    group: "app",
+    label: "Gestures",
+    description:
+      "Hand gestures, how the transparent Air Menu works, and what each hand pose or voice command does.",
+    keywords: "gesture hand palm pinch fist pointing air menu spatial camera dwell minimize",
     phone: false,
   },
   {
@@ -418,6 +428,7 @@ export const PHONE_HIDDEN_SETTINGS: Readonly<Record<string, string>> = {
   autostart: "Starts Watchman with the computer (autostart_*, not carried).",
   "close-to-tray": "The desktop window's close button.",
   "minimize-to-bar": "The desktop window's minimize button.",
+  "hand-gestures": "Desktop camera hand-gesture wake for the transparent Air Menu.",
   uninstall: "Disconnecting agents and uninstalling runs on this computer only.",
   // Appearance
   translucency: "Window glass over the computer's desktop.",
@@ -822,6 +833,30 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     section: "general",
     label: "Minimize to a floating bar",
     keywords: "minimize floating bar widget mini taskbar dock desktop restore",
+  },
+  {
+    id: "hand-gestures",
+    section: "general",
+    label: "Hand gestures",
+    keywords: "hand gesture palm pinch fist air menu spatial camera wake minimize",
+  },
+  {
+    id: "gestures-enabled",
+    section: "gestures",
+    label: "Hand gestures",
+    keywords: "gesture hand palm pinch fist air menu spatial camera wake minimize",
+  },
+  {
+    id: "gestures-dwell",
+    section: "gestures",
+    label: "Point hold-to-open speed",
+    keywords: "dwell speed hold pointer finger hover open timing",
+  },
+  {
+    id: "gestures-model",
+    section: "gestures",
+    label: "On-device hand model",
+    keywords: "mediapipe hand landmarker model download reload offline camera",
   },
   {
     id: "theme",

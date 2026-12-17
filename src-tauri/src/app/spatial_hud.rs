@@ -11,9 +11,26 @@
 //! 4-corner docked mini-windows, the glowing fingertip pointer, and the 3D
 //! Expressive Uma Blob float seamlessly over the live desktop screen.
 
-use tauri::{AppHandle, Manager, PhysicalPosition, PhysicalSize, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
+use tauri::{
+    AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, WebviewUrl, WebviewWindow,
+    WebviewWindowBuilder, WindowEvent,
+};
 
 pub(crate) const LABEL: &str = "spatial-hud";
+
+fn notify_closed(app: &AppHandle) {
+    let _ = app.emit("spatial-hud:open-state", false);
+    let _ = app.emit("spatial-hud:closed", ());
+}
+
+/// Closes the Spatial Air-HUD if open and reliably broadcasts close events to both
+/// Watchman's main window (restarting standby gesture wake) and the MiniBar (returning the blob).
+pub(crate) fn close_if_open(app: &AppHandle) {
+    if let Some(hud) = app.get_webview_window(LABEL) {
+        let _ = hud.destroy();
+    }
+    notify_closed(app);
+}
 
 /// Opens (or focuses) the transparent full-screen Spatial Air-HUD overlay on the
 /// monitor containing the caller window.
@@ -22,6 +39,7 @@ pub(crate) fn spatial_hud_open(app: AppHandle, window: WebviewWindow) -> Result<
     if let Some(existing) = app.get_webview_window(LABEL) {
         let _ = existing.show();
         let _ = existing.set_focus();
+        let _ = app.emit("spatial-hud:open-state", true);
         return Ok(());
     }
 
@@ -63,26 +81,33 @@ pub(crate) fn spatial_hud_open(app: AppHandle, window: WebviewWindow) -> Result<
         .build()
         .map_err(|e| format!("could not open Spatial Air-HUD window: {e}"))?;
 
+    let app_on_close = app.clone();
+    hud.on_window_event(move |event| {
+        if matches!(event, WindowEvent::Destroyed | WindowEvent::CloseRequested { .. }) {
+            notify_closed(&app_on_close);
+        }
+    });
+
     let _ = hud.set_position(PhysicalPosition::new(pos_x, pos_y));
     let _ = hud.set_size(PhysicalSize::new(phys_w, phys_h));
     hud.show().map_err(|e| e.to_string())?;
     let _ = hud.set_focus();
+    let _ = app.emit("spatial-hud:open-state", true);
     Ok(())
 }
 
 /// Closes and destroys the floating Spatial Air-HUD overlay (immediately releasing the camera).
 #[tauri::command]
 pub(crate) fn spatial_hud_close(app: AppHandle) -> Result<(), String> {
-    if let Some(hud) = app.get_webview_window(LABEL) {
-        let _ = hud.destroy();
-    }
+    close_if_open(&app);
     Ok(())
 }
 
-/// Brings Watchman's primary workspace window forward (used when selecting a Watchman
-/// project, Chat, Notes, or Memory Graph from the floating desktop Air-HUD).
+/// Brings Watchman's primary workspace window forward and hides the floating Air-HUD
+/// (normal behavior: full Watchman app open -> Air Menu hidden).
 #[tauri::command]
 pub(crate) fn spatial_hud_focus_main(app: AppHandle) -> Result<(), String> {
+    close_if_open(&app);
     if let Some(main) = app.get_webview_window("main") {
         let _ = main.unminimize();
         let _ = main.show();

@@ -460,8 +460,7 @@ async function sayInVoiceMode(words: string, rank: SpeechRank, detail: SayHandle
     voiceName: prefs.speechVoice || undefined,
     lang: prefs.language || undefined,
     source: prefs.voiceSource,
-    engineVoice: prefs.voiceSource === "mediapipe" ? prefs.mediapipeTtsVoice || prefs.engineVoice : prefs.engineVoice,
-    mediapipeModel: prefs.mediapipeTtsModel,
+    engineVoice: prefs.engineVoice,
     onPart: gesture
       ? (part, index) => {
           if (!detail.leadIn || index >= 1) gesture(part);

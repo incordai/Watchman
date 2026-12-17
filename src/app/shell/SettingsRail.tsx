@@ -54,6 +54,7 @@ const SECTION_ICONS: Record<SettingsSectionId, IconComponent> = {
   design: Palette,
   research: Search,
   voice: Mic,
+  gestures: Sparkles,
   "local-models": Database,
   providers: Bot,
   skills: Sparkles,

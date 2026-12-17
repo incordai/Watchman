@@ -12,6 +12,7 @@ import { ProjectSecretsPage } from "./ProjectSecretsPage";
 import { InboxPage } from "./InboxSettings";
 import { ProvidersPage } from "./ProvidersPage";
 import { VoicePage } from "../../voice/ui/VoicePage";
+import { SettingsGesturesPage } from "./SettingsGesturesPage";
 import { ProfilePage } from "../../profile/ui/ProfilePage";
 import { PhonesPage } from "../../phones/ui/PhonesPage";
 import { PermissionsPage } from "../../permissions/ui/PermissionsPage";
@@ -57,6 +58,8 @@ function renderAgentAndProjectSection(props: IntegrationSectionProps): ReactNode
       return <ResearchSettingsPage />;
     case "voice":
       return <VoicePage />;
+    case "gestures":
+      return <SettingsGesturesPage />;
     case "local-models":
       return <LocalModelsSettings />;
     case "providers":

@@ -357,6 +357,9 @@ pub async fn minibar_restore(app: AppHandle) -> Result<(), String> {
 /// The work of [`minibar_restore`].
 pub(crate) fn restore_hidden(app: &AppHandle) {
     let app = app.clone();
+    // Normal behavior: whenever the full Watchman app opens, hide the floating Air Menu
+    // so standby gesture wake immediately resumes cleanly on the main window.
+    crate::spatial_hud::close_if_open(&app);
     note_back();
     let mut labels = HIDDEN
         .lock()

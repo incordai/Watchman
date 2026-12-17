@@ -14,7 +14,11 @@ import { isFillerOnly } from "./voiceEcho";
 import { isWebClient } from "../../../platform/web/mode";
 import { appLog } from "../../../shared/appLog";
 import { isComputerUseRequest } from "../../chat/model/incuClient";
-import { isSpatialHudOpen, isSpatialHudOpenVoicePhrase } from "../../spatial/model/spatialHudCatalog";
+import {
+  isMinimizeAppVoicePhrase,
+  isSpatialHudOpen,
+  isSpatialHudOpenVoicePhrase,
+} from "../../spatial/model/spatialHudCatalog";
 import { isSpatialTourStartPhrase } from "../../spatial/model/spatialVoiceTour";
 
 /*
@@ -122,6 +126,8 @@ export interface DictationEvents {
   onError: (message: string) => void;
   /** The speaker started or paused a phrase — hands-free waits while they talk. */
   onSpeaking?: (speaking: boolean) => void;
+  /** Fires as soon as ~90 ms of consecutive voiced speech onset is confirmed (full-duplex barge-in). */
+  onSpeechOnset?: (voicedMs: number) => void;
   /** How loud the microphone is, 0 to 1, per block of samples: the voice mode's blob follows it. */
   onLevel?: (level: number) => void;
   /** The character's own short sound is playing: the room's audio now is not the owner, and is left out. */
@@ -242,6 +248,9 @@ export class Dictation {
     this.previous = null;
     this.segmenter = new PhraseSegmenter({
       ...(isWebClient() ? { maxMs: WEB_PHRASE_MS } : {}),
+      onOnset: (voicedMs) => {
+        if (!this.commandsOnly) this.events.onSpeechOnset?.(voicedMs);
+      },
       // Commands-only / sleep mode listens for short calm-volume wake words ("Hey Uma", "Uma")
       // and voice commands without forcing the owner to shout.
       ...(this.commandsOnly
@@ -277,6 +286,9 @@ export class Dictation {
     if (this.segmenter.speaking) this.events.onSpeaking?.(false);
     this.segmenter = new PhraseSegmenter({
       ...(isWebClient() ? { maxMs: WEB_PHRASE_MS } : {}),
+      onOnset: (voicedMs) => {
+        if (!this.commandsOnly) this.events.onSpeechOnset?.(voicedMs);
+      },
       // Commands-only / sleep mode listens for short calm-volume wake words ("Hey Uma", "Uma")
       // and voice commands without forcing the owner to shout.
       ...(on
@@ -437,6 +449,7 @@ export class Dictation {
             !isPlainAnswer(text) &&
             !isSpatialHudOpen() &&
             !isSpatialHudOpenVoicePhrase(text) &&
+            !isMinimizeAppVoicePhrase(text) &&
             !isSpatialTourStartPhrase(text) &&
             matchVoiceCommand(text) === null &&
             !isComputerUseRequest(text)

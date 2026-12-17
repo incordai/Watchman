@@ -17,8 +17,6 @@ import {
   saveAutoSend,
   saveAutoSendMs,
   saveEngineVoice,
-  saveMediaPipeTtsModel,
-  saveMediaPipeTtsVoice,
   saveReadAloud,
   saveSpeechVoice,
   saveVoiceSource,
@@ -26,19 +24,7 @@ import {
   saveVoiceLanguage,
   subscribeVoicePreferences,
   VOICE_LANGUAGES,
-  type MediaPipeTtsModelPref,
-  type VoiceSource,
 } from "../model/voicePreferences";
-import {
-  clearMediaPipeTtsCache,
-  getMediaPipeTtsState,
-  MEDIAPIPE_TTS_MODEL_LIST,
-  MEDIAPIPE_TTS_MODELS,
-  preloadMediaPipeTts,
-  refreshCachedMediaPipeTtsModels,
-  subscribeMediaPipeTtsState,
-  supportsMediaPipeAudioWasm,
-} from "../model/mediapipeTts";
 import {
   ensureHandLandmarker,
   getHandTrackerState,
@@ -134,24 +120,12 @@ function RepliesSection({
   voices: string[];
   engineVoices: string[];
 }) {
-  const mpState = useSyncExternalStore(
-    subscribeMediaPipeTtsState,
-    getMediaPipeTtsState,
-    getMediaPipeTtsState,
-  );
-  const mpSpec = MEDIAPIPE_TTS_MODELS[prefs.mediapipeTtsModel] ?? MEDIAPIPE_TTS_MODELS.kokoro;
-  const mpVoices = mpState.modelId === prefs.mediapipeTtsModel && mpState.voices.length > 0
-    ? mpState.voices
-    : [...mpSpec.fallbackVoices];
-
   const voiceDesc =
-    prefs.voiceSource === "mediapipe"
-      ? `Which MediaPipe ${mpSpec.id} voice reads replies locally on this device (0 API cost, streaming).`
-      : prefs.voiceSource === "engine"
-        ? engineVoices.length
-          ? "Which Incord voice reads replies. American (a…) and British (b…) English; f and m for female and male."
-          : "The Incord engine offers no voices yet."
-        : "Which of this computer's voices reads replies.";
+    prefs.voiceSource === "engine"
+      ? engineVoices.length
+        ? "Which Incord voice reads replies. American (a…) and British (b…) English; f and m for female and male."
+        : "The Incord engine offers no voices yet."
+      : "Which of this computer's voices reads replies.";
 
   return (
     <Card
@@ -170,7 +144,7 @@ function RepliesSection({
       </SettingRow>
       <SettingRow
         label="Speaker"
-        description="Incord engine voice, MediaPipe on-device neural TTS (free, fast, streaming via WebGPU/WASM), or this computer's system voice."
+        description="The Incord engine's own voice, or this computer's built-in voices."
       >
         <SearchableSelect
           variant="pill"
@@ -179,31 +153,14 @@ function RepliesSection({
           value={prefs.voiceSource}
           options={[
             { value: "engine", label: "Incord voice" },
-            { value: "mediapipe", label: "MediaPipe Local TTS (Free · Fast)" },
             { value: "system", label: "This computer's voices" },
           ]}
-          onChange={(value) => {
-            const next: VoiceSource =
-              value === "system" || value === "mediapipe" ? value : "engine";
-            saveVoiceSource(next);
-          }}
+          onChange={(value) => saveVoiceSource(value === "system" ? "system" : "engine")}
         />
       </SettingRow>
       <SettingRow label="Voice" description={voiceDesc}>
         <span className="flex items-center gap-2">
-          {prefs.voiceSource === "mediapipe" ? (
-            <SearchableSelect
-              variant="pill"
-              align="end"
-              label="MediaPipe voice"
-              value={prefs.mediapipeTtsVoice}
-              options={[
-                { value: "", label: `Default (${mpSpec.defaultVoice})` },
-                ...mpVoices.map((name) => ({ value: name, label: name })),
-              ]}
-              onChange={saveMediaPipeTtsVoice}
-            />
-          ) : prefs.voiceSource === "engine" ? (
+          {prefs.voiceSource === "engine" ? (
             <SearchableSelect
               variant="pill"
               align="end"
@@ -233,12 +190,10 @@ function RepliesSection({
             disabled={prefs.voiceSource === "system" && !speechAvailable()}
             onClick={() => {
               logSpeech("try", { what: "reply-voice", allowedBy: "settings-try" });
-              const useMp = prefs.voiceSource === "mediapipe" && supportsMediaPipeAudioWasm();
               void speak("This is how replies will sound. Do you want me to go on?", {
                 voiceName: prefs.speechVoice || undefined,
-                source: useMp ? "mediapipe" : prefs.voiceSource === "mediapipe" ? "engine" : prefs.voiceSource,
-                engineVoice: useMp ? prefs.mediapipeTtsVoice || mpSpec.defaultVoice : prefs.engineVoice,
-                mediapipeModel: prefs.mediapipeTtsModel,
+                source: prefs.voiceSource,
+                engineVoice: prefs.engineVoice,
               });
             }}
             className="h-7 rounded-md border border-content/15 px-3 text-[12px] text-content/80 hover:border-content/30 hover:bg-content/10 hover:text-content disabled:opacity-40"
@@ -357,130 +312,6 @@ function SpatialAirHudCard() {
   );
 }
 
-function MediaPipeLocalTtsCard({ prefs }: { prefs: VoicePrefs }) {
-  const mp = useSyncExternalStore(
-    subscribeMediaPipeTtsState,
-    getMediaPipeTtsState,
-    getMediaPipeTtsState,
-  );
-  const wasmSupported = supportsMediaPipeAudioWasm();
-  const spec = MEDIAPIPE_TTS_MODELS[prefs.mediapipeTtsModel] ?? MEDIAPIPE_TTS_MODELS.kokoro;
-  const isCached = mp.cachedModels.includes(prefs.mediapipeTtsModel);
-  const isLoaded = !wasmSupported || (mp.status === "ready" && mp.modelId === prefs.mediapipeTtsModel);
-  const isBusy = wasmSupported && (mp.status === "downloading" || mp.status === "loading");
-
-  useEffect(() => {
-    if (wasmSupported) void refreshCachedMediaPipeTtsModels();
-  }, [wasmSupported]);
-
-  const statusText = !wasmSupported
-    ? "Ready · Native Local Kokoro-82M (macOS Rust Engine)"
-    : mp.status === "downloading"
-      ? `Downloading ${mp.progressPct}% (${mp.downloadedMB}/${mp.totalMB} MB)`
-      : mp.status === "loading"
-        ? `Loading ${mp.delegate ?? "WASM"}…`
-        : isLoaded
-          ? `Ready · ${mp.delegate ?? "WASM"}${mp.lastRtf !== null ? ` · ${mp.lastRtf}× RTF` : ""}${mp.lastLatencyMs !== null ? ` · ${mp.lastLatencyMs}ms` : ""}`
-          : mp.status === "error"
-            ? `Error: ${mp.error.slice(0, 110)}`
-            : isCached
-              ? "Cached offline"
-              : `Not downloaded (~${spec.approxMB} MB)`;
-
-  return (
-    <Card
-      title="Local Neural TTS (Free · On-Device · Streaming)"
-      description={
-        wasmSupported
-          ? "Runs Google AI Edge / MediaPipe open-weight .litertlm speech models directly in Watchman via WebGPU/WASM — zero cloud cost, zero 30s limit, cached once for offline use."
-          : "macOS WebKit does not support Wasm Relaxed-SIMD yet, so Watchman automatically runs your already-installed native Rust Kokoro-82M engine (zero duplicate download, zero cloud cost)."
-      }
-    >
-      <SettingRow
-        label="Use MediaPipe Local TTS for replies"
-        description="Speaks replies directly on this device using MediaPipe streaming neural TTS (auto-falls back to Incord engine if not loaded)."
-      >
-        <Switch
-          label="Use MediaPipe Local TTS for replies"
-          on={prefs.voiceSource === "mediapipe"}
-          onChange={(on) => saveVoiceSource(on ? "mediapipe" : "engine")}
-        />
-      </SettingRow>
-      <SettingRow label="Neural TTS model" description={spec.description}>
-        <SearchableSelect
-          variant="pill"
-          align="end"
-          label="MediaPipe TTS model"
-          value={prefs.mediapipeTtsModel}
-          options={MEDIAPIPE_TTS_MODEL_LIST.map((m) => ({
-            value: m.id,
-            label: m.label,
-          }))}
-          onChange={(value) => {
-            const next: MediaPipeTtsModelPref =
-              value === "phonon" || value === "pocket-tts" ? value : "kokoro";
-            saveMediaPipeTtsModel(next);
-            saveMediaPipeTtsVoice("");
-          }}
-        />
-      </SettingRow>
-      <SettingRow label="Model status & test" description="Download once into local offline cache, then test live streaming latency.">
-        <span className="flex flex-wrap items-center gap-2">
-          <span
-            title={mp.error || undefined}
-            className={`rounded-sm px-2 py-0.5 text-[11px] font-medium ${
-              isLoaded
-                ? "bg-emerald-500/15 text-emerald-400"
-                : mp.status === "error"
-                  ? "bg-red-500/15 text-red-400"
-                  : "bg-content/10 text-content/70"
-            }`}
-          >
-            {statusText}
-          </span>
-          {wasmSupported ? (
-            <button
-              type="button"
-              disabled={isBusy}
-              onClick={() => {
-                void preloadMediaPipeTts(prefs.mediapipeTtsModel).catch(() => undefined);
-              }}
-              className="h-7 rounded-md border border-content/15 px-2.5 text-[12px] text-content/85 hover:border-content/30 hover:bg-content/10 disabled:opacity-40"
-            >
-              {isLoaded ? "Reload" : isCached ? "Load" : "Download & Load"}
-            </button>
-          ) : null}
-          <button
-            type="button"
-            disabled={isBusy}
-            onClick={() => {
-              logSpeech("try", { what: "mediapipe-tts-test", allowedBy: "settings-try" });
-              void speak("Local neural voice is live and streaming right on your device.", {
-                source: wasmSupported ? "mediapipe" : "engine",
-                engineVoice: wasmSupported ? prefs.mediapipeTtsVoice || spec.defaultVoice : prefs.engineVoice || "af_heart",
-                mediapipeModel: prefs.mediapipeTtsModel,
-              });
-            }}
-            className="h-7 rounded-md border border-content/15 px-2.5 text-[12px] text-content/85 hover:border-content/30 hover:bg-content/10 disabled:opacity-40"
-          >
-            Test Voice
-          </button>
-          {isCached ? (
-            <button
-              type="button"
-              disabled={isBusy}
-              onClick={() => void clearMediaPipeTtsCache()}
-              className="h-7 rounded-md border border-content/10 px-2 text-[11.5px] text-content/55 hover:border-content/25 hover:text-content disabled:opacity-40"
-            >
-              Clear cache
-            </button>
-          ) : null}
-        </span>
-      </SettingRow>
-    </Card>
-  );
-}
-
 function GoogleCloudVoiceCard({
   pool,
   onToggleGeminiTts,
@@ -591,7 +422,6 @@ export function VoicePage() {
             content: (
               <div className="space-y-6">
                 <SpatialAirHudCard />
-                <MediaPipeLocalTtsCard prefs={prefs} />
                 <GoogleCloudVoiceCard pool={apiPool} onToggleGeminiTts={handleToggleGeminiTts} />
                 <Card
                   title="Local on-device models (offline fallback)"
@@ -620,7 +450,6 @@ export function VoicePage() {
             content: (
               <div className="space-y-6">
                 <RepliesSection prefs={prefs} voices={voices} engineVoices={engineVoices} />
-                <MediaPipeLocalTtsCard prefs={prefs} />
                 <GoogleCloudVoiceCard pool={apiPool} onToggleGeminiTts={handleToggleGeminiTts} />
               </div>
             ),

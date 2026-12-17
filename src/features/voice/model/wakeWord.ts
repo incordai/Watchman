@@ -18,7 +18,10 @@ import { transcribePhrase } from "./voiceEngine";
 import { DEFAULTS, PhraseSegmenter, isNonSpeech, toPcm16 } from "./voiceSegmenter";
 import { likeness, normalisePhrase } from "./voiceCommands";
 import { appLog } from "../../../shared/appLog";
-import { isSpatialHudOpenVoicePhrase } from "../../spatial/model/spatialHudCatalog";
+import {
+  isMinimizeAppVoicePhrase,
+  isSpatialHudOpenVoicePhrase,
+} from "../../spatial/model/spatialHudCatalog";
 import { isSpatialTourStartPhrase } from "../../spatial/model/spatialVoiceTour";
 
 export const DEFAULT_ASSISTANT_NAME = "Uma";
@@ -668,7 +671,11 @@ export class WakeWordListener {
         // Release standby mic BEFORE Hands-Free opens its own capture to avoid double-mic contention.
         this.stop();
         this.opts.onWake(match);
-      } else if (isSpatialHudOpenVoicePhrase(text) || isSpatialTourStartPhrase(text)) {
+      } else if (
+        isSpatialHudOpenVoicePhrase(text) ||
+        isSpatialTourStartPhrase(text) ||
+        isMinimizeAppVoicePhrase(text)
+      ) {
         appLog("voice", `spatial standby phrase matched ${JSON.stringify(text.slice(0, 60))}`);
         this.stop();
         this.opts.onWake({

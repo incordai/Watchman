@@ -82,8 +82,19 @@ import {
 import { workNarrator } from "../model/workNarration";
 import { clearError, reportError } from "../../notifications/model/errorNotices";
 import { heardOverTheVoice, isFillerOnly, isVoiceEcho } from "../model/voiceEcho";
+import {
+  beginDuplexTurn,
+  consumeInterruptedCorrection,
+  installDuplexTakeoverListeners,
+  interruptDuplexTurn,
+  isIncuActivelyDriving,
+  onDuplexInterrupt,
+  recordTurnSpokenSnippet,
+} from "../model/duplexTurnFence";
 import { isComputerUseRequest } from "../../chat/model/incuClient";
 import {
+  closeSpatialHud,
+  isMinimizeAppVoicePhrase,
   isRunningInSpatialHudWindow,
   isSpatialHudOpen,
   isSpatialHudOpenVoicePhrase,
@@ -91,6 +102,7 @@ import {
   SPATIAL_HUD_VOICE_EVENT,
   tryHandleSpatialHudVoice,
 } from "../../spatial/model/spatialHudCatalog";
+import { goToBar } from "../../minibar/model/minibar";
 import {
   getSpatialTourState,
   isSpatialTourStartPhrase,
@@ -161,6 +173,13 @@ function handleStandbyWake(match: WakeWordMatch): void {
   // "Open items" / "Open menu" / "Show menu" / "Brief me" spoken in standby:
   // turn ON default Voice Mode (so the 3D Blob sits on the minimized bar listening),
   // minimize Watchman onto the bar, and open the transparent desktop Air Menu!
+  if (isMinimizeAppVoicePhrase(rem)) {
+    appLog("voice.minimize_app_standby", rem);
+    target.openFromWake("");
+    closeSpatialHud();
+    if (!isWebClient()) void goToBar().catch(() => undefined);
+    return;
+  }
   if (isSpatialTourStartPhrase(rem) || isSpatialHudOpenVoicePhrase(rem)) {
     target.openFromWake("");
     openSpatialHud(null);
@@ -372,6 +391,14 @@ type DictationFlowDeps = {
 
 function handleDictationText(text: string, deps: DictationFlowDeps) {
   clearError("voice:dictation");
+  // Voice minimize command ("minimize app", "minimize watchman", "go to bar", "hide app"):
+  if (isMinimizeAppVoicePhrase(text)) {
+    appLog("voice.minimize_app", text);
+    stopSpeaking();
+    closeSpatialHud();
+    if (!isWebClient()) void goToBar().catch(() => undefined);
+    return;
+  }
   // Unified Spatial Air-HUD + Guided Voice Briefing ("brief me" / "read all" / "show menu" /
   // "open items" / "pass" / "read" / "draft" / "open <project>" / "option A" / "back" / "close"):
   if (
@@ -442,20 +469,34 @@ function handleDictationText(text: string, deps: DictationFlowDeps) {
       // 2. Non-echo multi-word follow-up questions pre-warm Haru + DNA/topic context in the
       //    background right away and queue cleanly to send the moment speech finishes.
       if (!echo && !isFillerOnly(text)) {
-        if (isComputerUseRequest(text)) {
-          appLog("voice.barge_in_computer_use", `chars=${text.length}`);
+        const currentSpoken = wordsBeingSaid();
+        if (currentSpoken) recordTurnSpokenSnippet(currentSpoken);
+        const isImmediateCorrection =
+          /^(?:wait|hold\s+on|no\b|nope|actually|instead|scratch\s+that|never\s*mind|keep\s+the|only\s+change|change\s+only|change\s+that|don'?t\s+)/i.test(
+            text.trim(),
+          );
+        if (isComputerUseRequest(text) || isImmediateCorrection) {
+          appLog(
+            isImmediateCorrection ? "voice.barge_in_correction" : "voice.barge_in_computer_use",
+            `chars=${text.length}`,
+          );
+          interruptDuplexTurn("barge_in_command", text);
           stopSpeaking();
           deps.voiceTalking.current = false;
           deps.pausedForSpeech.current = false;
           deps.voiceDoneAt.current = 0;
           deps.showSendHold();
-          deps.handlers.current.onText(text);
+          const merged = consumeInterruptedCorrection(text);
+          const outgoing = merged.applied ? merged.prompt : text;
+          beginDuplexTurn({ summary: text, source: "voice" });
+          deps.handlers.current.onText(outgoing);
           deps.unsent.current = false;
           deps.handlers.current.onSend?.();
           return;
         }
         if (deps.handlers.current.onAside && extractBtwVoicePrefix(text)) {
           appLog("voice.barge_in_btw", `chars=${text.length}`);
+          interruptDuplexTurn("barge_in_command", text);
           stopSpeaking();
           deps.voiceTalking.current = false;
           deps.pausedForSpeech.current = false;
@@ -526,6 +567,15 @@ function createVoiceDictation(deps: DictationFlowDeps): Dictation {
         else deps.armSend();
         deps.updateOwnerTalking();
       },
+      onSpeechOnset: (voicedMs) => {
+        // Full-duplex 90 ms voice-onset guard: if Incu is actively driving desktop
+        // input (and Uma is not currently speaking, avoiding speaker echo), revoke
+        // the active Incu turn immediately before the next click/keystroke lands.
+        if (deps.voiceModeRef.current && deps.autoRef.current && !deps.voiceTalking.current && isIncuActivelyDriving()) {
+          appLog("voice.barge_in_onset_incu", `voicedMs=${voicedMs}`);
+          interruptDuplexTurn("barge_in_onset", `voicedMs=${voicedMs}`);
+        }
+      },
       deaf: () => effectPlaying(),
       commandWords: () => deps.voiceModeRef.current && deps.autoRef.current,
     },
@@ -550,10 +600,17 @@ function createVoiceRouterInstance(
         deps.handlers.current.clearDraft?.();
       }
       deps.clearHeldNotice();
+      const merged = !deps.dictatedDraftRef.current
+        ? consumeInterruptedCorrection(text)
+        : { applied: false, interrupted: null, prompt: text };
+      const finalText = merged.applied ? merged.prompt : text;
+      if (!deps.dictatedDraftRef.current) {
+        beginDuplexTurn({ summary: text, source: "voice" });
+      }
       deps.dictatedDraftRef.current = deps.dictatedDraftRef.current
-        ? `${deps.dictatedDraftRef.current} ${text}`
-        : text;
-      deps.handlers.current.onText(text);
+        ? `${deps.dictatedDraftRef.current} ${finalText}`
+        : finalText;
+      deps.handlers.current.onText(finalText);
       deps.unsent.current = true;
     },
     send: () => {
@@ -1547,6 +1604,18 @@ function useVoicePipeline({
   if (!routerRef.current) routerRef.current = createVoiceRouterInstance(flowDeps, commandRef);
   if (!dictationRef.current) dictationRef.current = createVoiceDictation(flowDeps);
   useSpeakingHoldSubscription(flowDeps);
+  useEffect(() => {
+    const releaseTakeover = installDuplexTakeoverListeners();
+    const unsubInterrupt = onDuplexInterrupt((ev) => {
+      if (ev.reason === "physical_takeover_esc" || ev.reason === "physical_takeover_mouse") {
+        stopSpeaking();
+      }
+    });
+    return () => {
+      unsubInterrupt();
+      releaseTakeover();
+    };
+  }, []);
   return { autoRef, micLevel, routerRef, dictationRef, commandRef, hold, dictatedDraftRef };
 }
 
