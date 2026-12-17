@@ -93,7 +93,16 @@ export const WATCHMAN_SPATIAL_CHAT_PROMPT_EVENT = "watchman:spatial-chat-prompt"
 export const SPATIAL_HUD_WORKSPACE_ACTION_EVENT = "spatial-hud:workspace-action";
 export const SPATIAL_HUD_VOICE_EVENT = "spatial-hud:voice";
 export const SPATIAL_HUD_OPEN_STATE_EVENT = "spatial-hud:open-state";
+export const SPATIAL_HUD_CONTROL_EVENT = "spatial-hud:control";
+export const SPATIAL_HUD_CONTROL_STATE_EVENT = "spatial-hud:control-state";
 export const SPATIAL_HUD_OPEN_STORAGE_KEY = "watchman.spatialHud.open.v1";
+
+export type SpatialHudMiniBarControlAction = "toggle_pause" | "toggle_customize" | "close";
+
+export interface SpatialHudControlState {
+  paused: boolean;
+  customizeOpen: boolean;
+}
 
 function writeSpatialHudOpenFlag(open: boolean): void {
   try {
@@ -1071,7 +1080,9 @@ export type SpatialHudCommand =
   | "minimize_last"
   | "confirm_yes"
   | "cycle_no"
-  | "cancel_mode";
+  | "cancel_mode"
+  | "dashboard_4corners"
+  | "clear_corners";
 
 export type SpatialHudCommandHandler = (
   cmd: SpatialHudCommand,
@@ -1116,6 +1127,12 @@ const CYCLE_NO_RE =
 
 const CANCEL_MODE_RE =
   /^(?:cancel|stop\s+closing|never\s*mind|keep\s+open)\s*[.!?]*$/i;
+
+const FOUR_CORNERS_RE =
+  /^(?:hey\s+uma\s*,?\s*)?(?:please\s+)?(?:open|show|launch|start)?\s*(?:4|four)\s+corners|(?:open|show)\s+(?:all\s+corners|the\s+dashboard|dashboard|spatial\s+dashboard)\s*[.!?]*$/i;
+
+const CLEAR_CORNERS_RE =
+  /^(?:clear\s+(?:corners|all|windows|apps)|close\s+all\s+(?:corners|windows|apps))\s*[.!?]*$/i;
 
 const BACK_MENU_RE = /^(?:back|go\s+back|main\s+menu|root\s+menu|previous)\s*[.!?]*$/i;
 
@@ -1178,6 +1195,16 @@ export async function tryHandleSpatialHudVoice(
 
   if (CANCEL_MODE_RE.test(utterance.trim())) {
     const res = await dispatchSpatialHudCommand("cancel_mode");
+    if (res.handled) return res;
+  }
+
+  if (FOUR_CORNERS_RE.test(utterance.trim())) {
+    const res = await dispatchSpatialHudCommand("dashboard_4corners");
+    if (res.handled) return res;
+  }
+
+  if (CLEAR_CORNERS_RE.test(utterance.trim())) {
+    const res = await dispatchSpatialHudCommand("clear_corners");
     if (res.handled) return res;
   }
 

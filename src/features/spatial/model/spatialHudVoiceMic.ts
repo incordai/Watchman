@@ -36,6 +36,9 @@ const HUD_VOICE_KEEP_WORDS: readonly string[] = [
   "cancel",
   "brief me",
   "read all",
+  "four corners",
+  "dashboard",
+  "clear corners",
   "pass",
   "next",
   "skip",
@@ -66,7 +69,7 @@ const HUD_VOICE_KEEP_WORDS: readonly string[] = [
 ];
 
 const HUD_VOICE_PROMPT =
-  "Short Air Menu voice commands: yes, no, confirm, cancel, brief me, pass, next, read, draft, post, projects, chat, X, YouTube, Spotify, GitHub, Gmail, Apple TV, Google Drive, option A, option B, option C, back, close, close app, close menu, minimize, minimize app.";
+  "Short Air Menu voice commands: yes, no, confirm, cancel, brief me, four corners, dashboard, clear corners, pass, next, read, draft, post, projects, chat, X, YouTube, Spotify, GitHub, Gmail, Apple TV, Google Drive, option A, option B, option C, back, close, close app, close menu, minimize, minimize app.";
 
 export interface SpatialHudVoiceMicDeps {
   openMic?: typeof openMicrophone;

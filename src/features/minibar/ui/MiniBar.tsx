@@ -6,14 +6,19 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { emit, listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { Eye, GripVertical } from "../../../shared/ui/icons";
+import { Eye, GripVertical, Pause, Play, SlidersHorizontal, X } from "../../../shared/ui/icons";
 import {
+  closeSpatialHud,
   isSpatialHudOpenCrossWindow,
   loadSpatialHudPrefs,
   saveSpatialHudPrefs,
+  SPATIAL_HUD_CONTROL_EVENT,
+  SPATIAL_HUD_CONTROL_STATE_EVENT,
   SPATIAL_HUD_OPEN_STATE_EVENT,
   SPATIAL_HUD_OPEN_STORAGE_KEY,
   subscribeSpatialHudPrefs,
+  type SpatialHudControlState,
+  type SpatialHudMiniBarControlAction,
 } from "../../spatial/model/spatialHudCatalog";
 import {
   loadMinibarButton,
@@ -46,6 +51,9 @@ const POPUP_WIDTH = 380;
 const PILL_WIDTH = 0;
 /** The pill's own width, px: minibar.rs's WIDTH less this page's padding. */
 const PILL_PX = 322;
+/** When Air Menu is open, the SAME single MiniBar expands its width cleanly to hold tiny Air-HUD utilities (zero 2nd bar!). */
+const AIR_HUD_PILL_PX = 420;
+const AIR_HUD_WINDOW_WIDTH = 428;
 /** The column's gap between what it holds (`gap-2`), px. */
 const GAP_PX = 8;
 /** How often the bar looks for agents at work outside Watchman. */
@@ -155,16 +163,30 @@ export function MiniBar() {
   const popups = useMemo(() => barPopups(status, answered, setAside), [status, answered, setAside]);
   const hasPopups = Boolean(popups.ask || popups.card || popups.replies.length > 0 || popups.more > 0);
 
-  // The window takes the size of what it holds, growing upward from the pill.
+  // While the transparent Air-HUD is open, the SINGLE 3D blob moves from this bar into
+  // the center of the Air Menu (never rendering two blobs at once) and THIS SAME BAR
+  // expands its length to host minimal Air-HUD utility controls (Pause, Customize, Close).
+  const [airHudOpen, setAirHudOpen] = useState<boolean>(() => isSpatialHudOpenCrossWindow());
+  const [airHudState, setAirHudState] = useState<SpatialHudControlState>({
+    paused: false,
+    customizeOpen: false,
+  });
+
+  // The window takes the size of what it holds, growing upward for popups and widening smoothly when Air Menu is open.
   useEffect(() => {
     const el = content.current;
     if (!el) return;
-    const fit = () => void fitBar(hasPopups ? POPUP_WIDTH : PILL_WIDTH, Math.ceil(el.offsetHeight)).catch(() => undefined);
+    const wantWidth = airHudOpen
+      ? Math.max(AIR_HUD_WINDOW_WIDTH, hasPopups ? POPUP_WIDTH : 0)
+      : hasPopups
+        ? POPUP_WIDTH
+        : PILL_WIDTH;
+    const fit = () => void fitBar(wantWidth, Math.ceil(el.offsetHeight)).catch(() => undefined);
     fit();
     const observer = new ResizeObserver(fit);
     observer.observe(el);
     return () => observer.disconnect();
-  }, [hasPopups]);
+  }, [airHudOpen, hasPopups]);
 
   const add = (id: string) => (prev: ReadonlySet<string>) => new Set(prev).add(id);
   const gestureOn = useSyncExternalStore(
@@ -172,13 +194,11 @@ export function MiniBar() {
     () => loadSpatialHudPrefs().gestureWakeEnabled,
     () => loadSpatialHudPrefs().gestureWakeEnabled,
   );
-  // While the transparent Air-HUD is open, the SINGLE 3D blob moves from this bar into
-  // the center of the Air Menu (never rendering two blobs at once), then returns on close.
-  const [airHudOpen, setAirHudOpen] = useState<boolean>(() => isSpatialHudOpenCrossWindow());
   useEffect(() => {
     let live = true;
     let unlistenOpen: (() => void) | null = null;
     let unlistenClosed: (() => void) | null = null;
+    let unlistenCtrlState: (() => void) | null = null;
     void listen<boolean>(SPATIAL_HUD_OPEN_STATE_EVENT, ({ payload }) => {
       if (live) setAirHudOpen(Boolean(payload));
     }).then(
@@ -186,9 +206,18 @@ export function MiniBar() {
       () => undefined,
     );
     void listen("spatial-hud:closed", () => {
-      if (live) setAirHudOpen(false);
+      if (live) {
+        setAirHudOpen(false);
+        setAirHudState({ paused: false, customizeOpen: false });
+      }
     }).then(
       (fn) => (live ? (unlistenClosed = fn) : fn()),
+      () => undefined,
+    );
+    void listen<SpatialHudControlState>(SPATIAL_HUD_CONTROL_STATE_EVENT, ({ payload }) => {
+      if (live && payload) setAirHudState(payload);
+    }).then(
+      (fn) => (live ? (unlistenCtrlState = fn) : fn()),
       () => undefined,
     );
     const onStorage = (ev: StorageEvent) => {
@@ -201,9 +230,17 @@ export function MiniBar() {
       live = false;
       unlistenOpen?.();
       unlistenClosed?.();
+      unlistenCtrlState?.();
       window.removeEventListener("storage", onStorage);
     };
   }, []);
+  const sendAirControl = (action: SpatialHudMiniBarControlAction) => {
+    if (action === "close") {
+      closeSpatialHud();
+      return;
+    }
+    void emit(SPATIAL_HUD_CONTROL_EVENT, action).catch(() => undefined);
+  };
   const label = barLabel(status, voice, outside);
   const busy = status.working + outside.length > 0 || (voice != null && voice.state !== "idle");
   return (
@@ -235,8 +272,8 @@ export function MiniBar() {
         />
       )}
       <div
-        style={{ width: PILL_PX }}
-        className="liquid-glass edge-light flex h-11 shrink-0 items-center gap-1 rounded-2xl pr-2 text-content"
+        style={{ width: airHudOpen ? AIR_HUD_PILL_PX : PILL_PX }}
+        className="liquid-glass edge-light flex h-11 shrink-0 items-center gap-1 rounded-2xl pr-2 text-content transition-[width] duration-200"
       >
         {buttons.grip ? (
           <div
@@ -316,6 +353,40 @@ export function MiniBar() {
           </svg>
         </button>
         {voice ? <BarVoiceControls voice={voice} /> : null}
+        {/* When Air Menu is open, the SAME MiniBar widens cleanly to hold minimal utility controls (no 2nd bar; Brief Me / 4 Corners are voice/gesture commands!). */}
+        {airHudOpen ? (
+          <div className="ml-0.5 flex shrink-0 items-center gap-0.5 border-l border-content/15 pl-1.5">
+            <button
+              type="button"
+              onClick={() => sendAirControl("toggle_pause")}
+              aria-label={airHudState.paused ? "Resume hand tracking" : "Pause hand tracking"}
+              title={airHudState.paused ? "Resume hand tracking" : "Pause hand tracking"}
+              className="grid size-7 shrink-0 place-items-center rounded-md text-content/70 hover:bg-content/10 hover:text-content"
+            >
+              {airHudState.paused ? <Play className="size-3.5" /> : <Pause className="size-3.5" />}
+            </button>
+            <button
+              type="button"
+              onClick={() => sendAirControl("toggle_customize")}
+              aria-label="Customize Air Menu apps"
+              title="Customize Air Menu apps & dwell speed"
+              className={`grid size-7 shrink-0 place-items-center rounded-md hover:bg-content/10 ${
+                airHudState.customizeOpen ? "bg-content/15 text-accent" : "text-content/70 hover:text-content"
+              }`}
+            >
+              <SlidersHorizontal className="size-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => sendAirControl("close")}
+              aria-label="Close Air Menu"
+              title="Close Air Menu (or Closed Fist ✊ / say 'Close')"
+              className="grid size-7 shrink-0 place-items-center rounded-md text-content/70 hover:bg-red-500/20 hover:text-red-400"
+            >
+              <X className="size-3.5" />
+            </button>
+          </div>
+        ) : null}
       </div>
     </div>
   );

@@ -14,7 +14,7 @@
  */
 
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { Maximize2, Minimize2, Pause, Play, SlidersHorizontal, X } from "../../../shared/ui/icons";
+import { emit, listen } from "@tauri-apps/api/event";
 import { appLog } from "../../../shared/appLog";
 import { listEmailItems } from "../../inbox/model/agentMailInbox";
 import type { InboxItem } from "../../inbox/model/githubTasks";
@@ -56,17 +56,18 @@ import {
   resolveSubActionsForTile,
   saveSpatialHudPrefs,
   setSpatialHudBanner,
+  SPATIAL_HUD_CONTROL_EVENT,
+  SPATIAL_HUD_CONTROL_STATE_EVENT,
   subscribeSpatialHudPrefs,
   subscribeSpatialHudUiState,
   type SpatialHudCommand,
+  type SpatialHudMiniBarControlAction,
   type SpatialSubAction,
   type SpatialTile,
 } from "../model/spatialHudCatalog";
 import {
   configureSpatialTourDeps,
   getSpatialTourState,
-  nextSpatialTourStep,
-  startSpatialVoiceTour,
   stopSpatialVoiceTour,
   subscribeSpatialTourState,
 } from "../model/spatialVoiceTour";
@@ -168,8 +169,6 @@ function SpatialGestureHudActive({
   const targetRefs = useRef(new Map<string, HTMLElement>());
 
   const [paused, setPaused] = useState(false);
-  const [fullscreen, setFullscreen] = useState(standalone);
-  const [showCameraPreview, setShowCameraPreview] = useState(false);
   const [customizeOpen, setCustomizeOpen] = useState(false);
   const [openCornerIds, setOpenCornerIds] = useState<string[]>([]);
   const [minimizedCornerIds, setMinimizedCornerIds] = useState<string[]>([]);
@@ -518,13 +517,27 @@ function SpatialGestureHudActive({
     return { handled: false };
   }, []);
 
-  // Register unified command handler so Voice ("yes", "no", "close", "minimize", "cancel") drives identical Air-HUD logic!
+  // Register unified command handler so Voice ("yes", "no", "close", "minimize", "cancel", "four corners", "clear corners") drives identical Air-HUD logic!
   useEffect(() => {
     return registerSpatialHudCommandHandler((cmd: SpatialHudCommand) => {
       if (cmd === "close") return handleSmartClose();
       if (cmd === "minimize_last") return handleMinimizeLastApp();
       if (cmd === "confirm_yes") return handleConfirmYes();
       if (cmd === "cycle_no") return handleCycleNo();
+      if (cmd === "dashboard_4corners") {
+        setCloseCycleIndex(null);
+        setMinimizedCornerIds([]);
+        setOpenCornerIds([...DEFAULT_DASHBOARD_IDS]);
+        setSpatialHudBanner("Opened 4-Corner Dashboard — say “Close” or “Brief me”");
+        return { handled: true, summary: "Opened 4-Corner Dashboard" };
+      }
+      if (cmd === "clear_corners") {
+        setCloseCycleIndex(null);
+        setOpenCornerIds([]);
+        openSpatialSubmenu(null);
+        setSpatialHudBanner("Cleared all corner windows");
+        return { handled: true, summary: "Cleared all corner windows" };
+      }
       if (cmd === "cancel_mode") {
         if (latestRef.current.closeCycleIndex !== null) {
           setCloseCycleIndex(null);
@@ -536,6 +549,29 @@ function SpatialGestureHudActive({
       return { handled: false };
     });
   }, [handleConfirmYes, handleCycleNo, handleMinimizeLastApp, handleSmartClose]);
+
+  // Listen to controls from Watchman's SINGLE expanded MiniBar (no second bar!)
+  useEffect(() => {
+    let disposed = false;
+    let unlisten: (() => void) | null = null;
+    void listen<SpatialHudMiniBarControlAction>(SPATIAL_HUD_CONTROL_EVENT, ({ payload }) => {
+      if (disposed) return;
+      if (payload === "toggle_pause") setPaused((p) => !p);
+      else if (payload === "toggle_customize") setCustomizeOpen((o) => !o);
+      else if (payload === "close") closeSpatialHud();
+    }).then(
+      (fn) => (disposed ? fn() : (unlisten = fn)),
+      () => undefined,
+    );
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
+  }, []);
+
+  useEffect(() => {
+    void emit(SPATIAL_HUD_CONTROL_STATE_EVENT, { paused, customizeOpen }).catch(() => undefined);
+  }, [customizeOpen, paused]);
 
   const triggerTargetById = useCallback(
     (targetId: string) => {
@@ -984,22 +1020,18 @@ function SpatialGestureHudActive({
       <div
         ref={containerRef}
         className={`relative overflow-hidden transition-all duration-300 ${
-          standalone || fullscreen
+          standalone
             ? "h-full w-full rounded-none bg-transparent"
             : "aspect-[16/10] max-h-[90vh] w-full max-w-[1200px] rounded-[26px] border border-white/15 bg-black/15 backdrop-blur-[2px]"
         }`}
       >
-        {/* Invisible live camera sensor feeding MediaPipe Hand Tracking (optional corner preview via 'Cam' toggle) */}
+        {/* Invisible live camera sensor feeding MediaPipe Hand + Head Tracking */}
         <video
           ref={videoRef}
           autoPlay
           playsInline
           muted
-          className={
-            showCameraPreview
-              ? "fixed bottom-16 left-5 z-30 h-[112px] w-[198px] -scale-x-100 rounded-2xl border border-white/25 object-cover shadow-2xl"
-              : "pointer-events-none fixed left-0 top-0 h-px w-px -scale-x-100 opacity-0"
-          }
+          className="pointer-events-none fixed left-0 top-0 h-px w-px -scale-x-100 opacity-0"
         />
 
         {/* Top-left telemetry badge (`1.00` / FPS / Delegate style from screenshot) */}
@@ -1473,137 +1505,9 @@ function SpatialGestureHudActive({
           </div>
         ) : null}
 
-        {/* Bottom Center Animated Listening / Spatial Wave (exact visual motif from screenshot!) */}
-        <div className="pointer-events-none absolute bottom-5 left-1/2 z-10 flex -translate-x-1/2 flex-col items-center gap-1.5">
-          <span className="text-[10px] font-semibold tracking-[0.26em] text-white/80 uppercase">
-            {paused ? "PAUSED" : cursor ? (pinching ? "PINCH CLICK" : "HAND TRACKING") : "LISTENING"}
-          </span>
-          <svg width="210" height="32" viewBox="0 0 210 32" className="opacity-85">
-            <path
-              d="M5 16 Q 45 4, 85 16 T 165 16 T 205 16"
-              fill="none"
-              stroke="rgba(165,180,252,0.85)"
-              strokeWidth="1.4"
-            />
-            <path
-              d="M5 16 Q 55 28, 105 16 T 205 16"
-              fill="none"
-              stroke="rgba(125,211,252,0.75)"
-              strokeWidth="1.2"
-            />
-          </svg>
-          <div className="flex items-center gap-1.5">
-            <span className={`h-0.5 w-5 rounded-full ${!activeSubmenuTile ? "bg-white/80" : "bg-white/30"}`} />
-            <span className={`h-0.5 w-5 rounded-full ${activeSubmenuTile ? "bg-white/80" : "bg-white/30"}`} />
-            <span className={`h-0.5 w-5 rounded-full ${cursor ? "bg-emerald-400/90" : "bg-white/30"}`} />
-          </div>
-        </div>
-
-        {/* Bottom-Right Floating Control Pill (exact pill layout from screenshot!) */}
-        <div className="absolute bottom-4 right-4 z-20 flex items-center gap-1 rounded-full border border-white/15 bg-black/65 px-2.5 py-1.5 text-white shadow-xl backdrop-blur-xl">
-          {tourActive ? (
-            <>
-              <button
-                type="button"
-                title="Move to next icon (or say 'pass')"
-                onClick={() => void nextSpatialTourStep()}
-                className="rounded-full bg-cyan-500/25 px-2.5 py-1 text-[12px] font-medium text-cyan-200 hover:bg-cyan-500/40"
-              >
-                Pass →
-              </button>
-              <button
-                type="button"
-                title="Stop voice briefing"
-                onClick={() => stopSpatialVoiceTour(true)}
-                className="rounded-full px-2 py-1 text-[11.5px] text-white/75 hover:bg-white/15"
-              >
-                Stop Tour
-              </button>
-            </>
-          ) : (
-            <button
-              type="button"
-              title="Guided Voice Briefing — moves icon-to-icon with sound (or say 'brief me')"
-              onClick={() => void startSpatialVoiceTour(prefs)}
-              className="rounded-full bg-indigo-500/30 px-2.5 py-1 text-[12px] font-medium text-indigo-100 hover:bg-indigo-500/45"
-            >
-              Brief Me
-            </button>
-          )}
-          <button
-            type="button"
-            title="Toggle all 4 Corner Windows (Projects · Email · X/BTC · Spotify)"
-            onClick={() => {
-              if (hasDockedWindows) {
-                setOpenCornerIds([]);
-                openSpatialSubmenu(null);
-              } else {
-                setOpenCornerIds([...DEFAULT_DASHBOARD_IDS]);
-              }
-            }}
-            className={`rounded-full px-2.5 py-1 text-[12px] font-medium transition-colors ${
-              hasDockedWindows ? "bg-white/25 text-white" : "text-white/80 hover:bg-white/15"
-            }`}
-          >
-            {hasDockedWindows ? `Clear (${openCornerTiles.length})` : "4 Corners"}
-          </button>
-          <button
-            type="button"
-            title={paused ? "Resume camera & hand tracking" : "Pause camera & hand tracking"}
-            onClick={() => setPaused((p) => !p)}
-            className="flex size-8 items-center justify-center rounded-full hover:bg-white/15"
-          >
-            {paused ? <Play className="size-4" /> : <Pause className="size-4" />}
-          </button>
-          <button
-            type="button"
-            title={showCameraPreview ? "Hide camera preview" : "Show small corner camera preview"}
-            onClick={() => setShowCameraPreview((v) => !v)}
-            className={`rounded-full px-2.5 py-1 text-[12px] font-medium transition-colors ${
-              showCameraPreview ? "bg-white/25 text-white" : "text-white/75 hover:bg-white/15"
-            }`}
-          >
-            Cam
-          </button>
-          <button
-            type="button"
-            title={prefs.soundEnabled ? "Mute chime" : "Enable chime"}
-            onClick={() => saveSpatialHudPrefs({ soundEnabled: !prefs.soundEnabled })}
-            className="rounded-full px-2.5 py-1 text-[12px] font-medium text-white/85 hover:bg-white/15"
-          >
-            {prefs.soundEnabled ? "Sound" : "Muted"}
-          </button>
-          <button
-            type="button"
-            title="Customize Air-HUD apps & dwell speed"
-            onClick={() => setCustomizeOpen((o) => !o)}
-            className={`flex size-8 items-center justify-center rounded-full hover:bg-white/15 ${
-              customizeOpen ? "bg-white/20" : ""
-            }`}
-          >
-            <SlidersHorizontal className="size-4" />
-          </button>
-          <button
-            type="button"
-            title={fullscreen ? "Exit fullscreen" : "Fullscreen"}
-            onClick={() => setFullscreen((f) => !f)}
-            className="flex size-8 items-center justify-center rounded-full hover:bg-white/15"
-          >
-            {fullscreen ? <Minimize2 className="size-4" /> : <Maximize2 className="size-4" />}
-          </button>
-          <button
-            type="button"
-            title="Close Air-HUD (Esc)"
-            onClick={closeSpatialHud}
-            className="flex size-8 items-center justify-center rounded-full text-white/80 hover:bg-red-500/30 hover:text-white"
-          >
-            <X className="size-4" />
-          </button>
-        </div>
-
-        {/* Inline Customize Drawer */}
+        {/* Inline Customize Drawer (toggled from Watchman's single expanded MiniBar — zero second bar!) */}
         {customizeOpen ? (
-          <div className="absolute bottom-16 right-4 z-30 w-[340px] max-h-[70%] overflow-y-auto rounded-2xl border border-white/15 bg-[#0D101B]/95 p-4 text-white shadow-2xl backdrop-blur-2xl">
+          <div className="absolute bottom-4 left-1/2 z-30 w-[340px] max-h-[70%] -translate-x-1/2 overflow-y-auto rounded-2xl border border-white/15 bg-[#0D101B]/95 p-4 text-white shadow-2xl backdrop-blur-2xl">
             <div className="mb-3 flex items-center justify-between">
               <div className="text-[13px] font-semibold">Customize Air-HUD Menu</div>
               <button

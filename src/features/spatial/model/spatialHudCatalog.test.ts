@@ -115,6 +115,8 @@ describe("Module 2 — Unified Spatial Air-Menu (Gesture + Voice + Sub-Menus)", 
       expect((await tryHandleSpatialHudVoice("next")).summary).toBe("handled:cycle_no");
       expect((await tryHandleSpatialHudVoice("yes")).summary).toBe("handled:confirm_yes");
       expect((await tryHandleSpatialHudVoice("minimize last app")).summary).toBe("handled:minimize_last");
+      expect((await tryHandleSpatialHudVoice("four corners")).summary).toBe("handled:dashboard_4corners");
+      expect((await tryHandleSpatialHudVoice("clear corners")).summary).toBe("handled:clear_corners");
       expect((await tryHandleSpatialHudVoice("cancel")).summary).toBe("handled:cancel_mode");
       expect(received).toEqual([
         "close",
@@ -122,6 +124,8 @@ describe("Module 2 — Unified Spatial Air-Menu (Gesture + Voice + Sub-Menus)", 
         "cycle_no",
         "confirm_yes",
         "minimize_last",
+        "dashboard_4corners",
+        "clear_corners",
         "cancel_mode",
       ]);
     } finally {

@@ -27,6 +27,7 @@ const VOICE_COMPANION_COMMANDS = [
   { phrase: "“Minimize” / “Minimize app”", action: "Tuck the last opened corner app into the dock (or hide Watchman onto the floating bar)" },
   { phrase: "“Option A” / “Option B” / “Option C”", action: "Pick a sub-menu item directly hands-free" },
   { phrase: "“Brief me” / “Pass” / “Read” / “Draft”", action: "Guided Voice Briefing across Projects, Emails, and live Bitcoin/X pulse" },
+  { phrase: "“Four corners” / “Clear corners”", action: "Open or clear all 4 corner dashboard windows by voice (no extra buttons)" },
 ] as const;
 
 export function SettingsGesturesPage() {

@@ -39,6 +39,10 @@ pub(crate) fn spatial_hud_open(app: AppHandle, window: WebviewWindow) -> Result<
     if let Some(existing) = app.get_webview_window(LABEL) {
         let _ = existing.show();
         let _ = existing.set_focus();
+        if let Some(bar) = app.get_webview_window(crate::minibar::LABEL) {
+            let _ = bar.set_always_on_top(true);
+            let _ = bar.show();
+        }
         let _ = app.emit("spatial-hud:open-state", true);
         return Ok(());
     }
@@ -63,8 +67,13 @@ pub(crate) fn spatial_hud_open(app: AppHandle, window: WebviewWindow) -> Result<
         None => (0, 0, 1440, 900, 1.0),
     };
 
+    // Reserve the bottom 82 logical px where Watchman's single floating MiniBar sits
+    // (24px gap + 52px bar height) so the MiniBar expands in place and is ALWAYS 100%
+    // unobstructed and clickable — zero second bar needed!
+    let bar_reserve_phys = (82.0 * scale).round() as u32;
+    let hud_phys_h = phys_h.saturating_sub(bar_reserve_phys).max(400);
     let logical_w = (phys_w as f64 / scale).max(800.0);
-    let logical_h = (phys_h as f64 / scale).max(520.0);
+    let logical_h = (hud_phys_h as f64 / scale).max(400.0);
 
     let hud = WebviewWindowBuilder::new(&app, LABEL, WebviewUrl::App("air-hud.html".into()))
         .title("Watchman Air Menu")
@@ -89,9 +98,13 @@ pub(crate) fn spatial_hud_open(app: AppHandle, window: WebviewWindow) -> Result<
     });
 
     let _ = hud.set_position(PhysicalPosition::new(pos_x, pos_y));
-    let _ = hud.set_size(PhysicalSize::new(phys_w, phys_h));
+    let _ = hud.set_size(PhysicalSize::new(phys_w, hud_phys_h));
     hud.show().map_err(|e| e.to_string())?;
     let _ = hud.set_focus();
+    if let Some(bar) = app.get_webview_window(crate::minibar::LABEL) {
+        let _ = bar.set_always_on_top(true);
+        let _ = bar.show();
+    }
     let _ = app.emit("spatial-hud:open-state", true);
     Ok(())
 }
