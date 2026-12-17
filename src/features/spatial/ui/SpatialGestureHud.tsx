@@ -190,12 +190,13 @@ function SpatialGestureHudActive({
   const [minimizedCornerIds, setMinimizedCornerIds] = useState<string[]>([]);
   const [closeCycleIndex, setCloseCycleIndex] = useState<number | null>(null);
   const [subCycleIndex, setSubCycleIndex] = useState(0);
-  const [headGestureBadge, setHeadGestureBadge] = useState<HeadGestureKind | null>(null);
+  const [, setHeadGestureBadge] = useState<HeadGestureKind | null>(null);
   const [zoomingTile, setZoomingTile] = useState<SpatialTile | null>(null);
   const [liveEmails, setLiveEmails] = useState<InboxItem[]>([]);
   const [liveBtc, setLiveBtc] = useState<{ usd: number; change24h: number } | null>(null);
   const [cameraError, setCameraError] = useState("");
-  const [fps, setFps] = useState(0);
+  const [, setFps] = useState(0);
+  void cameraError;
 
   // Sync voice-triggered sub-menus (`open x`, `open chat`, `projects`) straight into a docked corner slot
   // AND read aloud the available options asking in crisp Yes / No / Pass style!
@@ -232,7 +233,7 @@ function SpatialGestureHudActive({
   const [hoveredId, setHoveredId] = useState<string | null>(null);
   const [dwellProgress, setDwellProgress] = useState(0);
   const [pinching, setPinching] = useState(false);
-  const [gestureLabel, setGestureLabel] = useState<SpatialGestureKind>("None");
+  const [, setGestureLabel] = useState<SpatialGestureKind>("None");
   const [flashId, setFlashId] = useState<string | null>(null);
 
   // Custom tile form state
@@ -966,18 +967,12 @@ function SpatialGestureHudActive({
     }
   };
 
-  const statusPillText =
-    (tourActive && tourSpokenLine) ||
-    statusBanner ||
-    (activeSubmenuTile
-      ? `${activeSubmenuTile.label} — Point, pinch, or say Option A / B / C`
-      : trackerStatus === "downloading"
-        ? `Downloading MediaPipe Hand model (${trackerProgress}%)…`
-        : trackerStatus === "loading"
-          ? "Loading on-device MediaPipe Hand tracking…"
-          : trackerError
-            ? `Hand model error: ${trackerError.slice(0, 80)}`
-            : cameraError || "Point at any icon, pinch, or say “Brief me”, “Projects”, “X”");
+  void statusBanner;
+  void tourSpokenLine;
+  void trackerStatus;
+  void trackerDelegate;
+  void trackerProgress;
+  void trackerError;
 
   const ringCircumference = 2 * Math.PI * 19;
 
@@ -1085,62 +1080,7 @@ function SpatialGestureHudActive({
           className="pointer-events-none fixed left-0 top-0 h-px w-px -scale-x-100 opacity-0"
         />
 
-        {/* Top-left telemetry badge (`1.00` / FPS / Delegate style from screenshot) */}
-        <div className="pointer-events-none absolute left-4 top-4 flex items-center gap-2">
-          <span className="rounded-md bg-black/45 px-2 py-0.5 font-mono text-[11px] font-medium text-white/80 backdrop-blur-md">
-            {trackerStatus === "ready" ? `${fps || 20} fps · ${trackerDelegate ?? "CPU"}` : "AIR HUD"}
-          </span>
-          {gestureLabel !== "None" ? (
-            <span className="rounded-md bg-indigo-500/30 px-2 py-0.5 text-[11px] font-medium text-indigo-100 backdrop-blur-md">
-              {gestureLabel.replace("_", " ")}
-            </span>
-          ) : null}
-          {headGestureBadge ? (
-            <span
-              className={`rounded-md px-2 py-0.5 text-[11px] font-semibold backdrop-blur-md ${
-                headGestureBadge === "Nod_Yes"
-                  ? "bg-emerald-500/35 text-emerald-100"
-                  : "bg-amber-500/35 text-amber-100"
-              }`}
-            >
-              {headGestureBadge === "Nod_Yes" ? "↕️ Nod Yes" : "↔️ Shake No"}
-            </span>
-          ) : null}
-        </div>
-
-        {/* Top Center Floating Frosted Notification / Active Menu Pill (exact screenshot style) */}
-        <div className="pointer-events-none absolute left-1/2 top-5 z-20 w-[min(560px,74%)] -translate-x-1/2">
-          <div className="flex items-center justify-between gap-3 rounded-2xl border border-white/15 bg-black/65 px-4 py-2.5 text-white shadow-2xl backdrop-blur-xl">
-            <div className="flex min-w-0 items-center gap-3">
-              <div
-                className="flex size-8 shrink-0 items-center justify-center rounded-lg text-white shadow-inner"
-                style={{
-                  background: activeSubmenuTile
-                    ? activeSubmenuTile.bg
-                    : "linear-gradient(135deg, #6366F1, #8B5CF6)",
-                  color: activeSubmenuTile?.fg ?? "#FFFFFF",
-                }}
-              >
-                {activeSubmenuTile ? (
-                  <div className="scale-75">
-                    <SpatialTileGlyph tile={activeSubmenuTile} />
-                  </div>
-                ) : (
-                  <span className="text-[12px] font-bold">U</span>
-                )}
-              </div>
-              <div className="min-w-0">
-                <div className="truncate text-[12px] font-semibold tracking-tight text-white">
-                  {activeSubmenuTile ? `${activeSubmenuTile.label} Menu` : "Watchman Spatial Air-Menu"}
-                </div>
-                <div className="truncate text-[11.5px] text-white/75">{statusPillText}</div>
-              </div>
-            </div>
-            <span className="shrink-0 text-[11px] text-white/45">
-              {activeSubmenuTile ? "← Back" : "Voice + Hand"}
-            </span>
-          </div>
-        </div>
+        {/* Clean transparent desktop Air Menu — no top bar, no second bottom bar! */}
 
         {/* Orbit Signature Center Zoom Morph Overlay (Frame 13 -> 15) */}
         {zoomingTile ? (
