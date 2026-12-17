@@ -175,13 +175,11 @@ function handleStandbyWake(match: WakeWordMatch): void {
   // minimize Watchman onto the bar, and open the transparent desktop Air Menu!
   if (isMinimizeAppVoicePhrase(rem)) {
     appLog("voice.minimize_app_standby", rem);
-    target.openFromWake("");
     closeSpatialHud();
     if (!isWebClient()) void goToBar().catch(() => undefined);
     return;
   }
   if (isSpatialTourStartPhrase(rem) || isSpatialHudOpenVoicePhrase(rem)) {
-    target.openFromWake("");
     openSpatialHud(null);
     if (isSpatialTourStartPhrase(rem) && !isWebClient()) {
       window.setTimeout(() => {

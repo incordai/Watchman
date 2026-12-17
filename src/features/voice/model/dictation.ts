@@ -60,25 +60,50 @@ export const openMicrophone: OpenCapture = async (onSamples) => {
     } catch {
       ctx = new AudioContext();
     }
-    // iOS opens a context suspended when it was not made inside the tap
-    // itself, and the microphone prompt above is an await away from the tap.
-    if (ctx.state === "suspended") await ctx.resume();
+    // On macOS WKWebView / iOS, `AudioContext.resume()` without a direct mouse click
+    // (e.g. wake-word or hand gesture trigger) can hang indefinitely if awaited blindly.
+    // Race with a 500 ms timeout and attach auto-resume hooks so the mic NEVER deadlocks!
+    if (ctx.state === "suspended") {
+      await Promise.race([
+        ctx.resume().catch(() => undefined),
+        new Promise<void>((r) => setTimeout(r, 500)),
+      ]);
+    }
     await ctx.audioWorklet.addModule(WORKLET_URL);
     const node = new AudioWorkletNode(ctx, "watchman-mic");
     const rate = ctx.sampleRate;
+    let loggedFirstFrame = false;
     node.port.onmessage = (event) => {
+      if (!loggedFirstFrame) {
+        loggedFirstFrame = true;
+        appLog("voice.mic_first_frame", `rate=${rate} state=${ctx?.state ?? "unknown"}`);
+      }
       const samples = event.data as Float32Array;
       onSamples(rate === MODEL_RATE ? samples : resampleTo16k(samples, rate));
     };
     ctx.createMediaStreamSource(stream).connect(node);
+    appLog("voice.mic_ready", `rate=${rate} state=${ctx.state}`);
   } catch (reason) {
     stream.getTracks().forEach((track) => track.stop());
     void ctx?.close();
     throw reason;
   }
   const opened = ctx;
+  const retryResume = () => {
+    if (opened.state === "suspended") {
+      void opened.resume().catch(() => undefined);
+    }
+  };
+  if (typeof window !== "undefined") {
+    window.addEventListener("pointerdown", retryResume, { passive: true });
+    window.addEventListener("keydown", retryResume, { passive: true });
+  }
   return {
     stop() {
+      if (typeof window !== "undefined") {
+        window.removeEventListener("pointerdown", retryResume);
+        window.removeEventListener("keydown", retryResume);
+      }
       // The tracks MUST stop: a stream left open keeps the microphone light on.
       stream.getTracks().forEach((track) => track.stop());
       void opened.close();

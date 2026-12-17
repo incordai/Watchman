@@ -35,7 +35,8 @@ import {
   subscribeSpatialHudOpenOrPrefs,
 } from "./spatialHudCatalog";
 
-const WAKE_INTERVAL_MS = 150; // ~6.5 FPS crisp standby (< 3% CPU on Apple Silicon)
+const WAKE_IDLE_INTERVAL_MS = 380; // ~2.6 FPS ultra-low-CPU idle standby (keeps Mac well below inmem 40% CPU threshold!)
+const WAKE_ACTIVE_INTERVAL_MS = 150; // ~6.5 FPS responsive cadence ONLY while a hand is actually seen
 const WAKE_HOLD_MS = 320; // Hold Open Palm / Pointing for 320 ms to summon Air Menu
 const MINIMIZE_HOLD_MS = 520; // Hold Closed Fist for 520 ms while full app visible to minimize to bar
 const WAKE_COOLDOWN_MS = 2_000;
@@ -86,8 +87,8 @@ export function mountSpatialGestureWake(): () => void {
     document.body.appendChild(video);
 
     const canvas = document.createElement("canvas");
-    canvas.width = 320;
-    canvas.height = 180;
+    canvas.width = 256;
+    canvas.height = 144;
     const ctx = canvas.getContext("2d", { willReadFrequently: true });
 
     const cleanup = () => {
@@ -152,6 +153,7 @@ export function mountSpatialGestureWake(): () => void {
         }
 
         const now = performance.now();
+        let handSeen = false;
         if (video.readyState >= 2 && video.videoWidth > 0 && now - lastActionAt >= WAKE_COOLDOWN_MS) {
           try {
             ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
@@ -160,6 +162,7 @@ export function mountSpatialGestureWake(): () => void {
             const res = landmarker!.detectForVideo(canvas, ts);
             const lm = res.landmarks?.[0] ?? null;
             if (lm && lm.length >= 21) {
+              handSeen = true;
               const g = classifyHandGesture(lm, false);
               if (g === "Open_Palm" || g === "Pointing" || g === "Two_Fingers") {
                 wakeMisses = 0;
@@ -208,10 +211,10 @@ export function mountSpatialGestureWake(): () => void {
           }
         }
 
-        timer = window.setTimeout(step, WAKE_INTERVAL_MS);
+        timer = window.setTimeout(step, handSeen ? WAKE_ACTIVE_INTERVAL_MS : WAKE_IDLE_INTERVAL_MS);
       };
 
-      timer = window.setTimeout(step, WAKE_INTERVAL_MS);
+      timer = window.setTimeout(step, WAKE_IDLE_INTERVAL_MS);
     })();
   };
 

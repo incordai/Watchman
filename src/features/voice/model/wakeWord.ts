@@ -20,8 +20,12 @@ import { likeness, normalisePhrase } from "./voiceCommands";
 import { appLog } from "../../../shared/appLog";
 import {
   isMinimizeAppVoicePhrase,
+  isSpatialHudOpen,
   isSpatialHudOpenVoicePhrase,
+  SPATIAL_HUD_VOICE_EVENT,
 } from "../../spatial/model/spatialHudCatalog";
+import { emit } from "@tauri-apps/api/event";
+import { isWebClient } from "../../../platform/web/mode";
 import { isSpatialTourStartPhrase } from "../../spatial/model/spatialVoiceTour";
 
 export const DEFAULT_ASSISTANT_NAME = "Uma";
@@ -671,13 +675,24 @@ export class WakeWordListener {
         // Release standby mic BEFORE Hands-Free opens its own capture to avoid double-mic contention.
         this.stop();
         this.opts.onWake(match);
+      } else if (isSpatialHudOpen() && !isWebClient() && text.trim().length >= 2) {
+        // Air Menu is already open while WakeWordListener is in standby: forward the spoken
+        // command ("brief me", "pass", "read", "draft", "projects", "x", "close menu") straight
+        // into the floating Air Menu without killing standby listening!
+        appLog("voice", `spatial active standby command ${JSON.stringify(text.slice(0, 60))}`);
+        if (isSpatialTourStartPhrase(text)) {
+          void emit(SPATIAL_HUD_VOICE_EVENT, { startTour: true }).catch(() => undefined);
+        } else {
+          void emit(SPATIAL_HUD_VOICE_EVENT, { text }).catch(() => undefined);
+        }
       } else if (
         isSpatialHudOpenVoicePhrase(text) ||
         isSpatialTourStartPhrase(text) ||
         isMinimizeAppVoicePhrase(text)
       ) {
+        // Keep the live standby microphone running uninterrupted so Air Menu voice commands
+        // ("brief me", "pass", "read", "draft", "close menu", "hey uma") keep working immediately!
         appLog("voice", `spatial standby phrase matched ${JSON.stringify(text.slice(0, 60))}`);
-        this.stop();
         this.opts.onWake({
           matched: true,
           mode: "standby",
