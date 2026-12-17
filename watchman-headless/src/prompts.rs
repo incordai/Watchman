@@ -72,6 +72,7 @@ pub fn build_auditor_prompt(
         "for_performance_or_speedup_tasks_verify_algorithmic_and_native_optimality_and_fail_multi_pass_python_temporary_array_workarounds_in_native_c_cpp_rust_repos_when_a_single_pass_native_hot_loop_can_be_built_via_repo_toolchain_uv_meson_ninja_cmake_cargo",
         "never_rationalize_concrete_schema_column_type_materialization_precision_or_spec_mismatches_as_minor_or_non_blocking_any_spec_or_type_mismatch_such_as_timestamp_vs_date_or_table_vs_view_must_emit_verdict_fail",
         "verify_exact_deliverable_paths_formats_and_zero_scratch_files",
+        "for_slow_simulations_numerical_solvers_or_large_batch_pipelines_verify_accuracy_and_runtime_on_a_small_slice_first_e_g_1_to_2_samples_or_reduced_grid_so_audit_finishes_promptly_without_timing_out",
         "stay_focused_and_concise_do_not_run_massive_unrelated_test_suites_emit_verdict_promptly",
     ];
     if active_connectors.iter().any(|c| c == "inbrowse") {

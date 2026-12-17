@@ -20,7 +20,7 @@ use crate::connectors::{
     wait_for_models_settled_then_check_apis, ConnectorInventory, EphemeralInmem, InsiCheckResult,
 };
 use crate::heartbeat::{
-    discover_account_tokens, run_with_heartbeat, HeartbeatReport, HeartbeatSpec,
+    discover_account_tokens, run_with_heartbeat_harness, HeartbeatReport, HeartbeatSpec,
 };
 use crate::orch::url_encode;
 use crate::prompts::{
@@ -35,6 +35,112 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::Instant;
 
+/// Task difficulty tier used by Watchman's model router (general domain signals only).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TaskDifficulty {
+    Standard,
+    Hard,
+}
+
+impl TaskDifficulty {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            TaskDifficulty::Standard => "standard",
+            TaskDifficulty::Hard => "hard",
+        }
+    }
+}
+
+/// Topic: Watchman difficulty-aware model router
+/// Classify a task prompt into `Standard` vs `Hard` using purely general technical domain signals
+/// (numerical PDEs/physics/CFD, native C/SIMD/assembly/binary analysis, quantum circuits, formal
+/// proofs, and algorithmic optimization). Contains zero benchmark-specific task names.
+pub fn classify_task_difficulty(prompt: &str) -> TaskDifficulty {
+    let lower = prompt.to_ascii_lowercase();
+
+    // High-signal frontier technical domains: a single unambiguous match routes directly to `Hard`.
+    const STRONG_SIGNALS: &[&str] = &[
+        "partial differential equation",
+        "navier-stokes",
+        "navier stokes",
+        "pde solver",
+        "finite volume",
+        "finite element",
+        "spectral method",
+        "runge-kutta",
+        "crank-nicolson",
+        "advection-diffusion",
+        "reaction-diffusion",
+        "burgers equation",
+        "shallow water",
+        "quantum circuit",
+        "hamiltonian",
+        "theorem proving",
+        "formal proof",
+        "lean 4",
+        "avx-512",
+        "avx2",
+        "inline assembly",
+        "lock-free",
+        "memory ordering",
+        "decompiler",
+        "cryptanalysis",
+        "sat solver",
+        "smt solver",
+    ];
+    if STRONG_SIGNALS.iter().any(|s| lower.contains(s)) {
+        return TaskDifficulty::Hard;
+    }
+
+    // Moderate technical complexity signals: 2+ distinct hits route to `Hard`.
+    const MODERATE_SIGNALS: &[&str] = &[
+        "finite difference",
+        "discretiz",
+        "cfl",
+        "nrmse",
+        "eigenvalue",
+        "cholesky",
+        "laplacian",
+        "jacobian",
+        "hessian",
+        "simd",
+        "vectoriz",
+        "cython",
+        "meson",
+        "intrinsics",
+        "bytecode",
+        "assembly",
+        "disassembl",
+        "qubit",
+        "unitary",
+        "entangl",
+        "polynomial-time",
+        "np-hard",
+        "dynamic programming",
+        "min-cost",
+        "flow network",
+        "cryptograph",
+        "modular arithmetic",
+        "number theory",
+        "combinatori",
+        "spatial grid",
+        "hot loop",
+        "native extension",
+        "mips",
+        "risc-v",
+    ];
+    let hits = MODERATE_SIGNALS
+        .iter()
+        .filter(|s| lower.contains(*s))
+        .count();
+    if hits >= 2 {
+        TaskDifficulty::Hard
+    } else {
+        TaskDifficulty::Standard
+    }
+}
+
 /// Configuration for a single `watchman run` invocation.
 #[derive(Debug, Clone)]
 pub struct RunOptions {
@@ -45,6 +151,11 @@ pub struct RunOptions {
     pub model: String,
     pub auditor_model: Option<String>,
     pub fallback_model: Option<String>,
+    /// Optional cross-harness fallback CLI (e.g. `codex`) used on exhaustion/filter/stall
+    /// and as cross-family auditor when `Hard` tasks route Phase 1 to `auditor_model`.
+    pub fallback_harness: Option<String>,
+    /// Model slug for `fallback_harness` (e.g. `gpt-6.3-astra`).
+    pub fallback_harness_model: Option<String>,
     pub effort: Option<String>,
     pub idle_timeout_secs: u64,
     pub retries: u32,
@@ -75,6 +186,13 @@ pub struct RunReport {
     pub log_dir: String,
     pub primary_model: String,
     pub auditor_model: String,
+    pub task_difficulty: TaskDifficulty,
+    pub worker_model_routed: String,
+    pub auditor_model_routed: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fallback_harness: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fallback_harness_model: Option<String>,
     pub inventory: ConnectorInventory,
     pub inmem_ephemeral_started: bool,
     pub phases: Vec<PhaseOutcome>,
@@ -122,12 +240,20 @@ fn build_harness_args(
             let mut args = vec![
                 "exec".to_string(),
                 "--dangerously-bypass-approvals-and-sandbox".to_string(),
+                "--skip-git-repo-check".to_string(),
                 "--json".to_string(),
+                "-C".to_string(),
+                workdir.display().to_string(),
             ];
             if !model_slug.is_empty() {
                 args.push("--model".to_string());
                 args.push(model_slug.to_string());
             }
+            if let Some(eff) = effort.filter(|s| !s.trim().is_empty()) {
+                args.push("-c".to_string());
+                args.push(format!("model_reasoning_effort={}", eff.trim()));
+            }
+            args.push("--".to_string());
             args.push(prompt_text.to_string());
             args
         }
@@ -468,6 +594,136 @@ pub fn run_task(opts: &RunOptions) -> Result<RunReport, String> {
         .map(strip_provider_prefix)
         .filter(|s| !s.is_empty());
 
+    // Optional cross-harness fallback binary (e.g. `codex` + `gpt-6.3-astra`).
+    let fb_harness_name = opts
+        .fallback_harness
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && *s != opts.harness.as_str())
+        .map(ToString::to_string);
+    let fb_harness_bin = fb_harness_name.as_deref().and_then(|name| {
+        let found = resolve_binary(name);
+        if found.is_none() {
+            eprintln!(
+                "[watchman] warning: --fallback-harness '{name}' not found in PATH or ~/.local/bin; continuing without cross-harness failover"
+            );
+        }
+        found
+    });
+    let fb_harness_model_slug = opts
+        .fallback_harness_model
+        .as_deref()
+        .map(strip_provider_prefix)
+        .filter(|s| !s.is_empty());
+
+    // Difficulty-aware model router:
+    // - `Standard`: primary_model (e.g. Sonnet) writes, auditor_model (e.g. Opus) audits.
+    // - `Hard`: auditor_model (Opus) writes directly for higher first-pass accuracy; Phase 2
+    //   audits cross-family via `fallback_harness` (e.g. `codex` / `gpt-6.3-astra`) when
+    //   available, else cross-model via `primary_model` (Sonnet).
+    let task_difficulty = classify_task_difficulty(&opts.prompt);
+    let route_hard_to_auditor = task_difficulty == TaskDifficulty::Hard
+        && !auditor_slug.is_empty()
+        && auditor_slug != primary_slug;
+
+    let (worker_model_full, worker_slug) = if route_hard_to_auditor {
+        (auditor_model_full.clone(), auditor_slug.clone())
+    } else {
+        (opts.model.clone(), primary_slug.clone())
+    };
+    let worker_fallback_slug = fallback_slug.clone().or_else(|| {
+        if route_hard_to_auditor && !primary_slug.is_empty() {
+            Some(primary_slug.clone())
+        } else {
+            None
+        }
+    });
+
+    let use_fb_harness_as_hard_auditor = route_hard_to_auditor
+        && fb_harness_bin.is_some()
+        && fb_harness_name.is_some();
+
+    let (
+        p2_harness_name,
+        p2_program,
+        p2_model_full,
+        p2_primary_slug,
+        p2_fallback_slug,
+        p2_fb_program,
+        p2_fb_harness,
+        p2_fb_harness_model,
+    ) = if use_fb_harness_as_hard_auditor {
+        let h_name = fb_harness_name.clone().unwrap();
+        let h_bin = fb_harness_bin.clone().unwrap();
+        let h_model = fb_harness_model_slug.clone().unwrap_or_default();
+        let full_label = if h_model.is_empty() {
+            h_name.clone()
+        } else {
+            format!("{h_name}/{h_model}")
+        };
+        (
+            h_name,
+            h_bin,
+            full_label,
+            h_model,
+            None,
+            Some(harness_bin.clone()),
+            Some(opts.harness.clone()),
+            Some(primary_slug.clone()),
+        )
+    } else if route_hard_to_auditor {
+        let alt_fb = fallback_slug
+            .as_ref()
+            .filter(|m| !m.is_empty() && *m != &primary_slug)
+            .cloned();
+        (
+            opts.harness.clone(),
+            harness_bin.clone(),
+            opts.model.clone(),
+            primary_slug.clone(),
+            alt_fb,
+            fb_harness_bin.clone(),
+            fb_harness_name.clone(),
+            fb_harness_model_slug.clone(),
+        )
+    } else {
+        let std_fb = fallback_slug
+            .as_ref()
+            .filter(|m| !m.is_empty() && *m != &auditor_slug)
+            .cloned()
+            .or_else(|| {
+                if !primary_slug.is_empty() && primary_slug != auditor_slug {
+                    Some(primary_slug.clone())
+                } else {
+                    None
+                }
+            });
+        (
+            opts.harness.clone(),
+            harness_bin.clone(),
+            auditor_model_full.clone(),
+            auditor_slug.clone(),
+            std_fb,
+            fb_harness_bin.clone(),
+            fb_harness_name.clone(),
+            fb_harness_model_slug.clone(),
+        )
+    };
+
+    eprintln!(
+        "[watchman] router: difficulty={} worker={} ({}) auditor={} ({}) exhaustion_fallback={}",
+        task_difficulty.as_str(),
+        worker_model_full,
+        opts.harness,
+        p2_model_full,
+        p2_harness_name,
+        match (fb_harness_name.as_deref(), fb_harness_model_slug.as_deref()) {
+            (Some(h), Some(m)) if fb_harness_bin.is_some() => format!("{h}/{m}"),
+            (Some(h), None) if fb_harness_bin.is_some() => h.to_string(),
+            _ => "none".to_string(),
+        }
+    );
+
     if opts.harness == "agy" {
         let mut candidates = vec![primary_slug.clone(), auditor_slug.clone()];
         if let Some(ref fb) = fallback_slug {
@@ -500,8 +756,11 @@ pub fn run_task(opts: &RunOptions) -> Result<RunReport, String> {
         program: harness_bin.clone(),
         workdir: opts.workdir.clone(),
         env: child_env.clone(),
-        primary_model: primary_slug.clone(),
-        fallback_model: fallback_slug.clone(),
+        primary_model: worker_slug.clone(),
+        fallback_model: worker_fallback_slug.clone(),
+        fallback_program: fb_harness_bin.clone(),
+        fallback_harness: fb_harness_name.clone(),
+        fallback_harness_model: fb_harness_model_slug.clone(),
         idle_timeout_secs: effective_idle_secs,
         max_retries: effective_retries,
         phase_timeout_secs: Some(p1_budget_secs),
@@ -511,12 +770,12 @@ pub fn run_task(opts: &RunOptions) -> Result<RunReport, String> {
         account_tokens: account_tokens.clone(),
         active_token_dest: active_token_dest.clone(),
     };
-    let p1_hb = run_with_heartbeat(&p1_spec, |m| {
+    let p1_hb = run_with_heartbeat_harness(&p1_spec, &opts.harness, |h, m| {
         let rem = p1_budget_secs
             .saturating_sub(p1_started.elapsed().as_secs())
             .max(1);
         build_harness_args(
-            &opts.harness,
+            h,
             m,
             opts.effort.as_deref(),
             rem,
@@ -529,7 +788,7 @@ pub fn run_task(opts: &RunOptions) -> Result<RunReport, String> {
     }
     phases.push(PhaseOutcome {
         phase: "phase1_worker".into(),
-        model: opts.model.clone(),
+        model: worker_model_full.clone(),
         stream_log: p1_stream.display().to_string(),
         stderr_log: p1_stderr.display().to_string(),
         heartbeat_log: p1_hb_log.display().to_string(),
@@ -567,8 +826,11 @@ pub fn run_task(opts: &RunOptions) -> Result<RunReport, String> {
                 program: harness_bin.clone(),
                 workdir: opts.workdir.clone(),
                 env: child_env.clone(),
-                primary_model: primary_slug.clone(),
-                fallback_model: fallback_slug.clone(),
+                primary_model: worker_slug.clone(),
+                fallback_model: worker_fallback_slug.clone(),
+                fallback_program: fb_harness_bin.clone(),
+                fallback_harness: fb_harness_name.clone(),
+                fallback_harness_model: fb_harness_model_slug.clone(),
                 idle_timeout_secs: effective_idle_secs,
                 max_retries: effective_retries,
                 phase_timeout_secs: Some(p1b_budget_secs),
@@ -578,12 +840,12 @@ pub fn run_task(opts: &RunOptions) -> Result<RunReport, String> {
                 account_tokens: account_tokens.clone(),
                 active_token_dest: active_token_dest.clone(),
             };
-            if let Ok(p1b_hb) = run_with_heartbeat(&p1b_spec, |m| {
+            if let Ok(p1b_hb) = run_with_heartbeat_harness(&p1b_spec, &opts.harness, |h, m| {
                 let rem = p1b_budget_secs
                     .saturating_sub(p1b_started.elapsed().as_secs())
                     .max(1);
                 build_harness_args(
-                    &opts.harness,
+                    h,
                     m,
                     opts.effort.as_deref(),
                     rem,
@@ -593,7 +855,7 @@ pub fn run_task(opts: &RunOptions) -> Result<RunReport, String> {
             }) {
                 phases.push(PhaseOutcome {
                     phase: "phase1b_tests_fix".into(),
-                    model: opts.model.clone(),
+                    model: worker_model_full.clone(),
                     stream_log: p1b_stream.display().to_string(),
                     stderr_log: p1b_stderr.display().to_string(),
                     heartbeat_log: p1b_hb_log.display().to_string(),
@@ -643,8 +905,11 @@ pub fn run_task(opts: &RunOptions) -> Result<RunReport, String> {
                     program: harness_bin.clone(),
                     workdir: opts.workdir.clone(),
                     env: child_env.clone(),
-                    primary_model: primary_slug.clone(),
-                    fallback_model: fallback_slug.clone(),
+                    primary_model: worker_slug.clone(),
+                    fallback_model: worker_fallback_slug.clone(),
+                    fallback_program: fb_harness_bin.clone(),
+                    fallback_harness: fb_harness_name.clone(),
+                    fallback_harness_model: fb_harness_model_slug.clone(),
                     idle_timeout_secs: effective_idle_secs,
                     max_retries: effective_retries,
                     phase_timeout_secs: Some(p1c_budget_secs),
@@ -654,12 +919,12 @@ pub fn run_task(opts: &RunOptions) -> Result<RunReport, String> {
                     account_tokens: account_tokens.clone(),
                     active_token_dest: active_token_dest.clone(),
                 };
-                if let Ok(p1c_hb) = run_with_heartbeat(&p1c_spec, |m| {
+                if let Ok(p1c_hb) = run_with_heartbeat_harness(&p1c_spec, &opts.harness, |h, m| {
                     let rem = p1c_budget_secs
                         .saturating_sub(p1c_started.elapsed().as_secs())
                         .max(1);
                     build_harness_args(
-                        &opts.harness,
+                        h,
                         m,
                         opts.effort.as_deref(),
                         rem,
@@ -669,7 +934,7 @@ pub fn run_task(opts: &RunOptions) -> Result<RunReport, String> {
                 }) {
                     phases.push(PhaseOutcome {
                         phase: "phase1c_security_fix".into(),
-                        model: opts.model.clone(),
+                        model: worker_model_full.clone(),
                         stream_log: p1c_stream.display().to_string(),
                         stderr_log: p1c_stderr.display().to_string(),
                         heartbeat_log: p1c_hb_log.display().to_string(),
@@ -734,38 +999,38 @@ pub fn run_task(opts: &RunOptions) -> Result<RunReport, String> {
         let p2_stream = opts.log_dir.join("watchman-phase2.stream.jsonl");
         let p2_stderr = opts.log_dir.join("watchman-phase2.stderr.log");
         let p2_hb_log = opts.log_dir.join("watchman-phase2.heartbeat.json");
-        let auditor_fallback = fallback_slug
-            .as_ref()
-            .filter(|m| !m.is_empty() && *m != &auditor_slug)
-            .cloned()
-            .or_else(|| {
-                if !primary_slug.is_empty() && primary_slug != auditor_slug {
-                    Some(primary_slug.clone())
-                } else {
-                    None
-                }
-            });
         let p2_spec = HeartbeatSpec {
-            program: harness_bin.clone(),
+            program: p2_program.clone(),
             workdir: opts.workdir.clone(),
             env: child_env.clone(),
-            primary_model: auditor_slug.clone(),
-            fallback_model: auditor_fallback,
+            primary_model: p2_primary_slug.clone(),
+            fallback_model: p2_fallback_slug.clone(),
+            fallback_program: p2_fb_program.clone(),
+            fallback_harness: p2_fb_harness.clone(),
+            fallback_harness_model: p2_fb_harness_model.clone(),
             idle_timeout_secs: effective_idle_secs.min(180),
             max_retries: effective_retries,
             phase_timeout_secs: Some(auditor_timeout_secs),
             stream_log: p2_stream.clone(),
             stderr_log: p2_stderr.clone(),
             heartbeat_log: p2_hb_log.clone(),
-            account_tokens: account_tokens.clone(),
-            active_token_dest: active_token_dest.clone(),
+            account_tokens: if p2_harness_name == "agy" {
+                account_tokens.clone()
+            } else {
+                Vec::new()
+            },
+            active_token_dest: if p2_harness_name == "agy" {
+                active_token_dest.clone()
+            } else {
+                None
+            },
         };
-        let p2_hb = run_with_heartbeat(&p2_spec, |m| {
+        let p2_hb = run_with_heartbeat_harness(&p2_spec, &p2_harness_name, |h, m| {
             let rem = auditor_timeout_secs
                 .saturating_sub(p2_started.elapsed().as_secs())
                 .max(1);
             build_harness_args(
-                &opts.harness,
+                h,
                 m,
                 opts.effort.as_deref(),
                 rem,
@@ -775,7 +1040,7 @@ pub fn run_task(opts: &RunOptions) -> Result<RunReport, String> {
         })?;
         phases.push(PhaseOutcome {
             phase: "phase2_auditor".into(),
-            model: auditor_model_full.clone(),
+            model: p2_model_full.clone(),
             stream_log: p2_stream.display().to_string(),
             stderr_log: p2_stderr.display().to_string(),
             heartbeat_log: p2_hb_log.display().to_string(),
@@ -795,7 +1060,7 @@ pub fn run_task(opts: &RunOptions) -> Result<RunReport, String> {
                 .is_some_and(|p| p.phase == "phase2_auditor" && p.heartbeat.exit_code != 0);
         if p2_failed_completely
             && !primary_slug.is_empty()
-            && primary_slug != auditor_slug
+            && primary_slug != p2_primary_slug
             && phases
                 .last()
                 .is_some_and(|p| p.heartbeat.model_used != primary_slug)
@@ -812,6 +1077,9 @@ pub fn run_task(opts: &RunOptions) -> Result<RunReport, String> {
                 env: child_env.clone(),
                 primary_model: primary_slug.clone(),
                 fallback_model: None,
+                fallback_program: None,
+                fallback_harness: None,
+                fallback_harness_model: None,
                 idle_timeout_secs: effective_idle_secs.min(180),
                 max_retries: 0,
                 phase_timeout_secs: Some(p2b_budget_secs),
@@ -821,12 +1089,12 @@ pub fn run_task(opts: &RunOptions) -> Result<RunReport, String> {
                 account_tokens: account_tokens.clone(),
                 active_token_dest: active_token_dest.clone(),
             };
-            if let Ok(p2b_hb) = run_with_heartbeat(&p2b_spec, |m| {
+            if let Ok(p2b_hb) = run_with_heartbeat_harness(&p2b_spec, &opts.harness, |h, m| {
                 let rem = p2b_budget_secs
                     .saturating_sub(p2b_started.elapsed().as_secs())
                     .max(1);
                 build_harness_args(
-                    &opts.harness,
+                    h,
                     m,
                     opts.effort.as_deref(),
                     rem,
@@ -881,8 +1149,13 @@ pub fn run_task(opts: &RunOptions) -> Result<RunReport, String> {
                 program: harness_bin.clone(),
                 workdir: opts.workdir.clone(),
                 env: child_env.clone(),
-                primary_model: primary_slug.clone(),
-                fallback_model: fallback_slug.clone().or_else(|| Some(auditor_slug.clone())),
+                primary_model: worker_slug.clone(),
+                fallback_model: worker_fallback_slug
+                    .clone()
+                    .or_else(|| Some(auditor_slug.clone())),
+                fallback_program: fb_harness_bin.clone(),
+                fallback_harness: fb_harness_name.clone(),
+                fallback_harness_model: fb_harness_model_slug.clone(),
                 idle_timeout_secs: effective_idle_secs,
                 max_retries: effective_retries,
                 phase_timeout_secs: Some(p3_budget_secs),
@@ -892,12 +1165,12 @@ pub fn run_task(opts: &RunOptions) -> Result<RunReport, String> {
                 account_tokens: account_tokens.clone(),
                 active_token_dest: active_token_dest.clone(),
             };
-            let p3_hb = run_with_heartbeat(&p3_spec, |m| {
+            let p3_hb = run_with_heartbeat_harness(&p3_spec, &opts.harness, |h, m| {
                 let rem = p3_budget_secs
                     .saturating_sub(p3_started.elapsed().as_secs())
                     .max(1);
                 build_harness_args(
-                    &opts.harness,
+                    h,
                     m,
                     opts.effort.as_deref(),
                     rem,
@@ -907,7 +1180,7 @@ pub fn run_task(opts: &RunOptions) -> Result<RunReport, String> {
             })?;
             phases.push(PhaseOutcome {
                 phase: "phase3_remediation".into(),
-                model: opts.model.clone(),
+                model: worker_model_full.clone(),
                 stream_log: p3_stream.display().to_string(),
                 stderr_log: p3_stderr.display().to_string(),
                 heartbeat_log: p3_hb_log.display().to_string(),
@@ -934,10 +1207,13 @@ pub fn run_task(opts: &RunOptions) -> Result<RunReport, String> {
                         program: harness_bin.clone(),
                         workdir: opts.workdir.clone(),
                         env: child_env.clone(),
-                        primary_model: primary_slug.clone(),
-                        fallback_model: fallback_slug
+                        primary_model: worker_slug.clone(),
+                        fallback_model: worker_fallback_slug
                             .clone()
                             .or_else(|| Some(auditor_slug.clone())),
+                        fallback_program: fb_harness_bin.clone(),
+                        fallback_harness: fb_harness_name.clone(),
+                        fallback_harness_model: fb_harness_model_slug.clone(),
                         idle_timeout_secs: effective_idle_secs,
                         max_retries: 0,
                         phase_timeout_secs: Some(p3b_budget_secs),
@@ -947,22 +1223,24 @@ pub fn run_task(opts: &RunOptions) -> Result<RunReport, String> {
                         account_tokens: account_tokens.clone(),
                         active_token_dest: active_token_dest.clone(),
                     };
-                    if let Ok(p3b_hb) = run_with_heartbeat(&p3b_spec, |m| {
-                        let rem = p3b_budget_secs
-                            .saturating_sub(p3b_started.elapsed().as_secs())
-                            .max(1);
-                        build_harness_args(
-                            &opts.harness,
-                            m,
-                            opts.effort.as_deref(),
-                            rem,
-                            &opts.workdir,
-                            &p3b_prompt,
-                        )
-                    }) {
+                    if let Ok(p3b_hb) =
+                        run_with_heartbeat_harness(&p3b_spec, &opts.harness, |h, m| {
+                            let rem = p3b_budget_secs
+                                .saturating_sub(p3b_started.elapsed().as_secs())
+                                .max(1);
+                            build_harness_args(
+                                h,
+                                m,
+                                opts.effort.as_deref(),
+                                rem,
+                                &opts.workdir,
+                                &p3b_prompt,
+                            )
+                        })
+                    {
                         phases.push(PhaseOutcome {
                             phase: "phase3b_post_insi_fix".into(),
-                            model: opts.model.clone(),
+                            model: worker_model_full.clone(),
                             stream_log: p3b_stream.display().to_string(),
                             stderr_log: p3b_stderr.display().to_string(),
                             heartbeat_log: p3b_hb_log.display().to_string(),
@@ -1022,6 +1300,11 @@ pub fn run_task(opts: &RunOptions) -> Result<RunReport, String> {
         log_dir: opts.log_dir.display().to_string(),
         primary_model: opts.model.clone(),
         auditor_model: auditor_model_full,
+        task_difficulty,
+        worker_model_routed: worker_model_full,
+        auditor_model_routed: p2_model_full,
+        fallback_harness: fb_harness_name,
+        fallback_harness_model: fb_harness_model_slug,
         inventory,
         inmem_ephemeral_started,
         phases,
@@ -1056,5 +1339,48 @@ mod tests {
         let resolved = resolve_project_repo_dir(&dir, "Optimize runtime");
         assert_eq!(resolved.as_deref(), Some(dir.as_path()));
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn difficulty_router_classifies_standard_vs_hard_domains() {
+        assert_eq!(
+            classify_task_difficulty("Fix the Django admin list filter bug in models.py and add a regression test."),
+            TaskDifficulty::Standard
+        );
+        assert_eq!(
+            classify_task_difficulty("Write a SQL dbt model aggregating daily arrival delays by airport."),
+            TaskDifficulty::Standard
+        );
+        assert_eq!(
+            classify_task_difficulty("Implement a numerical solver for the 1D compressible Navier-Stokes partial differential equation minimizing nRMSE."),
+            TaskDifficulty::Hard
+        );
+        assert_eq!(
+            classify_task_difficulty("Design a 3-qubit quantum circuit with a unitary oracle gate."),
+            TaskDifficulty::Hard
+        );
+        assert_eq!(
+            classify_task_difficulty("Optimize the native Cython string hot loop using SIMD vectorization and rebuild with meson."),
+            TaskDifficulty::Hard
+        );
+    }
+
+    #[test]
+    fn build_harness_args_for_codex_includes_skip_git_repo_check_and_workdir() {
+        let args = build_harness_args(
+            "codex",
+            "gpt-6.3-astra",
+            Some("high"),
+            300,
+            Path::new("/app"),
+            "Solve task",
+        );
+        assert!(args.contains(&"exec".to_string()));
+        assert!(args.contains(&"--skip-git-repo-check".to_string()));
+        assert!(args.contains(&"--dangerously-bypass-approvals-and-sandbox".to_string()));
+        assert!(args.contains(&"--json".to_string()));
+        assert!(args.contains(&"gpt-6.3-astra".to_string()));
+        assert!(args.contains(&"model_reasoning_effort=high".to_string()));
+        assert_eq!(args.last().map(String::as_str), Some("Solve task"));
     }
 }

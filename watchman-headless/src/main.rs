@@ -65,6 +65,8 @@ fn print_help() {
            --model <MODEL>              Primary coding model (default: google/gemini-4-hydrogen)\n  \
            --auditor-model <MODEL>      Independent auditor model (default: same as --model)\n  \
            --fallback-model <MODEL>     Fallback model on heartbeat stall\n  \
+           --fallback-harness <NAME>    Cross-harness failover CLI on exhaustion/filter (e.g. codex)\n  \
+           --fallback-harness-model <M> Model slug for --fallback-harness (e.g. gpt-6.3-astra)\n  \
            --effort <LEVEL>             Reasoning effort: low | medium | high | max\n  \
            --idle-timeout <SECS>        Activity heartbeat idle timeout in seconds (default: 300)\n  \
            --retries <N>                Heartbeat stall retries (default: 1)\n  \
@@ -194,6 +196,8 @@ fn cmd_run(args: &[String]) -> ExitCode {
     let mut model = "google/gemini-4-hydrogen".to_string();
     let mut auditor_model: Option<String> = None;
     let mut fallback_model: Option<String> = None;
+    let mut fallback_harness: Option<String> = None;
+    let mut fallback_harness_model: Option<String> = None;
     let mut effort: Option<String> = None;
     let mut idle_timeout_secs: u64 = 300;
     let mut retries: u32 = 1;
@@ -222,6 +226,10 @@ fn cmd_run(args: &[String]) -> ExitCode {
             "--model" | "-m" => next(&mut i, flag).map(|v| model = v),
             "--auditor-model" => next(&mut i, flag).map(|v| auditor_model = Some(v)),
             "--fallback-model" => next(&mut i, flag).map(|v| fallback_model = Some(v)),
+            "--fallback-harness" => next(&mut i, flag).map(|v| fallback_harness = Some(v)),
+            "--fallback-harness-model" => {
+                next(&mut i, flag).map(|v| fallback_harness_model = Some(v))
+            }
             "--effort" => next(&mut i, flag).map(|v| effort = Some(v)),
             "--idle-timeout" => next(&mut i, flag).and_then(|v| {
                 v.parse::<u64>()
@@ -303,6 +311,8 @@ fn cmd_run(args: &[String]) -> ExitCode {
         model,
         auditor_model,
         fallback_model,
+        fallback_harness,
+        fallback_harness_model,
         effort,
         idle_timeout_secs,
         retries,
@@ -646,7 +656,7 @@ fn main() -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::connectors::parse_insi_json;
-    use super::heartbeat::{run_with_heartbeat, HeartbeatSpec};
+    use super::heartbeat::{run_with_heartbeat, run_with_heartbeat_harness, HeartbeatSpec};
     use super::prompts::{extract_audit_verdict, extract_text_from_stream};
     use super::runner::strip_provider_prefix;
     use std::collections::BTreeMap;
@@ -770,6 +780,9 @@ mod tests {
             env: BTreeMap::new(),
             primary_model: "gemini-4-hydrogen".to_string(),
             fallback_model: Some("gemini-4-carbon".to_string()),
+            fallback_program: None,
+            fallback_harness: None,
+            fallback_harness_model: None,
             idle_timeout_secs: 10,
             max_retries: 1,
             phase_timeout_secs: None,
@@ -803,6 +816,9 @@ mod tests {
             env: BTreeMap::new(),
             primary_model: "primary-model".to_string(),
             fallback_model: Some("fallback-model".to_string()),
+            fallback_program: None,
+            fallback_harness: None,
+            fallback_harness_model: None,
             idle_timeout_secs: 1,
             max_retries: 1,
             phase_timeout_secs: None,
@@ -859,6 +875,9 @@ mod tests {
             env: BTreeMap::new(),
             primary_model: "primary-model".to_string(),
             fallback_model: Some("fallback-model".to_string()),
+            fallback_program: None,
+            fallback_harness: None,
+            fallback_harness_model: None,
             idle_timeout_secs: 2,
             max_retries: 0,
             phase_timeout_secs: None,
@@ -905,6 +924,9 @@ mod tests {
             env: BTreeMap::new(),
             primary_model: "gemini-4-carbon".to_string(),
             fallback_model: Some("gemini-4-hydrogen".to_string()),
+            fallback_program: None,
+            fallback_harness: None,
+            fallback_harness_model: None,
             idle_timeout_secs: 5,
             max_retries: 1,
             phase_timeout_secs: None,
@@ -944,6 +966,9 @@ mod tests {
             env: BTreeMap::new(),
             primary_model: "gemini-4-carbon".to_string(),
             fallback_model: Some("gemini-4-hydrogen".to_string()),
+            fallback_program: None,
+            fallback_harness: None,
+            fallback_harness_model: None,
             idle_timeout_secs: 5,
             max_retries: 1,
             phase_timeout_secs: None,
@@ -1008,6 +1033,9 @@ mod tests {
             env: BTreeMap::new(),
             primary_model: "gemini-4-carbon".to_string(),
             fallback_model: Some("gemini-4-hydrogen".to_string()),
+            fallback_program: None,
+            fallback_harness: None,
+            fallback_harness_model: None,
             idle_timeout_secs: 10,
             max_retries: 1,
             phase_timeout_secs: Some(30),
@@ -1053,6 +1081,9 @@ mod tests {
             env: BTreeMap::new(),
             primary_model: "gemini-4-carbon".to_string(),
             fallback_model: Some("gemini-4-hydrogen".to_string()),
+            fallback_program: None,
+            fallback_harness: None,
+            fallback_harness_model: None,
             idle_timeout_secs: 15,
             max_retries: 3,
             phase_timeout_secs: Some(2),
@@ -1099,6 +1130,9 @@ mod tests {
             env: BTreeMap::new(),
             primary_model: "gemini-4-carbon".to_string(),
             fallback_model: Some("gemini-4-hydrogen".to_string()),
+            fallback_program: None,
+            fallback_harness: None,
+            fallback_harness_model: None,
             idle_timeout_secs: 10,
             max_retries: 1,
             phase_timeout_secs: Some(30),
@@ -1141,6 +1175,9 @@ mod tests {
             env: BTreeMap::new(),
             primary_model: "gemini-4-carbon".to_string(),
             fallback_model: Some("gemini-4-hydrogen".to_string()),
+            fallback_program: None,
+            fallback_harness: None,
+            fallback_harness_model: None,
             idle_timeout_secs: 10,
             max_retries: 1,
             phase_timeout_secs: Some(30),
@@ -1210,6 +1247,9 @@ mod tests {
             env: BTreeMap::new(),
             primary_model: "claude-opus-5-5-high".to_string(),
             fallback_model: Some("gemini-4-hydrogen".to_string()),
+            fallback_program: None,
+            fallback_harness: None,
+            fallback_harness_model: None,
             idle_timeout_secs: 10,
             max_retries: 1,
             phase_timeout_secs: Some(30),
@@ -1254,5 +1294,76 @@ mod tests {
         );
         assert!(report.fallback_triggered);
         assert_eq!(report.model_used, "gemini-4-hydrogen");
+    }
+
+    #[test]
+    fn heartbeat_fails_over_to_fallback_harness_codex_on_exhaustion() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let mut tokens = Vec::new();
+        for idx in 0..2 {
+            let dir = tmp.path().join(format!("0{idx}_acct"));
+            std::fs::create_dir_all(&dir).unwrap();
+            let tok = dir.join("antigravity-oauth-token");
+            std::fs::write(&tok, format!("TOK_{idx}")).unwrap();
+            tokens.push(tok);
+        }
+        let active = tmp.path().join("active-token");
+        #[cfg(windows)]
+        let prog = PathBuf::from("cmd");
+        #[cfg(not(windows))]
+        let prog = PathBuf::from("sh");
+
+        let spec = HeartbeatSpec {
+            program: prog.clone(),
+            workdir: tmp.path().to_path_buf(),
+            env: BTreeMap::new(),
+            primary_model: "claude-sonnet-5-5-high".to_string(),
+            fallback_model: Some("gemini-4-hydrogen".to_string()),
+            fallback_program: Some(prog),
+            fallback_harness: Some("codex".to_string()),
+            fallback_harness_model: Some("gpt-6.3-astra".to_string()),
+            idle_timeout_secs: 10,
+            max_retries: 1,
+            phase_timeout_secs: Some(30),
+            stream_log: tmp.path().join("xh_out.jsonl"),
+            stderr_log: tmp.path().join("xh_err.log"),
+            heartbeat_log: tmp.path().join("xh_hb.json"),
+            account_tokens: tokens,
+            active_token_dest: Some(active),
+        };
+
+        let report = run_with_heartbeat_harness(&spec, "agy", |harness, model| {
+            #[cfg(windows)]
+            {
+                if harness == "codex" {
+                    vec!["/C".into(), format!("echo ok-from-{harness}-{model}")]
+                } else {
+                    vec![
+                        "/C".into(),
+                        "echo error: RESOURCE_EXHAUSTED 429 quota exceeded 1>&2 & exit /b 1".into(),
+                    ]
+                }
+            }
+            #[cfg(not(windows))]
+            {
+                if harness == "codex" {
+                    vec!["-c".into(), format!("echo ok-from-{harness}-{model}")]
+                } else {
+                    vec![
+                        "-c".into(),
+                        "echo 'error: RESOURCE_EXHAUSTED 429 quota exceeded' >&2; exit 1".into(),
+                    ]
+                }
+            }
+        })
+        .expect("cross-harness failover");
+
+        assert_eq!(report.exit_code, 0);
+        assert_eq!(report.attempts, 3);
+        assert_eq!(report.account_switches, 1);
+        assert!(report.fallback_triggered);
+        assert_eq!(report.harness_used.as_deref(), Some("codex"));
+        assert_eq!(report.model_used, "gpt-6.3-astra");
+        assert_eq!(report.account_used.as_deref(), Some("harness:codex"));
     }
 }

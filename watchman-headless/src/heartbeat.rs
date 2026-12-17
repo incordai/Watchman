@@ -29,6 +29,13 @@ pub struct HeartbeatSpec {
     pub env: BTreeMap<String, String>,
     pub primary_model: String,
     pub fallback_model: Option<String>,
+    /// Optional cross-harness fallback binary (e.g. `codex`) used when the primary harness
+    /// exhausts quota/accounts, hits content safety filters, or persistently stalls.
+    pub fallback_program: Option<PathBuf>,
+    /// Logical harness name for `fallback_program` (e.g. `"codex"`).
+    pub fallback_harness: Option<String>,
+    /// Model slug passed to `fallback_program` (e.g. `"gpt-6.3-astra"`).
+    pub fallback_harness_model: Option<String>,
     pub idle_timeout_secs: u64,
     pub max_retries: u32,
     /// Optional hard wall-clock deadline (seconds) shared across ALL attempts of this phase.
@@ -49,6 +56,8 @@ pub struct HeartbeatReport {
     pub attempts: u32,
     pub stalls: u32,
     pub model_used: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub harness_used: Option<String>,
     pub fallback_triggered: bool,
     pub account_switches: u32,
     pub account_used: Option<String>,
@@ -209,11 +218,19 @@ fn classify_failure(attempt_stderr: &[u8], stream_path: &Path) -> FailureClass {
         || combined.contains("unauthenticated")
         || combined.contains("usage limit")
         || combined.contains("quota exceeded")
+        || combined.contains("quota exhausted")
+        || combined.contains("insufficient_quota")
+        || combined.contains("credits exhausted")
+        || combined.contains("too many requests")
         || combined.contains("rate limit")
         || combined.contains("rate_limit")
         || combined.contains("invalid_grant")
+        || combined.contains("token expired")
+        || combined.contains("authentication failed")
         || combined.contains("http 429")
         || combined.contains("status 429")
+        || combined.contains("http 401")
+        || combined.contains("status 401")
         || stderr_lower.contains("quota")
         || stderr_lower.contains("429")
     {
@@ -444,6 +461,20 @@ pub fn run_with_heartbeat<F>(spec: &HeartbeatSpec, build_args: F) -> Result<Hear
 where
     F: Fn(&str) -> Vec<String>,
 {
+    run_with_heartbeat_harness(spec, "", |_harness, model| build_args(model))
+}
+
+/// Execute a command built by `build_args(harness_name, model_slug)` with native activity-aware
+/// stall recovery, multi-account rotation, fallback-model escalation, and optional cross-harness
+/// failover (e.g. `agy` exhausted -> `codex`).
+pub fn run_with_heartbeat_harness<F>(
+    spec: &HeartbeatSpec,
+    primary_harness: &str,
+    build_args: F,
+) -> Result<HeartbeatReport, String>
+where
+    F: Fn(&str, &str) -> Vec<String>,
+{
     let started = Instant::now();
     let idle_ms = spec.idle_timeout_secs.max(1) * 1000;
     let phase_timeout_ms = spec.phase_timeout_secs.map(|s| s.max(1) * 1000);
@@ -462,14 +493,28 @@ where
     let mut account_idx: usize = 0;
     let mut account_switches: u32 = 0;
     let mut attempt: u32 = 0;
+    let mut active_program = spec.program.clone();
+    let mut active_harness = primary_harness.to_string();
     let mut model_used = spec.primary_model.clone();
     let mut fallback_triggered = false;
+    let mut switched_to_fallback_harness = false;
 
-    // Strictly cap total attempts to `1 + max_retries` across ALL failure modes
+    let has_fallback_harness = spec.fallback_program.is_some()
+        && spec
+            .fallback_harness
+            .as_deref()
+            .is_some_and(|s| !s.trim().is_empty());
+
+    // Strictly cap primary-harness attempts to `1 + max_retries` across ALL failure modes
     // (stalls, quota/auth, model errors, timeouts, transient errors).
-    // Default `max_retries = 1` => strictly at most 2 total attempts, never multiplied
-    // by `account_tokens.len()`.
-    let max_total_attempts: u32 = spec.max_retries.saturating_add(1);
+    // When a cross-harness fallback binary (e.g. `codex`) is configured, reserve +1 dedicated
+    // rescue attempt if the primary harness exhausts quota/accounts, hits content filters, or stalls.
+    let primary_max_attempts: u32 = spec.max_retries.saturating_add(1);
+    let hard_max_attempts: u32 = if has_fallback_harness {
+        primary_max_attempts.saturating_add(1)
+    } else {
+        primary_max_attempts
+    };
 
     // Ensure primary account (index 0, e.g. Shinee) is active before attempt 1.
     if let (Some(first_tok), Some(dest)) = (
@@ -479,11 +524,21 @@ where
         let _ = activate_token(first_tok, dest);
     }
 
+    let harness_label = |h: &str| -> Option<String> {
+        let trimmed = h.trim();
+        if trimmed.is_empty() {
+            None
+        } else {
+            Some(trimmed.to_string())
+        }
+    };
+
     let mut last_report = HeartbeatReport {
         exit_code: -1,
         attempts: 0,
         stalls: 0,
         model_used: model_used.clone(),
+        harness_used: harness_label(&active_harness),
         fallback_triggered: false,
         account_switches: 0,
         account_used: spec
@@ -496,7 +551,7 @@ where
         timed_out: false,
     };
 
-    while attempt < max_total_attempts {
+    while attempt < hard_max_attempts {
         if let Some(limit_ms) = phase_timeout_ms {
             if started.elapsed().as_millis() as u64 >= limit_ms {
                 last_report.timed_out = true;
@@ -510,8 +565,8 @@ where
 
         attempt += 1;
         let attempt_started = Instant::now();
-        let args = build_args(&model_used);
-        let mut cmd = Command::new(&spec.program);
+        let args = build_args(&active_harness, &model_used);
+        let mut cmd = Command::new(&active_program);
         cmd.args(&args)
             .current_dir(&spec.workdir)
             .envs(&spec.env)
@@ -522,7 +577,7 @@ where
         let mut child = cmd.spawn().map_err(|e| {
             format!(
                 "failed to spawn {} (attempt {attempt}): {e}",
-                spec.program.display()
+                active_program.display()
             )
         })?;
 
@@ -543,14 +598,22 @@ where
                 .append(true)
                 .open(&spec.stderr_log)
                 .map_err(|e| format!("open stderr log {}: {e}", spec.stderr_log.display()))?;
-            let acct = spec
-                .account_tokens
-                .get(account_idx)
-                .map(|p| account_label_from_token(p))
-                .unwrap_or_else(|| "default".to_string());
+            let acct = if switched_to_fallback_harness {
+                active_harness.clone()
+            } else {
+                spec.account_tokens
+                    .get(account_idx)
+                    .map(|p| account_label_from_token(p))
+                    .unwrap_or_else(|| "default".to_string())
+            };
+            let display_max = if switched_to_fallback_harness {
+                hard_max_attempts
+            } else {
+                primary_max_attempts
+            };
             let _ = writeln!(
                 f,
-                "\n--- [watchman attempt {attempt}/{max_total_attempts} model={model_used} account={acct}] ---"
+                "\n--- [watchman attempt {attempt}/{display_max} harness={active_harness} model={model_used} account={acct}] ---"
             );
             f
         };
@@ -669,16 +732,20 @@ where
         let attempt_elapsed_secs = attempt_started.elapsed().as_secs();
         let total_stdout = bytes_out.load(Ordering::Relaxed);
         let total_stderr = bytes_err.load(Ordering::Relaxed);
-        let account_used = spec
-            .account_tokens
-            .get(account_idx)
-            .map(|p| account_label_from_token(p));
+        let account_used = if switched_to_fallback_harness {
+            Some(format!("harness:{active_harness}"))
+        } else {
+            spec.account_tokens
+                .get(account_idx)
+                .map(|p| account_label_from_token(p))
+        };
 
         let report = HeartbeatReport {
             exit_code,
             attempts: attempt,
             stalls,
             model_used: model_used.clone(),
+            harness_used: harness_label(&active_harness),
             fallback_triggered,
             account_switches,
             account_used,
@@ -692,21 +759,71 @@ where
         }
         last_report = report.clone();
 
-        if exit_code == 0 || phase_timed_out || attempt >= max_total_attempts {
+        if exit_code == 0 || phase_timed_out || attempt >= hard_max_attempts {
             return Ok(report);
         }
 
-        // Case 1: Genuine stall timeout (124) -> retry & escalate to fallback_model (bounded by max_total_attempts).
+        let switch_to_fallback_harness =
+            |reason: &str,
+             active_program: &mut PathBuf,
+             active_harness: &mut String,
+             model_used: &mut String,
+             fallback_triggered: &mut bool,
+             switched: &mut bool|
+             -> bool {
+                if *switched {
+                    return false;
+                }
+                let (Some(prog), Some(fb_h)) = (
+                    spec.fallback_program.as_ref(),
+                    spec.fallback_harness
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty()),
+                ) else {
+                    return false;
+                };
+                *active_program = prog.clone();
+                *active_harness = fb_h.to_string();
+                *model_used = spec
+                    .fallback_harness_model
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or("")
+                    .to_string();
+                *fallback_triggered = true;
+                *switched = true;
+                eprintln!(
+                    "[watchman] cross-harness failover ({reason}): switching to harness='{active_harness}' model='{model_used}'"
+                );
+                true
+            };
+
+        // Case 1: Genuine stall timeout (124) -> retry & escalate to fallback_model, or cross-harness rescue.
         if stalled_this_attempt {
-            if let Some(fb) = spec
-                .fallback_model
-                .as_deref()
-                .filter(|s| !s.is_empty() && *s != model_used)
-            {
-                model_used = fb.to_string();
-                fallback_triggered = true;
+            if !switched_to_fallback_harness && attempt < primary_max_attempts {
+                if let Some(fb) = spec
+                    .fallback_model
+                    .as_deref()
+                    .filter(|s| !s.is_empty() && *s != model_used)
+                {
+                    model_used = fb.to_string();
+                    fallback_triggered = true;
+                }
+                continue;
             }
-            continue;
+            if switch_to_fallback_harness(
+                "stall_timeout",
+                &mut active_program,
+                &mut active_harness,
+                &mut model_used,
+                &mut fallback_triggered,
+                &mut switched_to_fallback_harness,
+            ) {
+                continue;
+            }
+            return Ok(report);
         }
 
         // Case 2: Non-zero failure -> classify error from THIS attempt's stderr / stream error tail.
@@ -715,10 +832,37 @@ where
             .map(|g| g.clone())
             .unwrap_or_default();
         let class = classify_failure(&captured_stderr, &spec.stream_log);
+
+        // If we already ran the fallback harness, or reached primary_max_attempts, only cross-harness
+        // rescue on retryable provider errors is permitted (never on FailureClass::Other).
+        if attempt >= primary_max_attempts {
+            if matches!(
+                class,
+                FailureClass::QuotaOrAuth
+                    | FailureClass::ModelOrEffort
+                    | FailureClass::ContentFilter
+                    | FailureClass::Timeout
+                    | FailureClass::Transient
+            ) && switch_to_fallback_harness(
+                &format!("{class:?}"),
+                &mut active_program,
+                &mut active_harness,
+                &mut model_used,
+                &mut fallback_triggered,
+                &mut switched_to_fallback_harness,
+            ) {
+                continue;
+            }
+            return Ok(report);
+        }
+
         let escalate_fallback = |model_used: &mut String,
                                  fallback_triggered: &mut bool,
                                  account_idx: &mut usize|
          -> bool {
+            if switched_to_fallback_harness {
+                return false;
+            }
             if let Some(fb) = spec
                 .fallback_model
                 .as_deref()
@@ -742,6 +886,9 @@ where
             false
         };
         let rotate_account = |account_idx: &mut usize, account_switches: &mut u32| -> bool {
+            if switched_to_fallback_harness {
+                return false;
+            }
             if let Some(dest) = spec.active_token_dest.as_deref() {
                 if *account_idx + 1 < spec.account_tokens.len() {
                     *account_idx += 1;
@@ -761,9 +908,19 @@ where
         match class {
             // Never rotate OAuth accounts on print-timeout / deadline_exceeded or provider
             // content-safety-filter refusals — escalate directly to fallback_model (cross-vendor
-            // when configured) or stop cleanly.
+            // when configured), or cross-harness fallback (`codex`), or stop cleanly.
             FailureClass::Timeout | FailureClass::ContentFilter => {
                 if escalate_fallback(&mut model_used, &mut fallback_triggered, &mut account_idx) {
+                    continue;
+                }
+                if switch_to_fallback_harness(
+                    &format!("{class:?}"),
+                    &mut active_program,
+                    &mut active_harness,
+                    &mut model_used,
+                    &mut fallback_triggered,
+                    &mut switched_to_fallback_harness,
+                ) {
                     continue;
                 }
                 return Ok(report);
@@ -779,10 +936,20 @@ where
                 {
                     continue;
                 }
+                if switch_to_fallback_harness(
+                    "Transient",
+                    &mut active_program,
+                    &mut active_harness,
+                    &mut model_used,
+                    &mut fallback_triggered,
+                    &mut switched_to_fallback_harness,
+                ) {
+                    continue;
+                }
                 return Ok(report);
             }
             // Quota/auth or fast model availability errors: rotate to next account (bounded by
-            // `max_total_attempts`), or escalate to `fallback_model`.
+            // `primary_max_attempts`), or escalate to `fallback_model`, or switch to `fallback_harness`.
             FailureClass::QuotaOrAuth | FailureClass::ModelOrEffort => {
                 if attempt_elapsed_secs < 30
                     && rotate_account(&mut account_idx, &mut account_switches)
@@ -790,6 +957,16 @@ where
                     continue;
                 }
                 if escalate_fallback(&mut model_used, &mut fallback_triggered, &mut account_idx) {
+                    continue;
+                }
+                if switch_to_fallback_harness(
+                    &format!("{class:?}"),
+                    &mut active_program,
+                    &mut active_harness,
+                    &mut model_used,
+                    &mut fallback_triggered,
+                    &mut switched_to_fallback_harness,
+                ) {
                     continue;
                 }
                 return Ok(report);
