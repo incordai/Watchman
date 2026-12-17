@@ -4,18 +4,20 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
 /**
- * Topic: Module 2 — Always-Ready Gesture Wake & Minimize Sensor (Zero-Button Activation)
+ * Topic: Module 2 — Strict 1-Gesture-1-Task Standby Sensor (Zero-Loop Activation)
  *
- * Runs quietly at low cadence (~6.5 FPS on a crisp 320×180 offscreen canvas) when
- * Hand Gestures are enabled and the Air Menu is closed:
- *   - Raising an Open Palm (or Pointing) for ~320 ms automatically pops open the
- *     transparent desktop Spatial Air-HUD over your screen (and auto-minimizes Watchman
- *     onto the floating bar) — ZERO button clicks required!
- *   - Holding a Closed Fist for ~520 ms while the full Watchman app is visible smoothly
- *     minimizes Watchman onto the floating bar (`goToBar()`)!
+ * Runs quietly at ultra-low cadence (~2.6 FPS on a tiny 256×144 canvas so Mac stays
+ * well below `inmem`'s 40% CPU threshold!) when Hand Gestures are enabled and the
+ * Air Menu is closed.
  *
- * Automatically yields the camera the instant the Air-HUD opens (zero double-camera
- * contention) and resumes standby immediately when the Air-HUD closes or full app opens.
+ * STRICT 1 GESTURE = 1 TASK (zero overloading, zero guessing):
+ *   - 🖐️ Open_Palm (all 5 fingers clearly open, held 600 ms) → ONLY opens Air Menu
+ *   - ✊ Closed_Fist (held 700 ms while full Watchman app is visible) → ONLY minimizes app to bar
+ *
+ * ANTI-LOOP RESET:
+ *   - After any trigger or after Air Menu closes, your hand MUST leave the frame
+ *     (no hand seen for >= 1.2 s) AND a 4.0 s cooldown must pass before standby can
+ *     trigger again — preventing the menu from endlessly re-opening while your hand lowers!
  */
 
 import { listen } from "@tauri-apps/api/event";
@@ -35,26 +37,23 @@ import {
   subscribeSpatialHudOpenOrPrefs,
 } from "./spatialHudCatalog";
 
-const WAKE_IDLE_INTERVAL_MS = 380; // ~2.6 FPS ultra-low-CPU idle standby (keeps Mac well below inmem 40% CPU threshold!)
-const WAKE_ACTIVE_INTERVAL_MS = 150; // ~6.5 FPS responsive cadence ONLY while a hand is actually seen
-const WAKE_HOLD_MS = 320; // Hold Open Palm / Pointing for 320 ms to summon Air Menu
-const MINIMIZE_HOLD_MS = 520; // Hold Closed Fist for 520 ms while full app visible to minimize to bar
-const WAKE_COOLDOWN_MS = 2_000;
-const MAX_MISSED_FRAMES = 2; // Tolerate up to 2 transient frame drops without resetting hold!
+const WAKE_IDLE_INTERVAL_MS = 380; // ~2.6 FPS ultra-low-CPU idle standby
+const WAKE_ACTIVE_INTERVAL_MS = 160; // ~6.2 FPS responsive cadence ONLY while a hand is present
+const OPEN_PALM_HOLD_MS = 600; // Deliberate 0.6s Open Palm -> open Air Menu
+const MINIMIZE_FIST_HOLD_MS = 700; // Deliberate 0.7s Closed Fist -> minimize full app to bar
+const ACTION_COOLDOWN_MS = 4_000; // Prevent immediate re-trigger right after close/minimize
+const HAND_CLEAR_RESET_MS = 1_200; // Hand must lower/leave frame for 1.2s after close before re-waking
+const MAX_MISSED_FRAMES = 1;
 
 let running = false;
 let stopImpl: (() => void) | null = null;
 let lastActionAt = 0;
+let requireHandClearUntilReady = false;
 
 export function isGestureWakeRunning(): boolean {
   return running;
 }
 
-/**
- * Starts (or reconciles) the low-CPU background gesture-wake loop.
- * Safe to call repeatedly; pauses automatically whenever the Air-HUD is open
- * or `gestureWakeEnabled` is toggled off in preferences.
- */
 export function mountSpatialGestureWake(): () => void {
   let disposed = false;
 
@@ -138,15 +137,15 @@ export function mountSpatialGestureWake(): () => void {
 
       appLog("spatial.gesture_wake_ready");
       let lastTs = 0;
-      let wakeHeldSince = 0;
-      let wakeMisses = 0;
+      let palmHeldSince = 0;
+      let palmMisses = 0;
       let fistHeldSince = 0;
       let fistMisses = 0;
+      let noHandSince = 0;
       let loggedError = false;
 
       const step = () => {
         if (cancelled) return;
-        // Keep watching even when Watchman is minimized to the floating bar (`document.hidden` is true on macOS when minimized!)
         if (isSpatialHudOpen() || !loadSpatialHudPrefs().gestureWakeEnabled) {
           cleanup();
           return;
@@ -154,7 +153,7 @@ export function mountSpatialGestureWake(): () => void {
 
         const now = performance.now();
         let handSeen = false;
-        if (video.readyState >= 2 && video.videoWidth > 0 && now - lastActionAt >= WAKE_COOLDOWN_MS) {
+        if (video.readyState >= 2 && video.videoWidth > 0) {
           try {
             ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
             const ts = Math.max(lastTs + 1, Math.round(now));
@@ -163,45 +162,59 @@ export function mountSpatialGestureWake(): () => void {
             const lm = res.landmarks?.[0] ?? null;
             if (lm && lm.length >= 21) {
               handSeen = true;
-              const g = classifyHandGesture(lm, false);
-              if (g === "Open_Palm" || g === "Pointing" || g === "Two_Fingers") {
-                wakeMisses = 0;
-                fistHeldSince = 0;
-                fistMisses = 0;
-                if (wakeHeldSince === 0) {
-                  wakeHeldSince = now;
-                } else if (now - wakeHeldSince >= WAKE_HOLD_MS) {
-                  wakeHeldSince = 0;
-                  lastActionAt = now;
-                  appLog("spatial.gesture_wake_triggered", `gesture=${g}`);
-                  cleanup();
-                  openSpatialHud(null);
-                  return;
-                }
-              } else if (g === "Closed_Fist" && !document.hidden && !isWebClient()) {
-                // Holding a Closed Fist while full Watchman app is visible minimizes it to the floating bar!
-                fistMisses = 0;
-                wakeHeldSince = 0;
-                wakeMisses = 0;
-                if (fistHeldSince === 0) {
-                  fistHeldSince = now;
-                } else if (now - fistHeldSince >= MINIMIZE_HOLD_MS) {
+              noHandSince = 0;
+
+              // Wait until user has lowered their hand & cooldown elapsed after any prior action/close
+              if (!requireHandClearUntilReady && now - lastActionAt >= ACTION_COOLDOWN_MS) {
+                const g = classifyHandGesture(lm, false);
+                if (g === "Open_Palm") {
+                  // STRICT 1-GESTURE-1-TASK: ONLY deliberate Open_Palm opens the Air Menu!
+                  palmMisses = 0;
                   fistHeldSince = 0;
-                  lastActionAt = now;
-                  appLog("spatial.gesture_minimize_app", "gesture=Closed_Fist");
-                  void goToBar().catch(() => undefined);
+                  fistMisses = 0;
+                  if (palmHeldSince === 0) {
+                    palmHeldSince = now;
+                  } else if (now - palmHeldSince >= OPEN_PALM_HOLD_MS) {
+                    palmHeldSince = 0;
+                    lastActionAt = now;
+                    requireHandClearUntilReady = true;
+                    appLog("spatial.gesture_wake_triggered", "gesture=Open_Palm");
+                    cleanup();
+                    openSpatialHud(null);
+                    return;
+                  }
+                } else if (g === "Closed_Fist" && !document.hidden && !isWebClient()) {
+                  // STRICT 1-GESTURE-1-TASK: ONLY deliberate Closed_Fist minimizes full Watchman app to bar!
+                  fistMisses = 0;
+                  palmHeldSince = 0;
+                  palmMisses = 0;
+                  if (fistHeldSince === 0) {
+                    fistHeldSince = now;
+                  } else if (now - fistHeldSince >= MINIMIZE_FIST_HOLD_MS) {
+                    fistHeldSince = 0;
+                    lastActionAt = now;
+                    requireHandClearUntilReady = true;
+                    appLog("spatial.gesture_minimize_app", "gesture=Closed_Fist");
+                    void goToBar().catch(() => undefined);
+                  }
+                } else {
+                  palmMisses += 1;
+                  if (palmMisses > MAX_MISSED_FRAMES) palmHeldSince = 0;
+                  fistMisses += 1;
+                  if (fistMisses > MAX_MISSED_FRAMES) fistHeldSince = 0;
                 }
-              } else {
-                wakeMisses += 1;
-                if (wakeMisses > MAX_MISSED_FRAMES) wakeHeldSince = 0;
-                fistMisses += 1;
-                if (fistMisses > MAX_MISSED_FRAMES) fistHeldSince = 0;
               }
             } else {
-              wakeMisses += 1;
-              if (wakeMisses > MAX_MISSED_FRAMES) wakeHeldSince = 0;
-              fistMisses += 1;
-              if (fistMisses > MAX_MISSED_FRAMES) fistHeldSince = 0;
+              palmHeldSince = 0;
+              palmMisses = 0;
+              fistHeldSince = 0;
+              fistMisses = 0;
+              if (requireHandClearUntilReady) {
+                if (noHandSince === 0) noHandSince = now;
+                else if (now - noHandSince >= HAND_CLEAR_RESET_MS) {
+                  requireHandClearUntilReady = false;
+                }
+              }
             }
           } catch (err) {
             if (!loggedError) {
@@ -228,18 +241,23 @@ export function mountSpatialGestureWake(): () => void {
     }
   };
 
+  const onHudClosed = () => {
+    // Require hand to clear + cooldown after closing Air Menu so lowering your hand never re-opens it!
+    lastActionAt = performance.now();
+    requireHandClearUntilReady = true;
+    window.setTimeout(reconcile, 350);
+  };
+
   const unsub = subscribeSpatialHudOpenOrPrefs(reconcile);
   let unlistenClosed: (() => void) | null = null;
   let unlistenOpenState: (() => void) | null = null;
   if (!isWebClient() && typeof window !== "undefined") {
-    void listen("spatial-hud:closed", () => {
-      window.setTimeout(reconcile, 250);
-    }).then(
+    void listen("spatial-hud:closed", onHudClosed).then(
       (fn) => (disposed ? fn() : (unlistenClosed = fn)),
       () => undefined,
     );
     void listen<boolean>(SPATIAL_HUD_OPEN_STATE_EVENT, ({ payload }) => {
-      if (!payload) window.setTimeout(reconcile, 250);
+      if (!payload) onHudClosed();
     }).then(
       (fn) => (disposed ? fn() : (unlistenOpenState = fn)),
       () => undefined,

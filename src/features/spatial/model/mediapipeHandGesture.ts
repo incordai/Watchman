@@ -406,22 +406,22 @@ export interface SpatialGestureGuideItem {
   voiceEquivalent: string;
 }
 
-/** Single source of truth for Settings › Gestures and General gesture icons guide. */
+/** Single source of truth for Settings › Gestures and General gesture icons guide (strict 1 Gesture = 1 Task). */
 export const SPATIAL_GESTURE_GUIDE: readonly SpatialGestureGuideItem[] = [
   {
     id: "Open_Palm",
     emoji: "🖐️",
     label: "Open Palm",
-    standbyAction: "Hold ~0.35 s to open the transparent Air Menu (auto-minimizes app to bar)",
-    menuAction: "Pause / silence active voice playback or briefing tour",
+    standbyAction: "Hold ~0.6 s to open the transparent Air Menu (auto-minimizes app to bar)",
+    menuAction: "Does nothing while Air Menu is already open (no accidental repeats)",
     voiceEquivalent: "“Open items” / “Show menu”",
   },
   {
     id: "Pointing",
     emoji: "☝️",
     label: "Index Point",
-    standbyAction: "Raise & hold index finger to summon Air Menu",
-    menuAction: "Move the glowing air cursor smoothly; hold over any icon to open it",
+    standbyAction: "— (never accidentally opens Air Menu)",
+    menuAction: "Move the glowing air cursor smoothly; hold steady over any icon to open it",
     voiceEquivalent: "Say any app name (“X”, “Projects”, “YouTube”)",
   },
   {
@@ -429,23 +429,31 @@ export const SPATIAL_GESTURE_GUIDE: readonly SpatialGestureGuideItem[] = [
     emoji: "🤏",
     label: "Pinch (Thumb + Index)",
     standbyAction: "—",
-    menuAction: "Instant Air-Click on the hovered icon, option card, or close button (cursor locks steady while pinching)",
+    menuAction: "Click the hovered icon or button (cursor locks steady while pinching)",
     voiceEquivalent: "“Open” / “Select”",
   },
   {
     id: "Closed_Fist",
     emoji: "✊",
     label: "Closed Fist",
-    standbyAction: "Hold ~0.5 s while Watchman full app is open to minimize onto the floating bar",
-    menuAction: "Close docked corner card (Go Back) or close the Air Menu",
-    voiceEquivalent: "“Minimize app” / “Go to bar” / “Close menu”",
+    standbyAction: "Hold ~0.7 s while full Watchman app is open to minimize onto the floating bar",
+    menuAction: "— (relaxing/curling your hand after a click will never close the menu)",
+    voiceEquivalent: "“Minimize app” / “Go to bar”",
+  },
+  {
+    id: "Thumb_Down",
+    emoji: "👎",
+    label: "Thumb Down",
+    standbyAction: "—",
+    menuAction: "Hold ~0.65 s to go Back or close the Air Menu",
+    voiceEquivalent: "“Back” / “Close menu”",
   },
   {
     id: "Thumb_Up",
     emoji: "👍",
     label: "Thumb Up",
     standbyAction: "—",
-    menuAction: "Confirm or trigger Option A in the active sub-menu",
+    menuAction: "Select Option A in the active sub-menu",
     voiceEquivalent: "“Option A” / “Confirm”",
   },
   {
@@ -453,7 +461,7 @@ export const SPATIAL_GESTURE_GUIDE: readonly SpatialGestureGuideItem[] = [
     emoji: "✌️",
     label: "Two Fingers (Peace)",
     standbyAction: "—",
-    menuAction: "Trigger Option B in the active sub-menu",
+    menuAction: "Select Option B in the active sub-menu",
     voiceEquivalent: "“Option B”",
   },
   {
@@ -461,16 +469,8 @@ export const SPATIAL_GESTURE_GUIDE: readonly SpatialGestureGuideItem[] = [
     emoji: "🤟",
     label: "Three Fingers",
     standbyAction: "—",
-    menuAction: "Trigger Option C in the active sub-menu",
+    menuAction: "Select Option C in the active sub-menu",
     voiceEquivalent: "“Option C”",
-  },
-  {
-    id: "Thumb_Down",
-    emoji: "👎",
-    label: "Thumb Down",
-    standbyAction: "—",
-    menuAction: "Go Back or dismiss the Air Menu",
-    voiceEquivalent: "“Back” / “Close menu”",
   },
 ];
 

@@ -18,7 +18,6 @@ import { Maximize2, Minimize2, Pause, Play, SlidersHorizontal, X } from "../../.
 import { appLog } from "../../../shared/appLog";
 import { listEmailItems } from "../../inbox/model/agentMailInbox";
 import type { InboxItem } from "../../inbox/model/githubTasks";
-import { stopSpeaking } from "../../voice/model/speech";
 import type { ExpressiveEmotionId } from "../../voice/ui/blob/expressiveBlobShaders";
 
 const ExpressiveBlobAvatar = lazy(() => import("../../voice/ui/blob/ExpressiveBlobAvatar"));
@@ -261,8 +260,9 @@ function SpatialGestureHudActive({
     customizeOpen,
   };
 
-  const sessionRef = useRef(new SpatialHandSession(480, 1350, 450));
-  const dwellRef = useRef(new DwellTracker(prefs.dwellMs, 1600));
+  const sessionRef = useRef(new SpatialHandSession(650, 1800, 550));
+  const lastActionTriggeredAtRef = useRef(0);
+  const dwellRef = useRef(new DwellTracker(prefs.dwellMs, 1800));
   useEffect(() => {
     dwellRef.current.setDwellMs(prefs.dwellMs);
   }, [prefs.dwellMs]);
@@ -292,6 +292,7 @@ function SpatialGestureHudActive({
 
   const triggerTile = useCallback(
     async (tile: SpatialTile) => {
+      lastActionTriggeredAtRef.current = performance.now();
       flashTarget(`tile:${tile.id}`);
       if (latestRef.current.prefs.soundEnabled) playSpatialChime("open");
       // Orbit signature zoom-to-center morph animation before docking into a corner card!
@@ -316,6 +317,7 @@ function SpatialGestureHudActive({
 
   const triggerSubAction = useCallback(
     async (action: SpatialSubAction) => {
+      lastActionTriggeredAtRef.current = performance.now();
       flashTarget(`sub:${action.id}`);
       if (latestRef.current.prefs.soundEnabled) playSpatialChime("open");
       const res = await executeSpatialSubAction(action, latestRef.current.prefs);
@@ -366,26 +368,25 @@ function SpatialGestureHudActive({
 
   const handleConfirmedGesture = useCallback(
     (gesture: SpatialGestureKind) => {
+      // 1.8 s post-action lockout: lowering or relaxing your hand right after opening an app
+      // or sub-action can NEVER accidentally close the app or trigger a second gesture!
+      if (performance.now() - lastActionTriggeredAtRef.current < 1_800) {
+        return;
+      }
       const cur = latestRef.current;
-      if (gesture === "Open_Palm") {
-        stopSpatialVoiceTour(false);
-        stopSpeaking();
-        if (cur.prefs.soundEnabled) playSpatialChime("gesture");
-        setSpatialHudBanner("Open Palm — Speech paused / silenced");
-      } else if (gesture === "Closed_Fist" || gesture === "Thumb_Down") {
+      // STRICT 1 GESTURE = 1 TASK inside Air Menu:
+      //   - Open_Palm / Closed_Fist do NOTHING here (preventing relaxing-hand auto-close!).
+      //   - ONLY explicit Thumb_Down closes a docked corner card or closes the Air Menu.
+      //   - ONLY Thumb_Up / Two_Fingers / Three_Fingers pick Option A / B / C when a sub-menu is open.
+      if (gesture === "Thumb_Down") {
+        lastActionTriggeredAtRef.current = performance.now();
         if (cur.hasDockedWindows || cur.activeSubmenuTile) {
           triggerBack();
         } else {
-          if (cur.prefs.soundEnabled) playSpatialChime("back");
           closeSpatialHud();
         }
-      } else if (gesture === "Thumb_Up") {
-        if (cur.activeSubmenuTile && cur.activeSubActions[0]) {
-          void triggerSubAction(cur.activeSubActions[0]);
-        } else {
-          if (cur.prefs.soundEnabled) playSpatialChime("gesture");
-          setSpatialHudBanner("Thumbs Up — Confirmed");
-        }
+      } else if (gesture === "Thumb_Up" && cur.activeSubmenuTile && cur.activeSubActions[0]) {
+        void triggerSubAction(cur.activeSubActions[0]);
       } else if (gesture === "Two_Fingers" && cur.activeSubmenuTile && cur.activeSubActions[1]) {
         void triggerSubAction(cur.activeSubActions[1]);
       } else if (gesture === "Three_Fingers" && cur.activeSubmenuTile && cur.activeSubActions[2]) {
