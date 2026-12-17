@@ -206,6 +206,9 @@ export interface WatchmanActionCall {
     | "watchman_browser_act"
     | "watchman_browser_tabs"
     | "watchman_operator"
+    | "computer_visual_find"
+    | "computer_visual_track"
+    | "computer_visual_click"
     | "computer_clipboard_set"
     | "computer_file_open"
     | "computer_file_write"
@@ -1320,6 +1323,9 @@ export async function fetchPersonalContextWithData(
       '{"tool":"watchman_operator","args":{"action":"app.navigate","input":{"surface":"graph"}}}',
       '{"tool":"watchman_operator","args":{"action":"notes.create_explainer","input":{"title":"System Architecture"}}}',
       '{"tool":"watchman_operator","args":{"action":"notes.surgical_edit","input":{"id":"<noteId>","instruction":"Update only the Auth section to mention refresh rotation"}}}',
+      '{"tool":"computer_visual_find","args":{"query":"Post"}}',
+      '{"tool":"computer_visual_track","args":{"query":"Play","frames":2,"interval_ms":180}}',
+      '{"tool":"computer_visual_click","args":{"query":"Post","smooth":true}}',
       '{"tool":"computer_social_post","args":{"platform":"x","text":"<REQUIRED non-empty drafted post caption — gather context/memory first and write a real post with #hashtags, NEVER leave text blank!>","image_path":"Desktop/chart.png","browser":"Brave Browser"}}',
       '{"tool":"computer_clipboard_set","args":{"text":"<text to copy>"}}',
       '{"tool":"computer_file_open","args":{"path":"Documents/proposal.pdf"}}',
@@ -1749,6 +1755,9 @@ const ALLOWED_ACTIONS = new Set<WatchmanActionCall["tool"]>([
   "watchman_browser_act",
   "watchman_browser_tabs",
   "watchman_operator",
+  "computer_visual_find",
+  "computer_visual_track",
+  "computer_visual_click",
   "computer_clipboard_set",
   "computer_file_open",
   "computer_file_write",
@@ -2088,6 +2097,15 @@ export async function runWatchmanActionCalls(
         if (!res.ok) throw new Error(res.text);
       } else if (call.tool === "watchman_operator") {
         const res = await callIncuTool("watchman_operator", call.args);
+        if (!res.ok) throw new Error(res.text);
+      } else if (call.tool === "computer_visual_find") {
+        const res = await callIncuTool("visual_find", call.args);
+        if (!res.ok) throw new Error(res.text);
+      } else if (call.tool === "computer_visual_track") {
+        const res = await callIncuTool("visual_track", call.args);
+        if (!res.ok) throw new Error(res.text);
+      } else if (call.tool === "computer_visual_click") {
+        const res = await callIncuReversible("visual_click", call.args);
         if (!res.ok) throw new Error(res.text);
       } else if (call.tool === "computer_clipboard_set") {
         const text = String(call.args.text ?? "");

@@ -1269,6 +1269,23 @@ async function callIncuToolRaw(
     }
   }
 
+  // Visual-action automatic fallback: when OS Accessibility `click_element` cannot see a control
+  // inside a WebView, Electron app, Canvas, or custom player, fall back to `visual_click`
+  // (local OCR / usls vision + smooth Bezier trajectory)!
+  if (!res.ok && !testOverrideCaller && tool === "click_element") {
+    const rawSelector = typeof effectiveArgs.selector === "string" ? effectiveArgs.selector : "";
+    const nameMatch = /(?:^|;)\s*name~?=\s*([^;]+)/i.exec(rawSelector);
+    const visualQuery =
+      (typeof effectiveArgs.label === "string" && effectiveArgs.label.trim()) ||
+      (nameMatch?.[1]?.trim() ?? "");
+    if (visualQuery) {
+      const vis = await invokeIncuRaw("visual_click", { query: visualQuery, smooth: true });
+      if (vis.ok) {
+        res = vis;
+      }
+    }
+  }
+
   if (!res.ok) {
     return res;
   }
