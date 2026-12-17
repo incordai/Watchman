@@ -667,6 +667,15 @@ describe("chained FIFO Incu pipeline, quiet computer-use mode, Haru prewarm & VA
       args: { site: "bluesky", browser: "Google Chrome" },
     });
 
+    // Surgical single-site tab close (NEVER quits the whole browser)
+    const closeXInBrave = await tryFastIncuPlan("close x.com in brve");
+    expect(closeXInBrave.matched).toBe(true);
+    expect(closeXInBrave.ok).toBe(true);
+    expect(calls[9]).toEqual({
+      tool: "web_action",
+      args: { action: "close_tab", browser: "Brave Browser", match: "x.com" },
+    });
+
     // Social platform compose normalization across aliases
     const { resolveSocialComposeTarget } = await import("./incuClient");
     expect(resolveSocialComposeTarget("x.com").site).toBe("x_post");

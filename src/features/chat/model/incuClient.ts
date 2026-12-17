@@ -2090,11 +2090,25 @@ export async function tryFastIncuPlan(raw: string): Promise<FastIncuResult> {
     };
   }
 
-  // 2b. Close / Quit ANY desktop application or window directly (works even with an empty undo stack!)
+  // 2b. Close a specific website tab ("close x.com in brave", "close youtube tab in chrome", "close twitter")
+  // OR Close / Quit ANY desktop application or window directly (works even with an empty undo stack!)
   if (/^(?:please\s+|can\s+you\s+)?(?:close|quit|exit|shut\s+down|kill)\b/i.test(norm)) {
     const wantsWindowClose = /\bwindows?\b/i.test(norm);
-    const wantsAllWindows = /\ball\b|\bevery\b|\bwindows\b/i.test(norm);
+    const wantsTabClose = /\btabs?\b/i.test(norm);
+    const wantsAllWindows = /\ball\b|\bevery\b|\bwindows\b|\btabs\b/i.test(norm);
     const wantsForce = /\b(?:force|kill)\b/i.test(norm);
+
+    let matchedCloseSite: { key: string; label: string } | null = null;
+    for (const [re, key, label] of SITE_KEYWORDS) {
+      if (re.test(norm)) {
+        matchedCloseSite = { key, label };
+        break;
+      }
+    }
+    const rawDomainClose = !matchedCloseSite
+      ? /\bclose\s+(?:the\s+)?([a-z0-9-]+(?:\.[a-z]{2,})+)\b/i.exec(norm)?.[1] ?? null
+      : null;
+
     let targetApp: string | null = null;
     for (const [re, appName] of SIMPLE_DESKTOP_APPS) {
       if (re.test(norm)) {
@@ -2105,6 +2119,65 @@ export async function tryFastIncuPlan(raw: string): Promise<FastIncuResult> {
     if (!targetApp) {
       const detectedBrowser = detectBrowserName(norm);
       if (detectedBrowser) targetApp = detectedBrowser;
+    }
+
+    // Surgical single-site tab close (e.g. "close x.com in brave", "close youtube in chrome", "close x.com tab")
+    // NEVER quits the whole browser when the user only asked to close a specific site/tab!
+    if ((matchedCloseSite || rawDomainClose || wantsTabClose) && !wantsWindowClose) {
+      const siteNeedle =
+        matchedCloseSite?.key === "x"
+          ? "x.com"
+          : (matchedCloseSite?.key ?? rawDomainClose ?? "");
+      const siteLabel = matchedCloseSite?.label ?? rawDomainClose ?? "tab";
+      const browserTarget =
+        (targetApp && detectBrowserName(targetApp) ? targetApp : null) ??
+        detectBrowserName(norm) ??
+        getIncuSession().activeBrowser ??
+        WATCHMAN_BROWSER_NAME;
+
+      if (browserTarget === WATCHMAN_BROWSER_NAME) {
+        const tabsRes = await callIncuTool("browser_tabs", {});
+        let tabIdToClose = getIncuSession().activeBrowserTabId;
+        if (tabsRes.ok && siteNeedle) {
+          try {
+            const tabs = JSON.parse(tabsRes.text) as Array<{ id: string; url?: string; title?: string }>;
+            const found = tabs.find(
+              (t) =>
+                (t.url ?? "").toLowerCase().includes(siteNeedle.toLowerCase()) ||
+                (t.title ?? "").toLowerCase().includes(siteNeedle.toLowerCase()),
+            );
+            if (found?.id) tabIdToClose = found.id;
+          } catch {
+            // Fall back to active tab
+          }
+        }
+        if (tabIdToClose) {
+          const closed = await callIncuTool("browser_close", { id: tabIdToClose });
+          return {
+            matched: true,
+            ok: closed.ok,
+            reply: closed.ok
+              ? `Closed ${siteLabel} in Watchman Browser.`
+              : `Could not close ${siteLabel} in Watchman Browser: ${closed.text}`,
+            toolsUsed: ["watchman.browser_close"],
+          };
+        }
+      } else {
+        const res = await callIncuTool("web_action", {
+          action: "close_tab",
+          browser: browserTarget,
+          ...(siteNeedle ? { match: siteNeedle } : {}),
+          ...(wantsAllWindows ? { all: true } : {}),
+        });
+        return {
+          matched: true,
+          ok: res.ok,
+          reply: res.ok
+            ? `Closed ${siteLabel} in ${browserTarget}.`
+            : `Could not close ${siteLabel} in ${browserTarget}: ${res.text}`,
+          toolsUsed: ["incu.web_action"],
+        };
+      }
     }
 
     if (targetApp === WATCHMAN_BROWSER_NAME) {
