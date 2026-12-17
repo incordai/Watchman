@@ -17,7 +17,6 @@
  *     `AudioNode` for Uma Meeting Notes & recording, and bridges ephemeral live chat.
  */
 
-import * as Clock from "@moq/clock";
 import * as Moq from "@moq/net";
 import * as Publish from "@moq/publish";
 import { Chat, Metadata, Paths } from "@moq/room";
@@ -710,33 +709,22 @@ export class LiveMoqRoomClient {
 
   private addRemoteBroadcast(path: Moq.Path.Valid, identity: Moq.Path.Valid, kind: Paths.Kind): void {
     const videoCanvas = typeof document !== "undefined" ? document.createElement("canvas") : undefined;
-    // Over WebSocket fallback (iOS Safari / proxied links), TCP burst delivery causes tight live
-    // buffers to drop/snap frames continuously; a 120ms playout delay absorbs burst jitter smoothly.
-    const delay = new Signal<Watch.Delay>(
-      this.hostConn.transport.peek() === "webtransport" ? "auto" : Clock.Duration.millis(120),
-    );
-    // Pin bitrate + pixel tier so WebSocket bandwidth probe jitter never flip-flops HD <-> SD
-    // (which causes 16px aspect crop shifts and 100ms backward frame jumps on mobile guests),
-    // and force Canvas2D on the detached offscreen canvas to avoid WebGPU swapchain flicker/crashes.
+    // Cap camera tiles to SD pixel budget (640x360) while keeping delay="auto" and adaptive ABR
+    // so bandwidth drops still downshift cleanly; force Canvas2D on the detached offscreen canvas
+    // to avoid WebGPU swapchain flicker/crashes on macOS.
     const videoTarget: Watch.Video.Target =
-      kind === "screen"
-        ? { pixels: 1280 * 720, bitrate: 4_000_000 }
-        : { pixels: 640 * 360, bitrate: 2_500_000 };
+      kind === "screen" ? { pixels: 1280 * 720 } : { pixels: 640 * 360 };
     const player = new Watch.Player({
       origin: this.hostConn.origin,
       name: path,
       enabled: true,
       follow: false,
-      delay,
       video: { canvas: videoCanvas, visible: "always", backend: "2d", target: videoTarget },
       audio: { muted: false, volume: 1 },
       viewer: { viewers: this.hostConn.viewers },
     });
     const metadata = Metadata.consume(player.broadcast);
     const peerEffect = new Effect();
-    peerEffect.run((eff) => {
-      delay.set(eff.get(this.hostConn.transport) === "webtransport" ? "auto" : Clock.Duration.millis(120));
-    });
 
     const defaultAccent = PEER_ACCENTS[this.colorCursor++ % PEER_ACCENTS.length];
     const fallbackName = kind === "screen" ? "Shared screen" : "Guest";
