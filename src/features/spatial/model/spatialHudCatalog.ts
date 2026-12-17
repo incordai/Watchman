@@ -989,6 +989,14 @@ export async function executeSpatialSubAction(
     };
   }
 
+  const minimizeAirMenuForExternalApp = (kind: "site" | "app", target: string): boolean => {
+    if (!hasTauriDesktopRuntime()) return false;
+    void invoke("spatial_hud_watch_external_app", { kind, target }).catch(() => {
+      closeSpatialHud();
+    });
+    return true;
+  };
+
   if (action.kind === "site") {
     if (prefs.openSitesInWatchmanBrowser) {
       openInBrowserTab(action.target, action.label);
@@ -1000,11 +1008,21 @@ export async function executeSpatialSubAction(
     }
     const viaIncu = await callIncu("open_url", { url: action.target });
     if (viaIncu) {
-      return { ok: true, summary: `Opened ${action.label}` };
+      const watched = minimizeAirMenuForExternalApp("site", action.target);
+      return {
+        ok: true,
+        summary: `Opened ${action.label} — Air Menu minimized until closed`,
+        shouldCloseHud: !watched,
+      };
     }
     try {
       window.open(action.target, "_blank", "noopener,noreferrer");
-      return { ok: true, summary: `Opened ${action.label}` };
+      const watched = minimizeAirMenuForExternalApp("site", action.target);
+      return {
+        ok: true,
+        summary: `Opened ${action.label}`,
+        shouldCloseHud: !watched,
+      };
     } catch {
       return { ok: false, summary: `Failed to open ${action.label}` };
     }
@@ -1013,14 +1031,31 @@ export async function executeSpatialSubAction(
   // Native desktop app (`Spotify`, `TV`, `Brave Browser`, `Slack`)
   const launched = await callIncu("open_app", { app: action.target });
   if (launched) {
-    return { ok: true, summary: `Launched ${action.label}` };
+    const watched = minimizeAirMenuForExternalApp("app", action.target);
+    return {
+      ok: true,
+      summary: `Launched ${action.label} — Air Menu minimized until closed`,
+      shouldCloseHud: !watched,
+    };
   }
   if (action.fallbackUrl) {
     const viaUrl = await callIncu("open_url", { url: action.fallbackUrl });
-    if (viaUrl) return { ok: true, summary: `Opened ${action.label} on Web` };
+    if (viaUrl) {
+      const watched = minimizeAirMenuForExternalApp("site", action.fallbackUrl);
+      return {
+        ok: true,
+        summary: `Opened ${action.label} on Web`,
+        shouldCloseHud: !watched,
+      };
+    }
     try {
       window.open(action.fallbackUrl, "_blank", "noopener,noreferrer");
-      return { ok: true, summary: `Opened ${action.label} on Web` };
+      const watched = minimizeAirMenuForExternalApp("site", action.fallbackUrl);
+      return {
+        ok: true,
+        summary: `Opened ${action.label} on Web`,
+        shouldCloseHud: !watched,
+      };
     } catch {
       // fall through
     }

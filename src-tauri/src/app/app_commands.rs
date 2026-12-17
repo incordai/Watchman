@@ -213,6 +213,7 @@ macro_rules! app_invoke_handler {
             spatial_hud::spatial_hud_open,
             spatial_hud::spatial_hud_close,
             spatial_hud::spatial_hud_focus_main,
+            spatial_hud::spatial_hud_watch_external_app,
             agents_live::agents_live,
             sessions_live::sessions_live_set,
             sessions_live::session_stream_push,
