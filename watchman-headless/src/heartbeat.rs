@@ -948,9 +948,30 @@ where
                 }
                 return Ok(report);
             }
-            // Quota/auth or fast model availability errors: rotate to next account (bounded by
-            // `primary_max_attempts`), or escalate to `fallback_model`, or switch to `fallback_harness`.
-            FailureClass::QuotaOrAuth | FailureClass::ModelOrEffort => {
+            // Hard account quota/auth exhaustion: ALWAYS rotate to the next account first
+            // (regardless of how long the CLI retried internally before returning 429),
+            // then escalate to `fallback_model` or `fallback_harness` only once accounts are exhausted.
+            FailureClass::QuotaOrAuth => {
+                if rotate_account(&mut account_idx, &mut account_switches) {
+                    continue;
+                }
+                if escalate_fallback(&mut model_used, &mut fallback_triggered, &mut account_idx) {
+                    continue;
+                }
+                if switch_to_fallback_harness(
+                    &format!("{class:?}"),
+                    &mut active_program,
+                    &mut active_harness,
+                    &mut model_used,
+                    &mut fallback_triggered,
+                    &mut switched_to_fallback_harness,
+                ) {
+                    continue;
+                }
+                return Ok(report);
+            }
+            // Fast model availability errors: rotate account if fast, else escalate fallback.
+            FailureClass::ModelOrEffort => {
                 if attempt_elapsed_secs < 30
                     && rotate_account(&mut account_idx, &mut account_switches)
                 {
