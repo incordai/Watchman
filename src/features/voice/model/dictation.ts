@@ -447,13 +447,22 @@ export class Dictation {
           }
         }
         let text = (await this.transcribe(cleaned.pcm, this.language(), SEND_PROMPT, this.cwd(), this.keepWords())).trim();
-        // A command or wake phrase ("Hey Uma" / "Hi Uma") is whole as heard: never run a duplicate
-        // second STT pass (`hearInContext`) or drop it as lone-word noise.
+        // A command, wake phrase ("Hey Uma"), or Spatial Air-Menu trigger ("open items", "open menu",
+        // "show menu", "brief me", "minimize app") is whole as heard: never run a duplicate second STT
+        // pass (`hearInContext`) or drop it as short/lone-word noise!
         const wakeId = loadWakeIdentity();
         const isWake = Boolean(
           matchWakeWord(text, { name: wakeId.name, pronunciations: wakeId.pronunciations, mode: "sleep" }),
         );
-        if (this.events.commandWords?.() && (matchVoiceCommand(text, loadPersonalPhrases()) || isWake)) {
+        const isSpatialCommand =
+          isSpatialHudOpenVoicePhrase(text) ||
+          isMinimizeAppVoicePhrase(text) ||
+          isSpatialTourStartPhrase(text) ||
+          isSpatialHudOpen();
+        if (
+          (this.events.commandWords?.() && (matchVoiceCommand(text, loadPersonalPhrases()) || isWake)) ||
+          isSpatialCommand
+        ) {
           if (!this.failed && era === this.era) this.events.onText(text);
           return;
         }

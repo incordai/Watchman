@@ -23,6 +23,7 @@ import {
   isSpatialHudOpen,
   isSpatialHudOpenVoicePhrase,
   SPATIAL_HUD_VOICE_EVENT,
+  SPATIAL_WAKE_KEEP_WORDS,
 } from "../../spatial/model/spatialHudCatalog";
 import { emit } from "@tauri-apps/api/event";
 import { isWebClient } from "../../../platform/web/mode";
@@ -269,11 +270,11 @@ export function subscribeWakeIdentity(onChange: () => void): () => void {
   };
 }
 
-/** Focused Whisper prompt hint to bias local STT toward the owner's assistant name & pronunciations. */
+/** Focused Whisper prompt hint to bias local STT toward the owner's assistant name & spatial voice triggers. */
 export function wakeWordPromptHint(identity: WakeIdentity = loadWakeIdentity()): string {
   const n = identity.name || DEFAULT_ASSISTANT_NAME;
   const variants = resolvePronunciations(n, identity.pronunciations);
-  return `Hey ${n}, ${n}, Hi ${n}, OK ${n}, ${variants.slice(0, 8).join(", ")}.`;
+  return `Hey ${n}, ${n}, Hi ${n}, OK ${n}, ${variants.slice(0, 8).join(", ")}. Open items, open menu, show menu, brief me, minimize app.`;
 }
 
 /**
@@ -294,6 +295,7 @@ export function wakeWordKeepWords(identity: WakeIdentity = loadWakeIdentity()): 
     `hi ${primary}`,
     `ok ${primary}`,
     `okay ${primary}`,
+    ...SPATIAL_WAKE_KEEP_WORDS,
   ]);
   for (const v of variants.slice(1, 8)) {
     out.add(v);
@@ -315,7 +317,7 @@ export function standbyWakeKeepWords(identity: WakeIdentity = loadWakeIdentity()
     cleanName === "uma"
       ? Array.from(new Set([...variants, ...DEFAULT_WAKE_PRONUNCIATIONS, ...PREFIXED_UMA_STT_ALIASES]))
       : variants;
-  const out = new Set<string>();
+  const out = new Set<string>(SPATIAL_WAKE_KEEP_WORDS);
   const prefixes = ["hey", "hi", "ok", "okay", "hay", "hai", "he"];
   for (const v of variants) {
     out.add(v);
@@ -328,7 +330,7 @@ export function standbyWakeKeepWords(identity: WakeIdentity = loadWakeIdentity()
   }
   if (cleanName === "uma") {
     for (const merged of ["heyuma", "heyouma", "hiuma", "okuma", "okayuma", "hayuma", "haiuma", "heyomar", "heyumar"]) {
-      if (out.size < 155) out.add(merged);
+      if (out.size < 158) out.add(merged);
     }
   }
   return [...out];

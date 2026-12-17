@@ -1145,8 +1145,19 @@ export async function dispatchSpatialHudCommand(
 /*  Unified Voice Router for Spatial Air-HUD ("show menu", "open items", etc.)*/
 /* -------------------------------------------------------------------------- */
 
+export const SPATIAL_WAKE_KEEP_WORDS: readonly string[] = [
+  "open items",
+  "open menu",
+  "show menu",
+  "air menu",
+  "open apps",
+  "brief me",
+  "minimize app",
+  "minimize",
+];
+
 const OPEN_MENU_RE =
-  /^(?:hey\s+uma\s*,?\s*)?(?:please\s+)?(?:show|open|launch|start)\s+(?:the\s+)?(?:menu|items|app\s+menu|apps\s+menu|all\s+items|all\s+apps|air\s+menu|air\s+hud|spatial\s+menu|spatial\s+hud|gesture\s+menu|gesture\s+hud|hand\s+menu)\s*[.!?]*$/i;
+  /^(?:(?:hey|hi|ok|okay)\s+(?:uma|ooma|omar|emma|amma)\s*,?\s*|(?:uma|ooma)\s*,?\s*)?(?:can\s+you\s+|please\s+)?(?:(?:show|open|launch|start)\s+(?:the\s+|my\s+|all\s+)?(?:item|items|menu|menus|app|apps|app\s+menu|apps\s+menu|all\s+items|all\s+apps|air\s+menu|air\s+hud|spatial\s+menu|spatial\s+hud|gesture\s+menu|gesture\s+hud|hand\s+menu)|(?:air\s+menu|items\s+menu|apps\s+menu))\s*[.!?]*$/i;
 
 const CLOSE_MENU_EXPLICIT_RE =
   /^(?:close|hide|exit|dismiss)\s+(?:the\s+)?(?:menu|items|air\s+menu|air\s+hud|spatial\s+menu|spatial\s+hud|gesture\s+menu|hud|all)\s*[.!?]*$/i;
