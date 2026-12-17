@@ -285,3 +285,52 @@ export async function moveConversation(
     throw new Error("memory has no conversation with this id in another project");
   }
 }
+
+export interface GraphAuditFinding {
+  id: string;
+  file: string;
+  symbol: string;
+  category: string;
+  severity: number;
+  status: string;
+  summary: string;
+}
+
+const OPEN_FINDING_STATUSES = new Set(["open", "reaffirmed", "approved"]);
+
+/**
+ * Fetch open code-auditor findings for a project space (`ENGINE_API.audit.findings`),
+ * gracefully returning `[]` when the space is not an audited project folder.
+ */
+export async function fetchAuditFindingsForSpace(
+  spaceOrCwd: string,
+  signal?: AbortSignal,
+): Promise<GraphAuditFinding[]> {
+  if (!spaceOrCwd) return [];
+  try {
+    const body = record(
+      await engineJson(ENGINE_API.audit.findings(spaceOrCwd), { signal, timeoutMs: 6_000 }),
+    );
+    const raw = list(body.findings);
+    const out: GraphAuditFinding[] = [];
+    for (const item of raw) {
+      const f = record(item);
+      const status = typeof f.status === "string" ? f.status.toLowerCase() : "";
+      if (!OPEN_FINDING_STATUSES.has(status)) continue;
+      const rounds = list(f.rounds).map(record);
+      const firstText = typeof rounds[0]?.text === "string" ? rounds[0].text : "";
+      out.push({
+        id: typeof f.id === "string" ? f.id : "",
+        file: typeof f.file === "string" ? f.file : "",
+        symbol: typeof f.symbol === "string" ? f.symbol : "",
+        category: typeof f.category === "string" ? f.category : "bug",
+        severity: typeof f.severity === "number" ? f.severity : 3,
+        status,
+        summary: firstText.slice(0, 260),
+      });
+    }
+    return out;
+  } catch {
+    return [];
+  }
+}
