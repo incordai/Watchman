@@ -482,12 +482,19 @@ pub fn run_task(opts: &RunOptions) -> Result<RunReport, String> {
     let mut phases: Vec<PhaseOutcome> = Vec::new();
     let mut overall_exit = 0;
 
+    // Reserve a 90s wall-clock safety margin inside the total run budget so Watchman
+    // always wraps up and exits cleanly before an outer harness/container deadline kills it.
+    let total_safe_budget_secs = opts.print_timeout_secs.saturating_sub(90).max(120);
+    let remaining_budget_secs = || -> u64 {
+        total_safe_budget_secs.saturating_sub(started.elapsed().as_secs())
+    };
+
     // ── Phase 1: Worker ──────────────────────────────────────────────────
     let p1_prompt = build_worker_prompt(&opts.prompt, &active_connectors, prior_handoff.as_deref());
     let p1_stream = opts.log_dir.join("watchman-phase1.stream.jsonl");
     let p1_stderr = opts.log_dir.join("watchman-phase1.stderr.log");
     let p1_hb_log = opts.log_dir.join("watchman-phase1.heartbeat.json");
-    let p1_budget_secs = opts.print_timeout_secs;
+    let p1_budget_secs = remaining_budget_secs().max(60);
     let p1_started = Instant::now();
     let p1_spec = HeartbeatSpec {
         program: harness_bin.clone(),
@@ -547,14 +554,14 @@ pub fn run_task(opts: &RunOptions) -> Result<RunReport, String> {
             Some(&opts.log_dir.join("watchman-insi-tests.json")),
             Some(&opts.log_dir.join("watchman-insi-tests.stderr.log")),
         );
-        if !t_res.passed && !t_res.findings.is_empty() {
+        if !t_res.passed && !t_res.findings.is_empty() && remaining_budget_secs() >= 90 {
             let p1b_prompt = build_remediation_prompt(&opts.prompt, &t_res.findings);
             let p1b_stream = opts.log_dir.join("watchman-phase1b-tests-fix.stream.jsonl");
             let p1b_stderr = opts.log_dir.join("watchman-phase1b-tests-fix.stderr.log");
             let p1b_hb_log = opts
                 .log_dir
                 .join("watchman-phase1b-tests-fix.heartbeat.json");
-            let p1b_budget_secs = opts.print_timeout_secs.min(600);
+            let p1b_budget_secs = remaining_budget_secs().min(480);
             let p1b_started = Instant::now();
             let p1b_spec = HeartbeatSpec {
                 program: harness_bin.clone(),
@@ -619,7 +626,7 @@ pub fn run_task(opts: &RunOptions) -> Result<RunReport, String> {
                 Some(&opts.log_dir.join("watchman-insi.json")),
                 Some(&opts.log_dir.join("watchman-insi.stderr.log")),
             );
-            if !s_res.passed && !s_res.findings.is_empty() {
+            if !s_res.passed && !s_res.findings.is_empty() && remaining_budget_secs() >= 90 {
                 let p1c_prompt = build_remediation_prompt(&opts.prompt, &s_res.findings);
                 let p1c_stream = opts
                     .log_dir
@@ -630,7 +637,7 @@ pub fn run_task(opts: &RunOptions) -> Result<RunReport, String> {
                 let p1c_hb_log = opts
                     .log_dir
                     .join("watchman-phase1c-security-fix.heartbeat.json");
-                let p1c_budget_secs = opts.print_timeout_secs.min(600);
+                let p1c_budget_secs = remaining_budget_secs().min(420);
                 let p1c_started = Instant::now();
                 let p1c_spec = HeartbeatSpec {
                     program: harness_bin.clone(),
@@ -710,7 +717,7 @@ pub fn run_task(opts: &RunOptions) -> Result<RunReport, String> {
     let mut audit_verdict: Option<AuditVerdict> = None;
     let mut insi_post: Option<InsiCheckResult> = None;
 
-    if opts.enable_auditor {
+    if opts.enable_auditor && remaining_budget_secs() >= 75 {
         let diff_summary = project_repo_dir
             .as_deref()
             .and_then(collect_git_diff_summary);
@@ -721,8 +728,8 @@ pub fn run_task(opts: &RunOptions) -> Result<RunReport, String> {
             diff_summary.as_deref(),
         );
         // Bound Phase 2 auditor TOTAL wall-clock time across ALL attempts to 300s (5 min)
-        // so a deep read-only audit or retry can never consume the trial deadline and starve Phase 3.
-        let auditor_timeout_secs = opts.print_timeout_secs.min(300);
+        // and strictly within the remaining global safety budget so Phase 3 is never starved.
+        let auditor_timeout_secs = remaining_budget_secs().min(300);
         let p2_started = Instant::now();
         let p2_stream = opts.log_dir.join("watchman-phase2.stream.jsonl");
         let p2_stderr = opts.log_dir.join("watchman-phase2.stderr.log");
@@ -775,9 +782,71 @@ pub fn run_task(opts: &RunOptions) -> Result<RunReport, String> {
             heartbeat: p2_hb,
         });
 
-        let p2_raw = fs::read_to_string(&p2_stream).unwrap_or_default();
-        let p2_text = extract_text_from_stream(&p2_raw);
+        let mut p2_raw = fs::read_to_string(&p2_stream).unwrap_or_default();
+        let mut p2_text = extract_text_from_stream(&p2_raw);
         let mut verdict = extract_audit_verdict(&p2_text);
+
+        // If BOTH auditor_model and cross-vendor fallback_model failed (e.g. false-positive
+        // provider safety filter on safe biology/security code) while primary_model succeeded
+        // in Phase 1, run one bounded secondary audit with primary_model so we still get a verdict.
+        let p2_failed_completely = !verdict.parsed_cleanly
+            && phases
+                .last()
+                .is_some_and(|p| p.phase == "phase2_auditor" && p.heartbeat.exit_code != 0);
+        if p2_failed_completely
+            && !primary_slug.is_empty()
+            && primary_slug != auditor_slug
+            && phases
+                .last()
+                .is_some_and(|p| p.heartbeat.model_used != primary_slug)
+            && remaining_budget_secs() >= 90
+        {
+            let p2b_stream = opts.log_dir.join("watchman-phase2b-auditor-fallback.stream.jsonl");
+            let p2b_stderr = opts.log_dir.join("watchman-phase2b-auditor-fallback.stderr.log");
+            let p2b_hb_log = opts.log_dir.join("watchman-phase2b-auditor-fallback.heartbeat.json");
+            let p2b_budget_secs = remaining_budget_secs().min(180);
+            let p2b_started = Instant::now();
+            let p2b_spec = HeartbeatSpec {
+                program: harness_bin.clone(),
+                workdir: opts.workdir.clone(),
+                env: child_env.clone(),
+                primary_model: primary_slug.clone(),
+                fallback_model: None,
+                idle_timeout_secs: effective_idle_secs.min(180),
+                max_retries: 0,
+                phase_timeout_secs: Some(p2b_budget_secs),
+                stream_log: p2b_stream.clone(),
+                stderr_log: p2b_stderr.clone(),
+                heartbeat_log: p2b_hb_log.clone(),
+                account_tokens: account_tokens.clone(),
+                active_token_dest: active_token_dest.clone(),
+            };
+            if let Ok(p2b_hb) = run_with_heartbeat(&p2b_spec, |m| {
+                let rem = p2b_budget_secs
+                    .saturating_sub(p2b_started.elapsed().as_secs())
+                    .max(1);
+                build_harness_args(
+                    &opts.harness,
+                    m,
+                    opts.effort.as_deref(),
+                    rem,
+                    &opts.workdir,
+                    &p2_prompt,
+                )
+            }) {
+                phases.push(PhaseOutcome {
+                    phase: "phase2b_auditor_primary_fallback".into(),
+                    model: opts.model.clone(),
+                    stream_log: p2b_stream.display().to_string(),
+                    stderr_log: p2b_stderr.display().to_string(),
+                    heartbeat_log: p2b_hb_log.display().to_string(),
+                    heartbeat: p2b_hb,
+                });
+                p2_raw = fs::read_to_string(&p2b_stream).unwrap_or_default();
+                p2_text = extract_text_from_stream(&p2_raw);
+                verdict = extract_audit_verdict(&p2_text);
+            }
+        }
 
         // Deterministic `insi` failures (crashes, syntax errors, leaks, portability errors) are
         // ground-truth programmatic failures and MUST NOT be overridden by an LLM auditor `PASS`.
@@ -801,12 +870,12 @@ pub fn run_task(opts: &RunOptions) -> Result<RunReport, String> {
         }
 
         // ── Phase 3: Surgical Remediation + Post-Fix `insi` Guard ────────
-        if verdict.verdict == "FAIL" {
+        if verdict.verdict == "FAIL" && remaining_budget_secs() >= 75 {
             let p3_prompt = build_remediation_prompt(&opts.prompt, &verdict.issues);
             let p3_stream = opts.log_dir.join("watchman-phase3.stream.jsonl");
             let p3_stderr = opts.log_dir.join("watchman-phase3.stderr.log");
             let p3_hb_log = opts.log_dir.join("watchman-phase3.heartbeat.json");
-            let p3_budget_secs = opts.print_timeout_secs;
+            let p3_budget_secs = remaining_budget_secs();
             let p3_started = Instant::now();
             let p3_spec = HeartbeatSpec {
                 program: harness_bin.clone(),
@@ -854,12 +923,12 @@ pub fn run_task(opts: &RunOptions) -> Result<RunReport, String> {
                     Some(&opts.log_dir.join("watchman-insi-post.json")),
                     Some(&opts.log_dir.join("watchman-insi-post.stderr.log")),
                 );
-                if !post.passed && !post.findings.is_empty() {
+                if !post.passed && !post.findings.is_empty() && remaining_budget_secs() >= 75 {
                     let p3b_prompt = build_remediation_prompt(&opts.prompt, &post.findings);
                     let p3b_stream = opts.log_dir.join("watchman-phase3b.stream.jsonl");
                     let p3b_stderr = opts.log_dir.join("watchman-phase3b.stderr.log");
                     let p3b_hb_log = opts.log_dir.join("watchman-phase3b.heartbeat.json");
-                    let p3b_budget_secs = opts.print_timeout_secs.min(600);
+                    let p3b_budget_secs = remaining_budget_secs().min(360);
                     let p3b_started = Instant::now();
                     let p3b_spec = HeartbeatSpec {
                         program: harness_bin.clone(),

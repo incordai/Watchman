@@ -32,6 +32,7 @@ pub fn build_worker_prompt(
         "test_both_positive_and_negative_boundary_cases_including_omitted_flags_input_mutation_and_downstream_validators",
         "for_scientific_or_data_metrics_verify_join_semantics_inner_vs_left_never_fabricate_zeros_for_unobserved_reference_keys_and_check_denominators_units_and_deduplication",
         "for_performance_or_speedup_tasks_in_native_repos_inspect_actual_build_toolchain_uv_meson_ninja_cmake_cargo_and_optimize_the_single_pass_native_hot_loop_instead_of_multi_pass_high_level_temporary_array_workarounds",
+        "autonomous_headless_execution_never_stop_to_ask_user_confirmation_questions",
         "verify_end_to_end_including_metadata_and_leave_no_scratch_or_leaks",
     ];
     if active_connectors.iter().any(|c| c == "inbrowse") {
@@ -105,6 +106,10 @@ pub fn build_remediation_prompt(instruction: &str, issues: &[String]) -> String 
         "v": 1,
         "channel": "watchman_remediation",
         "action": "surgical_fix_preserve_passing_and_reverify",
+        "rules": [
+            "autonomous_headless_execution_never_stop_to_ask_user_confirmation_questions",
+            "apply_concrete_fixes_directly_and_reverify_end_to_end"
+        ],
         "issues": items
     });
     format!("{envelope}\n\nORIGINAL_TASK:\n{instruction}")
