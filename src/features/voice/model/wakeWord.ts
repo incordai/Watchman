@@ -526,6 +526,9 @@ export class WakeWordListener {
   private running = false;
   private stopping = false;
   private inFlight = 0;
+  private lastFrameAt = 0;
+  private reopening = false;
+  private lifecycleCleanup: (() => void) | null = null;
 
   constructor(opts: WakeWordListenerOptions) {
     this.opts = opts;
@@ -535,9 +538,20 @@ export class WakeWordListener {
     return this.running;
   }
 
-  async start(): Promise<boolean> {
-    if (this.running) return true;
-    this.stopping = false;
+  private releaseCapture(): void {
+    if (this.capture) {
+      try {
+        this.capture.stop();
+      } catch {
+        // Ignore teardown errors.
+      }
+      this.capture = null;
+    }
+  }
+
+  private async openFreshCapture(): Promise<boolean> {
+    if (this.stopping || this.reopening) return false;
+    this.reopening = true;
     const open = this.opts.openCapture ?? openMicrophone;
     const segmenter = new PhraseSegmenter({
       ...DEFAULTS,
@@ -553,38 +567,83 @@ export class WakeWordListener {
       maxMs: 3_600,
     });
     try {
-      this.capture = await open((samples) => {
+      this.releaseCapture();
+      const cap = await open((samples) => {
         if (!this.running || this.stopping) return;
+        this.lastFrameAt = Date.now();
         for (const phrase of segmenter.push(samples)) {
           void this.handlePhrase(phrase.samples);
         }
       });
       if (this.stopping) {
-        this.capture.stop();
-        this.capture = null;
+        cap.stop();
         return false;
       }
-      this.running = true;
-      appLog("voice", "wake-word standby started");
+      this.capture = cap;
+      this.lastFrameAt = Date.now();
       return true;
     } catch (reason) {
       const err = reason instanceof Error ? reason : new Error(String(reason));
       appLog("voice", `wake-word standby unavailable: ${err.message}`);
       this.opts.onError?.(err);
       return false;
+    } finally {
+      this.reopening = false;
     }
+  }
+
+  async start(): Promise<boolean> {
+    if (this.running) return true;
+    this.stopping = false;
+    const ok = await this.openFreshCapture();
+    if (!ok) return false;
+    this.running = true;
+    appLog("voice", "wake-word standby started");
+
+    // macOS WKWebView exclusive-mic lifecycle guard:
+    // When this window hides (minimized to MiniBar or covered by Air Menu), yield the mic cleanly
+    // so the visible MiniBar / Air Menu owns CoreAudio without contention. When this window returns
+    // to the foreground (visibilitychange / focus), automatically re-open a fresh mic capture so
+    // "Hey Uma" & "Open items" NEVER go deaf after minimize/restore!
+    if (typeof window !== "undefined" && typeof document !== "undefined") {
+      const onVisibility = () => {
+        if (!this.running || this.stopping) return;
+        if (document.hidden) {
+          if (this.capture) {
+            this.releaseCapture();
+            appLog("voice", "wake-word standby yielded while window hidden");
+          }
+        } else if (!this.capture || Date.now() - this.lastFrameAt > 1_800) {
+          appLog("voice", "wake-word standby resuming mic on window visible");
+          void this.openFreshCapture();
+        }
+      };
+      const onFocus = () => {
+        if (!this.running || this.stopping || document.hidden) return;
+        if (!this.capture || Date.now() - this.lastFrameAt > 1_800) {
+          appLog("voice", "wake-word standby resuming mic on window focus");
+          void this.openFreshCapture();
+        }
+      };
+      document.addEventListener("visibilitychange", onVisibility);
+      window.addEventListener("focus", onFocus);
+      this.lifecycleCleanup = () => {
+        document.removeEventListener("visibilitychange", onVisibility);
+        window.removeEventListener("focus", onFocus);
+      };
+    }
+    return true;
   }
 
   stop(): void {
     this.stopping = true;
     this.running = false;
+    if (this.lifecycleCleanup) {
+      this.lifecycleCleanup();
+      this.lifecycleCleanup = null;
+    }
     if (this.capture) {
-      try {
-        this.capture.stop();
-      } catch {
-        // Ignore teardown errors.
-      }
-      this.capture = null;
+      this.releaseCapture();
       appLog("voice", "wake-word standby stopped");
     }
   }

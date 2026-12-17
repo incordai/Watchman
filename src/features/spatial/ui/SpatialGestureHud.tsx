@@ -16,6 +16,8 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { emit, listen } from "@tauri-apps/api/event";
 import { appLog } from "../../../shared/appLog";
+import { speak, stopSpeaking } from "../../voice/model/speech";
+import { loadVoicePreferences } from "../../voice/model/voicePreferences";
 import { listEmailItems } from "../../inbox/model/agentMailInbox";
 import type { InboxItem } from "../../inbox/model/githubTasks";
 import type { ExpressiveEmotionId } from "../../voice/ui/blob/expressiveBlobShaders";
@@ -76,6 +78,20 @@ import { SpatialTileGlyph } from "./SpatialTileGlyph";
 /** Silent UI interaction — zero synthetic MIDI/WebAudio beeps. */
 function playSpatialChime(_kind: "open" | "back" | "gesture"): void {
   // Intentionally silent per owner preference ("no midi").
+}
+
+/** Speaks a crisp hands-free voice prompt via Watchman's real `inmem` TTS pipeline. */
+function speakSpatialPrompt(text: string): void {
+  if (!text.trim()) return;
+  stopSpeaking();
+  const prefs = loadVoicePreferences();
+  void speak(text, {
+    source: prefs.voiceSource,
+    engineVoice: prefs.engineVoice,
+    voiceName: prefs.speechVoice || undefined,
+    lang: prefs.language || undefined,
+    what: "spatial-submenu",
+  });
 }
 
 const ARC_OFFSETS_LEFT = [34, 10, 0, 10, 34];
@@ -181,15 +197,34 @@ function SpatialGestureHudActive({
   const [cameraError, setCameraError] = useState("");
   const [fps, setFps] = useState(0);
 
-  // Sync voice-triggered sub-menus (`open x`, `projects`) straight into a docked corner slot!
+  // Sync voice-triggered sub-menus (`open x`, `open chat`, `projects`) straight into a docked corner slot
+  // AND read aloud the available options asking in crisp Yes / No / Pass style!
+  const lastAnnouncedSubmenuRef = useRef<string | null>(null);
   useEffect(() => {
-    if (!activeSubmenuTileId) return;
+    if (!activeSubmenuTileId) {
+      lastAnnouncedSubmenuRef.current = null;
+      return;
+    }
     setMinimizedCornerIds((prev) => prev.filter((id) => id !== activeSubmenuTileId));
     setOpenCornerIds((prev) => {
       if (prev.includes(activeSubmenuTileId)) return prev;
       return [...prev.slice(-3), activeSubmenuTileId];
     });
     setSubCycleIndex(0);
+    if (lastAnnouncedSubmenuRef.current !== activeSubmenuTileId) {
+      lastAnnouncedSubmenuRef.current = activeSubmenuTileId;
+      const tile = getAllSpatialTiles(latestRef.current.prefs).find((t) => t.id === activeSubmenuTileId);
+      if (tile) {
+        const subs = resolveSubActionsForTile(tile).slice(0, 4);
+        if (subs.length > 0) {
+          const names = subs.map((s) => s.label).join(", ");
+          const first = subs[0]!;
+          speakSpatialPrompt(
+            `${tile.label}. Options are: ${names}. Do you want ${first.label}? Say yes, no for next, or pass to exit.`,
+          );
+        }
+      }
+    }
   }, [activeSubmenuTileId]);
 
   // Live cursor + dwell state (rendered at tracking cadence)
@@ -510,20 +545,36 @@ function SpatialGestureHudActive({
       const letter = OPTION_LETTERS[nextIdx] ?? String(nextIdx + 1);
       setSubCycleIndex(nextIdx);
       appLog("spatial.cycle_no", `mode=submenu next=${nextSub.id}`);
-      const msg = `Option ${letter}: ${nextSub.label}? Nod Yes ↕️ / Say “Yes” · Shake No ↔️ / Say “No”`;
+      const msg = `Option ${letter}: ${nextSub.label}? Nod Yes ↕️ / Say “Yes” · Shake No ↔️ / Say “No” · “Pass” to exit`;
       setSpatialHudBanner(msg);
+      speakSpatialPrompt(`Do you want ${nextSub.label}? Say yes, no for next, or pass to exit.`);
       return { handled: true, summary: msg };
     }
     return { handled: false };
   }, []);
 
-  // Register unified command handler so Voice ("yes", "no", "close", "minimize", "cancel", "four corners", "clear corners") drives identical Air-HUD logic!
+  /** Exit active sub-menu ("pass" / "back" inside an opened app card) back to main Air Menu! */
+  const handleExitSubmenu = useCallback((): { handled: boolean; summary?: string } => {
+    const cur = latestRef.current;
+    const target = cur.focusedCornerTile;
+    if (!target) return { handled: false };
+    appLog("spatial.exit_submenu", `tile=${target.id}`);
+    setCloseCycleIndex(null);
+    closeCornerTile(target);
+    const msg = `Exited ${target.label} — say any app name or point`;
+    setSpatialHudBanner(msg);
+    speakSpatialPrompt(`Exited ${target.label}.`);
+    return { handled: true, summary: msg };
+  }, [closeCornerTile]);
+
+  // Register unified command handler so Voice ("yes", "no", "pass", "close", "minimize", "cancel", "four corners", "clear corners") drives identical Air-HUD logic!
   useEffect(() => {
     return registerSpatialHudCommandHandler((cmd: SpatialHudCommand) => {
       if (cmd === "close") return handleSmartClose();
       if (cmd === "minimize_last") return handleMinimizeLastApp();
       if (cmd === "confirm_yes") return handleConfirmYes();
       if (cmd === "cycle_no") return handleCycleNo();
+      if (cmd === "exit_submenu") return handleExitSubmenu();
       if (cmd === "dashboard_4corners") {
         setCloseCycleIndex(null);
         setMinimizedCornerIds([]);
@@ -548,7 +599,7 @@ function SpatialGestureHudActive({
       }
       return { handled: false };
     });
-  }, [handleConfirmYes, handleCycleNo, handleMinimizeLastApp, handleSmartClose]);
+  }, [handleConfirmYes, handleCycleNo, handleExitSubmenu, handleMinimizeLastApp, handleSmartClose]);
 
   // Listen to controls from Watchman's SINGLE expanded MiniBar (no second bar!)
   useEffect(() => {

@@ -10,16 +10,24 @@ import { Eye, GripVertical, Pause, Play, SlidersHorizontal, X } from "../../../s
 import {
   closeSpatialHud,
   isSpatialHudOpenCrossWindow,
+  isSpatialHudOpenVoicePhrase,
   loadSpatialHudPrefs,
+  openSpatialHud,
   saveSpatialHudPrefs,
   SPATIAL_HUD_CONTROL_EVENT,
   SPATIAL_HUD_CONTROL_STATE_EVENT,
   SPATIAL_HUD_OPEN_STATE_EVENT,
   SPATIAL_HUD_OPEN_STORAGE_KEY,
+  SPATIAL_HUD_VOICE_EVENT,
   subscribeSpatialHudPrefs,
   type SpatialHudControlState,
   type SpatialHudMiniBarControlAction,
 } from "../../spatial/model/spatialHudCatalog";
+import { isSpatialTourStartPhrase } from "../../spatial/model/spatialVoiceTour";
+import { loadWakeIdentity, WakeWordListener } from "../../voice/model/wakeWord";
+import { dictationLanguage, loadVoicePreferences } from "../../voice/model/voicePreferences";
+import { languageCode } from "../../voice/model/voiceEngine";
+import { appLog } from "../../../shared/appLog";
 import {
   loadMinibarButton,
   loadMinibarPet,
@@ -234,6 +242,44 @@ export function MiniBar() {
       window.removeEventListener("storage", onStorage);
     };
   }, []);
+  // While Watchman is minimized on this visible MiniBar (and Air Menu is closed), macOS WebKit
+  // suspends the hidden main window's AudioWorklet mic. Run Watchman's WakeWordListener directly
+  // inside this visible MiniBar so saying "Hey Uma", "Open items", or "Brief me" wakes it immediately!
+  useEffect(() => {
+    if (airHudOpen) return;
+    const voicePrefs = loadVoicePreferences();
+    if (!voicePrefs.wakeWordEnabled) return;
+    if (typeof navigator === "undefined" || !navigator.mediaDevices?.getUserMedia) return;
+
+    const listener = new WakeWordListener({
+      language: () => languageCode(dictationLanguage()),
+      identity: loadWakeIdentity,
+      onWake: (match) => {
+        const rem = match.remainder.trim();
+        appLog("minibar.wake_word", `phrase=${JSON.stringify(match.matchedPhrase)} rem=${JSON.stringify(rem.slice(0, 60))}`);
+        if (isSpatialTourStartPhrase(rem) || isSpatialHudOpenVoicePhrase(rem)) {
+          listener.stop();
+          openSpatialHud(null);
+          if (isSpatialTourStartPhrase(rem)) {
+            window.setTimeout(() => {
+              void emit(SPATIAL_HUD_VOICE_EVENT, { startTour: true }).catch(() => undefined);
+            }, 650);
+          }
+          return;
+        }
+        listener.stop();
+        void restoreFromBar().catch(() => undefined);
+      },
+    });
+    const timer = window.setTimeout(() => {
+      void listener.start();
+    }, 350);
+    return () => {
+      window.clearTimeout(timer);
+      listener.stop();
+    };
+  }, [airHudOpen]);
+
   const sendAirControl = (action: SpatialHudMiniBarControlAction) => {
     if (action === "close") {
       closeSpatialHud();

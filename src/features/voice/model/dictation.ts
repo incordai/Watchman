@@ -94,15 +94,26 @@ export const openMicrophone: OpenCapture = async (onSamples) => {
       void opened.resume().catch(() => undefined);
     }
   };
+  const onVis = () => {
+    if (typeof document !== "undefined" && !document.hidden) retryResume();
+  };
   if (typeof window !== "undefined") {
     window.addEventListener("pointerdown", retryResume, { passive: true });
     window.addEventListener("keydown", retryResume, { passive: true });
+    window.addEventListener("focus", retryResume, { passive: true });
+  }
+  if (typeof document !== "undefined") {
+    document.addEventListener("visibilitychange", onVis);
   }
   return {
     stop() {
       if (typeof window !== "undefined") {
         window.removeEventListener("pointerdown", retryResume);
         window.removeEventListener("keydown", retryResume);
+        window.removeEventListener("focus", retryResume);
+      }
+      if (typeof document !== "undefined") {
+        document.removeEventListener("visibilitychange", onVis);
       }
       // The tracks MUST stop: a stream left open keeps the microphone light on.
       stream.getTracks().forEach((track) => track.stop());

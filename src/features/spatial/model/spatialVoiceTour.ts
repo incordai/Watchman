@@ -340,10 +340,12 @@ export async function repeatSpatialTourStep(): Promise<void> {
 }
 
 const START_TOUR_RE =
-  /^(?:hey\s+uma\s*,?\s*)?(?:please\s+)?(?:brief\s+me|read\s+all|read\s+me\s+all|go\s+around|start\s+tour|start\s+briefing|guide\s+me|daily\s+briefing|menu\s+tour|voice\s+tour|check\s+everything|whats?\s+new)\s*[.!?]*$/i;
+  /^(?:hey\s+uma\s*,?\s*)?(?:please\s+)?(?:brief(?:\s+me)?|briefly|read\s+all|read\s+me\s+all|go\s+around|start\s+tour|start\s+briefing|guide\s+me|daily\s+briefing|menu\s+tour|voice\s+tour|check\s+everything|whats?\s+new)\s*[.!?]*$/i;
 
+// Local CPU STT frequently transcribes short plosive "pass" as "past", "path", "pause", or "us".
+// Accept all of those + "next" / "no" / "skip" while the guided voice briefing tour is active!
 const PASS_NEXT_RE =
-  /^(?:pass|next|skip|move\s+on|next\s+one|go\s+next|skip\s+it|keep\s+going)\s*[.!?]*$/i;
+  /^(?:pass|past|path|pause|us|next|no|skip|move\s+on|next\s+one|go\s+next|skip\s+it|keep\s+going)\s*[.!?]*$/i;
 
 const PREV_STEP_RE = /^(?:previous|prev|go\s+back|last\s+one)\s*[.!?]*$/i;
 const REPEAT_STEP_RE = /^(?:repeat|say\s+again|again|what\s+did\s+you\s+say)\s*[.!?]*$/i;

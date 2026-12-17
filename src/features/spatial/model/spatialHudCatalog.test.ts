@@ -118,6 +118,12 @@ describe("Module 2 — Unified Spatial Air-Menu (Gesture + Voice + Sub-Menus)", 
       expect((await tryHandleSpatialHudVoice("four corners")).summary).toBe("handled:dashboard_4corners");
       expect((await tryHandleSpatialHudVoice("clear corners")).summary).toBe("handled:clear_corners");
       expect((await tryHandleSpatialHudVoice("cancel")).summary).toBe("handled:cancel_mode");
+      // Punctuated STT transcripts ("Open chat.", "Open X.", "Pass.") must match cleanly!
+      expect((await tryHandleSpatialHudVoice("Open chat.")).handled).toBe(true);
+      expect(getSpatialHudUiState().activeSubmenuTileId).toBe("chat");
+      expect((await tryHandleSpatialHudVoice("Pass.")).summary).toBe("handled:exit_submenu");
+      expect((await tryHandleSpatialHudVoice("Open X.")).handled).toBe(true);
+      expect(getSpatialHudUiState().activeSubmenuTileId).toBe("x");
       expect(received).toEqual([
         "close",
         "cycle_no",
@@ -127,6 +133,7 @@ describe("Module 2 — Unified Spatial Air-Menu (Gesture + Voice + Sub-Menus)", 
         "dashboard_4corners",
         "clear_corners",
         "cancel_mode",
+        "exit_submenu",
       ]);
     } finally {
       unreg();

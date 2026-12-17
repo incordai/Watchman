@@ -1115,6 +1115,7 @@ export type SpatialHudCommand =
   | "minimize_last"
   | "confirm_yes"
   | "cycle_no"
+  | "exit_submenu"
   | "cancel_mode"
   | "dashboard_4corners"
   | "clear_corners";
@@ -1169,7 +1170,10 @@ const CONFIRM_YES_RE =
   /^(?:yes|yeah|yep|yup|confirm|do\s+it|ok|okay|sure|close\s+it|open\s+it|select\s+it|that\s+one)\s*[.!?]*$/i;
 
 const CYCLE_NO_RE =
-  /^(?:no|nope|nah|next|skip|pass|other|other\s+one|next\s+one|switch|not\s+this)\s*[.!?]*$/i;
+  /^(?:no|nope|nah|next|skip|other|other\s+one|next\s+one|switch|not\s+this)\s*[.!?]*$/i;
+
+const EXIT_SUBMENU_PASS_RE =
+  /^(?:pass|past|path|pause|back|go\s+back|exit|leave|main\s+menu|root\s+menu|previous)\s*[.!?]*$/i;
 
 const CANCEL_MODE_RE =
   /^(?:cancel|stop\s+closing|never\s*mind|keep\s+open)\s*[.!?]*$/i;
@@ -1180,14 +1184,14 @@ const FOUR_CORNERS_RE =
 const CLEAR_CORNERS_RE =
   /^(?:clear\s+(?:corners|all|windows|apps)|close\s+all\s+(?:corners|windows|apps))\s*[.!?]*$/i;
 
-const BACK_MENU_RE = /^(?:back|go\s+back|main\s+menu|root\s+menu|previous)\s*[.!?]*$/i;
-
 const OPTION_LETTER_RE = /^(?:option|choose|pick|select|open)?\s*([a-h]|1|2|3|4|5|6|7|8)\s*[.!?]*$/i;
 
 function normVoice(raw: string): string {
   return raw
     .toLowerCase()
     .replace(/['’]/g, "")
+    // Strip sentence-ending / standalone periods ("Open chat." -> "open chat") while preserving domains like "x.com"
+    .replace(/\.+(?=\s|$)/g, "")
     .replace(/[^a-z0-9.\s]+/g, " ")
     .replace(/\s+/g, " ")
     .trim();
@@ -1279,10 +1283,18 @@ export async function tryHandleSpatialHudVoice(
     return { handled: true, summary: "Minimized Watchman to bar" };
   }
 
-  if (hudState.activeSubmenuTileId && BACK_MENU_RE.test(utterance.trim())) {
+  if (hudState.activeSubmenuTileId && EXIT_SUBMENU_PASS_RE.test(utterance.trim())) {
+    const res = await dispatchSpatialHudCommand("exit_submenu");
+    if (res.handled) return res;
     openSpatialSubmenu(null);
     setSpatialHudBanner("Main menu — point or say an app name");
     return { handled: true, summary: "Returned to main menu" };
+  }
+
+  // If user says "pass" when no sub-menu is active (e.g. close-cycle mode), still allow cycling
+  if (!hudState.activeSubmenuTileId && /^(?:pass|past|path)\s*[.!?]*$/i.test(utterance.trim())) {
+    const res = await dispatchSpatialHudCommand("cycle_no");
+    if (res.handled) return res;
   }
 
   const allTiles = getAllSpatialTiles(prefs);
