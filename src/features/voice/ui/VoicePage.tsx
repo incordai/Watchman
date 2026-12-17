@@ -287,12 +287,22 @@ function SpatialAirHudCard() {
 
   return (
     <Card
-      title="Spatial Air-Menu (MediaPipe Hand Pointing + Voice)"
-      description="Open floating app, project, chat, and sub-menus (Projects folder, X Post/Search, Gmail, Apple TV, YouTube, Spotify) by hand pointing + dwell/pinch OR by saying “show menu” / “open items”."
+      title="Spatial Air-Menu (Transparent Desktop Overlay · Gesture + Voice)"
+      description="Raise your Open Palm anywhere to summon transparent floating app icons directly over your Mac screen (no buttons needed), or say “show menu” / “brief me”."
     >
       <SettingRow
-        label="Launch Spatial Air-Menu"
-        description="Shortcut: Cmd/Ctrl + Shift + G, sidebar Air Menu button, or say “show menu” / “open items”."
+        label="Raise hand to open Air Menu automatically"
+        description="Watches quietly in standby (~5 FPS) so raising an Open Palm opens the transparent desktop Air Menu with zero clicks."
+      >
+        <Switch
+          label="Raise hand to open Air Menu automatically"
+          on={hudPrefs.gestureWakeEnabled}
+          onChange={(on) => saveSpatialHudPrefs({ gestureWakeEnabled: on })}
+        />
+      </SettingRow>
+      <SettingRow
+        label="Hand tracking model"
+        description="Local 7.5 MB MediaPipe HandLandmarker (cached offline). Voice phrases: “show menu”, “brief me”, “pass”, “read”, “draft”, “close menu”."
       >
         <span className="flex flex-wrap items-center gap-2">
           <span

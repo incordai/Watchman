@@ -93,7 +93,6 @@ import {
   type SortableHandle,
 } from "./ProjectRailCards";
 import { RailBrandMenu, type RailMenuItem } from "./RailPageMenu";
-import { openSpatialHud } from "../../features/spatial/model/spatialHudCatalog";
 
 type Props = {
   visible?: boolean;
@@ -420,13 +419,6 @@ function RailFooter({ p }: { p: Props }) {
       />
       <div className="flex shrink-0 flex-col gap-px p-2">
         <GithubStarPrompt />
-        <RailAction
-          label="Air Menu"
-          icon={Sparkles}
-          onClick={() => openSpatialHud()}
-          shortcut={`${MOD}⇧G`}
-          ariaLabel={`Spatial Air Menu (${MOD}⇧G)`}
-        />
         <RailAction
           label="Settings"
           icon={Settings}

@@ -25,6 +25,7 @@
  */
 
 import { invoke } from "@tauri-apps/api/core";
+import { emit } from "@tauri-apps/api/event";
 import { isWebClient } from "../../../platform/web/mode";
 import { appLog } from "../../../shared/appLog";
 import {
@@ -88,6 +89,18 @@ export interface SpatialTile {
 }
 
 export const WATCHMAN_SPATIAL_CHAT_PROMPT_EVENT = "watchman:spatial-chat-prompt";
+export const SPATIAL_HUD_WORKSPACE_ACTION_EVENT = "spatial-hud:workspace-action";
+export const SPATIAL_HUD_VOICE_EVENT = "spatial-hud:voice";
+
+export function isRunningInSpatialHudWindow(): boolean {
+  if (typeof window === "undefined") return false;
+  return window.location.pathname.endsWith("/air-hud.html") || window.location.pathname.endsWith("air-hud.html");
+}
+
+function hasTauriDesktopRuntime(): boolean {
+  if (isWebClient() || typeof window === "undefined") return false;
+  return "__TAURI_INTERNALS__" in window;
+}
 
 export const BUILTIN_SPATIAL_TILES: readonly SpatialTile[] = [
   // Left Arc defaults: Projects, Chat, X, YouTube, Spotify
@@ -549,6 +562,8 @@ export interface SpatialHudPrefs {
   soundEnabled: boolean;
   openSitesInWatchmanBrowser: boolean;
   closeOnWatchmanSurface: boolean;
+  /** Always-ready background hand-raise gesture wake (opens transparent Air Menu without clicking any button). */
+  gestureWakeEnabled: boolean;
 }
 
 const PREFS_KEY = "watchman.spatialHud.prefs.v2";
@@ -561,9 +576,18 @@ const DEFAULT_PREFS: SpatialHudPrefs = {
   soundEnabled: true,
   openSitesInWatchmanBrowser: false,
   closeOnWatchmanSurface: true,
+  gestureWakeEnabled: true,
 };
 
 const prefListeners = new Set<() => void>();
+
+if (typeof window !== "undefined") {
+  window.addEventListener("storage", (event) => {
+    if (event.key === PREFS_KEY) {
+      for (const l of prefListeners) l();
+    }
+  });
+}
 
 export function loadSpatialHudPrefs(): SpatialHudPrefs {
   try {
@@ -580,6 +604,8 @@ export function loadSpatialHudPrefs(): SpatialHudPrefs {
       openSitesInWatchmanBrowser: Boolean(parsed.openSitesInWatchmanBrowser),
       closeOnWatchmanSurface:
         typeof parsed.closeOnWatchmanSurface === "boolean" ? parsed.closeOnWatchmanSurface : true,
+      gestureWakeEnabled:
+        typeof parsed.gestureWakeEnabled === "boolean" ? parsed.gestureWakeEnabled : true,
     };
   } catch {
     return { ...DEFAULT_PREFS };
@@ -717,12 +743,37 @@ export function subscribeSpatialHudUiState(listener: () => void): () => void {
   return () => stateListeners.delete(listener);
 }
 
+export function subscribeSpatialHudOpenOrPrefs(listener: () => void): () => void {
+  const u1 = subscribeSpatialHudUiState(listener);
+  const u2 = subscribeSpatialHudPrefs(listener);
+  return () => {
+    u1();
+    u2();
+  };
+}
+
 export function isSpatialHudOpen(): boolean {
   return hudState.open;
 }
 
 export function openSpatialHud(submenuTileId: string | null = null): void {
   appLog("spatial.hud_open", submenuTileId ? `submenu=${submenuTileId}` : "root");
+  if (hasTauriDesktopRuntime() && !isRunningInSpatialHudWindow()) {
+    // Launch the dedicated 100% transparent full-screen desktop overlay window over the Mac/Windows screen!
+    emitHudState({
+      open: true,
+      activeSubmenuTileId: submenuTileId,
+      statusBanner: submenuTileId ? "" : "Floating Air Menu active over desktop",
+    });
+    void invoke("spatial_hud_open")
+      .then(() => {
+        if (submenuTileId) {
+          void emit(SPATIAL_HUD_VOICE_EVENT, { submenuTileId }).catch(() => undefined);
+        }
+      })
+      .catch(() => undefined);
+    return;
+  }
   emitHudState({
     open: true,
     activeSubmenuTileId: submenuTileId,
@@ -731,6 +782,12 @@ export function openSpatialHud(submenuTileId: string | null = null): void {
 }
 
 export function closeSpatialHud(): void {
+  if (hasTauriDesktopRuntime()) {
+    void invoke("spatial_hud_close").catch(() => undefined);
+    if (isRunningInSpatialHudWindow()) {
+      void emit("spatial-hud:closed", {}).catch(() => undefined);
+    }
+  }
   if (!hudState.open) return;
   appLog("spatial.hud_close");
   emitHudState({ open: false, activeSubmenuTileId: null, statusBanner: "" });
@@ -790,6 +847,19 @@ export async function executeSpatialSubAction(
         shouldCloseHud: true,
       };
     }
+    if (hasTauriDesktopRuntime() && isRunningInSpatialHudWindow()) {
+      await emit(SPATIAL_HUD_WORKSPACE_ACTION_EVENT, {
+        kind: "project",
+        target: action.target,
+        label: action.label,
+      }).catch(() => undefined);
+      await invoke("spatial_hud_focus_main").catch(() => undefined);
+      return {
+        ok: true,
+        summary: `Switched to project ${action.label}`,
+        shouldCloseHud: true,
+      };
+    }
     const nav = await navigateWatchmanSurface({ surface: "workspace" });
     return {
       ok: nav.ok,
@@ -799,6 +869,19 @@ export async function executeSpatialSubAction(
   }
 
   if (action.kind === "surface") {
+    if (hasTauriDesktopRuntime() && isRunningInSpatialHudWindow()) {
+      await emit(SPATIAL_HUD_WORKSPACE_ACTION_EVENT, {
+        kind: "surface",
+        target: action.target,
+        label: action.label,
+      }).catch(() => undefined);
+      await invoke("spatial_hud_focus_main").catch(() => undefined);
+      return {
+        ok: true,
+        summary: `Opened ${action.label}`,
+        shouldCloseHud: prefs.closeOnWatchmanSurface,
+      };
+    }
     const nav = await navigateWatchmanSurface({ surface: action.target as WatchmanSurface });
     return {
       ok: nav.ok,
@@ -808,6 +891,19 @@ export async function executeSpatialSubAction(
   }
 
   if (action.kind === "prompt") {
+    if (hasTauriDesktopRuntime() && isRunningInSpatialHudWindow()) {
+      await emit(SPATIAL_HUD_WORKSPACE_ACTION_EVENT, {
+        kind: "prompt",
+        target: action.target,
+        label: action.label,
+      }).catch(() => undefined);
+      await invoke("spatial_hud_focus_main").catch(() => undefined);
+      return {
+        ok: true,
+        summary: `Sent "${action.label}" to Uma`,
+        shouldCloseHud: true,
+      };
+    }
     await navigateWatchmanSurface({ surface: "chat" });
     if (typeof window !== "undefined") {
       window.dispatchEvent(

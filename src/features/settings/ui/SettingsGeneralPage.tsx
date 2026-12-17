@@ -5,7 +5,7 @@
 
 import { invoke } from "@tauri-apps/api/core";
 import { ask } from "@tauri-apps/plugin-dialog";
-import { useEffect, useState } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import { ArrowDownCircle, Loader, RefreshCw } from "../../../shared/ui/icons";
 import { SecondaryButton } from "../../../shared/ui/SecondaryButton";
 import { SocialLinks } from "../../../shared/ui/SocialLinks";
@@ -44,6 +44,11 @@ import {
   useNotificationVoice,
 } from "../../voice/ui/NotificationVoiceSetting";
 import { loadMinimizeToBar, saveMinimizeToBar } from "../../minibar/model/minibar";
+import {
+  loadSpatialHudPrefs,
+  saveSpatialHudPrefs,
+  subscribeSpatialHudPrefs,
+} from "../../spatial/model/spatialHudCatalog";
 import { saveNotifySpeak } from "../../voice/model/voicePreferences";
 import { setQuickComposerShortcut } from "../../quick-composer/model/quickComposer";
 import { quickComposerShortcutLabel } from "../../quick-composer/model/quickComposerShortcut";
@@ -268,7 +273,29 @@ function GeneralSystemBehaviorRows({ s }: { s: ReturnType<typeof useGeneralWorks
           onChange={s.onMinimizeToBar}
         />
       </Row>
+      <GeneralGestureRow />
     </>
+  );
+}
+
+function GeneralGestureRow() {
+  const gestureOn = useSyncExternalStore(
+    subscribeSpatialHudPrefs,
+    () => loadSpatialHudPrefs().gestureWakeEnabled,
+    () => loadSpatialHudPrefs().gestureWakeEnabled,
+  );
+  return (
+    <Row
+      id="hand-gestures"
+      label="Hand gestures"
+      description="Raise your Open Palm to summon the transparent Air Menu over your screen without clicking a button. Turn this off to keep the camera completely off — voice commands like “open items”, “show menu”, and “brief me” still open it anytime."
+    >
+      <Toggle
+        label="Hand gestures"
+        on={gestureOn}
+        onChange={(next) => saveSpatialHudPrefs({ gestureWakeEnabled: next })}
+      />
+    </Row>
   );
 }
 

@@ -78,7 +78,10 @@ export interface HandFrameObservation {
 }
 
 export interface HandLandmarkerLike {
-  detectForVideo(video: HTMLVideoElement, timestampMs: number): { landmarks?: NormalizedLandmark[][] };
+  detectForVideo(
+    image: HTMLVideoElement | HTMLCanvasElement,
+    timestampMs: number,
+  ): { landmarks?: NormalizedLandmark[][] };
   close(): void;
 }
 
@@ -237,17 +240,33 @@ async function createRealHandLandmarker(
   });
 }
 
-/** Ensures the MediaPipe `HandLandmarker` is loaded (GPU first, automatic CPU fallback). */
-export async function ensureHandLandmarker(signal?: AbortSignal): Promise<HandLandmarkerLike> {
-  if (activeLandmarker) return activeLandmarker.instance;
+/** Detects Apple WebKit (Safari / macOS WKWebView) where MediaPipe GPU video textures silently fail. */
+function isWebKitEngine(): boolean {
+  if (typeof navigator === "undefined") return false;
+  const ua = navigator.userAgent || "";
+  return /AppleWebKit/i.test(ua) && !/Chrome|Chromium|Edg|Firefox/i.test(ua);
+}
+
+/** Ensures the MediaPipe `HandLandmarker` is loaded (CPU-first on macOS WebKit for reliability, GPU-first elsewhere). */
+export async function ensureHandLandmarker(
+  signal?: AbortSignal,
+  opts?: { forceCpu?: boolean },
+): Promise<HandLandmarkerLike> {
+  if (activeLandmarker && (!opts?.forceCpu || activeLandmarker.delegate === "CPU")) {
+    return activeLandmarker.instance;
+  }
+  if (opts?.forceCpu && activeLandmarker && activeLandmarker.delegate !== "CPU") {
+    disposeHandLandmarker();
+  }
   if (initInFlight) {
     const existing = await initInFlight;
-    return existing.instance;
+    if (!opts?.forceCpu || existing.delegate === "CPU") return existing.instance;
   }
 
   const boot = (async () => {
     const bytes = await fetchHandModelBytes(signal);
-    const delegates: VisionDelegate[] = ["GPU", "CPU"];
+    const preferCpuOnly = Boolean(opts?.forceCpu) || (!testBackend && isWebKitEngine());
+    const delegates: VisionDelegate[] = preferCpuOnly ? ["CPU"] : ["GPU", "CPU"];
     let lastError: unknown = null;
     for (const delegate of delegates) {
       try {

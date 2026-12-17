@@ -4,6 +4,7 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
 import { useEffect, useRef, useState, useSyncExternalStore, type MutableRefObject, type RefObject } from "react";
+import { emit } from "@tauri-apps/api/event";
 import { ChevronDown, LoaderCircle, Mic } from "../../../shared/ui/icons";
 import { Popover } from "../../../shared/ui/Popover";
 import { Switch } from "../../memory/ui/Switch";
@@ -83,8 +84,11 @@ import { clearError, reportError } from "../../notifications/model/errorNotices"
 import { heardOverTheVoice, isFillerOnly, isVoiceEcho } from "../model/voiceEcho";
 import { isComputerUseRequest } from "../../chat/model/incuClient";
 import {
+  isRunningInSpatialHudWindow,
   isSpatialHudOpen,
   isSpatialHudOpenVoicePhrase,
+  openSpatialHud,
+  SPATIAL_HUD_VOICE_EVENT,
   tryHandleSpatialHudVoice,
 } from "../../spatial/model/spatialHudCatalog";
 import {
@@ -352,6 +356,27 @@ function handleDictationText(text: string, deps: DictationFlowDeps) {
     isSpatialHudOpenVoicePhrase(text) ||
     isSpatialHudOpen()
   ) {
+    // On desktop main window, forward voice straight into the transparent desktop `spatial-hud` overlay!
+    if (!isWebClient() && !isRunningInSpatialHudWindow()) {
+      if (isSpatialTourStartPhrase(text)) {
+        openSpatialHud(null);
+        window.setTimeout(() => {
+          void emit(SPATIAL_HUD_VOICE_EVENT, { startTour: true }).catch(() => undefined);
+        }, 450);
+        stopSpeaking();
+        return;
+      }
+      if (isSpatialHudOpenVoicePhrase(text)) {
+        openSpatialHud(null);
+        stopSpeaking();
+        return;
+      }
+      if (isSpatialHudOpen()) {
+        void emit(SPATIAL_HUD_VOICE_EVENT, { text }).catch(() => undefined);
+        stopSpeaking();
+        return;
+      }
+    }
     void (async () => {
       const tourRes = await tryHandleSpatialTourVoice(text);
       if (tourRes.handled) {

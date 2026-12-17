@@ -1,0 +1,92 @@
+// Copyright (c) 2026-2027 Incord Ai.
+// https://incord.ai
+//
+// SPDX-License-Identifier: BUSL-1.1
+
+//! Transparent full-screen desktop overlay window for Watchman's Spatial Air-HUD
+//! (`air-hud.html`, `src/features/spatial/airHudMain.tsx`).
+//!
+//! Floats directly over the user's real macOS / Windows desktop (no Watchman app
+//! background, no opaque backdrop, no visible webcam feed) so curved app rails,
+//! 4-corner docked mini-windows, the glowing fingertip pointer, and the 3D
+//! Expressive Uma Blob float seamlessly over the live desktop screen.
+
+use tauri::{AppHandle, Manager, PhysicalPosition, PhysicalSize, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
+
+pub(crate) const LABEL: &str = "spatial-hud";
+
+/// Opens (or focuses) the transparent full-screen Spatial Air-HUD overlay on the
+/// monitor containing the caller window.
+#[tauri::command]
+pub(crate) fn spatial_hud_open(app: AppHandle, window: WebviewWindow) -> Result<(), String> {
+    if let Some(existing) = app.get_webview_window(LABEL) {
+        let _ = existing.show();
+        let _ = existing.set_focus();
+        return Ok(());
+    }
+
+    let monitor = window
+        .current_monitor()
+        .ok()
+        .flatten()
+        .or_else(|| app.primary_monitor().ok().flatten());
+
+    let (pos_x, pos_y, phys_w, phys_h, scale) = match monitor {
+        Some(m) => {
+            let area = m.work_area();
+            (
+                area.position.x,
+                area.position.y,
+                area.size.width,
+                area.size.height,
+                m.scale_factor().max(1.0),
+            )
+        }
+        None => (0, 0, 1440, 900, 1.0),
+    };
+
+    let logical_w = (phys_w as f64 / scale).max(800.0);
+    let logical_h = (phys_h as f64 / scale).max(520.0);
+
+    let hud = WebviewWindowBuilder::new(&app, LABEL, WebviewUrl::App("air-hud.html".into()))
+        .title("Watchman Air Menu")
+        .inner_size(logical_w, logical_h)
+        .resizable(false)
+        .decorations(false)
+        .transparent(true)
+        .background_color(tauri::window::Color(0, 0, 0, 0))
+        .shadow(false)
+        .always_on_top(true)
+        .skip_taskbar(true)
+        .focused(true)
+        .visible(false)
+        .build()
+        .map_err(|e| format!("could not open Spatial Air-HUD window: {e}"))?;
+
+    let _ = hud.set_position(PhysicalPosition::new(pos_x, pos_y));
+    let _ = hud.set_size(PhysicalSize::new(phys_w, phys_h));
+    hud.show().map_err(|e| e.to_string())?;
+    let _ = hud.set_focus();
+    Ok(())
+}
+
+/// Closes and destroys the floating Spatial Air-HUD overlay (immediately releasing the camera).
+#[tauri::command]
+pub(crate) fn spatial_hud_close(app: AppHandle) -> Result<(), String> {
+    if let Some(hud) = app.get_webview_window(LABEL) {
+        let _ = hud.destroy();
+    }
+    Ok(())
+}
+
+/// Brings Watchman's primary workspace window forward (used when selecting a Watchman
+/// project, Chat, Notes, or Memory Graph from the floating desktop Air-HUD).
+#[tauri::command]
+pub(crate) fn spatial_hud_focus_main(app: AppHandle) -> Result<(), String> {
+    if let Some(main) = app.get_webview_window("main") {
+        let _ = main.unminimize();
+        let _ = main.show();
+        let _ = main.set_focus();
+    }
+    Ok(())
+}

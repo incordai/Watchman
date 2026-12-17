@@ -3,10 +3,15 @@
 //
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { emit, listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { Eye, GripVertical } from "../../../shared/ui/icons";
+import {
+  loadSpatialHudPrefs,
+  saveSpatialHudPrefs,
+  subscribeSpatialHudPrefs,
+} from "../../spatial/model/spatialHudCatalog";
 import {
   loadMinibarButton,
   loadMinibarPet,
@@ -159,6 +164,11 @@ export function MiniBar() {
   }, [hasPopups]);
 
   const add = (id: string) => (prev: ReadonlySet<string>) => new Set(prev).add(id);
+  const gestureOn = useSyncExternalStore(
+    subscribeSpatialHudPrefs,
+    () => loadSpatialHudPrefs().gestureWakeEnabled,
+    () => loadSpatialHudPrefs().gestureWakeEnabled,
+  );
   const label = barLabel(status, voice, outside);
   const busy = status.working + outside.length > 0 || (voice != null && voice.state !== "idle");
   return (
@@ -235,6 +245,38 @@ export function MiniBar() {
             <Eye aria-hidden className="size-3.5" />
           </button>
         ) : null}
+        {/* Tiny Hand Gesture ON/OFF switch: turns camera gesture wake on/off without disabling voice "open items". */}
+        <button
+          type="button"
+          onClick={() => saveSpatialHudPrefs({ gestureWakeEnabled: !gestureOn })}
+          aria-label={gestureOn ? "Turn hand gestures off" : "Turn hand gestures on"}
+          aria-pressed={gestureOn}
+          title={
+            gestureOn
+              ? "Hand gestures ON (raise palm for Air Menu) — click to turn off; voice 'open items' still works"
+              : "Hand gestures OFF (camera off; voice 'open items' still works) — click to turn on"
+          }
+          className={`grid size-7 shrink-0 place-items-center rounded-md hover:bg-content/10 ${
+            gestureOn ? "text-accent" : "text-content/30"
+          }`}
+        >
+          <svg
+            aria-hidden
+            viewBox="0 0 24 24"
+            className="size-3.5"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          >
+            <path d="M18 11V6a2 2 0 0 0-4 0v4" />
+            <path d="M14 10V4a2 2 0 0 0-4 0v6" />
+            <path d="M10 10.5V6a2 2 0 0 0-4 0v8" />
+            <path d="M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.9-5.9-2.3L3.3 16.9a2 2 0 0 1 2.8-2.8L8 16" />
+            {!gestureOn ? <line x1="3" y1="3" x2="21" y2="21" /> : null}
+          </svg>
+        </button>
         {voice ? <BarVoiceControls voice={voice} /> : null}
       </div>
     </div>

@@ -175,6 +175,7 @@ export default defineConfig(async ({ mode }) => {
           quickComposer: "quick-composer.html",
           game: "game.html",
           minibar: "minibar.html",
+          airHud: "air-hud.html",
           browserTooltip: "src/features/browser/tooltip.html",
           browserNotices: "src/app/shell/notices.html",
         },

@@ -34,6 +34,8 @@ mod macos_background;
 mod menu;
 #[path = "app/minibar.rs"]
 mod minibar;
+#[path = "app/spatial_hud.rs"]
+mod spatial_hud;
 #[path = "app/notifications.rs"]
 mod notifications;
 #[path = "app/open_files.rs"]
@@ -290,6 +292,7 @@ pub fn run() {
                     // was shown and focused at its last place, perhaps on a
                     // monitor since unplugged, before being moved.
                     minibar::LABEL,
+                    spatial_hud::LABEL,
                 ])
                 .build(),
         )

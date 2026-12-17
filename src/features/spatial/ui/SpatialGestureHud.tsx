@@ -15,6 +15,7 @@
 
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { Maximize2, Minimize2, Pause, Play, SlidersHorizontal, X } from "../../../shared/ui/icons";
+import { appLog } from "../../../shared/appLog";
 import { listEmailItems } from "../../inbox/model/agentMailInbox";
 import type { InboxItem } from "../../inbox/model/githubTasks";
 import { stopSpeaking } from "../../voice/model/speech";
@@ -114,7 +115,7 @@ function prefsSnapshot(): string {
   return JSON.stringify(loadSpatialHudPrefs());
 }
 
-export function SpatialGestureHud() {
+export function SpatialGestureHud({ standalone = false }: { standalone?: boolean } = {}) {
   const uiState = useSyncExternalStore(
     subscribeSpatialHudUiState,
     getSpatialHudUiState,
@@ -134,10 +135,11 @@ export function SpatialGestureHud() {
     useSyncExternalStore(subscribeSpatialHudPrefs, prefsSnapshot, prefsSnapshot),
   ) as ReturnType<typeof loadSpatialHudPrefs>;
 
-  if (!uiState.open) return null;
+  if (!standalone && !uiState.open) return null;
 
   return (
     <SpatialGestureHudActive
+      standalone={standalone}
       activeSubmenuTileId={uiState.activeSubmenuTileId}
       statusBanner={uiState.statusBanner}
       tourActive={tourState.active}
@@ -153,6 +155,7 @@ export function SpatialGestureHud() {
 }
 
 function SpatialGestureHudActive({
+  standalone,
   activeSubmenuTileId,
   statusBanner,
   tourActive,
@@ -164,6 +167,7 @@ function SpatialGestureHudActive({
   trackerError,
   prefs,
 }: {
+  standalone: boolean;
   activeSubmenuTileId: string | null;
   statusBanner: string;
   tourActive: boolean;
@@ -180,7 +184,8 @@ function SpatialGestureHudActive({
   const targetRefs = useRef(new Map<string, HTMLElement>());
 
   const [paused, setPaused] = useState(false);
-  const [fullscreen, setFullscreen] = useState(false);
+  const [fullscreen, setFullscreen] = useState(standalone);
+  const [showCameraPreview, setShowCameraPreview] = useState(false);
   const [customizeOpen, setCustomizeOpen] = useState(false);
   const [openCornerIds, setOpenCornerIds] = useState<string[]>([]);
   const [zoomingTile, setZoomingTile] = useState<SpatialTile | null>(null);
@@ -435,8 +440,17 @@ function SpatialGestureHudActive({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [triggerBack]);
 
-  // Camera + MediaPipe HandLandmarker lifecycle (stops cleanly on close/unmount!)
+  // Camera + MediaPipe HandLandmarker lifecycle (stops cleanly on close/unmount,
+  // and stays 100% OFF when Hand Gestures are turned off so Voice-only Air Menu uses zero camera!)
   useEffect(() => {
+    if (!prefs.gestureWakeEnabled) {
+      setCursor(null);
+      setHoveredId(null);
+      setDwellProgress(0);
+      setGestureLabel("None");
+      setCameraError("");
+      return;
+    }
     let cancelled = false;
     let stream: MediaStream | null = null;
     let rafId = 0;
@@ -487,34 +501,69 @@ function SpatialGestureHudActive({
       if (cancelled) return;
 
       let lastInferAt = 0;
-      let lastVideoTime = -1;
+      let lastTs = 0;
       let frameCount = 0;
       let fpsWindowStart = performance.now();
       let handPresent = false;
+      let loggedFirstHand = false;
+      let loggedError = false;
+      let switchingToCpu = false;
+
+      // Offscreen 320x180 2D canvas guarantees reliable pixel delivery on macOS WKWebView
+      // even when the live <video> sensor stays visually hidden for a transparent desktop HUD.
+      const inferCanvas = document.createElement("canvas");
+      inferCanvas.width = 320;
+      inferCanvas.height = 180;
+      const inferCtx = inferCanvas.getContext("2d", { willReadFrequently: true });
 
       const tick = (now: number) => {
         if (cancelled) return;
         rafId = requestAnimationFrame(tick);
 
-        if (document.hidden || latestRef.current.paused || latestRef.current.customizeOpen) {
+        if (document.hidden || latestRef.current.paused || latestRef.current.customizeOpen || switchingToCpu) {
           return;
         }
-        // Adaptive cadence: 20 FPS when hand is active, 6 FPS idle searching (keeps Mac CPU minimal!)
-        const minInterval = handPresent ? 50 : 165;
+        // Adaptive cadence: 20 FPS when hand is active, 8 FPS idle searching
+        const minInterval = handPresent ? 50 : 125;
         if (now - lastInferAt < minInterval) return;
 
         const video = videoRef.current;
         if (!video || video.readyState < 2 || video.videoWidth === 0) return;
-        if (video.currentTime === lastVideoTime) return;
-        lastVideoTime = video.currentTime;
         lastInferAt = now;
+
+        const ts = Math.max(lastTs + 1, Math.round(now));
+        lastTs = ts;
 
         let obs: HandFrameObservation;
         try {
-          const result = landmarker!.detectForVideo(video, now);
+          let inputEl: HTMLVideoElement | HTMLCanvasElement = video;
+          if (inferCtx) {
+            inferCtx.drawImage(video, 0, 0, inferCanvas.width, inferCanvas.height);
+            inputEl = inferCanvas;
+          }
+          const result = landmarker!.detectForVideo(inputEl, ts);
           const hand = result.landmarks?.[0] ?? null;
           obs = sessionRef.current.update(hand, now);
-        } catch {
+          if (obs.detected && !loggedFirstHand) {
+            loggedFirstHand = true;
+            appLog("spatial.hand_first_detected", `gesture=${obs.gesture}`);
+          }
+        } catch (err) {
+          if (!loggedError) {
+            loggedError = true;
+            appLog("spatial.detect_error", String(err).slice(0, 180));
+          }
+          if (!switchingToCpu && getHandTrackerState().delegate === "GPU") {
+            switchingToCpu = true;
+            void ensureHandLandmarker(abort.signal, { forceCpu: true })
+              .then((cpuModel) => {
+                if (!cancelled) landmarker = cpuModel;
+              })
+              .catch(() => undefined)
+              .finally(() => {
+                switchingToCpu = false;
+              });
+          }
           return;
         }
 
@@ -584,7 +633,7 @@ function SpatialGestureHudActive({
       sessionRef.current.reset();
       dwellRef.current.reset();
     };
-  }, [handleConfirmedGesture, triggerTargetById]);
+  }, [handleConfirmedGesture, prefs.gestureWakeEnabled, triggerTargetById]);
 
   const toggleRailTile = (tileId: string, side: "left" | "right") => {
     const key = side === "left" ? "leftIds" : "rightIds";
@@ -678,29 +727,34 @@ function SpatialGestureHudActive({
 
   return (
     <div
-      className="fixed inset-0 z-[120] flex items-center justify-center bg-black/75 p-4 backdrop-blur-md"
+      className={
+        standalone
+          ? "fixed inset-0 z-[120] bg-transparent select-none"
+          : "fixed inset-0 z-[120] flex items-center justify-center bg-transparent p-4 select-none"
+      }
       role="dialog"
       aria-label="Spatial Air-HUD Gesture & Voice Menu"
     >
       <div
         ref={containerRef}
-        className={`relative overflow-hidden border border-white/15 bg-[#0A0C14] shadow-[0_32px_120px_rgba(0,0,0,0.85)] transition-all duration-300 ${
-          fullscreen ? "h-full w-full rounded-none" : "aspect-[16/10] max-h-[88vh] w-full max-w-[1160px] rounded-[26px]"
+        className={`relative overflow-hidden transition-all duration-300 ${
+          standalone || fullscreen
+            ? "h-full w-full rounded-none bg-transparent"
+            : "aspect-[16/10] max-h-[90vh] w-full max-w-[1200px] rounded-[26px] border border-white/15 bg-black/15 backdrop-blur-[2px]"
         }`}
       >
-        {/* Mirrored full-bleed live webcam backdrop */}
+        {/* Invisible live camera sensor feeding MediaPipe Hand Tracking (optional corner preview via 'Cam' toggle) */}
         <video
           ref={videoRef}
           autoPlay
           playsInline
           muted
-          className={`h-full w-full -scale-x-100 object-cover transition-opacity duration-300 ${
-            paused ? "opacity-35 blur-sm" : "opacity-100"
-          }`}
+          className={
+            showCameraPreview
+              ? "fixed bottom-16 left-5 z-30 h-[112px] w-[198px] -scale-x-100 rounded-2xl border border-white/25 object-cover shadow-2xl"
+              : "pointer-events-none fixed left-0 top-0 h-px w-px -scale-x-100 opacity-0"
+          }
         />
-
-        {/* Subtle ambient edge vignette matching reference screenshot */}
-        <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_center,transparent_48%,rgba(6,8,18,0.68)_100%)]" />
 
         {/* Top-left telemetry badge (`1.00` / FPS / Delegate style from screenshot) */}
         <div className="pointer-events-none absolute left-4 top-4 flex items-center gap-2">
@@ -1175,6 +1229,16 @@ function SpatialGestureHudActive({
             className="flex size-8 items-center justify-center rounded-full hover:bg-white/15"
           >
             {paused ? <Play className="size-4" /> : <Pause className="size-4" />}
+          </button>
+          <button
+            type="button"
+            title={showCameraPreview ? "Hide camera preview" : "Show small corner camera preview"}
+            onClick={() => setShowCameraPreview((v) => !v)}
+            className={`rounded-full px-2.5 py-1 text-[12px] font-medium transition-colors ${
+              showCameraPreview ? "bg-white/25 text-white" : "text-white/75 hover:bg-white/15"
+            }`}
+          >
+            Cam
           </button>
           <button
             type="button"

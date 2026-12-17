@@ -3,7 +3,9 @@
 //
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
-import { lazy, Suspense } from "react";
+import { lazy, Suspense, useEffect } from "react";
+import { listen } from "@tauri-apps/api/event";
+import { isWebClient } from "../../platform/web/mode";
 import { ApprovalToasts } from "../../features/sessions/ui/ApprovalToasts";
 import { HarnessUpdateNotice } from "../../features/providers/ui/HarnessUpdateNotice";
 import { WhatsNewDialog } from "../shell/WhatsNewDialog";
@@ -19,6 +21,17 @@ import { PhoneSetup } from "../web/PhoneSetup";
 import { MobileDisconnectPopup } from "../mobile/MobileDisconnectPopup";
 import { PermissionSetup } from "../../features/permissions/ui/PermissionSetup";
 import { ReminderNotices } from "../../features/sessions/ui/ReminderNotices";
+import { mountSpatialGestureWake } from "../../features/spatial/model/spatialGestureWake";
+import {
+  closeSpatialHud,
+  SPATIAL_HUD_WORKSPACE_ACTION_EVENT,
+  WATCHMAN_SPATIAL_CHAT_PROMPT_EVENT,
+} from "../../features/spatial/model/spatialHudCatalog";
+import {
+  getWatchmanOperatorUI,
+  navigateWatchmanSurface,
+  type WatchmanSurface,
+} from "../../features/agent-app/model/watchmanOperatorBridge";
 import type { WorkspaceModel } from "./useWorkspaceController";
 
 const SpatialGestureHud = lazy(() =>
@@ -27,6 +40,50 @@ const SpatialGestureHud = lazy(() =>
 
 export function WorkspaceNoticesAndModals({ model }: { model: WorkspaceModel }) {
   const { core, derived, tabAndSession, turnAndAgent, pageAndKeys } = model;
+
+  useEffect(() => {
+    const unmountWake = mountSpatialGestureWake();
+    if (isWebClient()) return unmountWake;
+
+    let unlistenAction: (() => void) | null = null;
+    let unlistenClosed: (() => void) | null = null;
+
+    void listen<{ kind?: string; target?: string; label?: string }>(
+      SPATIAL_HUD_WORKSPACE_ACTION_EVENT,
+      (event) => {
+        const p = event.payload;
+        if (!p?.kind || !p.target) return;
+        if (p.kind === "project") {
+          const ui = getWatchmanOperatorUI();
+          ui?.selectProject?.(p.target);
+          ui?.openWorkspace();
+        } else if (p.kind === "surface") {
+          void navigateWatchmanSurface({ surface: p.target as WatchmanSurface });
+        } else if (p.kind === "prompt") {
+          void navigateWatchmanSurface({ surface: "chat" });
+          window.dispatchEvent(
+            new CustomEvent(WATCHMAN_SPATIAL_CHAT_PROMPT_EVENT, {
+              detail: { prompt: p.target, label: p.label ?? "" },
+            }),
+          );
+        }
+      },
+    ).then((u) => {
+      unlistenAction = u;
+    });
+
+    void listen("spatial-hud:closed", () => {
+      closeSpatialHud();
+    }).then((u) => {
+      unlistenClosed = u;
+    });
+
+    return () => {
+      unmountWake();
+      unlistenAction?.();
+      unlistenClosed?.();
+    };
+  }, []);
   return (
     <>
       <NoticeStack />
@@ -72,9 +129,11 @@ export function WorkspaceNoticesAndModals({ model }: { model: WorkspaceModel }) 
         />
       ) : null}
       <SandboxSetupCard />
-      <Suspense fallback={null}>
-        <SpatialGestureHud />
-      </Suspense>
+      {isWebClient() ? (
+        <Suspense fallback={null}>
+          <SpatialGestureHud />
+        </Suspense>
+      ) : null}
     </>
   );
 }
