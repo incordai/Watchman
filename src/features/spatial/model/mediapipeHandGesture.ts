@@ -743,9 +743,13 @@ export function classifyHandGesture(
 /*  Stateful Air-Cursor, Pinch Hysteresis, Gesture Debounce & Dwell Tracker   */
 /* -------------------------------------------------------------------------- */
 
-const PINCH_ENTER_RATIO = 0.48;
-const PINCH_EXIT_RATIO = 0.66;
-const PINCH_PRELOCK_RATIO = 0.56;
+const PINCH_ENTER_RATIO = 0.46;
+const PINCH_EXIT_RATIO = 0.62;
+// True 3D metric worldLandmarks (in meters): pointing naturally sits around 0.42–0.58 while
+// deliberate thumb+index fingertip contact sits at 0.14–0.32 — keeping Pointing & Pinch 100% separate!
+const PINCH_3D_ENTER_RATIO = 0.34;
+const PINCH_3D_EXIT_RATIO = 0.48;
+const PINCH_PRELOCK_RATIO = 0.46;
 const CURSOR_DEADZONE = 0.0075;
 const MISSING_HAND_GRACE_MS = 220;
 const GESTURE_VOTE_WINDOW = 5;
@@ -901,26 +905,31 @@ export class SpatialHandSession {
 
     const mlGesture = extra?.cannedGesture;
     const hasMlModel = extra !== undefined && "cannedGesture" in extra;
-    // Any confident ML non-pointing gesture (Closed_Fist, Open_Palm, Thumb_Up, Thumb_Down, Victory)
-    // strictly suppresses Pinch so clenched fists or peace signs NEVER masquerade as Pinch!
+    const has3DWorld = Boolean(extra?.worldLandmarks && extra.worldLandmarks.length >= 21);
+    const enterRatio = has3DWorld ? PINCH_3D_ENTER_RATIO : PINCH_ENTER_RATIO;
+    const exitRatio = has3DWorld ? PINCH_3D_EXIT_RATIO : PINCH_EXIT_RATIO;
+    // Any confident ML non-pinch gesture (Closed_Fist, Open_Palm, Thumb_Up, Thumb_Down, Victory)
+    // strictly suppresses Pinch. When ML explicitly says Pointing_Up, also suppress Pinch unless
+    // fingertips are unmistakably touching (< 0.28) so aiming at icons NEVER accidentally starts drag!
     const suppressPinch =
       mlGesture === "Closed_Fist" ||
       mlGesture === "Open_Palm" ||
       mlGesture === "Thumb_Up" ||
       mlGesture === "Thumb_Down" ||
       mlGesture === "Two_Fingers" ||
+      (mlGesture === "Pointing" && pinchRatio > 0.28) ||
       (!hasMlModel && isClosedFistPose(landmarks));
 
     let pinchClick = false;
     if (suppressPinch) {
       this.pinching = false;
-    } else if (!this.pinching && pinchRatio <= PINCH_ENTER_RATIO) {
+    } else if (!this.pinching && pinchRatio <= enterRatio) {
       this.pinching = true;
       if (nowMs - this.lastPinchClickAt >= this.pinchCooldownMs) {
         this.lastPinchClickAt = nowMs;
         pinchClick = true;
       }
-    } else if (this.pinching && pinchRatio >= PINCH_EXIT_RATIO) {
+    } else if (this.pinching && pinchRatio >= exitRatio) {
       this.pinching = false;
     }
 

@@ -1803,12 +1803,17 @@ async function handleSingleSpatialHudVoice(
       const stripped = clean.replace(/^(?:open|launch|start|create|go to|switch to)\s+/, "");
       const subHit = subs.find((s) => {
         const lbl = normVoice(s.label);
-        if (lbl === stripped || lbl === clean || stripped.includes(lbl) || lbl.includes(stripped)) {
+        if (lbl === stripped || lbl === clean || stripped.includes(lbl)) {
+          return true;
+        }
+        // Only allow partial label match for whole words >= 4 chars so a 2-letter fragment like
+        // "pa" NEVER matches inside "Open Works[pa]ce" and launches the wrong action!
+        if (stripped.length >= 4 && lbl.split(/\s+/).some((w) => w === stripped)) {
           return true;
         }
         return (s.voiceAliases ?? []).some((a) => {
           const na = normVoice(a);
-          return na === stripped || na === clean || stripped.includes(na);
+          return na === stripped || na === clean || (na.length >= 3 && stripped.includes(na));
         });
       });
       if (subHit) {

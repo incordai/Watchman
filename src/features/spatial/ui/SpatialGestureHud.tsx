@@ -628,8 +628,17 @@ function SpatialGestureHudActive({
       speakSpatialPrompt(`Do you want ${nextSub.label}? Say yes, no for next, or pass to exit.`);
       return { handled: true, summary: msg };
     }
+    if (cur.focusedSubActions.length === 1 && cur.focusedCornerTile) {
+      // Only 1 option in this sub-menu: saying "No" / "Next" or shaking head No cleanly exits the sub-menu!
+      appLog("spatial.cycle_no", `mode=exit_single_submenu tile=${cur.focusedCornerTile.id}`);
+      stopSpeaking();
+      closeCornerTile(cur.focusedCornerTile);
+      const msg = `Exited ${cur.focusedCornerTile.label} — point or say another app`;
+      setSpatialHudBanner(msg);
+      return { handled: true, summary: msg };
+    }
     return { handled: false };
-  }, []);
+  }, [closeCornerTile]);
 
   /** Exit active sub-menu ("pass" / "go back" / "back") back to previous card or main Air Menu! */
   const handleExitSubmenu = useCallback((): { handled: boolean; summary?: string } => {
@@ -1222,10 +1231,9 @@ function SpatialGestureHudActive({
         }
 
         // ZERO CONTRADICTION between Pick/Pinch, Gestures, and Sub-Menu Dwell:
-        // ONLY deliberate `☝️ Pointing` with fingers clearly open (`pinchRatio >= 0.72`) can dwell-open
-        // a sub-menu! Moving an open palm, relaxed hand, fist, or pinch-prep hand across icons NEVER
-        // accidentally triggers dwell!
-        if (obs.gesture !== "Pointing" || obs.pinchRatio < 0.72) {
+        // ONLY deliberate `☝️ Pointing` with fingers separated (`pinchRatio >= 0.44`) can dwell-open
+        // a sub-menu! Real 3D pointing sits around 0.45–0.95 while fingertip pinch sits < 0.34.
+        if (obs.gesture !== "Pointing" || obs.pinchRatio < 0.44) {
           dwellRef.current.reset();
           setDwellProgress(0);
         } else {
