@@ -1511,7 +1511,7 @@ const STOP_SPEECH_RE =
   /^(?:hey\s+uma\s*,?\s*)?(?:please\s+)?(?:stop|stop\s+talking|stop\s+speaking|quiet|be\s+quiet|silence|shut\s+up|hold\s+on|wait)\s*[.!?]*$/i;
 
 const GO_BACK_RE =
-  /^(?:hey\s+uma\s*,?\s*)?(?:please\s+)?(?:go\s+back|back|return|previous|step\s+back)\s*[.!?]*$/i;
+  /^(?:hey\s+uma\s*,?\s*)?(?:please\s+)?(?:stop\s+(?:and\s+)?)?(?:go\s+back|back|return|previous|step\s+back)\s*[.!?]*$/i;
 
 const CONFIRM_YES_RE =
   /^(?:yes|yeah|yep|yup|confirm|do\s+it|ok|okay|sure|close\s+it|open\s+it|select\s+it|that\s+one)\s*[.!?]*$/i;
