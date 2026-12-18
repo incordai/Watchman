@@ -32,10 +32,12 @@ import {
 } from "../../spatial/model/spatialHudCatalog";
 import { mountSpatialGestureWake } from "../../spatial/model/spatialGestureWake";
 import { isSpatialTourStartPhrase } from "../../spatial/model/spatialVoiceTour";
-import { loadWakeIdentity, WakeWordListener } from "../../voice/model/wakeWord";
+import { loadWakeIdentity, matchWakeWord, WakeWordListener } from "../../voice/model/wakeWord";
 import { openMicrophone, type Capture } from "../../voice/model/dictation";
 import { denoiseVoicePcm } from "../../voice/model/sonoraAudio";
+import { isFillerOnly } from "../../voice/model/voiceEcho";
 import { isInvalidAmbientUtterance } from "../../voice/model/haruVoiceFilter";
+import { matchVoiceCommand } from "../../voice/model/voiceCommands";
 import { isNonSpeech, PhraseSegmenter, toPcm16 } from "../../voice/model/voiceSegmenter";
 import { dictationLanguage, loadVoicePreferences } from "../../voice/model/voicePreferences";
 import { languageCode, transcribePhrase } from "../../voice/model/voiceEngine";
@@ -324,14 +326,10 @@ export function MiniBar() {
     let cancelled = false;
     let capture: Capture | null = null;
     let inFlight = 0;
+    // Use the exact proven main-app PhraseSegmenter acoustic defaults (minLevel 0.008, aboveFloor 2.9,
+    // voicing 0.48, minVoicedMs 200) so room hum / TV bleed / micro-clicks never emit garbage clips!
     const segmenter = new PhraseSegmenter({
-      minLevel: 0.004,
-      aboveFloor: 2.1,
-      voicing: 0.36,
-      minVoicedMs: 100,
-      minCommandMs: 70,
-      preRollMs: 420,
-      silenceMs: 380,
+      silenceMs: 480,
       maxMs: 8_000,
     });
     const OPEN_WATCHMAN_RE =
@@ -352,7 +350,7 @@ export function MiniBar() {
     const MINIBAR_PROMPT =
       "Hey Uma, open items, open menu, brief me, open Watchman, close gesture, turn on gestures.";
 
-    const handlePhrase = async (samples: Float32Array) => {
+    const handlePhrase = async (samples: Float32Array, isShort: boolean) => {
       if (cancelled || inFlight >= 1) return;
       if (voiceSpeakingRef.current) return;
       inFlight += 1;
@@ -370,6 +368,17 @@ export function MiniBar() {
         if (cancelled) return;
         const text = rawText.trim();
         if (!text || isNonSpeech(text) || isInvalidAmbientUtterance(text)) return;
+        // Same signal-level rule as main-app Dictation: short (<200 ms voiced) clips ONLY fire if
+        // they are a real command — never forward 100 ms ambient blips into the composer input box!
+        const isSpatialOrControl =
+          isGestureToggleVoicePhrase(text) ||
+          OPEN_WATCHMAN_RE.test(text) ||
+          isSpatialTourStartPhrase(text) ||
+          isSpatialHudOpenVoicePhrase(text);
+        if (isShort && !isSpatialOrControl && !matchVoiceCommand(text)) {
+          appLog("minibar.voice_short_dropped", `chars=${text.length}`);
+          return;
+        }
         appLog("minibar.voice_heard", `text=${JSON.stringify(text.slice(0, 80))}`);
         if (isGestureToggleVoicePhrase(text)) {
           const mode = matchGestureToggleVoicePhrase(text);
@@ -396,6 +405,16 @@ export function MiniBar() {
           }
           return;
         }
+        // Same lone-word room-noise guard as main-app Dictation: require >= 2 words, an explicit
+        // "Hey Uma" address, or a real voice command before forwarding to the composer input box!
+        const wordCount = text.split(/\s+/).filter(Boolean).length;
+        const wakeId = loadWakeIdentity();
+        const isAddressed = Boolean(matchWakeWord(text, { ...wakeId, mode: "standby" }));
+        const isVoiceCmd = Boolean(matchVoiceCommand(text));
+        if ((wordCount < 2 || isFillerOnly(text)) && !isAddressed && !isVoiceCmd) {
+          appLog("minibar.voice_noise_dropped", `chars=${text.length}`);
+          return;
+        }
         // Forward normal conversation/commands directly into Watchman's ONE active Voice Agent!
         void emit(WATCHMAN_MINIBAR_VOICE_TEXT_EVENT, { text }).catch(() => undefined);
       } finally {
@@ -403,11 +422,25 @@ export function MiniBar() {
       }
     };
 
+    let ttsMutedUntil = 0;
     const timer = window.setTimeout(() => {
       void openMicrophone((samples) => {
         if (cancelled) return;
+        const nowMs = Date.now();
+        // GOLDEN RULE: System voice (Uma's own TTS) MUST ALWAYS BE DROPPED — never feed
+        // audio frames into MiniBar's segmenter while Uma is speaking or during her 900 ms
+        // acoustic tail, so Uma's own speaker voice can NEVER be captured and typed!
+        if (voiceSpeakingRef.current) {
+          ttsMutedUntil = nowMs + 900;
+          segmenter.flush();
+          return;
+        }
+        if (nowMs < ttsMutedUntil) {
+          segmenter.flush();
+          return;
+        }
         for (const phrase of segmenter.push(samples)) {
-          void handlePhrase(phrase.samples);
+          void handlePhrase(phrase.samples, phrase.short);
         }
       })
         .then((cap) => {

@@ -1515,7 +1515,7 @@ const GO_BACK_RE =
   /^(?:hey\s+uma\s*,?\s*)?(?:please\s+)?(?:stop\s+(?:and\s+)?)?(?:go\s+back|back|return|previous|step\s+back)\s*[.!?]*$/i;
 
 const CONFIRM_YES_RE =
-  /^(?:yes|yep|yup|confirm|do\s+it|go\s+ahead|close\s+it|open\s+it|select\s+it|that\s+one)\s*[.!?]*$/i;
+  /^(?:yes|yeah|yep|yup|confirm|do\s+it|ok|okay|sure|go\s+ahead|close\s+it|open\s+it|select\s+it|that\s+one)\s*[.!?]*$/i;
 
 const CYCLE_NO_RE =
   /^(?:no|nope|nah|next|skip|other|other\s+one|next\s+one|switch|not\s+this)\s*[.!?]*$/i;

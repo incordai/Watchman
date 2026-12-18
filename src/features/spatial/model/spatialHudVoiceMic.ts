@@ -187,6 +187,7 @@ export function startSpatialHudVoiceMic(deps: SpatialHudVoiceMicDeps = {}): () =
   let mainVoiceSpeaking = false;
   let lastSayingSnapshot = "";
   let lastSayingAt = 0;
+  let ttsActiveUntil = 0;
   let unlistenMainVoice: (() => void) | null = null;
   if (!isWebClient() && typeof window !== "undefined") {
     void listen<BarVoice | null>(MINIBAR_VOICE_EVENT, ({ payload }) => {
@@ -200,14 +201,16 @@ export function startSpatialHudVoiceMic(deps: SpatialHudVoiceMicDeps = {}): () =
   }
   const anyVoiceSpeaking = () => speakingNow() || mainVoiceSpeaking;
 
+  // Match main-app PhraseSegmenter acoustic quality (minLevel 0.008, aboveFloor 2.9, voicing 0.48)
+  // so room noise / TV audio doesn't trigger phantom words, while keeping fast 340 ms command silence!
   const segmenter = new PhraseSegmenter({
-    minLevel: 0.004,
-    aboveFloor: 2.2,
-    voicing: 0.36,
-    minVoicedMs: 95,
-    minCommandMs: 70,
+    minLevel: 0.008,
+    aboveFloor: 2.9,
+    voicing: 0.48,
+    minVoicedMs: 180,
+    minCommandMs: 90,
     preRollMs: 420,
-    silenceMs: 320,
+    silenceMs: 340,
     maxMs: 6_000,
   });
 
@@ -329,21 +332,25 @@ export function startSpatialHudVoiceMic(deps: SpatialHudVoiceMicDeps = {}): () =
 
   void openMic((samples) => {
     if (stopped) return;
-    const isTtsActive = anyVoiceSpeaking();
     const nowMs = Date.now();
+    const isTtsActiveNow = anyVoiceSpeaking();
+    if (isTtsActiveNow) {
+      // Keep a 900 ms post-TTS tail so Uma's final spoken words recorded before silence closes
+      // the segmenter are ALWAYS marked `capturedWhileSpeaking = true` and dropped as system voice!
+      ttsActiveUntil = nowMs + 900;
+    }
+    const capturedDuringOrRightAfterTts = isTtsActiveNow || nowMs < ttsActiveUntil;
     const currentWords = wordsBeingSaid();
     if (currentWords) {
       lastSayingSnapshot = currentWords;
       lastSayingAt = nowMs;
     }
-    // Keep a 350 ms acoustic room-reverb tail after TTS finishes so Uma's final word ("Yes" / "exit")
-    // captured as the speaker fades out is still recognized as echo even after STT latency!
-    const sayingSnapshot = currentWords || (nowMs - lastSayingAt <= 350 ? lastSayingSnapshot : "");
+    const sayingSnapshot = currentWords || (nowMs - lastSayingAt <= 900 ? lastSayingSnapshot : "");
     // CRITICAL: ALWAYS push EVERY audio frame (speech AND trailing silence!) into `segmenter`
-    // so short barge-in commands ("stop", "next", "back") close & fire in ~320 ms while TTS is
-    // still playing instead of waiting for Uma's speech to end!
+    // so explicit barge-in commands ("stop", "next", "pass", "exit", "back", "close") close & fire
+    // in ~320 ms while TTS is playing, while ALL system-voice echo/bleed is dropped!
     for (const phrase of segmenter.push(samples)) {
-      void handleSamples(phrase.samples, isTtsActive, sayingSnapshot);
+      void handleSamples(phrase.samples, capturedDuringOrRightAfterTts, sayingSnapshot);
     }
   })
     .then((cap) => {

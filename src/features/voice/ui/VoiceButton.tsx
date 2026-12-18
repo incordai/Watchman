@@ -72,10 +72,12 @@ import {
 import {
   assessSemanticEndOfTurn,
   evaluateVoiceInputForAutoSend,
+  isInvalidAmbientUtterance,
   recordUserVoiceContext,
 } from "../model/haruVoiceFilter";
 import {
   loadWakeIdentity,
+  matchWakeWord,
   subscribeWakeIdentity,
   WakeWordListener,
   type WakeWordMatch,
@@ -426,6 +428,18 @@ type DictationFlowDeps = {
 
 function handleDictationText(text: string, deps: DictationFlowDeps, opts?: { fromAirHud?: boolean }) {
   clearError("voice:dictation");
+  // Drop pure ambient STT noise ("The.", "I.", "Uh.", "Thank you for watching.") BEFORE routing
+  // into the text input box in hands-free mode, while keeping real user replies ("yes", "yeah", "no") intact!
+  if (
+    deps.voiceModeRef.current &&
+    deps.autoRef.current &&
+    !deps.dictatedDraftRef.current &&
+    !isSendWordOnly(text) &&
+    isInvalidAmbientUtterance(text)
+  ) {
+    appLog("voice.noise_dropped", `gate=hands_free_prewrite chars=${text.length}`);
+    return;
+  }
   // Voice gesture toggle ("close gesture", "turn off gestures", "voice only", "turn on gestures"):
   if (isGestureToggleVoicePhrase(text)) {
     const mode = matchGestureToggleVoicePhrase(text);
@@ -557,9 +571,46 @@ function handleDictationText(text: string, deps: DictationFlowDeps, opts?: { fro
           deps.routerRef.current?.heard(text);
           return;
         }
-        const wordLen = text.trim().split(/\s+/).filter(Boolean).length;
-        if (wordLen >= 3) {
-          appLog("voice.queue_over_speech_haru", `words=${wordLen}`);
+        // Drop partial/garbled system-voice bleed while Uma speaks (>= 40% word overlap with
+        // what Uma is saying or just said), while still allowing genuine zero-overlap multi-word
+        // follow-ups (and explicit "Hey Uma" interrupts) to queue cleanly for full-duplex speech!
+        const wakeIdDuringTts = loadWakeIdentity();
+        const addressedDuringTts = matchWakeWord(text, {
+          name: wakeIdDuringTts.name,
+          pronunciations: wakeIdDuringTts.pronunciations,
+          mode: "standby",
+        });
+        if (addressedDuringTts && addressedDuringTts.remainder.trim().length > 0) {
+          const cmd = addressedDuringTts.remainder.trim();
+          appLog("voice.barge_in_addressed", `chars=${cmd.length}`);
+          stopSpeaking();
+          deps.voiceTalking.current = false;
+          deps.pausedForSpeech.current = false;
+          deps.voiceDoneAt.current = 0;
+          deps.showSendHold();
+          deps.routerRef.current?.heard(cmd);
+          return;
+        }
+        const spokenWords = text
+          .toLowerCase()
+          .replace(/[^a-z0-9\s]+/g, " ")
+          .split(/\s+/)
+          .filter(Boolean);
+        const ttsPool = new Set(
+          `${saidRecently()} ${wordsBeingSaid()}`
+            .toLowerCase()
+            .replace(/[^a-z0-9\s]+/g, " ")
+            .split(/\s+/)
+            .filter((w) => w.length >= 3),
+        );
+        const contentSpoken = spokenWords.filter((w) => w.length >= 3);
+        const overlapCount = contentSpoken.filter((w) => ttsPool.has(w)).length;
+        const partialSystemBleed =
+          contentSpoken.length > 0 &&
+          ttsPool.size > 0 &&
+          overlapCount / contentSpoken.length >= 0.4;
+        if (!partialSystemBleed && spokenWords.length >= 3) {
+          appLog("voice.queue_over_speech_haru", `words=${spokenWords.length}`);
           prewarmQueuedTurn(text);
           deps.clearHeldNotice();
           deps.dictatedDraftRef.current = deps.dictatedDraftRef.current
@@ -1259,6 +1310,12 @@ function useVoiceSendHold(
           recordUserVoiceContext(latestDraft, scopeRef.current ?? undefined);
           dictatedDraftRef.current = "";
           routerRef.current?.sendNow();
+        } else if (decision.reason === "invalid_audio") {
+          // Ambient STT junk ("Sa.", "I.", "Yeah.") should NEVER sit in the text box — clear it cleanly!
+          heldByHaruRef.current = false;
+          setHeldNotice(null);
+          dictatedDraftRef.current = "";
+          handlers.current.clearDraft?.();
         } else {
           // Hold off-topic / phone-call speech inside the input box so the AI agent is never disturbed.
           heldByHaruRef.current = true;
