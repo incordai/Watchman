@@ -34,7 +34,10 @@ export interface FaceLandmarkerLike {
   detectForVideo(
     image: HTMLVideoElement | HTMLCanvasElement,
     timestampMs: number,
-  ): { faceLandmarks?: NormalizedLandmark[][] };
+  ): {
+    faceLandmarks?: NormalizedLandmark[][];
+    facialTransformationMatrixes?: Array<{ data?: readonly number[] }>;
+  };
   close(): void;
 }
 
@@ -97,6 +100,7 @@ export async function ensureFaceLandmarker(signal?: AbortSignal): Promise<FaceLa
           },
           runningMode: "VIDEO",
           numFaces: 1,
+          outputFacialTransformationMatrixes: true,
           minFaceDetectionConfidence: 0.5,
           minFacePresenceConfidence: 0.5,
           minTrackingConfidence: 0.5,
@@ -124,6 +128,33 @@ export interface HeadPoseAngles {
   yaw: number;
   /** Normalized vertical pitch (>0 down, <0 up). */
   pitch: number;
+}
+
+/**
+ * Extracts exact 3D head yaw & pitch (in radians) from MediaPipe FaceLandmarker's official
+ * 4×4 column-major `facialTransformationMatrixes` rotation matrix.
+ *
+ * Column 2 of the upper-left 3×3 rotation sub-matrix `(m[8], m[9], m[10])` is the face's
+ * forward normal vector in metric 3D camera space:
+ *   - `yaw   = atan2(m[8], m[10])`                     (left/right head turn, radians)
+ *   - `pitch = atan2(-m[9], hypot(m[8], m[10]))`       (up/down head nod, radians)
+ *
+ * Completely invariant to 16:9 camera aspect ratio, camera distance, and slouching!
+ */
+export function extractHeadPoseFromMatrix(
+  matrix?: { data?: readonly number[] } | null,
+): HeadPoseAngles | null {
+  const m = matrix?.data;
+  if (!m || m.length < 16) return null;
+  const r02 = m[8]!;
+  const r12 = m[9]!;
+  const r22 = m[10]!;
+  if (!Number.isFinite(r02) || !Number.isFinite(r12) || !Number.isFinite(r22)) return null;
+  if (Math.hypot(r02, r12, r22) < 0.25) return null;
+  return {
+    yaw: Math.atan2(r02, r22),
+    pitch: Math.atan2(-r12, Math.hypot(r02, r22)),
+  };
 }
 
 /**

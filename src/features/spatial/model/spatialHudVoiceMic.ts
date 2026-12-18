@@ -152,11 +152,14 @@ export interface SpatialHudVoiceMicDeps {
 }
 
 /**
- * Explicit Air Menu barge-in control words that MUST NEVER be dropped by `isVoiceEcho`
- * (because Uma's own prompt literally mentions words like "yes", "no", "next", "pass", "exit"!).
+ * Explicit Air Menu barge-in STOP/NAVIGATION control words that bypass `isVoiceEcho` so you can
+ * cut Uma off mid-speech with "stop", "next", "pass", "exit", "back", or "close".
+ * CRITICAL: NEVER include "yes"/"yeah"/"yep"/"no"/"nope" here — Uma's own sub-menu prompt literally
+ * says "Say yes, no for next, or pass to exit", so bypassing echo for "yes" caused Uma's own speaker
+ * to self-confirm and auto-open Projects!
  */
 const BARGE_IN_CONTROL_RE =
-  /^(?:(?:hey|hi|ok|okay)\s+(?:uma|ooma)\s*,?\s*)?(?:stop|stop\s+talking|stop\s+speaking|quiet|be\s+quiet|silence|shut\s+up|hold\s+on|back|go\s+back|return|previous|next|pass|pass\s+it|paas|pars|bus|bass|past|path|pause|exit|skip|yes|yeah|yep|no|nope|close|close\s+app|close\s+menu|cancel|minimize|minimize\s+app|close\s+gesture|close\s+gestures|stop\s+gesture|gesture\s+off|voice\s+only|turn\s+off\s+gestures?)\s*[.!?]*$/i;
+  /^(?:(?:hey|hi|ok|okay)\s+(?:uma|ooma)\s*,?\s*)?(?:stop|stop\s+talking|stop\s+speaking|quiet|be\s+quiet|silence|shut\s+up|hold\s+on|back|go\s+back|return|previous|next|pass|pass\s+it|paas|pars|bus|bass|past|path|pause|exit|skip|close|close\s+app|close\s+menu|cancel|minimize|minimize\s+app|close\s+gesture|close\s+gestures|stop\s+gesture|gesture\s+off|voice\s+only|turn\s+off\s+gestures?)\s*[.!?]*$/i;
 
 /**
  * Starts a self-contained microphone listener for the visible `spatial-hud` window.
@@ -173,12 +176,17 @@ export function startSpatialHudVoiceMic(deps: SpatialHudVoiceMicDeps = {}): () =
   const handleHud = deps.handleHud ?? tryHandleSpatialHudVoice;
   const speakingNow = deps.speakingNow ?? isSpeaking;
   const stopSpeech = deps.stopSpeech ?? stopSpeaking;
-  const checkEcho = deps.isEcho ?? ((t: string) => isVoiceEcho(t, saidRecently(), wordsBeingSaid()));
+  const checkEcho =
+    deps.isEcho ??
+    ((t: string, sayingSnapshot = "") =>
+      isVoiceEcho(t, saidRecently(), `${sayingSnapshot} ${wordsBeingSaid()}`.trim()));
 
   let stopped = false;
   let capture: Capture | null = null;
   let inFlight = 0;
   let mainVoiceSpeaking = false;
+  let lastSayingSnapshot = "";
+  let lastSayingAt = 0;
   let unlistenMainVoice: (() => void) | null = null;
   if (!isWebClient() && typeof window !== "undefined") {
     void listen<BarVoice | null>(MINIBAR_VOICE_EVENT, ({ payload }) => {
@@ -203,7 +211,11 @@ export function startSpatialHudVoiceMic(deps: SpatialHudVoiceMicDeps = {}): () =
     maxMs: 6_000,
   });
 
-  const handleSamples = async (samples: Float32Array, capturedWhileSpeaking: boolean) => {
+  const handleSamples = async (
+    samples: Float32Array,
+    capturedWhileSpeaking: boolean,
+    sayingAtCapture: string,
+  ) => {
     if (stopped || inFlight >= 1) return;
     inFlight += 1;
     try {
@@ -223,7 +235,7 @@ export function startSpatialHudVoiceMic(deps: SpatialHudVoiceMicDeps = {}): () =
       if (!text || isNonSpeech(text) || isInvalidAmbientUtterance(text)) return;
 
       const isBargeControl = BARGE_IN_CONTROL_RE.test(text);
-      if (!isBargeControl && checkEcho(text)) {
+      if (!isBargeControl && checkEcho(text, sayingAtCapture)) {
         appLog("spatial.hud_voice_echo_dropped", `chars=${text.length}`);
         return;
       }
@@ -302,11 +314,20 @@ export function startSpatialHudVoiceMic(deps: SpatialHudVoiceMicDeps = {}): () =
   void openMic((samples) => {
     if (stopped) return;
     const isTtsActive = anyVoiceSpeaking();
+    const nowMs = Date.now();
+    const currentWords = wordsBeingSaid();
+    if (currentWords) {
+      lastSayingSnapshot = currentWords;
+      lastSayingAt = nowMs;
+    }
+    // Keep a 350 ms acoustic room-reverb tail after TTS finishes so Uma's final word ("Yes" / "exit")
+    // captured as the speaker fades out is still recognized as echo even after STT latency!
+    const sayingSnapshot = currentWords || (nowMs - lastSayingAt <= 350 ? lastSayingSnapshot : "");
     // CRITICAL: ALWAYS push EVERY audio frame (speech AND trailing silence!) into `segmenter`
     // so short barge-in commands ("stop", "next", "back") close & fire in ~320 ms while TTS is
     // still playing instead of waiting for Uma's speech to end!
     for (const phrase of segmenter.push(samples)) {
-      void handleSamples(phrase.samples, isTtsActive);
+      void handleSamples(phrase.samples, isTtsActive, sayingSnapshot);
     }
   })
     .then((cap) => {

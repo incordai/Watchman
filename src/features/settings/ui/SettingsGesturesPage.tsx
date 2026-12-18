@@ -109,7 +109,7 @@ export function SettingsGesturesPage() {
         <Row
           id="gestures-model"
           label="On-device hand model"
-          description="Single 7.5 MB MediaPipe HandLandmarker model (3D joint-angle stability, 5-frame majority filter, and pinch-lock cursor stabilization)."
+          description="Official 8.0 MB MediaPipe GestureRecognizer model (ML gesture classifier + true 3D metric worldLandmarks for aspect-ratio-free pinch & drag)."
         >
           <span className="flex flex-wrap items-center gap-2">
             <span
@@ -151,13 +151,13 @@ export function SettingsGesturesPage() {
           <div className="rounded-xl border border-content/10 bg-content/[0.03] p-3">
             <div className="text-[11px] font-semibold uppercase tracking-wide text-accent">1 · Summon Items</div>
             <p className="mt-1 text-[12px] leading-relaxed text-content/75">
-              Raise an <strong>Open Palm 🖐️</strong> for ~0.35 s (or say <strong>“Open items”</strong>). Watchman automatically minimizes onto the floating bar and Uma’s single 3D Blob glides up into the center of the app circle.
+              When minimized on the floating bar, hold an <strong>Open Palm 🪷</strong> for ~0.6 s (or say <strong>“Open items”</strong> anywhere). Uma’s single 3D Blob glides into the center of the app circle.
             </p>
           </div>
           <div className="rounded-xl border border-content/10 bg-content/[0.03] p-3">
             <div className="text-[11px] font-semibold uppercase tracking-wide text-accent">2 · Point, Pinch or Speak</div>
             <p className="mt-1 text-[12px] leading-relaxed text-content/75">
-              Aim with your <strong>Index Finger ☝️</strong> and <strong>Pinch 🤏</strong> (or hold steady) to dock any app cleanly into a screen corner without covering the center — or say <strong>“Brief me”</strong> to go around by voice.
+              <strong>Point ☝️</strong> steadily on an icon to open its sub-menu, or <strong>Pinch &amp; Drag 🤏</strong> an icon into the center ring to launch its main page directly — or say <strong>“Brief me”</strong> by voice.
             </p>
           </div>
           <div className="rounded-xl border border-content/10 bg-content/[0.03] p-3">

@@ -11,6 +11,7 @@ import {
   DwellTracker,
   ensureHandLandmarker,
   getHandTrackerState,
+  mapMediaPipeGesture,
   OneEuroFilter2D,
   setHandLandmarkerTestBackend,
   SpatialHandSession,
@@ -195,5 +196,41 @@ describe("Module 2 — MediaPipe Hand Landmarker & Spatial Gesture Engine", () =
     expect(p0).toEqual({ x: 0.5, y: 0.5 });
     const jitter = filter.filter({ x: 0.52, y: 0.48 }, 33);
     expect(Math.abs(jitter.x - 0.5)).toBeLessThan(0.018);
+  });
+
+  it("uses official MediaPipe GestureRecognizer ML categories and 3D metric worldLandmarks with zero Closed_Fist/Pinch collision", () => {
+    expect(mapMediaPipeGesture([{ categoryName: "Open_Palm", score: 0.88 }])).toBe("Open_Palm");
+    expect(mapMediaPipeGesture([{ categoryName: "Victory", score: 0.81 }])).toBe("Two_Fingers");
+    expect(mapMediaPipeGesture([{ categoryName: "Pointing_Up", score: 0.79 }])).toBe("Pointing");
+    expect(mapMediaPipeGesture([{ categoryName: "Thumb_Down", score: 0.84 }])).toBe("Thumb_Down");
+    expect(mapMediaPipeGesture([{ categoryName: "Closed_Fist", score: 0.91 }])).toBe("Closed_Fist");
+    expect(mapMediaPipeGesture([{ categoryName: "Open_Palm", score: 0.42 }])).toBeNull();
+    expect(mapMediaPipeGesture([{ categoryName: "None", score: 0.99 }])).toBeNull();
+
+    // True 3D metric worldLandmarks (meters): palm=0.08m, thumb-index=0.02m -> ratio 0.25 (pinched!)
+    const worldPinch = Array.from({ length: 21 }, () => ({ x: 0, y: 0, z: 0, visibility: 1 }));
+    worldPinch[0] = { x: 0, y: 0, z: 0, visibility: 1 };
+    worldPinch[9] = { x: 0, y: 0.08, z: 0, visibility: 1 };
+    worldPinch[4] = { x: 0.01, y: 0.09, z: 0, visibility: 1 };
+    worldPinch[8] = { x: 0.03, y: 0.09, z: 0, visibility: 1 };
+    const hand = makeHand({ indexUp: true, thumbMode: "open" });
+    expect(computePinchRatio(hand, worldPinch)).toBeCloseTo(0.25, 2);
+
+    // ML Closed_Fist strictly suppresses Pinch even when thumb-index 3D distance is tiny!
+    const session = new SpatialHandSession(200, 1200, 300);
+    const fistFrame = session.update(hand, 100, {
+      worldLandmarks: worldPinch,
+      cannedGesture: "Closed_Fist",
+    });
+    expect(fistFrame.pinching).toBe(false);
+    expect(fistFrame.gesture).toBe("Closed_Fist");
+
+    // ML None + pinched 3D worldLandmarks enters Pinch cleanly!
+    const pinchFrame = session.update(hand, 200, {
+      worldLandmarks: worldPinch,
+      cannedGesture: null,
+    });
+    expect(pinchFrame.pinching).toBe(true);
+    expect(pinchFrame.gesture).toBe("Pinch");
   });
 });

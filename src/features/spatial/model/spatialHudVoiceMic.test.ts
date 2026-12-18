@@ -104,5 +104,30 @@ describe("spatialHudVoiceMic — direct microphone listener for standalone Air-H
     expect(stopSpeech).toHaveBeenCalledTimes(1);
     expect(handleHud).toHaveBeenCalledWith("Next.");
     stopBarge();
+
+    // Case 3: Uma's own spoken prompt ("Say yes, no for next, or pass to exit") echoing "Yes."
+    // while TTS is talking MUST be dropped as echo and NEVER self-confirm a sub-menu!
+    const stopSpeechYes = vi.fn();
+    const handleHudYes = vi.fn(async () => ({ handled: true, summary: "Selected Open Workspace" }));
+    const stopYesEcho = startSpatialHudVoiceMic({
+      openMic: async (cb) => {
+        feedSamples = cb;
+        return { stop: vi.fn() };
+      },
+      denoise: async (pcm) => ({ pcm, denoised: false }),
+      transcribe: async () => "Yes.",
+      speakingNow: () => true,
+      stopSpeech: stopSpeechYes,
+      isEcho: () => true,
+      handleTour: async () => ({ handled: false }),
+      handleHud: handleHudYes,
+    });
+
+    await Promise.resolve();
+    feedSamples!(makeVoicedPhrase(300, 500));
+    await new Promise((r) => setTimeout(r, 30));
+    expect(stopSpeechYes).not.toHaveBeenCalled();
+    expect(handleHudYes).not.toHaveBeenCalled();
+    stopYesEcho();
   });
 });

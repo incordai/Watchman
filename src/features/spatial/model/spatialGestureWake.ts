@@ -28,6 +28,7 @@ import { goToBar } from "../../minibar/model/minibar";
 import {
   classifyHandGesture,
   ensureHandLandmarker,
+  mapMediaPipeGesture,
   openSpatialCameraStream,
 } from "./mediapipeHandGesture";
 import {
@@ -182,7 +183,12 @@ export function mountSpatialGestureWake(): () => void {
 
               // Wait until user has lowered their hand & cooldown elapsed after any prior action/close
               if (!requireHandClearUntilReady && now - lastActionAt >= ACTION_COOLDOWN_MS) {
-                const g = classifyHandGesture(lm, false);
+                // Prefer Google MediaPipe's ML GestureRecognizer (score >= 0.72) so casual hand
+                // motion while talking NEVER false-triggers Open_Palm or Thumb_Down!
+                const g =
+                  res.gestures !== undefined
+                    ? (mapMediaPipeGesture(res.gestures[0], 0.72) ?? "None")
+                    : classifyHandGesture(lm, false);
                 if (g === "Open_Palm" && isMiniBarWindow) {
                   // STRICT 1-GESTURE-1-TASK: Open Lotus / Open Palm opens the transparent desktop Air Menu
                   // ONLY when Watchman is minimized on MiniBar (so gesturing while talking inside the open

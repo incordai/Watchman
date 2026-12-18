@@ -28,6 +28,7 @@ import {
   DwellTracker,
   ensureHandLandmarker,
   getHandTrackerState,
+  mapMediaPipeGesture,
   openSpatialCameraStream,
   refreshCachedHandModel,
   SpatialHandSession,
@@ -38,6 +39,7 @@ import {
 import {
   ensureFaceLandmarker,
   extractHeadPose,
+  extractHeadPoseFromMatrix,
   HeadNodShakeDetector,
   type FaceLandmarkerLike,
   type HeadGestureKind,
@@ -980,10 +982,19 @@ function SpatialGestureHudActive({
           }
           const result = landmarker!.detectForVideo(inputEl, ts);
           const hand = result.landmarks?.[0] ?? null;
-          obs = sessionRef.current.update(hand, now);
+          const worldHand = result.worldLandmarks?.[0] ?? null;
+          const mlCategory = result.gestures?.[0]?.[0];
+          const mlGesture = mapMediaPipeGesture(result.gestures?.[0], 0.65);
+          obs = sessionRef.current.update(hand, now, {
+            worldLandmarks: worldHand,
+            cannedGesture: mlGesture,
+          });
           if (obs.detected && !loggedFirstHand) {
             loggedFirstHand = true;
-            appLog("spatial.hand_first_detected", `gesture=${obs.gesture}`);
+            appLog(
+              "spatial.hand_first_detected",
+              `gesture=${obs.gesture} ml=${mlCategory?.categoryName ?? "none"} score=${(mlCategory?.score ?? 0).toFixed(2)}`,
+            );
           }
         } catch (err) {
           if (!loggedError) {
@@ -1028,12 +1039,13 @@ function SpatialGestureHudActive({
               try {
                 const faceRes = faceLandmarker.detectForVideo(inputEl, ts);
                 const faceLm = faceRes.faceLandmarks?.[0] ?? null;
-                const pose = faceLm ? extractHeadPose(faceLm) : null;
+                const faceMat = faceRes.facialTransformationMatrixes?.[0] ?? null;
+                const pose = extractHeadPoseFromMatrix(faceMat) ?? (faceLm ? extractHeadPose(faceLm) : null);
                 if (pose && !loggedFirstFace) {
                   loggedFirstFace = true;
                   appLog(
                     "spatial.face_first_detected",
-                    `landmarks=${faceLm?.length ?? 0} yaw=${pose.yaw.toFixed(3)} pitch=${pose.pitch.toFixed(3)}`,
+                    `landmarks=${faceLm?.length ?? 0} matrix=${faceMat ? 1 : 0} yaw=${pose.yaw.toFixed(3)} pitch=${pose.pitch.toFixed(3)}`,
                   );
                 }
                 updateUserGazePresence(
@@ -1203,24 +1215,24 @@ function SpatialGestureHudActive({
           return;
         }
 
-        // ZERO CONTRADICTION between Pick/Pinch and Sub-Menu Dwell:
-        // The instant thumb approaches index (`pinchRatio < 0.72`), reset dwell immediately so
-        // preparing to pinch an icon NEVER accidentally opens its sub-menu!
-        if (obs.pinchRatio < 0.72) {
+        // ZERO CONTRADICTION between Pick/Pinch, Gestures, and Sub-Menu Dwell:
+        // ONLY deliberate `☝️ Pointing` with fingers clearly open (`pinchRatio >= 0.72`) can dwell-open
+        // a sub-menu! Moving an open palm, relaxed hand, fist, or pinch-prep hand across icons NEVER
+        // accidentally triggers dwell!
+        if (obs.gesture !== "Pointing" || obs.pinchRatio < 0.72) {
           dwellRef.current.reset();
           setDwellProgress(0);
-          return;
-        }
-
-        // Never blind-dwell auto-click sub-menu action buttons (`sub:*`): require explicit Pinch,
-        // Voice ("yes"/"option A"/name), Click, or deliberate Head Nod Yes after prompt grace!
-        const dwellTargetId = hitId && hitId.startsWith("sub:") ? null : hitId;
-        const dwell = dwellRef.current.update(dwellTargetId, now, obs.pinching);
-        setDwellProgress(dwell.progress);
-        if (dwell.triggeredId) {
-          appLog("spatial.dwell_open", `target=${dwell.triggeredId} ratio=${obs.pinchRatio.toFixed(2)}`);
-          triggerTargetById(dwell.triggeredId);
-          return;
+        } else {
+          // Never blind-dwell auto-click sub-menu action buttons (`sub:*`): require explicit Pinch,
+          // Voice ("yes"/"option A"/name), Click, or deliberate Head Nod Yes after prompt grace!
+          const dwellTargetId = hitId && hitId.startsWith("sub:") ? null : hitId;
+          const dwell = dwellRef.current.update(dwellTargetId, now, obs.pinching);
+          setDwellProgress(dwell.progress);
+          if (dwell.triggeredId) {
+            appLog("spatial.dwell_open", `target=${dwell.triggeredId} ratio=${obs.pinchRatio.toFixed(2)}`);
+            triggerTargetById(dwell.triggeredId);
+            return;
+          }
         }
 
         if (obs.confirmedGesture && !hitId) {

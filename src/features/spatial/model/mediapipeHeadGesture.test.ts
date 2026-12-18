@@ -4,7 +4,7 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
 import { describe, expect, it } from "vitest";
-import { extractHeadPose, HeadNodShakeDetector } from "./mediapipeHeadGesture";
+import { extractHeadPose, extractHeadPoseFromMatrix, HeadNodShakeDetector } from "./mediapipeHeadGesture";
 
 describe("HeadNodShakeDetector — on-device Head Nod (Yes) & Head Shake (No)", () => {
   it("detects a clear Left-Right-Left head shake as Shake_No and enforces cooldown", () => {
@@ -62,5 +62,30 @@ describe("HeadNodShakeDetector — on-device Head Nod (Yes) & Head Shake (No)", 
       if (g) fired.push(g);
     });
     expect(fired).toEqual([]);
+  });
+
+  it("extracts exact 3D pitch & yaw radians from MediaPipe FaceLandmarker 4x4 column-major facialTransformationMatrixes", () => {
+    // Column-major 4x4 matrix where column 2 (indices 8, 9, 10) is the face forward vector (r02, r12, r22)
+    const yawAngle = 0.35; // ~20 deg right turn
+    const yawMat = [
+      Math.cos(yawAngle), 0, -Math.sin(yawAngle), 0,
+      0, 1, 0, 0,
+      Math.sin(yawAngle), 0, Math.cos(yawAngle), 0,
+      0, 0, 0, 1,
+    ];
+    const yawPose = extractHeadPoseFromMatrix({ data: yawMat })!;
+    expect(yawPose.yaw).toBeCloseTo(yawAngle, 3);
+    expect(yawPose.pitch).toBeCloseTo(0, 3);
+
+    const pitchAngle = 0.25; // ~14 deg downward nod
+    const pitchMat = [
+      1, 0, 0, 0,
+      0, Math.cos(pitchAngle), Math.sin(pitchAngle), 0,
+      0, -Math.sin(pitchAngle), Math.cos(pitchAngle), 0,
+      0, 0, 0, 1,
+    ];
+    const pitchPose = extractHeadPoseFromMatrix({ data: pitchMat })!;
+    expect(pitchPose.pitch).toBeCloseTo(pitchAngle, 3);
+    expect(pitchPose.yaw).toBeCloseTo(0, 3);
   });
 });

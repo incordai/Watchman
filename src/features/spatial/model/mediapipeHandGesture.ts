@@ -4,24 +4,26 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
 /**
- * Topic: Module 2 — Google AI Edge / MediaPipe Hand Landmarker & Spatial Gesture Engine
+ * Topic: Module 2 — Google AI Edge / MediaPipe Official GestureRecognizer & 3D World-Space Spatial Engine
  *
- * Runs `@mediapipe/tasks-vision` `HandLandmarker` 100% on-device using locally hosted
- * `/mediapipe-wasm/vision/vision_wasm_internal.{js,wasm}` (zero CDN scripts, zero JSPI
+ * Runs `@mediapipe/tasks-vision` official ML-trained `GestureRecognizer` (`gesture_recognizer.task`,
+ * ~8.0 MB, CORS-verified `Access-Control-Allow-Origin: *`, cached offline in `CacheStorage`) using
+ * locally hosted `/mediapipe-wasm/vision/vision_wasm_internal.{js,wasm}` (zero CDN scripts, zero JSPI
  * requirement — works natively on macOS WKWebView, Windows WebView2, and modern browsers).
  *
- * Single 7.8 MB `hand_landmarker.task` model (CORS-verified `Access-Control-Allow-Origin: *`,
- * cached offline in `CacheStorage`) powers ALL spatial controls in one pass:
- *   - Mirrored index fingertip cursor (`landmark #8`) with One-Euro low-latency smoothing
- *   - Air-pinch click (`#4` thumb tip ↔ `#8` index tip) with palm-scale normalization & hysteresis
- *   - 650 ms dwell-to-open radial progress ring for zero-voice app/site/Option launching
- *   - Deterministic 21-landmark gesture classification (`Open_Palm`, `Thumb_Up`, `Thumb_Down`,
- *     `Closed_Fist`, `Pointing`, `Two_Fingers`, `Three_Fingers`) with hold debounce
+ * Single official MediaPipe model outputs ALL three signals in one pass:
+ *   - ML-trained canned gestures (`Open_Palm`, `Closed_Fist`, `Pointing_Up`, `Victory`, `Thumb_Up`,
+ *     `Thumb_Down`, `None`) with confidence threshold — eliminating fragile 2D angle heuristics
+ *   - 21 normalized 3D landmarks (`landmarks`) for mirrored One-Euro smoothed fingertip cursor (`#8`)
+ *   - 21 true metric 3D world landmarks (`worldLandmarks`, in meters) for aspect-ratio-free,
+ *     camera-distance-invariant 3D Pinch detection (`#4` thumb tip ↔ `#8` index tip)
  */
 
 import {
   FilesetResolver,
-  HandLandmarker,
+  GestureRecognizer,
+  type Category,
+  type Landmark,
   type NormalizedLandmark,
 } from "@mediapipe/tasks-vision";
 import { appLog } from "../../../shared/appLog";
@@ -30,8 +32,8 @@ const VISION_WASM_BASE = "/mediapipe-wasm/vision";
 const CACHE_NAME = "watchman-mediapipe-vision-v1";
 
 export const HAND_LANDMARKER_MODEL_URL =
-  "https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task";
-export const HAND_LANDMARKER_APPROX_MB = 7.5;
+  "https://storage.googleapis.com/mediapipe-models/gesture_recognizer/gesture_recognizer/float16/1/gesture_recognizer.task";
+export const HAND_LANDMARKER_APPROX_MB = 8.0;
 
 export type VisionDelegate = "GPU" | "CPU";
 export type HandTrackerStatus = "idle" | "downloading" | "loading" | "ready" | "error";
@@ -77,11 +79,17 @@ export interface HandFrameObservation {
   landmarks: NormalizedLandmark[] | null;
 }
 
+export interface HandDetectResult {
+  landmarks?: NormalizedLandmark[][];
+  worldLandmarks?: Landmark[][];
+  gestures?: Category[][];
+}
+
 export interface HandLandmarkerLike {
   detectForVideo(
     image: HTMLVideoElement | HTMLCanvasElement,
     timestampMs: number,
-  ): { landmarks?: NormalizedLandmark[][] };
+  ): HandDetectResult;
   close(): void;
 }
 
@@ -227,17 +235,34 @@ async function createRealHandLandmarker(
   delegate: VisionDelegate,
 ): Promise<HandLandmarkerLike> {
   const vision = await FilesetResolver.forVisionTasks(VISION_WASM_BASE);
-  return HandLandmarker.createFromOptions(vision, {
+  const recognizer = await GestureRecognizer.createFromOptions(vision, {
     baseOptions: {
       modelAssetBuffer: modelBytes,
       delegate,
     },
     runningMode: "VIDEO",
     numHands: 1,
-    minHandDetectionConfidence: 0.55,
-    minHandPresenceConfidence: 0.55,
-    minTrackingConfidence: 0.5,
+    minHandDetectionConfidence: 0.6,
+    minHandPresenceConfidence: 0.6,
+    minTrackingConfidence: 0.55,
+    cannedGesturesClassifierOptions: {
+      scoreThreshold: 0.62,
+      maxResults: 1,
+    },
   });
+  return {
+    detectForVideo(image, timestampMs) {
+      const res = recognizer.recognizeForVideo(image, timestampMs);
+      return {
+        landmarks: res.landmarks,
+        worldLandmarks: res.worldLandmarks,
+        gestures: res.gestures,
+      };
+    },
+    close() {
+      recognizer.close();
+    },
+  };
 }
 
 /**
@@ -411,34 +436,26 @@ export const SPATIAL_GESTURE_GUIDE: readonly SpatialGestureGuideItem[] = [
   {
     id: "Open_Palm",
     emoji: "🪷",
-    label: "Open Lotus (Open Hand)",
-    standbyAction: "Hold ~0.6 s to bloom open the transparent Air Menu (works from full app AND minimized MiniBar!)",
+    label: "Open Lotus (Open Palm)",
+    standbyAction: "Hold ~0.6 s while minimized on MiniBar to bloom open the transparent Air Menu (disabled inside open Watchman app so hand movement while talking never minimizes Watchman)",
     menuAction: "Does nothing while Air Menu is already open (no accidental repeats)",
     voiceEquivalent: "“Open items” / “Show menu”",
   },
   {
     id: "Two_Fingers",
     emoji: "✌️",
-    label: "Peace Sign / Two Fingers (Smart Close)",
+    label: "Victory / Peace Sign (Smart Close)",
     standbyAction: "—",
     menuAction:
-      "Hold ~0.85 s (away from icons): 0 apps open → close Air Menu · 1 app → close it · 2+ apps → blink windows so Head Shake No / Nod Yes picks which to close (never collides with pointing or pinching!)",
+      "Hold ~0.85 s (away from icons): 0 apps open → close Air Menu · 1 app → close it · 2+ apps → blink windows so Head Shake No / Nod Yes picks which to close",
     voiceEquivalent: "“Close” / “Close app” / “Close <app>” / “Close menu”",
-  },
-  {
-    id: "Closed_Fist",
-    emoji: "✊",
-    label: "Closed Fist (Minimize Full App)",
-    standbyAction: "Hold ~0.7 s while full Watchman app is open to minimize onto the floating bar",
-    menuAction: "Does nothing inside Air Menu (so reaching or pointing toward the camera can NEVER accidentally close the menu)",
-    voiceEquivalent: "“Minimize Watchman” / “Go to bar”",
   },
   {
     id: "Pointing",
     emoji: "☝️",
     label: "Index Point (Open Sub-Menu)",
     standbyAction: "— (never accidentally opens Air Menu)",
-    menuAction: "Move the glowing air cursor and hold steady over an app icon to open its sub-menu beside the rail",
+    menuAction: "Point with your index finger and hold steady over an app icon to open its sub-menu beside the rail (never launches app directly)",
     voiceEquivalent: "Say any app name (“X”, “Instagram”, “TikTok”, “Notepad”, “Projects”)",
   },
   {
@@ -446,14 +463,14 @@ export const SPATIAL_GESTURE_GUIDE: readonly SpatialGestureGuideItem[] = [
     emoji: "🤏",
     label: "Pinch & Drag to Center (Open App)",
     standbyAction: "—",
-    menuAction: "Pinch any app icon with 2 fingers, drag it into the center ring around Uma, and release to launch that app’s main page directly (no overlap with Index Point!)",
+    menuAction: "Pinch any app icon with thumb + index, drag it into the center ring around Uma, and release to launch that app’s main page directly",
     voiceEquivalent: "“Open X” → “Yes”",
   },
   {
     id: "Thumb_Down",
     emoji: "👎",
     label: "Thumb Down (Minimize)",
-    standbyAction: "—",
+    standbyAction: "Hold ~1.1 s while full Watchman app is open to minimize onto the floating MiniBar",
     menuAction: "Minimize the last opened corner app into the Air Menu dock (or minimize Watchman to bar when 0 apps open)",
     voiceEquivalent: "“Minimize” / “Minimize app”",
   },
@@ -475,8 +492,40 @@ export const SPATIAL_GESTURE_GUIDE: readonly SpatialGestureGuideItem[] = [
   },
 ];
 
+/**
+ * Maps Google MediaPipe GestureRecognizer's ML canned category to Watchman's SpatialGestureKind.
+ * Returns `null` when the model returns `"None"` or confidence is below `minScore`.
+ */
+export function mapMediaPipeGesture(
+  categories?: readonly { categoryName: string; score: number }[] | null,
+  minScore = 0.65,
+): SpatialGestureKind | null {
+  const top = categories?.[0];
+  if (!top || top.score < minScore) return null;
+  switch (top.categoryName) {
+    case "Open_Palm":
+      return "Open_Palm";
+    case "Closed_Fist":
+      return "Closed_Fist";
+    case "Pointing_Up":
+      return "Pointing";
+    case "Thumb_Up":
+      return "Thumb_Up";
+    case "Thumb_Down":
+      return "Thumb_Down";
+    case "Victory":
+      return "Two_Fingers";
+    default:
+      return null;
+  }
+}
+
 function dist2D(a: NormalizedLandmark, b: NormalizedLandmark): number {
   return Math.hypot(a.x - b.x, a.y - b.y);
+}
+
+function dist3D(a: Landmark, b: Landmark): number {
+  return Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
 }
 
 /** 3D cosine similarity at the PIP joint (`mcp -> pip` vs `pip -> tip`): ~1.0 when straight, <0.45 when curled. */
@@ -497,8 +546,19 @@ function jointStraightness(
   return (v1x * v2x + v1y * v2y + v1z * v2z) / (m1 * m2);
 }
 
-/** Computes thumb-tip (#4) to index-tip (#8) distance normalized by palm scale (#0 ↔ #9). */
-export function computePinchRatio(lm: readonly NormalizedLandmark[]): number {
+/**
+ * Computes thumb-tip (#4) to index-tip (#8) distance normalized by palm scale (#0 ↔ #9).
+ * Uses MediaPipe's true 3D metric `worldLandmarks` (in meters) whenever available so 16:9
+ * webcam aspect ratio and camera distance NEVER distort pinch accuracy!
+ */
+export function computePinchRatio(
+  lm: readonly NormalizedLandmark[],
+  worldLm?: readonly Landmark[] | null,
+): number {
+  if (worldLm && worldLm.length >= 21) {
+    const palmScale3D = Math.max(0.04, dist3D(worldLm[0]!, worldLm[9]!));
+    return dist3D(worldLm[4]!, worldLm[8]!) / palmScale3D;
+  }
   if (lm.length < 21) return 1;
   const palmScale = Math.max(0.04, dist2D(lm[0]!, lm[9]!));
   return dist2D(lm[4]!, lm[8]!) / palmScale;
@@ -738,8 +798,17 @@ export class SpatialHandSession {
   /**
    * Maps camera-space hand landmarks (with subtle edge margin expansion so reaching icons
    * feels effortless without stretching your arm off-camera) into mirrored HUD coordinates.
+   * When `extra` supplies official MediaPipe `GestureRecognizer` `worldLandmarks` and ML
+   * `cannedGesture`, those take precedence over 2D geometry heuristics for rock-solid accuracy.
    */
-  update(landmarks: readonly NormalizedLandmark[] | null, nowMs: number): HandFrameObservation {
+  update(
+    landmarks: readonly NormalizedLandmark[] | null,
+    nowMs: number,
+    extra?: {
+      worldLandmarks?: readonly Landmark[] | null;
+      cannedGesture?: SpatialGestureKind | null;
+    },
+  ): HandFrameObservation {
     if (!landmarks || landmarks.length < 21) {
       // 220 ms persistence grace prevents single-frame CPU tracking blips from vanishing
       // the cursor or resetting the user's dwell progress ring mid-hover.
@@ -777,7 +846,7 @@ export class SpatialHandSession {
     this.lastSeenAt = nowMs;
     const indexTip = landmarks[8]!;
     const thumbTip = landmarks[4]!;
-    const pinchRatio = computePinchRatio(landmarks);
+    const pinchRatio = computePinchRatio(landmarks, extra?.worldLandmarks);
     // While actively pinching (or closing into a pinch), track the thumb-index midpoint so
     // curling the index finger downward toward the thumb never jerks the cursor off the icon!
     const trackX = this.pinching ? (indexTip.x + thumbTip.x) * 0.5 : indexTip.x;
@@ -793,7 +862,7 @@ export class SpatialHandSession {
     //   - Ignore tiny <0.0075 tremor when hovering still
     //   - Once actively pinching (`this.pinching === true`), move at FULL 1.0× speed so
     //     Pinch-and-Drag-to-Center tracks your hand smoothly all the way to the center!
-    //   - Only damp gently right BEFORE the fingers close (`!this.pinching && pinchRatio < 0.52`).
+    //   - Only damp gently right BEFORE the fingers close (`!this.pinching && pinchRatio < 0.56`).
     let cursor = filtered;
     if (this.lastStableCursor) {
       const dx = filtered.x - this.lastStableCursor.x;
@@ -810,10 +879,20 @@ export class SpatialHandSession {
     }
     this.lastStableCursor = cursor;
 
+    const mlGesture = extra?.cannedGesture;
+    const hasMlModel = extra !== undefined && "cannedGesture" in extra;
+    // Any confident ML non-pointing gesture (Closed_Fist, Open_Palm, Thumb_Up, Thumb_Down, Victory)
+    // strictly suppresses Pinch so clenched fists or peace signs NEVER masquerade as Pinch!
+    const suppressPinch =
+      mlGesture === "Closed_Fist" ||
+      mlGesture === "Open_Palm" ||
+      mlGesture === "Thumb_Up" ||
+      mlGesture === "Thumb_Down" ||
+      mlGesture === "Two_Fingers" ||
+      (!hasMlModel && isClosedFistPose(landmarks));
+
     let pinchClick = false;
-    const fistPose = isClosedFistPose(landmarks);
-    if (fistPose) {
-      // Closed Fist (✊) MUST NEVER be confused with Pinch (🤏) even when thumb curls near index!
+    if (suppressPinch) {
       this.pinching = false;
     } else if (!this.pinching && pinchRatio <= PINCH_ENTER_RATIO) {
       this.pinching = true;
@@ -825,7 +904,24 @@ export class SpatialHandSession {
       this.pinching = false;
     }
 
-    const rawGesture = classifyHandGesture(landmarks, this.pinching);
+    let rawGesture: SpatialGestureKind;
+    if (this.pinching) {
+      rawGesture = "Pinch";
+    } else if (mlGesture) {
+      // Trust Google MediaPipe's ML-trained GestureRecognizer directly!
+      rawGesture = mlGesture;
+    } else if (hasMlModel) {
+      // ML classifier returned "None" (hand is pointing forward at screen, relaxed, or moving).
+      // Only classify as "Pointing" when ONLY the index finger is clearly extended (so relaxed/moving
+      // hands NEVER accidentally trigger Pointing dwell or Open_Palm/Two_Fingers/Thumb_Down!).
+      const indexUp = isFingerExtended(landmarks, 8, 6, 5);
+      const middleUp = isFingerExtended(landmarks, 12, 10, 9);
+      const ringUp = isFingerExtended(landmarks, 16, 14, 13);
+      const pinkyUp = isFingerExtended(landmarks, 20, 18, 17);
+      rawGesture = indexUp && !middleUp && !ringUp && !pinkyUp ? "Pointing" : "None";
+    } else {
+      rawGesture = classifyHandGesture(landmarks, this.pinching);
+    }
     const gesture = this.stabilizeGesture(rawGesture);
 
     let confirmedGesture: SpatialGestureKind | null = null;
