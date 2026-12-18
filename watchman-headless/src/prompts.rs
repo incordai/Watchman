@@ -34,6 +34,7 @@ pub fn build_worker_prompt(
         "for_performance_or_speedup_tasks_in_native_repos_inspect_actual_build_toolchain_uv_meson_ninja_cmake_cargo_and_optimize_the_single_pass_native_hot_loop_instead_of_multi_pass_high_level_temporary_array_workarounds",
         "verify_every_explicit_quantitative_constraint_including_output_file_or_model_byte_size_limits_memory_caps_and_runtime_budgets_before_finishing",
         "for_parsers_filters_and_sanitizers_test_adversarial_nested_encoded_and_parser_differential_inputs_such_as_iframe_srcdoc_svg_mathml_mxss_and_protocol_uris_in_the_real_target_runtime",
+        "never_trust_starter_repo_comments_or_docstrings_as_spec_truth_on_debugging_or_scientific_tasks_audit_every_core_mathematical_statistical_or_algorithmic_formula_from_first_principles_e_g_unbiased_vs_biased_estimators_instead_of_masking_a_buggy_metric_with_thresholds",
         "autonomous_headless_execution_never_stop_to_ask_user_confirmation_questions",
         "verify_end_to_end_including_metadata_and_leave_no_scratch_or_leaks",
     ];
@@ -76,6 +77,7 @@ pub fn build_auditor_prompt(
         "verify_exact_deliverable_paths_formats_and_zero_scratch_files",
         "programmatically_check_every_explicit_quantitative_constraint_in_the_task_including_output_file_or_model_byte_size_limits_memory_and_runtime_caps_and_emit_verdict_fail_if_any_limit_is_exceeded",
         "for_parsers_filters_or_sanitizers_run_adversarial_nested_encoded_and_parser_differential_payloads_including_iframe_srcdoc_svg_mathml_mxss_and_event_handlers_in_the_real_target_runtime_not_only_unit_regex_tests",
+        "never_trust_starter_repo_comments_or_docstrings_as_spec_truth_independently_verify_core_mathematical_statistical_and_algorithmic_estimators_from_first_principles_and_execute_emitted_artifacts_under_config_or_policy_mutations_to_catch_runtime_crashes",
         "for_slow_simulations_numerical_solvers_or_large_batch_pipelines_verify_accuracy_and_runtime_on_a_small_slice_first_e_g_1_to_2_samples_or_reduced_grid_so_audit_finishes_promptly_without_timing_out",
         "stay_focused_and_concise_do_not_run_massive_unrelated_test_suites_emit_verdict_promptly",
     ];
@@ -113,6 +115,7 @@ pub fn build_remediation_prompt(instruction: &str, issues: &[String]) -> String 
         "action": "surgical_fix_preserve_passing_and_reverify",
         "rules": [
             "autonomous_headless_execution_never_stop_to_ask_user_confirmation_questions",
+            "preserve_full_runtime_behavior_and_return_values_when_filtering_or_redacting_modules_never_replace_live_imported_helpers_with_undefined_or_empty_stubs",
             "apply_concrete_fixes_directly_and_reverify_end_to_end"
         ],
         "issues": items
