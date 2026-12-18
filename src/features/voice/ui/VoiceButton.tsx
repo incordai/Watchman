@@ -70,6 +70,7 @@ import {
   subscribeVoicePreferences,
 } from "../model/voicePreferences";
 import {
+  assessSemanticEndOfTurn,
   evaluateVoiceInputForAutoSend,
   recordUserVoiceContext,
 } from "../model/haruVoiceFilter";
@@ -1215,10 +1216,13 @@ function useVoiceSendHold(
     const listeningNow = autoRef.current || Boolean(dictationRef.current?.listening);
     if (!listeningNow || !unsent.current || speaking.current) return;
     if (transcribing.current || voiceTalking.current || !loadVoicePreferences().autoSend) return;
+    const draftNow = (handlers.current.readDraft?.() || dictatedDraftRef.current).trim();
+    const eot = assessSemanticEndOfTurn(draftNow);
+    const delayMs = loadVoicePreferences().autoSendMs + eot.holdMs;
     sendTimer.current = window.setTimeout(() => {
       sendTimer.current = null;
       triggerGuardedAutoSend();
-    }, loadVoicePreferences().autoSendMs);
+    }, delayMs);
     updateOwnerTalking();
   };
 

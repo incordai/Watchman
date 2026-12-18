@@ -5,17 +5,21 @@
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  assessSemanticEndOfTurn,
   clearUserVoiceContext,
   evaluateVoiceInputForAutoSend,
   getRecentUserVoiceContext,
+  isInvalidAmbientUtterance,
   recordUserVoiceContext,
   seedUserVoiceContext,
+  updateUserGazePresence,
   type HaruClassification,
 } from "./haruVoiceFilter";
 
 describe("haruVoiceFilter", () => {
   beforeEach(() => {
     clearUserVoiceContext();
+    updateUserGazePresence(null);
   });
 
   it("keeps a rolling window of the last 4 user commands per scope", () => {
@@ -200,5 +204,68 @@ describe("haruVoiceFilter", () => {
       "check the trading chart",
       "deploy mac build",
     ]);
+  });
+
+  it("Doppio Upgrade #4: blocks ambient STT noise ('The.', 'I.', 'I am.', hallucinations) while preserving short commands", async () => {
+    expect(isInvalidAmbientUtterance("The.")).toBe(true);
+    expect(isInvalidAmbientUtterance("I.")).toBe(true);
+    expect(isInvalidAmbientUtterance("I am.")).toBe(true);
+    expect(isInvalidAmbientUtterance("Thank you for watching.")).toBe(true);
+    expect(isInvalidAmbientUtterance("the the")).toBe(true);
+    expect(isInvalidAmbientUtterance("Yes.")).toBe(false);
+    expect(isInvalidAmbientUtterance("Stop.")).toBe(false);
+    expect(isInvalidAmbientUtterance("Pass.")).toBe(false);
+    expect(isInvalidAmbientUtterance("X.")).toBe(false);
+
+    const haru = vi.fn(async (): Promise<HaruClassification | null> => ({
+      addressedToAi: true,
+      reason: "on_topic",
+    }));
+    const noise = await evaluateVoiceInputForAutoSend("The.", {
+      enabled: true,
+      classifyWithHaru: haru,
+    });
+    expect(noise.allow).toBe(false);
+    expect(noise.reason).toBe("invalid_audio");
+    expect(noise.source).toBe("invalid_audio_gate");
+    expect(haru).not.toHaveBeenCalled();
+  });
+
+  it("Doppio Upgrade #4: detects unfinished semantic end-of-turn so dictation waits instead of cutting off mid-thought", () => {
+    const midThought = assessSemanticEndOfTurn("Open Chrome and");
+    expect(midThought.complete).toBe(false);
+    expect(midThought.holdMs).toBeGreaterThanOrEqual(900);
+
+    const openSearch = assessSemanticEndOfTurn("search for");
+    expect(openSearch.complete).toBe(false);
+
+    const complete = assessSemanticEndOfTurn("Open Chrome and go to x.com.");
+    expect(complete.complete).toBe(true);
+    expect(complete.holdMs).toBe(0);
+  });
+
+  it("Doppio Upgrade #4: gaze-away guard holds unaddressed speech when turned away, but still allows explicit 'Hey Uma'", async () => {
+    const haru = vi.fn(async (): Promise<HaruClassification | null> => ({
+      addressedToAi: true,
+      reason: "on_topic",
+    }));
+    updateUserGazePresence({ facePresent: true, yawAbs: 0.58 });
+
+    const sideSpeech = await evaluateVoiceInputForAutoSend("can you send me that number later", {
+      enabled: true,
+      classifyWithHaru: haru,
+    });
+    expect(sideSpeech.allow).toBe(false);
+    expect(sideSpeech.reason).toBe("gaze_away");
+    expect(sideSpeech.source).toBe("gaze_guard");
+    expect(haru).not.toHaveBeenCalled();
+
+    // Explicit direct address ("Hey Uma") ALWAYS works even when looking away from screen!
+    const addressed = await evaluateVoiceInputForAutoSend("Hey Uma, open Apple TV", {
+      enabled: true,
+      classifyWithHaru: haru,
+    });
+    expect(addressed.allow).toBe(true);
+    expect(addressed.reason).toBe("direct_address");
   });
 });

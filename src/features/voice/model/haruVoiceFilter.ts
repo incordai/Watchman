@@ -40,6 +40,8 @@ const recentTurnsByScope = new Map<string, string[]>();
 export type VoiceFilterReason =
   | "disabled"
   | "empty"
+  | "invalid_audio"
+  | "gaze_away"
   | "direct_address"
   | "voice_command"
   | "computer_use"
@@ -52,11 +54,172 @@ export type VoiceFilterReason =
 export type VoiceFilterSource =
   | "disabled"
   | "empty"
+  | "invalid_audio_gate"
+  | "gaze_guard"
   | "fast_allow"
   | "fast_hold"
   | "lexical_overlap"
   | "haru"
   | "haru_fallback";
+
+export interface SemanticEndOfTurnAssessment {
+  complete: boolean;
+  /** Extra wait in milliseconds before auto-sending when the utterance looks unfinished. */
+  holdMs: number;
+  reason:
+    | "complete"
+    | "empty"
+    | "trailing_conjunction"
+    | "trailing_preposition"
+    | "trailing_article"
+    | "open_clause";
+}
+
+export interface UserGazePresence {
+  facePresent: boolean;
+  /** Absolute normalized yaw (`0` = straight at screen; `>= 0.42` = sharply turned away). */
+  yawAbs: number;
+  lookingAtScreen: boolean;
+  updatedAtMs: number;
+}
+
+const GAZE_AWAY_YAW_THRESHOLD = 0.42;
+const GAZE_STALE_MS = 6_000;
+
+let latestGazePresence: UserGazePresence | null = null;
+
+/** Updates the shared FaceLandmarker gaze signal (0 extra CPU; fed by active camera trackers). */
+export function updateUserGazePresence(
+  input: { facePresent: boolean; yawAbs: number } | null,
+  nowMs = Date.now(),
+): void {
+  if (!input) {
+    latestGazePresence = null;
+    return;
+  }
+  const yawAbs = Number.isFinite(input.yawAbs) ? Math.abs(input.yawAbs) : 0;
+  latestGazePresence = {
+    facePresent: input.facePresent,
+    yawAbs,
+    lookingAtScreen: input.facePresent && yawAbs < GAZE_AWAY_YAW_THRESHOLD,
+    updatedAtMs: nowMs,
+  };
+}
+
+/** Returns fresh gaze presence (`null` if camera is off or signal is stale > 6s). */
+export function getUserGazePresence(nowMs = Date.now()): UserGazePresence | null {
+  if (!latestGazePresence) return null;
+  if (nowMs - latestGazePresence.updatedAtMs > GAZE_STALE_MS) return null;
+  return latestGazePresence;
+}
+
+const AMBIENT_NOISE_EXACT = new Set([
+  "the",
+  "a",
+  "an",
+  "i",
+  "i am",
+  "im",
+  "you",
+  "it",
+  "to",
+  "of",
+  "in",
+  "on",
+  "at",
+  "is",
+  "are",
+  "was",
+  "and",
+  "or",
+  "but",
+  "so",
+  "uh",
+  "um",
+  "umm",
+  "uhh",
+  "hmm",
+  "hm",
+  "mm",
+  "oh",
+  "ah",
+  "eh",
+  "huh",
+  "well",
+  "like",
+  "just",
+  "that",
+  "this",
+  "there",
+  "here",
+  "hey",
+  "hi",
+]);
+
+const STT_HALLUCINATION_RE =
+  /^\s*(?:thank\s+you(?:\s+very\s+much)?\s+for\s+watching|thanks\s+for\s+watching|please\s+subscribe|subscribe\s+to\s+(?:my|our)\s+channel|subtitles?\s+by\b|captioned\s+by\b|mbc\s+news|amara\.org|\[.*\]|\(.*\)|♪+)[.!?\s]*$/i;
+
+/**
+ * Doppio Invalid-Audio Gate: detects ambient STT filler hallucinations ("The.", "I.", "I am.",
+ * "Uh.", "Thank you for watching.", repeated noise tokens, or pure punctuation) while NEVER
+ * blocking short real commands ("yes", "no", "ok", "stop", "pass", "back", "x", "open").
+ */
+export function isInvalidAmbientUtterance(raw: string): boolean {
+  const trimmed = raw.trim();
+  if (!trimmed) return true;
+  if (STT_HALLUCINATION_RE.test(trimmed)) return true;
+  const cleaned = trimmed
+    .toLowerCase()
+    .replace(/['’]/g, "")
+    .replace(/[^a-z0-9\s]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!cleaned) return true;
+  if (AMBIENT_NOISE_EXACT.has(cleaned)) return true;
+  // Repeated identical 1-3 char noise tokens like "the the" or "uh uh"
+  const words = cleaned.split(" ");
+  if (words.length >= 2 && words.every((w) => w === words[0] && AMBIENT_NOISE_EXACT.has(w))) {
+    return true;
+  }
+  return false;
+}
+
+const TRAILING_CONJUNCTION_RE = /\b(?:and|or|but|so|because|while|although|though|unless|until|then|plus)\s*$/i;
+const TRAILING_PREPOSITION_RE = /\b(?:to|for|with|about|from|into|onto|in|on|at|by|of|under|over|between|like|search\s+for|look\s+up)\s*$/i;
+const TRAILING_ARTICLE_RE = /\b(?:the|a|an|my|your|our|this|that|these|those|some|any)\s*$/i;
+const OPEN_CLAUSE_RE = /^(?:(?:can|could|would|will)\s+you(?:\s+please)?|please|hey\s+uma|uma|i\s+want\s+to|i\s+need\s+to|let\s+me|let'?s|tell\s+me|show\s+me|open\s+the)\s*$/i;
+
+/**
+ * Doppio Semantic End-of-Turn checker: estimates whether a hands-free spoken draft is
+ * syntactically complete or mid-thought so Watchman waits an extra beat instead of cutting
+ * off the user mid-sentence ("open chrome and...", "search for...").
+ */
+export function assessSemanticEndOfTurn(draft: string): SemanticEndOfTurnAssessment {
+  const trimmed = draft.trim();
+  if (!trimmed) return { complete: true, holdMs: 0, reason: "empty" };
+  // Explicit sentence-ending punctuation (? or !) signals completion unless followed by trailing connector
+  const withoutTrailingComma = trimmed.replace(/[,;:\-–—]+$/g, "").trim();
+  const hadCommaPause = withoutTrailingComma.length !== trimmed.length;
+  const stripped = withoutTrailingComma.replace(/[.!?]+$/g, "").trim();
+  if (!stripped) return { complete: true, holdMs: 0, reason: "empty" };
+
+  if (OPEN_CLAUSE_RE.test(stripped)) {
+    return { complete: false, holdMs: 1_200, reason: "open_clause" };
+  }
+  if (TRAILING_CONJUNCTION_RE.test(stripped)) {
+    return { complete: false, holdMs: 1_100, reason: "trailing_conjunction" };
+  }
+  if (TRAILING_PREPOSITION_RE.test(stripped)) {
+    return { complete: false, holdMs: 1_000, reason: "trailing_preposition" };
+  }
+  if (TRAILING_ARTICLE_RE.test(stripped)) {
+    return { complete: false, holdMs: 950, reason: "trailing_article" };
+  }
+  if (hadCommaPause) {
+    return { complete: false, holdMs: 800, reason: "open_clause" };
+  }
+  return { complete: true, holdMs: 0, reason: "complete" };
+}
 
 export interface VoiceFilterDecision {
   allow: boolean;
@@ -72,6 +235,8 @@ export interface HaruVoiceFilterOptions {
   recentTurns?: readonly string[];
   /** Override preference check (mainly for tests). */
   enabled?: boolean;
+  /** Optional gaze presence override (defaults to live shared FaceLandmarker gaze when camera is active). */
+  gazePresence?: UserGazePresence | null;
   /** Optional seam for injecting a mock Haru classifier in tests. */
   classifyWithHaru?: (draft: string, recentTurns: readonly string[]) => Promise<HaruClassification | null>;
 }
@@ -315,6 +480,18 @@ export async function evaluateVoiceInputForAutoSend(
   if (!clean) {
     return { allow: true, reason: "empty", source: "empty" };
   }
+
+  // Stage 0A: Invalid-audio / ambient STT hallucination gate ("The.", "I.", "I am.", "Uh.", "Thank you for watching.").
+  if (isInvalidAmbientUtterance(clean)) {
+    appLog("voice.haru_held", `source=invalid_audio_gate chars=${clean.length}`);
+    return {
+      allow: false,
+      reason: "invalid_audio",
+      source: "invalid_audio_gate",
+      label: "Ignored — ambient noise",
+    };
+  }
+
   if (isSpatialHudOpen() || isSpatialHudOpenVoicePhrase(clean) || isSpatialTourStartPhrase(clean)) {
     return { allow: true, reason: "voice_command", source: "fast_allow" };
   }
@@ -330,6 +507,20 @@ export async function evaluateVoiceInputForAutoSend(
 
   if (matchVoiceCommand(clean, loadPersonalPhrases()) || extractBtwVoicePrefix(clean)) {
     return { allow: true, reason: "voice_command", source: "fast_allow" };
+  }
+
+  // Stage 0C: Gaze / Phone-Call Presence Guard (only active when camera FaceLandmarker already has a fresh reading).
+  // If user is clearly turned away from the screen (talking on mobile / to someone beside them) and did NOT
+  // explicitly address Uma or issue a voice command, hold safely in the composer instead of disturbing the AI!
+  const gaze = options?.gazePresence !== undefined ? options.gazePresence : getUserGazePresence();
+  if (gaze && gaze.facePresent && !gaze.lookingAtScreen) {
+    appLog("voice.haru_held", `source=gaze_guard yaw=${gaze.yawAbs.toFixed(2)} chars=${clean.length}`);
+    return {
+      allow: false,
+      reason: "gaze_away",
+      source: "gaze_guard",
+      label: "Held — looked away from screen (not sent)",
+    };
   }
 
   if (isComputerUseRequest(clean)) {

@@ -23,6 +23,11 @@ import {
   setComputerUseVisionTestHooks,
   setIncuTestDriver,
 } from "./incuClient";
+import {
+  getLastVisualGuidance,
+  normalizeGuidanceCues,
+  setVisualGuidanceTestDriver,
+} from "./visualGuidance";
 
 describe("6-tier adaptive FPS computer-use vision scheduler", () => {
   it("drops to 0 FPS when nothing changes", () => {
@@ -204,6 +209,7 @@ describe("Doppio Upgrade #2: before/after local-crop verification & exact window
   afterEach(() => {
     setComputerUseVisionTestHooks(null);
     setIncuTestDriver(null, null);
+    setVisualGuidanceTestDriver(null);
   });
 
   it("detects localized click changes in zoomed click patch even when full-screen diff is tiny", () => {
@@ -326,5 +332,52 @@ describe("Doppio Upgrade #2: before/after local-crop verification & exact window
     expect(calls).toContain("click");
     expect(unconfirmed.text).toContain("[visual_verify: unconfirmed");
     expect(getLastVisualVerification()?.verified).toBe(false);
+  });
+
+  it("Doppio Upgrade #3: click-through visual guidance normalizes cues and routes guide_highlight / guide_clear", async () => {
+    const cues = normalizeGuidanceCues(
+      [
+        { x: 960, y: 540, label: "Play Severance" },
+        { x: 0.25, y: 0.75, badge: "B", label: "Search Movies" },
+      ],
+      1920,
+      1080,
+    );
+    expect(cues).toHaveLength(2);
+    expect(cues[0]!.nx).toBeCloseTo(0.5, 2);
+    expect(cues[0]!.ny).toBeCloseTo(0.5, 2);
+    expect(cues[0]!.badge).toBe("A");
+    expect(cues[1]!.nx).toBeCloseTo(0.25, 2);
+    expect(cues[1]!.badge).toBe("B");
+
+    const shownPayloads: unknown[] = [];
+    let clearedCount = 0;
+    setVisualGuidanceTestDriver({
+      show: async (p) => {
+        shownPayloads.push(p);
+        return true;
+      },
+      clear: async () => {
+        clearedCount += 1;
+        return true;
+      },
+    });
+
+    const hl = await callIncuTool("guide_highlight", {
+      headline: "Apple TV Suggestions",
+      cues: [
+        { x: 300, y: 400, badge: "A", label: "Movie A" },
+        { x: 700, y: 400, badge: "B", label: "Movie B" },
+      ],
+      ttlMs: 8000,
+    });
+    expect(hl.ok).toBe(true);
+    expect(shownPayloads).toHaveLength(1);
+    expect(getLastVisualGuidance()?.cues).toHaveLength(2);
+
+    const clr = await callIncuTool("guide_clear", {});
+    expect(clr.ok).toBe(true);
+    expect(clearedCount).toBe(1);
+    expect(getLastVisualGuidance()).toBeNull();
   });
 });

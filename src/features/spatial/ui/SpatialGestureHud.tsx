@@ -16,6 +16,7 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { emit, listen } from "@tauri-apps/api/event";
 import { appLog } from "../../../shared/appLog";
+import { updateUserGazePresence } from "../../voice/model/haruVoiceFilter";
 import { speak, stopSpeaking } from "../../voice/model/speech";
 import { loadVoicePreferences } from "../../voice/model/voicePreferences";
 import { listEmailItems } from "../../inbox/model/agentMailInbox";
@@ -967,6 +968,9 @@ function SpatialGestureHudActive({
                 const faceRes = faceLandmarker.detectForVideo(inputEl, ts);
                 const faceLm = faceRes.faceLandmarks?.[0] ?? null;
                 const pose = faceLm ? extractHeadPose(faceLm) : null;
+                updateUserGazePresence(
+                  pose ? { facePresent: true, yawAbs: Math.abs(pose.yaw) } : { facePresent: false, yawAbs: 0 },
+                );
                 const headGesture = headDetectorRef.current.update(pose, now);
                 if (headGesture) {
                   appLog("spatial.head_gesture", headGesture);

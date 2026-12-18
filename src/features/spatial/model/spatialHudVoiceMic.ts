@@ -17,6 +17,7 @@
 
 import { appLog } from "../../../shared/appLog";
 import { openMicrophone, type Capture } from "../../voice/model/dictation";
+import { isInvalidAmbientUtterance } from "../../voice/model/haruVoiceFilter";
 import { denoiseVoicePcm } from "../../voice/model/sonoraAudio";
 import { isSpeaking, saidRecently, stopSpeaking, wordsBeingSaid } from "../../voice/model/speech";
 import { isVoiceEcho } from "../../voice/model/voiceEcho";
@@ -163,7 +164,7 @@ export function startSpatialHudVoiceMic(deps: SpatialHudVoiceMicDeps = {}): () =
       ).catch(() => "");
       if (stopped) return;
       const text = rawText.trim();
-      if (!text || isNonSpeech(text)) return;
+      if (!text || isNonSpeech(text) || isInvalidAmbientUtterance(text)) return;
       if (checkEcho(text)) {
         appLog("spatial.hud_voice_echo_dropped", `chars=${text.length}`);
         return;

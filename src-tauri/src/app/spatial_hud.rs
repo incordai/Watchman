@@ -368,3 +368,87 @@ pub(crate) fn spatial_hud_focus_main(app: AppHandle) -> Result<(), String> {
     }
     Ok(())
 }
+
+pub(crate) const GUIDANCE_LABEL: &str = "visual-guidance";
+
+/// Shows (or updates) Watchman's transparent, click-through visual guidance overlay over
+/// the active monitor without stealing OS focus or blocking user mouse clicks.
+#[tauri::command]
+pub(crate) fn spatial_guidance_show(
+    app: AppHandle,
+    payload: serde_json::Value,
+) -> Result<(), String> {
+    let win = if let Some(existing) = app.get_webview_window(GUIDANCE_LABEL) {
+        let _ = existing.set_ignore_cursor_events(true);
+        let _ = existing.show();
+        existing
+    } else {
+        let monitor = app
+            .get_webview_window(crate::minibar::LABEL)
+            .and_then(|w| w.current_monitor().ok().flatten())
+            .or_else(|| app.primary_monitor().ok().flatten());
+
+        let (pos_x, pos_y, phys_w, phys_h, scale) = match monitor {
+            Some(m) => {
+                let area = m.work_area();
+                (
+                    area.position.x,
+                    area.position.y,
+                    area.size.width,
+                    area.size.height,
+                    m.scale_factor().max(1.0),
+                )
+            }
+            None => (0, 0, 1440, 900, 1.0),
+        };
+        let logical_w = (phys_w as f64 / scale).max(800.0);
+        let logical_h = (phys_h as f64 / scale).max(400.0);
+
+        let created = WebviewWindowBuilder::new(
+            &app,
+            GUIDANCE_LABEL,
+            WebviewUrl::App("visual-guidance.html".into()),
+        )
+        .title("Watchman Visual Guidance")
+        .inner_size(logical_w, logical_h)
+        .resizable(false)
+        .decorations(false)
+        .transparent(true)
+        .background_color(tauri::window::Color(0, 0, 0, 0))
+        .shadow(false)
+        .always_on_top(true)
+        .skip_taskbar(true)
+        .focused(false)
+        .visible(false)
+        .build()
+        .map_err(|e| format!("could not open Visual Guidance overlay: {e}"))?;
+
+        let _ = created.set_position(PhysicalPosition::new(pos_x, pos_y));
+        let _ = created.set_size(PhysicalSize::new(phys_w, phys_h));
+        let _ = created.set_ignore_cursor_events(true);
+        created.show().map_err(|e| e.to_string())?;
+        created
+    };
+
+    let _ = win.set_ignore_cursor_events(true);
+    let _ = app.emit("visual-guidance:update", payload.clone());
+    // Emit a second time shortly after initial mount so a freshly created webview never misses the first payload.
+    let app_retry = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(220));
+        if app_retry.get_webview_window(GUIDANCE_LABEL).is_some() {
+            let _ = app_retry.emit("visual-guidance:update", payload);
+        }
+    });
+    Ok(())
+}
+
+/// Immediately hides and clears the click-through Visual Guidance overlay.
+#[tauri::command]
+pub(crate) fn spatial_guidance_clear(app: AppHandle) -> Result<(), String> {
+    let _ = app.emit("visual-guidance:clear", ());
+    if let Some(win) = app.get_webview_window(GUIDANCE_LABEL) {
+        let _ = win.hide();
+    }
+    Ok(())
+}

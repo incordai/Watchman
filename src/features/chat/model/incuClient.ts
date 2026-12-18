@@ -52,6 +52,12 @@ import {
   type LiveScreenSource,
 } from "../../live/model/liveScreenSources";
 import {
+  clearVisualGuidance,
+  flashClickGuidance,
+  showVisualGuidance,
+  type VisualGuidanceCueInput,
+} from "./visualGuidance";
+import {
   getCurrentDuplexTurnId,
   isDuplexTurnLive,
   markIncuDriving,
@@ -1331,6 +1337,40 @@ async function callIncuToolRaw(
     );
   }
 
+  // Click-through visual guidance tools ("show, don't just tell" Option A/B/C rings over real desktop apps)
+  if (tool === "guide_highlight") {
+    const rawCues = Array.isArray(effectiveArgs.cues)
+      ? (effectiveArgs.cues as VisualGuidanceCueInput[])
+      : typeof effectiveArgs.x === "number" && typeof effectiveArgs.y === "number"
+        ? [
+            {
+              x: effectiveArgs.x,
+              y: effectiveArgs.y,
+              badge: typeof effectiveArgs.badge === "string" ? effectiveArgs.badge : "A",
+              label: typeof effectiveArgs.label === "string" ? effectiveArgs.label : "",
+              color: typeof effectiveArgs.color === "string" ? effectiveArgs.color : undefined,
+            },
+          ]
+        : [];
+    const shown = await showVisualGuidance({
+      cues: rawCues,
+      headline: typeof effectiveArgs.headline === "string" ? effectiveArgs.headline : undefined,
+      ttlMs: typeof effectiveArgs.ttlMs === "number" ? effectiveArgs.ttlMs : undefined,
+    });
+    const text = shown
+      ? `Highlighted ${rawCues.length} on-screen guidance cue(s).`
+      : "No guidance cues shown (invalid coordinates or web runtime).";
+    return { ok: shown, text, raw: { ok: shown, content: [{ type: "text", text }] } };
+  }
+  if (tool === "guide_clear") {
+    await clearVisualGuidance();
+    return {
+      ok: true,
+      text: "Cleared visual guidance overlay.",
+      raw: { ok: true, content: [{ type: "text", text: "Cleared visual guidance overlay." }] },
+    };
+  }
+
   // Direct Watchman App Operator Mode tools (navigate Watchman surfaces, Explainer Pages, Haru surgical edits, Memory Graph v2, Whiteboard, Revision History)
   if (WATCHMAN_OPERATOR_APP_TOOLS.has(tool)) {
     return runWatchmanAppOperatorTool(tool, effectiveArgs);
@@ -1453,6 +1493,23 @@ async function callIncuToolRaw(
         };
       }
     }
+  }
+
+  const clickPointForGuide =
+    tool === "click" || tool === "mouse_click" || tool === "double_click" || tool === "visual_click"
+      ? extractClickPointFromArgs(effectiveArgs, beforeVisual?.windows)
+      : null;
+  if (clickPointForGuide && visionEnabled) {
+    void flashClickGuidance({
+      x: clickPointForGuide.x,
+      y: clickPointForGuide.y,
+      label:
+        (typeof effectiveArgs.label === "string" && effectiveArgs.label.trim()) ||
+        (typeof effectiveArgs.query === "string" && effectiveArgs.query.trim()) ||
+        (targetWindowHint ? `Click ${targetWindowHint}` : "Click"),
+      screenWidth: clickPointForGuide.screenWidth,
+      screenHeight: clickPointForGuide.screenHeight,
+    }).catch(() => undefined);
   }
 
   let res: { ok: boolean; text: string; raw: IncuCallResponse };
