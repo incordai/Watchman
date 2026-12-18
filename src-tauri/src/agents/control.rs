@@ -311,7 +311,11 @@ pub fn init(app: &AppHandle) -> Result<(), String> {
 fn incu_operator_bridge_file() -> Option<PathBuf> {
     std::env::var_os("HOME")
         .or_else(|| std::env::var_os("USERPROFILE"))
-        .map(|h| PathBuf::from(h).join(".incord").join("watchman-operator.json"))
+        .map(|h| {
+            PathBuf::from(h)
+                .join(".incord")
+                .join("watchman-operator.json")
+        })
 }
 
 fn write_incu_operator_bridge_file(endpoint: &str, token: &str) {

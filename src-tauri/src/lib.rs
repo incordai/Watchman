@@ -34,8 +34,6 @@ mod macos_background;
 mod menu;
 #[path = "app/minibar.rs"]
 mod minibar;
-#[path = "app/spatial_hud.rs"]
-mod spatial_hud;
 #[path = "app/notifications.rs"]
 mod notifications;
 #[path = "app/open_files.rs"]
@@ -56,6 +54,8 @@ pub mod single_app;
 mod software;
 #[path = "app/sonora_audio.rs"]
 mod sonora_audio;
+#[path = "app/spatial_hud.rs"]
+mod spatial_hud;
 #[cfg(target_os = "windows")]
 #[path = "app/tray.rs"]
 mod tray;

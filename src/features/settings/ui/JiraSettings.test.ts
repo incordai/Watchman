@@ -9,6 +9,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
 import { JiraSettings } from "./JiraSettings";
+import { loadErrorNotices, resetErrorNoticesForTests } from "../../notifications/model/errorNotices";
 import { loadHiddenJiraProjectIds } from "../../inbox/model/jira";
 import { saveMaskEmails } from "../model/displayPrefs";
 
@@ -19,6 +20,7 @@ let container: HTMLDivElement;
 let root: Root;
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  resetErrorNoticesForTests();
   localStorage.clear();
   container = document.createElement("div");
   document.body.append(container);
@@ -120,9 +122,9 @@ it("shows authentication errors without claiming a successful connection", async
     new Error("Jira email or API token is invalid"),
   );
   await submit();
-  expect(container.querySelector('[role="alert"]')?.textContent).toContain(
-    "invalid",
-  );
+  expect(container.querySelector('[role="alert"]')).toBeNull();
+  const notice = loadErrorNotices().find((n) => n.key === "inbox:jira");
+  expect(notice?.detail || notice?.say).toContain("invalid");
   expect(container.querySelector("form")).not.toBeNull();
   expect(container.textContent).not.toContain("Projects");
 });

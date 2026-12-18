@@ -80,7 +80,10 @@ fn state_lock() -> &'static Mutex<SonoraState> {
     STATE.get_or_init(|| Mutex::new(SonoraState::new()))
 }
 
-fn process_pcm16_le_with_apm(apm: &mut AudioProcessing, pcm_bytes: &[u8]) -> Result<Vec<u8>, String> {
+fn process_pcm16_le_with_apm(
+    apm: &mut AudioProcessing,
+    pcm_bytes: &[u8],
+) -> Result<Vec<u8>, String> {
     let aligned_bytes = pcm_bytes.len() - (pcm_bytes.len() % 2);
     if aligned_bytes == 0 {
         return Ok(Vec::new());
@@ -93,9 +96,9 @@ fn process_pcm16_le_with_apm(apm: &mut AudioProcessing, pcm_bytes: &[u8]) -> Res
     let mut sample_idx = 0usize;
     while sample_idx < total_samples {
         let count = (total_samples - sample_idx).min(FRAME_SAMPLES);
-        for i in 0..count {
+        for (i, slot) in src_frame.iter_mut().take(count).enumerate() {
             let byte_off = (sample_idx + i) * 2;
-            src_frame[i] = i16::from_le_bytes([pcm_bytes[byte_off], pcm_bytes[byte_off + 1]]);
+            *slot = i16::from_le_bytes([pcm_bytes[byte_off], pcm_bytes[byte_off + 1]]);
         }
         if count < FRAME_SAMPLES {
             src_frame[count..].fill(0);
@@ -141,8 +144,8 @@ mod tests {
             return 0.0;
         }
         let mut sum = 0.0f64;
-        for chunk in bytes.chunks_exact(2) {
-            let s = i16::from_le_bytes([chunk[0], chunk[1]]) as f64 / 32768.0;
+        for &chunk in bytes.as_chunks::<2>().0 {
+            let s = i16::from_le_bytes(chunk) as f64 / 32768.0;
             sum += s * s;
         }
         (sum / n as f64).sqrt()

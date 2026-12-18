@@ -7,6 +7,7 @@
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { loadErrorNotices, resetErrorNoticesForTests } from "../../notifications/model/errorNotices";
 import { LocalModelsSettings } from "./LocalModelsSettings";
 
 /*
@@ -100,6 +101,7 @@ beforeEach(async () => {
 
 afterEach(async () => {
   await act(async () => root.unmount());
+  resetErrorNoticesForTests();
   document.body.innerHTML = "";
   vi.useRealTimers();
   vi.unstubAllGlobals();
@@ -138,7 +140,9 @@ describe("Settings › Local models", () => {
     });
     calls.length = 0;
     await act(async () => radio("Speech to text version", "Small")!.click());
-    expect(document.querySelector("[role=alert]")?.textContent).toContain("the settings file is broken");
+    expect(document.querySelector("[role=alert]")).toBeNull();
+    const notice = loadErrorNotices().find((n) => n.key === "settings:local-models");
+    expect(notice?.detail || notice?.say).toContain("the settings file is broken");
     expect(calls).toEqual([]);
   });
 

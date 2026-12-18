@@ -11,6 +11,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { ask } from "@tauri-apps/plugin-dialog";
 import { SettingsView } from "./SettingsView";
 import { markWebClient, resetWebMode } from "../../../platform/web/mode";
+import { loadErrorNotices, resetErrorNoticesForTests } from "../../notifications/model/errorNotices";
 import { rememberNotificationProjects } from "../../notifications/model/notificationProjects";
 import {
   SETTINGS_INDEX,
@@ -471,9 +472,9 @@ describe("settings pages", () => {
     expect(submit().disabled).toBe(false);
 
     await act(async () => submit().click());
-    expect(container.querySelector('[role="alert"]')?.textContent).toBe(
-      "Key rejected",
-    );
+    expect(container.querySelector('[role="alert"]')).toBeNull();
+    const keyNotice = loadErrorNotices().find((n) => n.key === "providers:accounts");
+    expect(keyNotice?.detail || keyNotice?.say).toContain("Key rejected");
     expect(invoke).toHaveBeenCalledWith(
       "provider_account_remove",
       expect.objectContaining({ provider: "claude" }),
@@ -936,9 +937,16 @@ describe("settings pages", () => {
         )!
         .click(),
     );
-    expect(document.body.textContent).toContain(
-      "Could not open the CLI location: File manager unavailable",
+    const revealNotice = loadErrorNotices().find(
+      (n) => n.key === "provider-binary-reveal:codex",
     );
+    expect(revealNotice?.detail || revealNotice?.say).toContain(
+      "File manager unavailable",
+    );
+    expect(
+      loadErrorNotices().find((n) => n.key === "provider-binary:codex"),
+    ).toBeUndefined();
+    resetErrorNoticesForTests();
   });
 
   it("only tags rows that search can find", async () => {

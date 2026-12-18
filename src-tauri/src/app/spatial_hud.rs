@@ -108,7 +108,10 @@ fn open_hud_internal(app: &AppHandle, caller_window: Option<&WebviewWindow>) -> 
 
     let app_on_close = app.clone();
     hud.on_window_event(move |event| {
-        if matches!(event, WindowEvent::Destroyed | WindowEvent::CloseRequested { .. }) {
+        if matches!(
+            event,
+            WindowEvent::Destroyed | WindowEvent::CloseRequested { .. }
+        ) {
             notify_closed(&app_on_close);
         }
     });
@@ -362,7 +365,9 @@ pub(crate) fn spatial_hud_watch_external_app(
                     let app_reopen = app_bg.clone();
                     let _ = app_bg.run_on_main_thread(move || {
                         if app_reopen.get_webview_window(LABEL).is_none()
-                            && app_reopen.get_webview_window(crate::minibar::LABEL).is_some()
+                            && app_reopen
+                                .get_webview_window(crate::minibar::LABEL)
+                                .is_some()
                         {
                             let _ = open_hud_internal(&app_reopen, None);
                         }

@@ -59,7 +59,7 @@ describe("networkStatus & single-popup offline error handling", () => {
     });
     reportError("antigravity:catalog", "Couldn't load Antigravity models", {
       say: "Failed",
-      details: "TypeError: Failed to fetch",
+      details: "getaddrinfo ENOTFOUND generativelanguage.googleapis.com",
     });
     reportError("inbox:jira", "Jira connection issue", {
       say: "Failed",

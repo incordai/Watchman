@@ -40,7 +40,7 @@ const OFFLINE_SAY = "You're offline. Online features will resume automatically o
 
 const LOCAL_LOOPBACK_RE = /\b(?:127\.0\.0\.1|localhost|::1)\b/i;
 const NETWORK_OUTAGE_RE =
-  /error\s+sending\s+request\s+for\s+url|dns\s+error|failed\s+to\s+lookup\s+address|nodename\s+nor\s+servname|name\s+or\s+service\s+not\s+known|getaddrinfo|\benotfound\b|\beai_again\b|network\s+is\s+unreachable|no\s+route\s+to\s+host|\benetunreach\b|\behostunreach\b|err_internet_disconnected|err_name_not_resolved|err_network_changed|err_connection_timed_out|err_connection_reset|\beconnreset\b|\betimedout\b|socket\s+hang\s+up|failed\s+to\s+fetch|networkerror|network\s+error|no\s+internet|you(?:'re|\s+are)\s+offline|internet\s+connection\s+appears\s+to\s+be\s+offline|could\s+not\s+resolve\s+host|connection\s+timed\s+out|tls\s+handshake/i;
+  /error\s+sending\s+request\s+for\s+url|dns\s+error|failed\s+to\s+lookup\s+address|nodename\s+nor\s+servname|name\s+or\s+service\s+not\s+known|getaddrinfo|\benotfound\b|\beai_again\b|network\s+is\s+unreachable|no\s+route\s+to\s+host|\benetunreach\b|\behostunreach\b|err_internet_disconnected|err_name_not_resolved|err_network_changed|err_connection_timed_out|err_connection_reset|\beconnreset\b|\betimedout\b|socket\s+hang\s+up|no\s+internet|you(?:'re|\s+are)\s+offline|internet\s+connection\s+appears\s+to\s+be\s+offline|could\s+not\s+resolve\s+host|connection\s+timed\s+out|tls\s+handshake/i;
 
 function looksLikeInternetOutage(detail: string): boolean {
   if (typeof navigator !== "undefined" && navigator.onLine === false) return true;

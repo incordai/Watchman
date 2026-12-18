@@ -115,7 +115,12 @@ fn wakewords_dir() -> PathBuf {
 }
 
 fn normalize_category(raw: Option<&str>) -> String {
-    match raw.map(str::trim).unwrap_or("").to_ascii_lowercase().as_str() {
+    match raw
+        .map(str::trim)
+        .unwrap_or("")
+        .to_ascii_lowercase()
+        .as_str()
+    {
         "voice_cmd" | "voice_command" | "command" | "activity" => "voice_cmd".to_string(),
         "incu_shortcut" | "incu" | "shortcut" | "desktop" => "incu_shortcut".to_string(),
         _ => "wake".to_string(),
@@ -305,7 +310,11 @@ fn lookup_meta<'a>(state: &'a WakeEngineState, det_name: &str) -> Option<&'a Wak
         .meta_by_slug
         .get(det_name)
         .or_else(|| state.meta_by_slug.get(&slug_key))
-        .or_else(|| state.meta_by_label.get(&det_name.trim().to_ascii_lowercase()))
+        .or_else(|| {
+            state
+                .meta_by_label
+                .get(&det_name.trim().to_ascii_lowercase())
+        })
 }
 
 fn run_check_on_state(
@@ -393,15 +402,15 @@ fn run_check_on_state(
 
     let mut best: Option<(WakeModelMeta, f32, f32, u32)> = None;
     for (det_name, score, avg_score, at_ms) in candidates {
-        let meta = lookup_meta(state, &det_name).cloned().unwrap_or_else(|| {
-            WakeModelMeta {
+        let meta = lookup_meta(state, &det_name)
+            .cloned()
+            .unwrap_or_else(|| WakeModelMeta {
                 slug: slugify_name(&det_name),
                 label: det_name.clone(),
                 phrase: det_name.clone(),
                 category: "wake".to_string(),
                 threshold: DEFAULT_WAKE_THRESHOLD,
-            }
-        });
+            });
         if let Some(cats) = allowed_categories {
             if !cats.is_empty() && !cats.iter().any(|c| c.eq_ignore_ascii_case(&meta.category)) {
                 continue;
@@ -680,7 +689,10 @@ mod tests {
                 "incu_shortcut".to_string(),
             ]),
         );
-        assert!(active_hit.detected, "expected incu_shortcut detection: {active_hit:?}");
+        assert!(
+            active_hit.detected,
+            "expected incu_shortcut detection: {active_hit:?}"
+        );
         assert_eq!(active_hit.phrase.as_deref(), Some("open chrome"));
         assert_eq!(active_hit.category.as_deref(), Some("incu_shortcut"));
         assert_eq!(active_hit.loaded_models, 1);
@@ -697,7 +709,10 @@ mod tests {
     fn enforces_higher_safety_threshold_for_approve_and_deny() {
         assert!(effective_threshold("voice_cmd", "Approve", "approve", Some(0.45)) >= 0.62);
         assert!(effective_threshold("voice_cmd", "Deny", "deny", None) >= 0.62);
-        assert_eq!(effective_threshold("wake", "Hey Uma", "Hey Uma", None), 0.50);
+        assert_eq!(
+            effective_threshold("wake", "Hey Uma", "Hey Uma", None),
+            0.50
+        );
         assert_eq!(
             effective_threshold("incu_shortcut", "Open X.com", "open x.com", None),
             0.54
