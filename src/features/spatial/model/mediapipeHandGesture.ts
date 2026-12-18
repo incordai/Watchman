@@ -398,7 +398,7 @@ export class OneEuroFilter2D {
 /* -------------------------------------------------------------------------- */
 
 export interface SpatialGestureGuideItem {
-  id: SpatialGestureKind | "Nod_Yes" | "Shake_No";
+  id: SpatialGestureKind | "Pinch_Drag_Center" | "Nod_Yes" | "Shake_No";
   emoji: string;
   label: string;
   standbyAction: string;
@@ -412,7 +412,7 @@ export const SPATIAL_GESTURE_GUIDE: readonly SpatialGestureGuideItem[] = [
     id: "Open_Palm",
     emoji: "🖐️",
     label: "Open Palm",
-    standbyAction: "Hold ~0.6 s to open the transparent Air Menu (auto-minimizes app to bar)",
+    standbyAction: "Hold ~0.6 s to open the transparent Air Menu (works from full app AND minimized MiniBar!)",
     menuAction: "Does nothing while Air Menu is already open (no accidental repeats)",
     voiceEquivalent: "“Open items” / “Show menu”",
   },
@@ -421,16 +421,24 @@ export const SPATIAL_GESTURE_GUIDE: readonly SpatialGestureGuideItem[] = [
     emoji: "☝️",
     label: "Index Point",
     standbyAction: "— (never accidentally opens Air Menu)",
-    menuAction: "Move the glowing air cursor smoothly; hold steady over any icon to open it",
-    voiceEquivalent: "Say any app name (“X”, “Projects”, “YouTube”)",
+    menuAction: "Move the glowing air cursor smoothly; hold steady over a root app icon to open its sub-menu beside the rail",
+    voiceEquivalent: "Say any app name (“X”, “Instagram”, “TikTok”, “Notepad”, “Projects”)",
   },
   {
     id: "Pinch",
     emoji: "🤏",
-    label: "Pinch (Thumb + Index)",
+    label: "Quick Pinch (Tap)",
     standbyAction: "—",
-    menuAction: "Click the hovered icon or button (keep other fingers open so it never conflicts with Closed Fist)",
-    voiceEquivalent: "“Open” / “Select”",
+    menuAction: "Tap an icon to open its sub-menu beside the rail, or tap any sub-menu option to run it",
+    voiceEquivalent: "“Open” / “Option A” / “Select”",
+  },
+  {
+    id: "Pinch_Drag_Center",
+    emoji: "🎯",
+    label: "Pinch & Drag to Center",
+    standbyAction: "—",
+    menuAction: "Pinch any app icon with 2 fingers, drag it into the center drop ring around Uma, and release to open that app’s main page directly (native app or browser fallback)",
+    voiceEquivalent: "“Open X” → “Yes”",
   },
   {
     id: "Closed_Fist",
@@ -439,7 +447,7 @@ export const SPATIAL_GESTURE_GUIDE: readonly SpatialGestureGuideItem[] = [
     standbyAction: "Hold ~0.7 s while full Watchman app is open to minimize onto the floating bar",
     menuAction:
       "0 apps open → close Air Menu · 1 app open → close that app · 2+ apps open → blink windows so Head Shake No / Nod Yes picks which to close",
-    voiceEquivalent: "“Close” / “Close app” / “Close menu”",
+    voiceEquivalent: "“Close” / “Close app” / “Close <app>” / “Close menu”",
   },
   {
     id: "Thumb_Down",
@@ -454,7 +462,7 @@ export const SPATIAL_GESTURE_GUIDE: readonly SpatialGestureGuideItem[] = [
     emoji: "↕️",
     label: "Head Nod (Yes)",
     standbyAction: "—",
-    menuAction: "Confirm the blinking window to close OR trigger the blinking sub-menu option (backup when pointer isn’t steady)",
+    menuAction: "Nod down and back up (after Uma asks) to confirm closing the blinking window or launching the blinking sub-menu option",
     voiceEquivalent: "“Yes” / “Confirm”",
   },
   {
@@ -462,32 +470,8 @@ export const SPATIAL_GESTURE_GUIDE: readonly SpatialGestureGuideItem[] = [
     emoji: "↔️",
     label: "Head Shake (No / Next)",
     standbyAction: "—",
-    menuAction: "Move the blinking highlight to the next open window or next sub-menu option (A → B → C → D)",
+    menuAction: "Shake left-right to move the blinking highlight to the next open window or next sub-menu option (A → B → C → D)",
     voiceEquivalent: "“No” / “Next” / “Skip”",
-  },
-  {
-    id: "Thumb_Up",
-    emoji: "👍",
-    label: "Thumb Up",
-    standbyAction: "—",
-    menuAction: "Select Option A in the active sub-menu",
-    voiceEquivalent: "“Option A”",
-  },
-  {
-    id: "Two_Fingers",
-    emoji: "✌️",
-    label: "Two Fingers (Peace)",
-    standbyAction: "—",
-    menuAction: "Select Option B in the active sub-menu",
-    voiceEquivalent: "“Option B”",
-  },
-  {
-    id: "Three_Fingers",
-    emoji: "🤟",
-    label: "Three Fingers",
-    standbyAction: "—",
-    menuAction: "Select Option C in the active sub-menu",
-    voiceEquivalent: "“Option C”",
   },
 ];
 

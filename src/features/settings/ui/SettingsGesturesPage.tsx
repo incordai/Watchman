@@ -22,7 +22,10 @@ import {
 
 const VOICE_COMPANION_COMMANDS = [
   { phrase: "“Open items” / “Show menu”", action: "Summon the transparent Air Menu over your screen (auto-minimizes Watchman onto the bar)" },
-  { phrase: "“Close” / “Close app” / “Close menu”", action: "0 apps open → close Air Menu · 1 app → close it · 2+ apps → blink windows so Yes/No picks which to close" },
+  { phrase: "“Stop” / “Quiet”", action: "Instantly interrupt Uma mid-speech so you never have to wait for a full explanation" },
+  { phrase: "“Go back” / “Back” / “Pass”", action: "Step back to the previous app or return to the main Air Menu" },
+  { phrase: "“Close” / “Close app” / “Close <app>”", action: "Close the active or named app (or blink windows when 2+ are open so Yes/No picks which to close)" },
+  { phrase: "“Close gesture” / “Voice only” / “Turn on gestures”", action: "Turn hand gestures OFF (voice-only mode, camera completely off) or back ON by voice anytime" },
   { phrase: "“Yes” / “No” / “Next”", action: "Confirm the blinking window or sub-menu item (“Yes”), or move blinking focus to the next one (“No” / “Next”)" },
   { phrase: "“Minimize” / “Minimize app”", action: "Tuck the last opened corner app into the dock (or hide Watchman onto the floating bar)" },
   { phrase: "“Option A” / “Option B” / “Option C”", action: "Pick a sub-menu item directly hands-free" },
