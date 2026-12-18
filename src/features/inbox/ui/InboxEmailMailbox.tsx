@@ -4,8 +4,7 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
 import { useCallback, useEffect, useState } from "react";
-import { Calendar, Check, Link2, LoaderCircle, Mail, Plus, RefreshCw, Send, Trash2 } from "../../../shared/ui/icons";
-import { PrivateEmail } from "../../../shared/ui/PrivateEmail";
+import { Calendar, Check, Inbox, Link2, LoaderCircle, Mail, PenLine, Plus, RefreshCw, Send, Trash2, X } from "../../../shared/ui/icons";
 import { PrivateText } from "../../../shared/ui/PrivateText";
 import {
   createEmailDraft,
@@ -88,92 +87,106 @@ export function EmailFolderTabs({
   refreshing: boolean;
   onOpenCompose: () => void;
 }) {
-  const tabs: { id: EmailMailboxFolder; label: string; count: number }[] = [
-    { id: "incoming", label: "Incoming", count: incomingCount },
-    { id: "drafts", label: "Drafts", count: draftsCount },
-    { id: "sent", label: "Sent", count: sentCount },
+  const tabs: {
+    id: EmailMailboxFolder;
+    label: string;
+    count: number;
+    Icon: typeof Inbox;
+  }[] = [
+    { id: "incoming", label: "Incoming emails", count: incomingCount, Icon: Inbox },
+    { id: "drafts", label: "Drafts", count: draftsCount, Icon: PenLine },
+    { id: "sent", label: "Sent emails", count: sentCount, Icon: Send },
   ];
 
   return (
-    <div data-email-mailbox-bar className="flex flex-col gap-1.5 border-b border-stroke/60 px-2 py-1.5">
-      <div className="flex items-center justify-between gap-1">
-        <div role="tablist" aria-label="Email folders" className="flex items-center gap-0.5">
-          {tabs.map((t) => {
-            const active = folder === t.id;
+    <div data-email-mailbox-bar className="flex min-w-0 flex-col gap-1 border-b border-stroke/60 px-2 py-1.5 overflow-hidden">
+      <div className="flex min-w-0 items-center justify-between gap-1">
+        <div role="tablist" aria-label="Email folders" className="flex min-w-0 items-center gap-0.5">
+          {tabs.map(({ id, label, count, Icon }) => {
+            const active = folder === id;
+            const tooltip = count > 0 ? `${label} (${count})` : label;
             return (
               <button
-                key={t.id}
+                key={id}
                 type="button"
                 role="tab"
                 aria-selected={active}
-                data-email-folder-tab={t.id}
-                onClick={() => onChange(t.id)}
-                className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium transition-colors ${
+                aria-label={tooltip}
+                title={tooltip}
+                data-email-folder-tab={id}
+                onClick={() => onChange(id)}
+                className={`relative inline-flex h-6 shrink-0 items-center justify-center gap-1 rounded-md px-1.5 transition-colors ${
                   active
                     ? "bg-selection text-content"
-                    : "text-content/60 hover:bg-content/5 hover:text-content"
+                    : "text-content/55 hover:bg-content/8 hover:text-content"
                 }`}
               >
-                <span>{t.label}</span>
-                {t.count > 0 ? (
-                  <span className="rounded-full bg-content/10 px-1.5 text-[10px] tabular-nums text-content/75">
-                    {t.count}
+                <Icon className="size-3.5 shrink-0" strokeWidth={1.75} />
+                {count > 0 ? (
+                  <span className="rounded-full bg-content/12 px-1 text-[9.5px] leading-tight tabular-nums text-content/80">
+                    {count}
                   </span>
                 ) : null}
               </button>
             );
           })}
         </div>
-        <div className="flex items-center gap-1">
+        <div className="flex shrink-0 items-center gap-0.5">
           <button
             type="button"
-            title="Draft or send email"
+            title="Compose or draft email"
+            aria-label="Compose or draft email"
             data-email-compose-btn
             onClick={onOpenCompose}
-            className="inline-flex items-center gap-1 rounded-md border border-accent/35 bg-accent/15 px-2 py-0.5 text-[11px] font-medium text-accent hover:bg-accent/25"
+            className="grid size-6 shrink-0 place-items-center rounded-md border border-accent/35 bg-accent/15 text-accent transition-colors hover:bg-accent/25"
           >
-            <Plus className="size-3" strokeWidth={2} />
-            <span>Draft</span>
+            <Plus className="size-3.5" strokeWidth={2} />
           </button>
           <button
             type="button"
             title="Refresh mailbox"
+            aria-label="Refresh mailbox"
             onClick={onRefresh}
             disabled={refreshing}
-            className="rounded-md p-1 text-content/55 hover:bg-content/8 hover:text-content disabled:opacity-40"
+            className="grid size-6 shrink-0 place-items-center rounded-md text-content/55 transition-colors hover:bg-content/8 hover:text-content disabled:opacity-40"
           >
             <RefreshCw className={`size-3.5 ${refreshing ? "animate-spin" : ""}`} strokeWidth={1.75} />
           </button>
         </div>
       </div>
       {accounts.length > 0 ? (
-        <div className="flex flex-wrap items-center gap-1">
+        <div className="flex min-w-0 flex-wrap items-center gap-1">
           <button
             type="button"
+            title="All connected email accounts"
+            aria-label="All connected email accounts"
             onClick={() => onSelectAccount(null)}
-            className={`rounded px-1.5 py-0.5 text-[10px] transition-colors ${
+            className={`grid size-5 shrink-0 place-items-center rounded transition-colors ${
               selectedAccount === null
-                ? "bg-content/15 font-medium text-content"
-                : "text-content/55 hover:bg-content/8"
+                ? "bg-content/15 text-content"
+                : "text-content/50 hover:bg-content/8 hover:text-content"
             }`}
           >
-            All accounts
+            <Mail className="size-3" strokeWidth={1.75} />
           </button>
           {accounts.map((acc) => {
-            const active = selectedAccount === acc.address;
+            const filterKey = `${acc.provider}:${acc.address}`;
+            const active = selectedAccount === filterKey;
+            const accTitle = `${acc.provider.toUpperCase()} · ${acc.address}`;
             return (
               <button
-                key={`${acc.provider}:${acc.address}`}
+                key={filterKey}
                 type="button"
-                onClick={() => onSelectAccount(active ? null : acc.address)}
-                className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] transition-colors ${
+                title={accTitle}
+                aria-label={accTitle}
+                onClick={() => onSelectAccount(active ? null : filterKey)}
+                className={`inline-flex max-w-[96px] shrink-0 items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] font-medium uppercase transition-colors ${
                   active
                     ? "border-accent/50 bg-accent/15 text-content"
                     : "border-content/10 bg-content/[0.03] text-content/65 hover:bg-content/8"
                 }`}
               >
-                <span className="uppercase opacity-75">{acc.provider}</span>
-                <PrivateEmail email={acc.address} />
+                <span className="truncate">{acc.provider}</span>
               </button>
             );
           })}
@@ -190,7 +203,7 @@ export function EmailDraftsOrSentList({
   onSelect,
   loading,
 }: {
-  folder: "drafts" | "sent";
+  folder: EmailMailboxFolder;
   items: UnifiedEmailItem[];
   selectedId: string | null;
   onSelect: (item: UnifiedEmailItem) => void;
@@ -206,9 +219,11 @@ export function EmailDraftsOrSentList({
   if (items.length === 0) {
     return (
       <p className="px-3 py-4 text-[12px] text-content/50">
-        {folder === "drafts"
-          ? "No pending email drafts. Ask Uma to draft a reply or outreach invite, or click Draft above."
-          : "No sent emails recorded yet for your connected Resend, Gmail, or SMTP accounts."}
+        {folder === "incoming"
+          ? "No incoming emails yet for your connected Resend, Gmail, or SMTP accounts."
+          : folder === "drafts"
+            ? "No pending email drafts. Ask Uma to draft a reply or click + above."
+            : "No sent emails recorded yet for your connected Resend, Gmail, or SMTP accounts."}
       </p>
     );
   }
@@ -238,7 +253,11 @@ export function EmailDraftsOrSentList({
               </div>
               <div className="flex items-center justify-between gap-1 text-[11px] text-content/55">
                 <span className="truncate">
-                  To: <PrivateText value={item.to} label="recipient" />
+                  {folder === "incoming" ? "From: " : "To: "}
+                  <PrivateText
+                    value={folder === "incoming" ? item.from || item.account : item.to}
+                    label={folder === "incoming" ? "sender" : "recipient"}
+                  />
                 </span>
                 {item.status ? (
                   <span className="shrink-0 rounded bg-content/8 px-1 py-0.5 text-[9.5px] text-content/65">
@@ -246,7 +265,7 @@ export function EmailDraftsOrSentList({
                   </span>
                 ) : null}
               </div>
-              {item.snippet ? (
+              {item.snippet && item.snippet !== item.subject ? (
                 <p className="line-clamp-2 text-[11px] text-content/50">{item.snippet}</p>
               ) : null}
             </button>
@@ -260,9 +279,11 @@ export function EmailDraftsOrSentList({
 export function UnifiedEmailDetailPane({
   item,
   onMutated,
+  onDraftReply,
 }: {
   item: UnifiedEmailItem;
   onMutated: () => void;
+  onDraftReply?: (draft: { to: string; subject: string; body: string }) => void;
 }) {
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
@@ -303,26 +324,45 @@ export function UnifiedEmailDetailPane({
           </div>
         </div>
         {item.folder === "draft" && item.card_id ? (
-          <div className="flex shrink-0 items-center gap-1.5">
+          <div className="flex shrink-0 items-center gap-1">
             <button
               type="button"
               disabled={busy}
+              title="Approve and send email"
+              aria-label="Approve and send email"
               onClick={() => void handleDecision("approve")}
-              className="inline-flex items-center gap-1 rounded-md bg-accent px-2.5 py-1 text-[11.5px] font-medium text-white hover:opacity-90 disabled:opacity-45"
+              className="grid size-7 shrink-0 place-items-center rounded-md bg-accent text-white hover:opacity-90 disabled:opacity-45"
             >
               <Check className="size-3.5" strokeWidth={2} />
-              <span>Approve &amp; Send</span>
             </button>
             <button
               type="button"
               disabled={busy}
+              title="Discard draft"
+              aria-label="Discard draft"
               onClick={() => void handleDecision("reject")}
-              className="inline-flex items-center gap-1 rounded-md border border-content/15 px-2 py-1 text-[11.5px] text-content/70 hover:bg-rose-500/10 hover:text-rose-300 disabled:opacity-45"
+              className="grid size-7 shrink-0 place-items-center rounded-md border border-content/15 text-content/70 hover:bg-rose-500/10 hover:text-rose-300 disabled:opacity-45"
             >
               <Trash2 className="size-3.5" strokeWidth={1.75} />
-              <span>Discard</span>
             </button>
           </div>
+        ) : item.folder === "incoming" && onDraftReply && item.from ? (
+          <button
+            type="button"
+            title="Draft reply"
+            aria-label="Draft reply"
+            onClick={() => {
+              const subj = item.subject || "";
+              onDraftReply({
+                to: item.from,
+                subject: /^re:/i.test(subj) ? subj : `Re: ${subj}`,
+                body: "",
+              });
+            }}
+            className="grid size-7 shrink-0 place-items-center rounded-md border border-accent/35 bg-accent/15 text-accent transition-colors hover:bg-accent/25"
+          >
+            <PenLine className="size-3.5" strokeWidth={1.75} />
+          </button>
         ) : null}
       </div>
 
@@ -395,10 +435,12 @@ export function EmailComposePane({
         <h2 className="text-[14px] font-semibold">Compose / Draft Email</h2>
         <button
           type="button"
+          title="Close composer"
+          aria-label="Close composer"
           onClick={onClose}
-          className="rounded px-2 py-0.5 text-[11.5px] text-content/60 hover:bg-content/10 hover:text-content"
+          className="grid size-6 shrink-0 place-items-center rounded-md text-content/55 hover:bg-content/10 hover:text-content"
         >
-          Close
+          <X className="size-3.5" strokeWidth={1.75} />
         </button>
       </div>
       <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
@@ -408,7 +450,7 @@ export function EmailComposePane({
             type="email"
             value={to}
             onChange={(e) => setTo(e.target.value)}
-            placeholder="founder@company.com"
+            placeholder="founder@example.com"
             className="rounded-md border border-stroke bg-surface px-2.5 py-1.5 text-[12px] text-content"
           />
         </label>

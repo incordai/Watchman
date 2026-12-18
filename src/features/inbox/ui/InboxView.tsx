@@ -1024,12 +1024,62 @@ export function InboxView({
             items={(emailFolder === "drafts"
               ? emailMailbox.mailbox?.drafts ?? []
               : emailMailbox.mailbox?.sent ?? []
-            ).filter(
-              (m) =>
-                !emailAccountFilter ||
-                m.account.toLowerCase().includes(emailAccountFilter.toLowerCase()) ||
-                m.from.toLowerCase().includes(emailAccountFilter.toLowerCase()),
-            )}
+            ).filter((m) => {
+              const q = searchInput.trim().toLowerCase();
+              const matchesSearch =
+                !q ||
+                m.subject.toLowerCase().includes(q) ||
+                m.from.toLowerCase().includes(q) ||
+                m.to.toLowerCase().includes(q) ||
+                m.snippet.toLowerCase().includes(q);
+              if (!matchesSearch) return false;
+              if (!emailAccountFilter) return true;
+              const [prov, addr] = emailAccountFilter.split(":", 2);
+              const p = (prov || "").toLowerCase();
+              const a = (addr || "").toLowerCase();
+              return (
+                (p && m.provider.toLowerCase() === p) ||
+                (a &&
+                  (m.account.toLowerCase().includes(a) ||
+                    m.from.toLowerCase().includes(a) ||
+                    m.to.toLowerCase().includes(a)))
+              );
+            })}
+            selectedId={selectedUnifiedEmail?.id ?? null}
+            loading={emailMailbox.loading}
+            onSelect={(m) => {
+              setEmailComposeInit(null);
+              setSelectedUnifiedEmail(m);
+              split.showDetail();
+            }}
+          />
+        ) : source === "email" &&
+          emailFolder === "incoming" &&
+          visibleItems.length === 0 &&
+          (emailMailbox.mailbox?.incoming.length ?? 0) > 0 ? (
+          <EmailDraftsOrSentList
+            folder="incoming"
+            items={(emailMailbox.mailbox?.incoming ?? []).filter((m) => {
+              const q = searchInput.trim().toLowerCase();
+              const matchesSearch =
+                !q ||
+                m.subject.toLowerCase().includes(q) ||
+                m.from.toLowerCase().includes(q) ||
+                m.to.toLowerCase().includes(q) ||
+                m.snippet.toLowerCase().includes(q);
+              if (!matchesSearch) return false;
+              if (!emailAccountFilter) return true;
+              const [prov, addr] = emailAccountFilter.split(":", 2);
+              const p = (prov || "").toLowerCase();
+              const a = (addr || "").toLowerCase();
+              return (
+                (p && m.provider.toLowerCase() === p) ||
+                (a &&
+                  (m.account.toLowerCase().includes(a) ||
+                    m.from.toLowerCase().includes(a) ||
+                    m.to.toLowerCase().includes(a)))
+              );
+            })}
             selectedId={selectedUnifiedEmail?.id ?? null}
             loading={emailMailbox.loading}
             onSelect={(m) => {
@@ -1215,6 +1265,11 @@ export function InboxView({
                 onMutated={() => {
                   setSelectedUnifiedEmail(null);
                   void emailMailbox.refresh();
+                }}
+                onDraftReply={(draft) => {
+                  setSelectedUnifiedEmail(null);
+                  setEmailComposeInit(draft);
+                  split.showDetail();
                 }}
               />
             ) : (

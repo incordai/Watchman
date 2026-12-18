@@ -4,7 +4,7 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
 import { useEffect, useState } from "react";
-import { LoaderCircle, Mail } from "../../../shared/ui/icons";
+import { LoaderCircle, Mail, PenLine } from "../../../shared/ui/icons";
 import { PrivateEmail } from "../../../shared/ui/PrivateEmail";
 import { PrivateText } from "../../../shared/ui/PrivateText";
 import { reasonText } from "../../notifications/model/errorNotices";
@@ -76,6 +76,8 @@ export function InboxEmailDetail({
         {onDraftReply && sender ? (
           <button
             type="button"
+            title="Draft reply"
+            aria-label="Draft reply"
             onClick={() => {
               const subj = opened?.subject || item.title;
               onDraftReply({
@@ -84,9 +86,9 @@ export function InboxEmailDetail({
                 body: "",
               });
             }}
-            className="shrink-0 rounded-md border border-accent/35 bg-accent/15 px-2.5 py-1 text-[11.5px] font-medium text-accent hover:bg-accent/25"
+            className="grid size-7 shrink-0 place-items-center rounded-md border border-accent/35 bg-accent/15 text-accent transition-colors hover:bg-accent/25"
           >
-            Draft Reply
+            <PenLine className="size-3.5" strokeWidth={1.75} />
           </button>
         ) : null}
       </div>
