@@ -27,7 +27,6 @@ import { runHarnessTextPrompt } from "../../../integrations/harness/core/registr
 import {
   pickBackgroundText,
   pickTextHarness,
-  titleBackupTargets,
   titleFallbackTarget,
 } from "../../../integrations/harness/core/textHarness";
 import { isComputerUseRequest } from "../../chat/model/incuClient";
@@ -480,40 +479,36 @@ async function defaultClassifyWithHaru(
   }
 
   // 2. Any available background model / provider account (Settings › Background model or active CLI's
-  //    cheapest fast model, plus backup installed providers: Antigravity / Codex / Claude / Incode).
-  //    Mini LM is strictly optional!
+  //    cheapest fast model: Antigravity / Codex / Claude / Incode — Mini LM is strictly optional!).
+  //    Cap at 1 provider with a tight 1.8 s budget so the send timer NEVER stalls for 7+ seconds!
   const bg = pickBackgroundText();
   const leadHarness = bg?.harness ?? pickTextHarness();
-  const targets = [
-    ...(bg ? [bg] : leadHarness ? [titleFallbackTarget(leadHarness)] : []),
-    ...(leadHarness ? titleBackupTargets(leadHarness) : []),
-  ];
-  for (const target of targets.slice(0, 2)) {
-    const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), 3_500);
-    try {
-      const reply = await runHarnessTextPrompt({
-        harness: target.harness,
-        cwd: ".",
-        prompt: `${system}\n\n${user}`,
-        model: target.model,
-        modelSettings: target.modelSettings,
-        signal: ctrl.signal,
-      });
-      const parsed = parseHaruJson(reply);
-      if (parsed) {
-        appLog(
-          "voice.haru_bg",
-          `harness=${target.harness} model=${target.model ?? "quick"} allow=${parsed.addressedToAi} reason=${parsed.reason}`,
-        );
-        return parsed;
-      }
-      appLog("voice.haru_bg_unparsed", `harness=${target.harness} chars=${reply.length}`);
-    } catch (err) {
-      appLog("voice.haru_bg_err", `harness=${target.harness} err=${String(err).slice(0, 120)}`);
-    } finally {
-      clearTimeout(timer);
+  const target = bg ?? (leadHarness ? titleFallbackTarget(leadHarness) : null);
+  if (!target) return null;
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 1_800);
+  try {
+    const reply = await runHarnessTextPrompt({
+      harness: target.harness,
+      cwd: ".",
+      prompt: `${system}\n\n${user}`,
+      model: target.model,
+      modelSettings: target.modelSettings,
+      signal: ctrl.signal,
+    });
+    const parsed = parseHaruJson(reply);
+    if (parsed) {
+      appLog(
+        "voice.haru_bg",
+        `harness=${target.harness} model=${target.model ?? "quick"} allow=${parsed.addressedToAi} reason=${parsed.reason}`,
+      );
+      return parsed;
     }
+    appLog("voice.haru_bg_unparsed", `harness=${target.harness} chars=${reply.length}`);
+  } catch (err) {
+    appLog("voice.haru_bg_err", `harness=${target.harness} err=${String(err).slice(0, 120)}`);
+  } finally {
+    clearTimeout(timer);
   }
   return null;
 }

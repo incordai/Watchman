@@ -1290,20 +1290,31 @@ function useVoiceSendHold(
   };
   const triggerGuardedAutoSend = () => {
     const seq = ++filterSeq.current;
-    unsent.current = false;
     const draft = (handlers.current.readDraft?.() || dictatedDraftRef.current).trim();
     const isChatAside = Boolean(routerRef.current?.pendingAside);
     if (!draft || isChatAside) {
+      unsent.current = false;
       routerRef.current?.sendNow();
       updateOwnerTalking();
       return;
     }
+    // CRITICAL: Keep `unsent.current = true` while Haru evaluates! Clearing it BEFORE the async
+    // Haru check caused any mic sound/cancelSend during evaluation to kill the send timer forever.
     void evaluateVoiceInputForAutoSend(draft, { scope: scopeRef.current ?? undefined })
       .then((decision) => {
         if (filterSeq.current !== seq) return;
-        if (speaking.current || transcribing.current || voiceTalking.current) return;
+        if (speaking.current || transcribing.current || voiceTalking.current) {
+          // Owner started speaking again or Uma started talking — keep `unsent = true` so the
+          // timer re-arms automatically once audio settles instead of abandoning the draft!
+          unsent.current = true;
+          return;
+        }
         const latestDraft = (handlers.current.readDraft?.() || dictatedDraftRef.current).trim();
-        if (!latestDraft) return;
+        if (!latestDraft) {
+          unsent.current = false;
+          return;
+        }
+        unsent.current = false;
         if (decision.allow) {
           heldByHaruRef.current = false;
           setHeldNotice(null);
@@ -1311,7 +1322,7 @@ function useVoiceSendHold(
           dictatedDraftRef.current = "";
           routerRef.current?.sendNow();
         } else if (decision.reason === "invalid_audio") {
-          // Ambient STT junk ("Sa.", "I.", "Yeah.") should NEVER sit in the text box — clear it cleanly!
+          // Ambient STT junk ("The.", "I.") should NEVER sit in the text box — clear it cleanly!
           heldByHaruRef.current = false;
           setHeldNotice(null);
           dictatedDraftRef.current = "";
