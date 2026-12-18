@@ -426,6 +426,12 @@ type DictationFlowDeps = {
   setVoiceError: (message: string | null) => void;
 };
 
+const HARU_HELD_SEND_RE =
+  /^\s*(?:yes|yeah|yep|yup|sure|ok|okay|send|send\s+it|send\s+anyway|go\s+ahead|do\s+it|keep\s+it|submit)[.!?,]*\s*$/i;
+
+const HARU_HELD_CLEAR_RE =
+  /^\s*(?:no|nope|nah|clear|clear\s+it|cancel|delete|delete\s+it|drop|drop\s+it|discard|never\s*mind|forget\s+it|remove|remove\s+it)[.!?,]*\s*$/i;
+
 function handleDictationText(text: string, deps: DictationFlowDeps, opts?: { fromAirHud?: boolean }) {
   clearError("voice:dictation");
   // Drop pure ambient STT noise ("The.", "I.", "Uh.", "Thank you for watching.") BEFORE routing
@@ -434,11 +440,37 @@ function handleDictationText(text: string, deps: DictationFlowDeps, opts?: { fro
     deps.voiceModeRef.current &&
     deps.autoRef.current &&
     !deps.dictatedDraftRef.current &&
+    !deps.heldByHaruRef.current &&
     !isSendWordOnly(text) &&
     isInvalidAmbientUtterance(text)
   ) {
     appLog("voice.noise_dropped", `gate=hands_free_prewrite chars=${text.length}`);
     return;
+  }
+  // Hands-free voice resolution for a Haru-held draft ("Should I send that, or clear it?"):
+  // Saying "send"/"yes" immediately sends the held message; saying "clear"/"no"/"cancel" wipes it cleanly!
+  if (deps.heldByHaruRef.current && !deps.voiceTalking.current) {
+    const cleanReply = text.trim();
+    if (HARU_HELD_SEND_RE.test(cleanReply)) {
+      appLog("voice.haru_held_resolved", "action=send");
+      deps.clearHeldNotice();
+      deps.cancelSend();
+      const heldDraft = (deps.handlers.current.readDraft?.() || deps.dictatedDraftRef.current).trim();
+      if (heldDraft) recordUserVoiceContext(heldDraft);
+      deps.dictatedDraftRef.current = "";
+      deps.unsent.current = false;
+      deps.routerRef.current?.sendNow();
+      return;
+    }
+    if (HARU_HELD_CLEAR_RE.test(cleanReply)) {
+      appLog("voice.haru_held_resolved", "action=clear");
+      deps.clearHeldNotice();
+      deps.cancelSend();
+      deps.unsent.current = false;
+      deps.dictatedDraftRef.current = "";
+      deps.handlers.current.clearDraft?.();
+      return;
+    }
   }
   // Voice gesture toggle ("close gesture", "turn off gestures", "voice only", "turn on gestures"):
   if (isGestureToggleVoicePhrase(text)) {
@@ -1328,9 +1360,19 @@ function useVoiceSendHold(
           dictatedDraftRef.current = "";
           handlers.current.clearDraft?.();
         } else {
-          // Hold off-topic / phone-call speech inside the input box so the AI agent is never disturbed.
+          // Hold suspected phone-call / side-talk speech inside the input box AND ask the user
+          // by voice in hands-free mode ("Should I send that, or clear it?") so hands-free NEVER
+          // gets silently stuck waiting for a mouse click!
           heldByHaruRef.current = true;
-          setHeldNotice({ label: decision.label ?? "Held — sounds like a side conversation" });
+          const baseLabel = decision.label ?? "Held — sounds like a side conversation";
+          const handsFreeNow = voiceModeRef.current && autoRef.current;
+          setHeldNotice({
+            label: handsFreeNow ? `${baseLabel} · Say “send” or “clear”` : baseLabel,
+          });
+          if (handsFreeNow) {
+            appLog("voice.haru_held_ask_voice", `reason=${decision.reason}`);
+            void sayVoiceLine("Should I send that, or clear it?");
+          }
         }
       })
       .finally(() => {

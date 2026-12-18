@@ -165,7 +165,7 @@ describe("haruVoiceFilter", () => {
     expect(decision.reason).toBe("new_ai_request");
   });
 
-  it("allows explicit AI questions when Haru is offline, but holds unrelated phone/room chatter safely", async () => {
+  it("fails open on legitimate topic switches (e.g. finance -> personal life) when Haru is offline, while still holding phone/room chatter", async () => {
     const haru = vi.fn(async (): Promise<HaruClassification | null> => null);
     const question = await evaluateVoiceInputForAutoSend("tell me something interesting about space", {
       enabled: true,
@@ -173,7 +173,6 @@ describe("haruVoiceFilter", () => {
       classifyWithHaru: haru,
     });
     expect(question.allow).toBe(true);
-    expect(question.source).toBe("haru_fallback");
 
     // Contractions ("what's update", "whats update") and fresh empty-chat questions MUST pass when Haru is offline!
     const whatsUpdate = await evaluateVoiceInputForAutoSend("what's update", {
@@ -189,17 +188,22 @@ describe("haruVoiceFilter", () => {
     });
     expect(freshChat.allow).toBe(true);
 
-    // Unrelated mobile/room side talk with 0 topic overlap and no AI request cue MUST be held even when Haru is offline!
-    const sideTalk = await evaluateVoiceInputForAutoSend(
-      "yeah I left the keys near the stairs next to the blue jacket",
+    // SPEC 2026-12-17: Switching topics (e.g. last 3 turns were Finance -> user starts talking about
+    // personal life) MUST NEVER be blocked as "unrelated to recent chat"!
+    const topicPivot = await evaluateVoiceInputForAutoSend(
+      "I have been feeling really stressed about my personal life and sleep lately",
       {
         enabled: true,
-        recentTurns: ["open Apple TV and search for new movies", "open the old session of inveda project"],
+        recentTurns: [
+          "check my stock portfolio performance",
+          "compare index fund expense ratios",
+          "review my quarterly tax estimate",
+        ],
         classifyWithHaru: haru,
       },
     );
-    expect(sideTalk.allow).toBe(false);
-    expect(sideTalk.source).toBe("haru_fallback");
+    expect(topicPivot.allow).toBe(true);
+    expect(topicPivot.source).toBe("haru_fallback");
 
     // Hinglish / mobile phone talk is fast-held at 0 ms without even waking Haru
     const hinglishPhone = await evaluateVoiceInputForAutoSend("haan bhai abhi aata hoon ek minute", {

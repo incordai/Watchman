@@ -23,12 +23,6 @@
 import { ENGINE_API } from "../../../config/engineApi";
 import { fetchEngine } from "../../memory/model/memoryEngine";
 import { isHarnessAvailable } from "../../../integrations/harness/core/availability";
-import { runHarnessTextPrompt } from "../../../integrations/harness/core/registry";
-import {
-  pickBackgroundText,
-  pickTextHarness,
-  titleFallbackTarget,
-} from "../../../integrations/harness/core/textHarness";
 import { isWatchmanOperatorVoiceCommand } from "../../agent-app/model/watchmanOperatorBridge";
 import { isComputerUseRequest } from "../../chat/model/incuClient";
 import { detectPersonalToolNeeds, isDocumentDraftRequest } from "../../chat/model/personalTools";
@@ -440,77 +434,47 @@ async function defaultClassifyWithHaru(
       : "(none yet)";
 
   const system = [
-    "You strictly filter hands-free microphone input for Watchman (a desktop AI assistant with Computer Use, Watchman Operator, model/account switching, coding sessions, notes/pages, whiteboard, memory graph, browser, email, calendar, weather, and live research tools).",
-    "Set addressed_to_ai=true if NEW_VOICE_INPUT continues RECENT_USER_COMMANDS OR is a direct question, coding instruction, tool call, model/account switch (e.g. Codex/GPT/ChatGPT/Claude/Gemini/Antigravity), app/browser/desktop action, or personal-tool query (weather/email/calendar/news/notes/projects).",
-    "Set addressed_to_ai=false ONLY when NEW_VOICE_INPUT has NO match with RECENT_USER_COMMANDS and clearly sounds like a phone call, talking to another person in the room, personal errands, or background TV/human chatter.",
-    "When in doubt on off-topic human conversation, prefer addressed_to_ai=false (the user can always click Send anyway).",
+    "You filter hands-free microphone input for Watchman (a desktop AI assistant with Computer Use, Operator, coding, personal life coaching, finance, research, email, calendar, weather, and chat).",
+    "CRITICAL: Users freely switch topics (e.g. from finance to personal life, coding to health, work to casual questions). A topic change is 100% VALID — ALWAYS set addressed_to_ai=true for topic switches, personal life talk, questions, feelings, ideas, commands, or tool calls!",
+    "Set addressed_to_ai=false ONLY when NEW_VOICE_INPUT is unmistakably a phone call, talking to another human in the room (e.g. 'bring me water', 'hey bro call me later', 'what's for dinner'), or unrelated background TV chatter.",
+    "When unsure whether the user is talking to the AI on a new topic, ALWAYS prefer addressed_to_ai=true so hands-free never blocks a real user!",
     'Reply ONLY with JSON: {"addressed_to_ai":true|false,"reason":"on_topic"|"new_ai_request"|"phone_call"|"side_conversation"}',
   ].join(" ");
 
   const user = `RECENT_USER_COMMANDS:\n${historyLines}\n\nNEW_VOICE_INPUT:\n${draft}`;
 
-  // 1. Optional local Incord Mini — ONLY call when actually available on this computer (never waste
-  //    timeout seconds probing a 10 GB local model on an 8 GB Mac!).
-  if (isHarnessAvailable("local")) {
-    try {
-      const response = await fetchEngine(ENGINE_API.llm.chatCompletions, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          messages: [
-            { role: "system", content: system },
-            { role: "user", content: user },
-          ],
-          max_tokens: 48,
-          stream: false,
-        }),
-        timeoutMs: HARU_TIMEOUT_MS,
-      });
-      if (response.ok) {
-        const data = (await response.json()) as {
-          choices?: Array<{ message?: { content?: string } }>;
-          text?: string;
-        };
-        const content = data?.choices?.[0]?.message?.content ?? data?.text ?? "";
-        const parsed = parseHaruJson(content);
-        if (parsed) return parsed;
-      }
-    } catch {
-      // Fall through to any available background provider model below.
-    }
+  // Optional fast local Incord Mini (~150 ms) — ONLY call when actually installed on this computer.
+  // Never stall the hands-free send timer for 3–8 seconds spawning a cloud CLI on an 8 GB Mac:
+  // when local Mini isn't installed, return null in 0 ms so Stage 3 fails OPEN for all normal
+  // speech & topic switches while Stage 0C/Stage 2 still catch phone calls, room chatter & gaze-away!
+  if (!isHarnessAvailable("local")) {
+    return null;
   }
 
-  // 2. Any available background model / provider account (Settings › Background model or active CLI's
-  //    cheapest fast model: Antigravity / Codex / Claude / Incode — Mini LM is strictly optional!).
-  //    Cap at 1 provider with a tight 1.8 s budget so the send timer NEVER stalls for 7+ seconds!
-  const bg = pickBackgroundText();
-  const leadHarness = bg?.harness ?? pickTextHarness();
-  const target = bg ?? (leadHarness ? titleFallbackTarget(leadHarness) : null);
-  if (!target) return null;
-  const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), 1_800);
   try {
-    const reply = await runHarnessTextPrompt({
-      harness: target.harness,
-      cwd: ".",
-      prompt: `${system}\n\n${user}`,
-      model: target.model,
-      modelSettings: target.modelSettings,
-      signal: ctrl.signal,
+    const response = await fetchEngine(ENGINE_API.llm.chatCompletions, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        messages: [
+          { role: "system", content: system },
+          { role: "user", content: user },
+        ],
+        max_tokens: 48,
+        stream: false,
+      }),
+      timeoutMs: HARU_TIMEOUT_MS,
     });
-    const parsed = parseHaruJson(reply);
-    if (parsed) {
-      appLog(
-        "voice.haru_bg",
-        `harness=${target.harness} model=${target.model ?? "quick"} allow=${parsed.addressedToAi} reason=${parsed.reason}`,
-      );
-      return parsed;
+    if (response.ok) {
+      const data = (await response.json()) as {
+        choices?: Array<{ message?: { content?: string } }>;
+        text?: string;
+      };
+      const content = data?.choices?.[0]?.message?.content ?? data?.text ?? "";
+      return parseHaruJson(content);
     }
-    appLog("voice.haru_bg_unparsed", `harness=${target.harness} chars=${reply.length}`);
-  } catch (err) {
-    appLog("voice.haru_bg_err", `harness=${target.harness} err=${String(err).slice(0, 120)}`);
-  } finally {
-    clearTimeout(timer);
+  } catch {
+    return null;
   }
   return null;
 }
@@ -617,7 +581,6 @@ export async function evaluateVoiceInputForAutoSend(
   const hasPhoneCue = matchesAny(clean, PHONE_CALL_PATTERNS);
   const hasSideCue = matchesAny(clean, SIDE_CONVERSATION_PATTERNS);
   const hasAiWorkCue = CLEAR_AI_WORK_RE.test(clean);
-  const hasExplicitAiRequest = EXPLICIT_AI_REQUEST_RE.test(clean);
 
   if (hasActiveToolRequest && !hasPhoneCue && !hasSideCue) {
     return { allow: true, reason: "new_ai_request", source: "fast_allow" };
@@ -646,20 +609,14 @@ export async function evaluateVoiceInputForAutoSend(
     return { allow: true, reason: "new_ai_request", source: "fast_allow" };
   }
 
-  // Stage 3: Ambiguous utterance (neither clearly on-topic nor obviously an AI command) ->
-  // ask local Haru Mini-LLM with the last 3-4 user turns (fast ~150 ms, 2.4 s timeout).
+  // Stage 3: Only invoke Haru AI classifier when local/fast model is available; if offline or timed out,
+  // FAIL OPEN for normal speech (switching from finance -> personal life is 100% valid!) and ONLY hold
+  // when there is an explicit phone-call or room side-conversation signal!
   const classifier = options?.classifyWithHaru ?? defaultClassifyWithHaru;
   const verdict = await classifier(clean, recentTurns).catch(() => null);
   if (!verdict) {
-    // When Haru is offline (e.g. 8 GB Mac without local 10 GB Mini-LLM):
-    // - Always allow if there is topic overlap OR an explicit AI question/request (`what's update`, etc.)
-    // - On a brand-new empty chat (`recentTurns.length === 0`), allow normal multi-word questions/starters
-    //   that have zero phone/side cues (never falsely claim "unrelated to recent chat" when there is no chat!).
-    // - Still hold unrelated room chatter when there IS an active chat topic (`recentTurns.length > 0`).
-    const wordCount = clean.split(/\s+/).filter(Boolean).length;
-    const isFreshChatStarter = recentTurns.length === 0 && (wordCount >= 2 || clean.endsWith("?"));
-    if (!hasPhoneCue && !hasSideCue && (overlap >= 1 || hasExplicitAiRequest || isFreshChatStarter)) {
-      return { allow: true, reason: "fallback", source: "haru_fallback" };
+    if (!hasPhoneCue && !hasSideCue) {
+      return { allow: true, reason: EXPLICIT_AI_REQUEST_RE.test(clean) ? "new_ai_request" : "fallback", source: "haru_fallback" };
     }
     const holdReason = hasPhoneCue ? "phone_call" : "side_conversation";
     appLog(
@@ -670,10 +627,7 @@ export async function evaluateVoiceInputForAutoSend(
       allow: false,
       reason: holdReason,
       source: "haru_fallback",
-      label:
-        recentTurns.length > 0
-          ? "Held — unrelated to recent chat (not sent)"
-          : labelForHoldReason(holdReason),
+      label: labelForHoldReason(holdReason),
     };
   }
 

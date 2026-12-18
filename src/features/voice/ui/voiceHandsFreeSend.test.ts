@@ -373,4 +373,27 @@ describe("the owner talking while the voice speaks", () => {
     await say("the build is green on the Mac");
     expect(written()).toEqual(["the build is green on the Mac"]);
   });
+
+  it("asks by voice ('Should I send that, or clear it?') when Haru holds a phone call and obeys 'clear' or 'send'", async () => {
+    saveAutoSend(true);
+    saveAutoSendMs("1000");
+    await say("Hello? Yeah bro I'll call you back in ten minutes");
+    await wait(1250);
+    expect(send).not.toHaveBeenCalled();
+    expect(container.querySelector("[data-haru-voice-held]")?.textContent).toContain("Say “send” or “clear”");
+
+    // Saying "clear" wipes the held notice without sending
+    await say("clear");
+    expect(send).not.toHaveBeenCalled();
+    expect(container.querySelector("[data-haru-voice-held]")).toBeNull();
+
+    // Saying "yes" / "send" after a held phrase sends it immediately
+    await say("Hey honey what's for dinner tonight");
+    await wait(1250);
+    expect(send).not.toHaveBeenCalled();
+    expect(container.querySelector("[data-haru-voice-held]")).not.toBeNull();
+    await say("yes");
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(container.querySelector("[data-haru-voice-held]")).toBeNull();
+  }, 15_000);
 });
