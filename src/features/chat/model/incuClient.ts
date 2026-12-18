@@ -32,9 +32,13 @@ import {
 import { listNoteRevisions } from "../../notes/model/noteRevisions";
 import { normalizeAccentText } from "./accentNormalizer";
 import {
+  checkForegroundWindowBinding,
   computerUseVision,
   parseWindowGeometryCommand,
   verifyComputerUseActionClosedLoop,
+  type ActionVerificationResult,
+  type ClickPointSpec,
+  type GroundedFrameSnapshot,
 } from "./computerUseVision";
 import {
   evaluateComputerUseSafety,
@@ -42,7 +46,11 @@ import {
 } from "./computerUseSafety";
 import { matchInstantCommand, resetInstantCommandMemory } from "./instantCommands";
 import { StuckLoopDetector } from "./computerUseLoop";
-import { runNativeWindowGeometryAction } from "../../live/model/liveScreenSources";
+import {
+  listNativeLiveScreenSources,
+  runNativeWindowGeometryAction,
+  type LiveScreenSource,
+} from "../../live/model/liveScreenSources";
 import {
   getCurrentDuplexTurnId,
   isDuplexTurnLive,
@@ -659,7 +667,70 @@ function updateIncuSessionFromCall(
   }
 }
 
-const VISUALLY_VERIFIED_TOOLS = new Set(["open_url", "open_app", "web_action", "file_open"]);
+const VISUALLY_VERIFIED_TOOLS = new Set([
+  "open_url",
+  "open_app",
+  "web_action",
+  "file_open",
+  "click_element",
+  "visual_click",
+  "click",
+  "mouse_click",
+  "double_click",
+  "type_in_element",
+  "type_text",
+  "press_key",
+  "scroll",
+]);
+
+/** Pointer/keyboard tools guarded by the Exact Window-Binding Guard before dispatch. */
+const WINDOW_BOUND_INPUT_TOOLS = new Set([
+  "click_element",
+  "visual_click",
+  "click",
+  "mouse_click",
+  "double_click",
+  "type_in_element",
+  "type_text",
+  "press_key",
+  "scroll",
+]);
+
+export interface ComputerUseVisionTestHooks {
+  listWindows?: () => Promise<LiveScreenSource[]>;
+  captureBefore?: () => Promise<GroundedFrameSnapshot | null>;
+  captureAfter?: () => Promise<GroundedFrameSnapshot | null>;
+  settleMs?: number;
+}
+
+let testVisionHooks: ComputerUseVisionTestHooks | null = null;
+let lastVisualVerification: ActionVerificationResult | null = null;
+
+/** Test hook to exercise window-binding & before/after verification deterministically in Vitest. */
+export function setComputerUseVisionTestHooks(hooks: ComputerUseVisionTestHooks | null): void {
+  testVisionHooks = hooks;
+}
+
+/** Returns the most recent closed-loop visual verification result across Watchman (Chat, Voice, MiniBar, Air Menu). */
+export function getLastVisualVerification(): ActionVerificationResult | null {
+  return lastVisualVerification;
+}
+
+function extractClickPointFromArgs(
+  args: Record<string, unknown>,
+  windows: LiveScreenSource[] | undefined,
+): ClickPointSpec | null {
+  const x = typeof args.x === "number" && Number.isFinite(args.x) ? args.x : null;
+  const y = typeof args.y === "number" && Number.isFinite(args.y) ? args.y : null;
+  if (x === null || y === null) return null;
+  const primaryDisplay = windows?.find((w) => w.kind === "display");
+  return {
+    x,
+    y,
+    screenWidth: primaryDisplay?.width,
+    screenHeight: primaryDisplay?.height,
+  };
+}
 
 const WINDOW_TARGETING_TOOLS = new Set([
   "ui_tree",
@@ -1327,9 +1398,13 @@ async function callIncuToolRaw(
     return cancelledByTurnFence();
   }
 
-  const shouldVisualVerify = !testOverrideCaller && VISUALLY_VERIFIED_TOOLS.has(tool) && effectiveArgs.resolve_only !== true;
+  const visionEnabled = !testOverrideCaller || testVisionHooks !== null;
+  const shouldVisualVerify = visionEnabled && VISUALLY_VERIFIED_TOOLS.has(tool) && effectiveArgs.resolve_only !== true;
   const beforeVisual = shouldVisualVerify
-    ? await computerUseVision.captureNow(720).catch(() => null)
+    ? await (testVisionHooks?.captureBefore
+        ? testVisionHooks.captureBefore()
+        : computerUseVision.captureNow(720)
+      ).catch(() => null)
     : null;
 
   if (!isDuplexTurnLive(boundTurnId)) {
@@ -1340,8 +1415,45 @@ async function callIncuToolRaw(
   const targetWindowHint =
     (typeof effectiveArgs.browser === "string" && effectiveArgs.browser.trim()) ||
     (typeof effectiveArgs.name === "string" && effectiveArgs.name.trim()) ||
+    (typeof effectiveArgs.app === "string" && effectiveArgs.app.trim()) ||
     requestedWindowHint ||
     sess.activeApp;
+
+  // Exact Window-Binding Guard (Doppio): before injecting pointer/keyboard input into a known
+  // target app, verify the live foreground window still matches. If another app popped in front,
+  // re-focus once and re-verify; abort cleanly instead of clicking/typing into the wrong window.
+  if (visionEnabled && WINDOW_BOUND_INPUT_TOOLS.has(tool) && targetWindowHint) {
+    const readWindows = async (): Promise<LiveScreenSource[]> =>
+      (testVisionHooks?.listWindows
+        ? await testVisionHooks.listWindows().catch(() => [])
+        : await listNativeLiveScreenSources(false).catch(() => []));
+
+    const liveWindows = beforeVisual?.windows?.length ? beforeVisual.windows : await readWindows();
+    const binding = checkForegroundWindowBinding(liveWindows, targetWindowHint);
+    if (!binding.matched && binding.foregroundApp) {
+      const savedId = lookupSavedWindowId(targetWindowHint);
+      if (isDuplexTurnLive(boundTurnId)) {
+        if (savedId) {
+          await invokeIncuRaw("focus_window", { window: savedId }).catch(() => undefined);
+        } else {
+          await invokeIncuRaw("open_app", { name: targetWindowHint }).catch(() => undefined);
+        }
+      }
+      if (!isDuplexTurnLive(boundTurnId)) {
+        return cancelledByTurnFence();
+      }
+      const afterFocusWindows = await readWindows();
+      const recheck = checkForegroundWindowBinding(afterFocusWindows, targetWindowHint);
+      if (!recheck.matched && recheck.foregroundApp) {
+        const msg = `Blocked ${tool}: foreground window '${recheck.foregroundApp}' does not match target '${targetWindowHint}'. Focus '${targetWindowHint}' first.`;
+        return {
+          ok: false,
+          text: msg,
+          raw: { ok: false, isError: true, error: msg },
+        };
+      }
+    }
+  }
 
   let res: { ok: boolean; text: string; raw: IncuCallResponse };
   if (driving) {
@@ -1380,13 +1492,28 @@ async function callIncuToolRaw(
         ? effectiveArgs.browser.trim()
         : typeof effectiveArgs.name === "string" && effectiveArgs.name.trim()
           ? effectiveArgs.name.trim()
-          : sess.activeApp;
-    await verifyComputerUseActionClosedLoop({
+          : typeof effectiveArgs.app === "string" && effectiveArgs.app.trim()
+            ? effectiveArgs.app.trim()
+            : requestedWindowHint || sess.activeApp;
+    const clickPoint = extractClickPointFromArgs(effectiveArgs, beforeVisual?.windows);
+    const verifyRes = await verifyComputerUseActionClosedLoop({
       actionLabel: `${tool}${expectedApp ? ` (${expectedApp})` : ""}`,
       expectedApp: expectedApp ?? undefined,
+      clickPoint,
       beforeSnapshot: beforeVisual,
-      settleMs: 250,
+      settleMs: testVisionHooks?.settleMs ?? (clickPoint ? 180 : 250),
+      captureAfter: testVisionHooks?.captureAfter,
     }).catch(() => undefined);
+    if (verifyRes) {
+      lastVisualVerification = verifyRes;
+      if (!verifyRes.verified) {
+        const suffix = `[visual_verify: unconfirmed — ${verifyRes.detail}]`;
+        res = {
+          ...res,
+          text: res.text ? `${res.text}\n${suffix}` : suffix,
+        };
+      }
+    }
   }
 
   // If a cached window_id went stale ("not open any more"), refresh list_windows once and retry.
