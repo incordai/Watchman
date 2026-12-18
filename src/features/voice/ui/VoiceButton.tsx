@@ -424,7 +424,7 @@ type DictationFlowDeps = {
   setVoiceError: (message: string | null) => void;
 };
 
-function handleDictationText(text: string, deps: DictationFlowDeps) {
+function handleDictationText(text: string, deps: DictationFlowDeps, opts?: { fromAirHud?: boolean }) {
   clearError("voice:dictation");
   // Voice gesture toggle ("close gesture", "turn off gestures", "voice only", "turn on gestures"):
   if (isGestureToggleVoicePhrase(text)) {
@@ -441,13 +441,15 @@ function handleDictationText(text: string, deps: DictationFlowDeps) {
     if (!isWebClient()) void goToBar().catch(() => undefined);
     return;
   }
-  // Unified Spatial Air-HUD + Guided Voice Briefing ("brief me" / "read all" / "show menu" /
-  // "open items" / "pass" / "read" / "draft" / "open <project>" / "option A" / "back" / "close"):
+  // Unified Spatial Air-HUD + Guided Voice Briefing:
+  // Skip bouncing back to Air Menu when `opts.fromAirHud` is true — Air Menu already checked its
+  // own navigation commands and is relaying an AI / Computer Use / chat turn straight to the ONE Voice Agent!
   if (
-    isSpatialTourStartPhrase(text) ||
-    getSpatialTourState().active ||
-    isSpatialHudOpenVoicePhrase(text) ||
-    isSpatialHudOpen()
+    !opts?.fromAirHud &&
+    (isSpatialTourStartPhrase(text) ||
+      getSpatialTourState().active ||
+      isSpatialHudOpenVoicePhrase(text) ||
+      isSpatialHudOpen())
   ) {
     // On desktop main window, forward voice straight into the transparent desktop `spatial-hud` overlay!
     if (!isWebClient() && !isRunningInSpatialHudWindow()) {
@@ -1663,12 +1665,17 @@ function useVoiceModeController(
 
     let live = true;
     let unlistenMiniBarText: (() => void) | null = null;
-    void listen<{ text?: string }>(WATCHMAN_MINIBAR_VOICE_TEXT_EVENT, ({ payload }) => {
+    void listen<{ text?: string; fromAirHud?: boolean }>(WATCHMAN_MINIBAR_VOICE_TEXT_EVENT, ({ payload }) => {
       if (!live || voicePanelOwner !== panelOwner.current) return;
       const spoken = payload?.text?.trim();
       if (!spoken) return;
-      appLog("voice.minibar_forward", `chars=${spoken.length}`);
-      handleDictationText(spoken, latestOpts.current.flowDeps);
+      appLog(
+        payload?.fromAirHud ? "voice.airhud_forward" : "voice.minibar_forward",
+        `chars=${spoken.length}`,
+      );
+      handleDictationText(spoken, latestOpts.current.flowDeps, {
+        fromAirHud: Boolean(payload?.fromAirHud),
+      });
     }).then(
       (fn) => (live ? (unlistenMiniBarText = fn) : fn()),
       () => undefined,

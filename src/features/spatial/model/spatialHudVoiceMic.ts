@@ -16,9 +16,10 @@
  */
 
 import { invoke } from "@tauri-apps/api/core";
-import { emit } from "@tauri-apps/api/event";
+import { emit, listen } from "@tauri-apps/api/event";
 import { isWebClient } from "../../../platform/web/mode";
 import { appLog } from "../../../shared/appLog";
+import { MINIBAR_VOICE_EVENT, type BarVoice } from "../../minibar/model/minibar";
 import { openMicrophone, type Capture } from "../../voice/model/dictation";
 import { isInvalidAmbientUtterance } from "../../voice/model/haruVoiceFilter";
 import { denoiseVoicePcm } from "../../voice/model/sonoraAudio";
@@ -32,7 +33,7 @@ import {
   closeSpatialHud,
   setSpatialHudBanner,
   tryHandleSpatialHudVoice,
-  WATCHMAN_WAKE_VOICE_MODE_EVENT,
+  WATCHMAN_MINIBAR_VOICE_TEXT_EVENT,
 } from "./spatialHudCatalog";
 import { stopSpatialVoiceTour, tryHandleSpatialTourVoice } from "./spatialVoiceTour";
 
@@ -177,6 +178,19 @@ export function startSpatialHudVoiceMic(deps: SpatialHudVoiceMicDeps = {}): () =
   let stopped = false;
   let capture: Capture | null = null;
   let inFlight = 0;
+  let mainVoiceSpeaking = false;
+  let unlistenMainVoice: (() => void) | null = null;
+  if (!isWebClient() && typeof window !== "undefined") {
+    void listen<BarVoice | null>(MINIBAR_VOICE_EVENT, ({ payload }) => {
+      mainVoiceSpeaking = Boolean(payload?.speaking);
+    })
+      .then((fn) => {
+        if (stopped) fn();
+        else unlistenMainVoice = fn;
+      })
+      .catch(() => undefined);
+  }
+  const anyVoiceSpeaking = () => speakingNow() || mainVoiceSpeaking;
 
   const segmenter = new PhraseSegmenter({
     minLevel: 0.004,
@@ -220,7 +234,7 @@ export function startSpatialHudVoiceMic(deps: SpatialHudVoiceMicDeps = {}): () =
 
       // Immediate barge-in: the moment the user speaks ANY control or non-echo command while Uma is
       // talking, cut off current TTS right away instead of making them wait for the full explanation!
-      if (capturedWhileSpeaking || speakingNow() || isBargeControl) {
+      if (capturedWhileSpeaking || anyVoiceSpeaking() || isBargeControl) {
         stopSpeech();
       }
 
@@ -236,7 +250,7 @@ export function startSpatialHudVoiceMic(deps: SpatialHudVoiceMicDeps = {}): () =
         return;
       }
 
-      // "Hey Uma" spoken while Air Menu is open: ALWAYS respond or route the spoken follow-up!
+      // Strip optional "Hey Uma" prefix; if bare "Hey Uma", acknowledge immediately!
       const wakeId = loadWakeIdentity();
       const wakeMatch = matchWakeWord(text, {
         name: wakeId.name,
@@ -246,8 +260,8 @@ export function startSpatialHudVoiceMic(deps: SpatialHudVoiceMicDeps = {}): () =
       const effectiveText = wakeMatch ? wakeMatch.remainder.trim() : text;
       if (wakeMatch && !effectiveText) {
         appLog("spatial.hud_voice_handled", `kind=wake_ack phrase=${JSON.stringify(wakeMatch.matchedPhrase)}`);
-        setSpatialHudBanner("Yes, I'm here — say an app name, brief me, or open Watchman");
-        speakHudReply("Yes, I'm here. Say an app name, brief me, or open Watchman.");
+        setSpatialHudBanner("Yes, I'm here — ask anything, say an app name, or brief me");
+        speakHudReply("Yes, I'm here.");
         return;
       }
 
@@ -265,16 +279,20 @@ export function startSpatialHudVoiceMic(deps: SpatialHudVoiceMicDeps = {}): () =
         return;
       }
 
-      // "Hey Uma, <general question/task>" while Air Menu is open -> hand straight to Watchman's ONE Voice Agent in app!
-      if (wakeMatch && effectiveText) {
+      // UNIFIED SINGLE VOICE AGENT RELAY:
+      // Any speech that isn't an Air Menu tap/navigation command (AI questions, coding tasks,
+      // Computer Use like "open YouTube and search...", model switching, etc.) flows straight
+      // into Watchman's ONE Voice Agent (`VoiceButton` -> `handleDictationText` -> `VoiceRouter`)!
+      // Ignore tiny 1-word ambient fragments unless addressed with "Hey Uma" so background room
+      // noise never spams the AI chat while Air Menu is open.
+      const wordCount = effectiveText.split(/\s+/).filter(Boolean).length;
+      if (!isWebClient() && (wakeMatch || wordCount >= 2)) {
         stopSpatialVoiceTour(false);
-        appLog("spatial.hud_voice_handled", `kind=wake_handoff rem=${JSON.stringify(effectiveText.slice(0, 60))}`);
-        if (!isWebClient()) {
-          void emit(WATCHMAN_WAKE_VOICE_MODE_EVENT, { remainder: effectiveText }).catch(() => undefined);
-          void invoke("spatial_hud_focus_main").catch(() => closeSpatialHud());
-        } else {
-          closeSpatialHud();
-        }
+        appLog("spatial.hud_voice_relay_uma", `words=${wordCount} chars=${effectiveText.length}`);
+        void emit(WATCHMAN_MINIBAR_VOICE_TEXT_EVENT, {
+          text: effectiveText,
+          fromAirHud: true,
+        }).catch(() => undefined);
       }
     } finally {
       inFlight = Math.max(0, inFlight - 1);
@@ -283,7 +301,7 @@ export function startSpatialHudVoiceMic(deps: SpatialHudVoiceMicDeps = {}): () =
 
   void openMic((samples) => {
     if (stopped) return;
-    const isTtsActive = speakingNow();
+    const isTtsActive = anyVoiceSpeaking();
     // CRITICAL: ALWAYS push EVERY audio frame (speech AND trailing silence!) into `segmenter`
     // so short barge-in commands ("stop", "next", "back") close & fire in ~320 ms while TTS is
     // still playing instead of waiting for Uma's speech to end!
@@ -305,6 +323,8 @@ export function startSpatialHudVoiceMic(deps: SpatialHudVoiceMicDeps = {}): () =
 
   return () => {
     stopped = true;
+    unlistenMainVoice?.();
+    unlistenMainVoice = null;
     if (capture) {
       try {
         capture.stop();

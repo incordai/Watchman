@@ -42,7 +42,7 @@ import {
   type FaceLandmarkerLike,
   type HeadGestureKind,
 } from "../model/mediapipeHeadGesture";
-import { goToBar } from "../../minibar/model/minibar";
+import { goToBar, MINIBAR_VOICE_EVENT, MINIBAR_VOICE_LEVEL_EVENT, type BarVoice } from "../../minibar/model/minibar";
 import {
   addCustomSpatialTile,
   closeNativeSpatialTile,
@@ -195,7 +195,26 @@ function SpatialGestureHudActive({
   const [liveBtc, setLiveBtc] = useState<{ usd: number; change24h: number } | null>(null);
   const [cameraError, setCameraError] = useState("");
   const [hudSpeaking, setHudSpeaking] = useState<boolean>(() => isSpeaking());
+  const [mainVoiceState, setMainVoiceState] = useState<BarVoice | null>(null);
+  const mainVoiceLevelRef = useRef(0);
   useEffect(() => subscribeSpeaking(setHudSpeaking), []);
+  // Mirror Watchman's ONE Voice Agent speaking state & live audio level on the Air Menu center blob!
+  useEffect(() => {
+    let live = true;
+    let unsubVoice: (() => void) | null = null;
+    let unsubLevel: (() => void) | null = null;
+    void listen<BarVoice | null>(MINIBAR_VOICE_EVENT, ({ payload }) => {
+      if (live) setMainVoiceState(payload);
+    }).then((fn) => (live ? (unsubVoice = fn) : fn()), () => undefined);
+    void listen<number>(MINIBAR_VOICE_LEVEL_EVENT, ({ payload }) => {
+      mainVoiceLevelRef.current = Number.isFinite(payload) ? Math.min(1, Math.max(0, payload)) : 0;
+    }).then((fn) => (live ? (unsubLevel = fn) : fn()), () => undefined);
+    return () => {
+      live = false;
+      unsubVoice?.();
+      unsubLevel?.();
+    };
+  }, []);
   const [, setFps] = useState(0);
   void cameraError;
 
@@ -1855,8 +1874,8 @@ function SpatialGestureHudActive({
             <ExpressiveBlobAvatar
               emotion={umaStage.emotion}
               morph={umaStage.morph}
-              speaking={tourActive || hudSpeaking}
-              level={speechLevel}
+              speaking={tourActive || hudSpeaking || Boolean(mainVoiceState?.speaking)}
+              level={() => Math.max(speechLevel(), mainVoiceLevelRef.current)}
               lookAt={umaLookAt}
               compact
               width={umaStage.size}
