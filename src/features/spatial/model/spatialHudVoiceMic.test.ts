@@ -129,5 +129,30 @@ describe("spatialHudVoiceMic — direct microphone listener for standalone Air-H
     expect(stopSpeechYes).not.toHaveBeenCalled();
     expect(handleHudYes).not.toHaveBeenCalled();
     stopYesEcho();
+
+    // Case 4: Ambient noise / speaker bleed transcribed as "Yeah." while Uma is still speaking
+    // MUST be dropped (even when isEcho returns false) so Uma ALWAYS finishes explaining options!
+    const stopSpeechYeah = vi.fn();
+    const handleHudYeah = vi.fn(async () => ({ handled: true, summary: "Selected Open Workspace" }));
+    const stopYeahBleed = startSpatialHudVoiceMic({
+      openMic: async (cb) => {
+        feedSamples = cb;
+        return { stop: vi.fn() };
+      },
+      denoise: async (pcm) => ({ pcm, denoised: false }),
+      transcribe: async () => "Yeah.",
+      speakingNow: () => true,
+      stopSpeech: stopSpeechYeah,
+      isEcho: () => false,
+      handleTour: async () => ({ handled: false }),
+      handleHud: handleHudYeah,
+    });
+
+    await Promise.resolve();
+    feedSamples!(makeVoicedPhrase(300, 500));
+    await new Promise((r) => setTimeout(r, 30));
+    expect(stopSpeechYeah).not.toHaveBeenCalled();
+    expect(handleHudYeah).not.toHaveBeenCalled();
+    stopYeahBleed();
   });
 });

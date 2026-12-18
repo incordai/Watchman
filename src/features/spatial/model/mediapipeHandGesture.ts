@@ -242,11 +242,11 @@ async function createRealHandLandmarker(
     },
     runningMode: "VIDEO",
     numHands: 1,
-    minHandDetectionConfidence: 0.6,
-    minHandPresenceConfidence: 0.6,
-    minTrackingConfidence: 0.55,
+    minHandDetectionConfidence: 0.5,
+    minHandPresenceConfidence: 0.5,
+    minTrackingConfidence: 0.5,
     cannedGesturesClassifierOptions: {
-      scoreThreshold: 0.62,
+      scoreThreshold: 0.5,
       maxResults: 1,
     },
   });
@@ -498,7 +498,7 @@ export const SPATIAL_GESTURE_GUIDE: readonly SpatialGestureGuideItem[] = [
  */
 export function mapMediaPipeGesture(
   categories?: readonly { categoryName: string; score: number }[] | null,
-  minScore = 0.65,
+  minScore = 0.52,
 ): SpatialGestureKind | null {
   const top = categories?.[0];
   if (!top || top.score < minScore) return null;
@@ -637,8 +637,28 @@ export function isClosedFistPose(lm: readonly NormalizedLandmark[]): boolean {
 /**
  * Detects a natural blooming "Open Lotus" pose (all 5 fingers spread & slightly cupped upward
  * toward the camera, like blooming a hand open) in addition to a flat vertical Open Palm.
+ * Uses true 3D metric `worldLandmarks` whenever available so 16:9 webcam aspect ratio never skews it.
  */
-function isOpenLotusPose(lm: readonly NormalizedLandmark[]): boolean {
+export function isOpenLotusPose(
+  lm: readonly NormalizedLandmark[],
+  worldLm?: readonly Landmark[] | null,
+): boolean {
+  if (worldLm && worldLm.length >= 21) {
+    const wrist = worldLm[0]!;
+    const palmCenter: Landmark = {
+      x: (wrist.x + worldLm[5]!.x + worldLm[9]!.x + worldLm[13]!.x + worldLm[17]!.x) / 5,
+      y: (wrist.y + worldLm[5]!.y + worldLm[9]!.y + worldLm[13]!.y + worldLm[17]!.y) / 5,
+      z: (wrist.z + worldLm[5]!.z + worldLm[9]!.z + worldLm[13]!.z + worldLm[17]!.z) / 5,
+      visibility: 1,
+    };
+    const palmScale = Math.max(0.04, dist3D(wrist, worldLm[9]!));
+    const tips = [worldLm[4]!, worldLm[8]!, worldLm[12]!, worldLm[16]!, worldLm[20]!];
+    const spreadOut = tips.filter((t) => dist3D(palmCenter, t) > palmScale * 0.72).length;
+    if (spreadOut < 5) return false;
+    const thumbIndexGap = dist3D(worldLm[4]!, worldLm[8]!);
+    const indexPinkySpan = dist3D(worldLm[8]!, worldLm[20]!);
+    return thumbIndexGap > palmScale * 0.52 && indexPinkySpan > palmScale * 0.85;
+  }
   if (lm.length < 21) return false;
   const wrist = lm[0]!;
   const palmCenter: NormalizedLandmark = {

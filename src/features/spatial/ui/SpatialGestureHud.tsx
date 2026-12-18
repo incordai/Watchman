@@ -587,6 +587,12 @@ function SpatialGestureHudActive({
       return { handled: true, summary: msg };
     }
     if (cur.focusedSubActions.length > 0) {
+      // Never auto-launch a sub-menu item while Uma is still explaining the options or inside
+      // the post-open grace window (guarantees pointing at Projects ALWAYS shows & explains options first!).
+      if (isSpeaking() || performance.now() < submenuConfirmReadyAtRef.current) {
+        appLog("spatial.confirm_yes_blocked", `speaking=${isSpeaking() ? 1 : 0}`);
+        return { handled: false };
+      }
       const sub = cur.focusedSubActions[cur.subCycleIndex % cur.focusedSubActions.length]!;
       appLog("spatial.confirm_yes", `mode=submenu sub=${sub.id}`);
       void triggerSubAction(sub, "confirm_yes");
@@ -984,7 +990,7 @@ function SpatialGestureHudActive({
           const hand = result.landmarks?.[0] ?? null;
           const worldHand = result.worldLandmarks?.[0] ?? null;
           const mlCategory = result.gestures?.[0]?.[0];
-          const mlGesture = mapMediaPipeGesture(result.gestures?.[0], 0.65);
+          const mlGesture = mapMediaPipeGesture(result.gestures?.[0], 0.52);
           obs = sessionRef.current.update(hand, now, {
             worldLandmarks: worldHand,
             cannedGesture: mlGesture,

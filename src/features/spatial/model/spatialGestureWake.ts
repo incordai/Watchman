@@ -28,6 +28,7 @@ import { goToBar } from "../../minibar/model/minibar";
 import {
   classifyHandGesture,
   ensureHandLandmarker,
+  isOpenLotusPose,
   mapMediaPipeGesture,
   openSpatialCameraStream,
 } from "./mediapipeHandGesture";
@@ -96,8 +97,8 @@ export function mountSpatialGestureWake(): () => void {
     document.body.appendChild(video);
 
     const canvas = document.createElement("canvas");
-    canvas.width = 256;
-    canvas.height = 144;
+    canvas.width = 320;
+    canvas.height = 180;
     const ctx = canvas.getContext("2d", { willReadFrequently: true });
 
     const cleanup = () => {
@@ -145,15 +146,18 @@ export function mountSpatialGestureWake(): () => void {
         return;
       }
 
-      appLog("spatial.gesture_wake_ready");
       const isMiniBarWindow =
-        typeof window !== "undefined" && window.location.pathname.toLowerCase().includes("minibar");
+        typeof window !== "undefined" &&
+        (window.location.pathname.toLowerCase().includes("minibar") ||
+          window.location.href.toLowerCase().includes("minibar"));
+      appLog("spatial.gesture_wake_ready", `win=${isMiniBarWindow ? "minibar" : "main"}`);
       let lastTs = 0;
       let palmHeldSince = 0;
       let palmMisses = 0;
       let thumbDownHeldSince = 0;
       let thumbDownMisses = 0;
       let noHandSince = 0;
+      let lastDiagAt = 0;
       let loggedError = false;
 
       const step = () => {
@@ -177,18 +181,31 @@ export function mountSpatialGestureWake(): () => void {
             lastTs = ts;
             const res = landmarker!.detectForVideo(canvas, ts);
             const lm = res.landmarks?.[0] ?? null;
+            const worldLm = res.worldLandmarks?.[0] ?? null;
             if (lm && lm.length >= 21) {
               handSeen = true;
               noHandSince = 0;
 
               // Wait until user has lowered their hand & cooldown elapsed after any prior action/close
               if (!requireHandClearUntilReady && now - lastActionAt >= ACTION_COOLDOWN_MS) {
-                // Prefer Google MediaPipe's ML GestureRecognizer (score >= 0.72) so casual hand
-                // motion while talking NEVER false-triggers Open_Palm or Thumb_Down!
+                // Google MediaPipe official GestureRecognizer (default 0.52 score calibration) +
+                // true 3D Open Lotus support on MiniBar so BOTH flat Open Palm and blooming Open Lotus
+                // open Air Menu reliably while talking hands inside the open app NEVER minimize Watchman!
+                const mlTop = res.gestures?.[0]?.[0];
+                const mlGesture =
+                  res.gestures !== undefined ? mapMediaPipeGesture(res.gestures[0], 0.52) : null;
+                const lotus = isMiniBarWindow && mlGesture === null && isOpenLotusPose(lm, worldLm);
                 const g =
                   res.gestures !== undefined
-                    ? (mapMediaPipeGesture(res.gestures[0], 0.72) ?? "None")
+                    ? (mlGesture ?? (lotus ? "Open_Palm" : "None"))
                     : classifyHandGesture(lm, false);
+                if (now - lastDiagAt >= 4_000) {
+                  lastDiagAt = now;
+                  appLog(
+                    "spatial.wake_hand_seen",
+                    `win=${isMiniBarWindow ? "minibar" : "main"} ml=${mlTop?.categoryName ?? "none"} score=${(mlTop?.score ?? 0).toFixed(2)} lotus=${lotus ? 1 : 0} g=${g}`,
+                  );
+                }
                 if (g === "Open_Palm" && isMiniBarWindow) {
                   // STRICT 1-GESTURE-1-TASK: Open Lotus / Open Palm opens the transparent desktop Air Menu
                   // ONLY when Watchman is minimized on MiniBar (so gesturing while talking inside the open

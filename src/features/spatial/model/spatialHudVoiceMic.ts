@@ -239,6 +239,22 @@ export function startSpatialHudVoiceMic(deps: SpatialHudVoiceMicDeps = {}): () =
         appLog("spatial.hud_voice_echo_dropped", `chars=${text.length}`);
         return;
       }
+      // CRITICAL: While Uma is actively speaking an explanation or sub-menu prompt, ONLY explicit
+      // barge-in stop/skip/navigation commands ("stop", "next", "pass", "exit", "back", "close",
+      // "minimize", "open watchman") or explicit "Hey Uma" can cut her off — ambient room noise,
+      // TV audio, or speaker bleed transcribed as "Yeah."/"Yes." MUST NEVER interrupt or self-click!
+      if ((capturedWhileSpeaking || anyVoiceSpeaking()) && !isBargeControl && !OPEN_WATCHMAN_RE.test(text)) {
+        const wakeIdEarly = loadWakeIdentity();
+        const addressedEarly = matchWakeWord(text, {
+          name: wakeIdEarly.name,
+          pronunciations: wakeIdEarly.pronunciations,
+          mode: "standby",
+        });
+        if (!addressedEarly) {
+          appLog("spatial.hud_voice_tts_dropped", `text=${JSON.stringify(text.slice(0, 60))}`);
+          return;
+        }
+      }
       appLog(
         "spatial.hud_voice_heard",
         `text=${JSON.stringify(text.slice(0, 80))}${capturedWhileSpeaking ? " barge_in=1" : ""}`,
