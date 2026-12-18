@@ -176,14 +176,17 @@ export function ExpressiveBlobAvatar({
       return;
     }
 
-    renderer.setClearColor(0x000000, 0);
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, compact ? 1.5 : 2));
-    renderer.setSize(initialW, initialH);
+    if (!renderer?.domElement) return;
+    renderer.setClearColor?.(0x000000, 0);
+    renderer.setPixelRatio?.(Math.min(window.devicePixelRatio || 1, compact ? 1.5 : 2));
+    renderer.setSize?.(initialW, initialH);
     renderer.outputColorSpace = THREE.SRGBColorSpace;
-    renderer.domElement.style.width = "100%";
-    renderer.domElement.style.height = "100%";
-    renderer.domElement.style.display = "block";
-    renderer.domElement.style.background = "transparent";
+    if (renderer.domElement.style) {
+      renderer.domElement.style.width = "100%";
+      renderer.domElement.style.height = "100%";
+      renderer.domElement.style.display = "block";
+      renderer.domElement.style.background = "transparent";
+    }
     container.appendChild(renderer.domElement);
 
     const scene = new THREE.Scene();

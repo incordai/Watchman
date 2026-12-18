@@ -25,6 +25,7 @@ import {
   SPATIAL_HUD_VOICE_EVENT,
   subscribeSpatialHudPrefs,
   syncSpatialHudClosedFromOverlay,
+  WATCHMAN_WAKE_VOICE_MODE_EVENT,
   type SpatialHudControlState,
   type SpatialHudMiniBarControlAction,
 } from "../../spatial/model/spatialHudCatalog";
@@ -252,11 +253,12 @@ export function MiniBar() {
       window.removeEventListener("storage", onStorage);
     };
   }, []);
-  // While Watchman is minimized on this visible MiniBar (and Air Menu is closed), macOS WebKit
-  // suspends the hidden main window's AudioWorklet mic. Run Watchman's WakeWordListener directly
-  // inside this visible MiniBar so saying "Hey Uma", "Open items", or "Brief me" wakes it immediately!
+  // While Watchman is minimized on this visible MiniBar with Voice Mode OFF and Air Menu closed,
+  // macOS WebKit suspends the hidden main window's standby listener. Run standby WakeWordListener
+  // here ONLY when `!voice && !airHudOpen` so we NEVER compete with the active ONE Voice Agent!
+  const voiceActive = voice !== null;
   useEffect(() => {
-    if (airHudOpen) return;
+    if (airHudOpen || voiceActive) return;
     const voicePrefs = loadVoicePreferences();
     if (!voicePrefs.wakeWordEnabled) return;
     if (typeof navigator === "undefined" || !navigator.mediaDevices?.getUserMedia) return;
@@ -289,7 +291,9 @@ export function MiniBar() {
           }
           return;
         }
+        // "Hey Uma" spoken on MiniBar -> wake the ONE unified Voice Agent in Watchman and bring the app back!
         listener.stop();
+        void emit(WATCHMAN_WAKE_VOICE_MODE_EVENT, { remainder: rem }).catch(() => undefined);
         void restoreFromBar().catch(() => undefined);
       },
     });
@@ -300,7 +304,7 @@ export function MiniBar() {
       window.clearTimeout(timer);
       listener.stop();
     };
-  }, [airHudOpen]);
+  }, [airHudOpen, voiceActive]);
 
   // Keep the standby hand-raise camera alive while Watchman is minimized on the MiniBar!
   // On macOS, hiding the Main window suspends its camera stream, so the visible MiniBar takes
@@ -369,7 +373,10 @@ export function MiniBar() {
         )}
         <button
           type="button"
-          onClick={() => void restoreFromBar()}
+          onClick={() => {
+            if (airHudOpen) closeSpatialHud();
+            void restoreFromBar();
+          }}
           aria-label={`Open Watchman, ${label}${status.attention ? ", something needs you" : ""}`}
           className="flex h-full min-w-0 flex-1 items-center gap-2 text-left"
         >
@@ -460,7 +467,7 @@ export function MiniBar() {
               type="button"
               onClick={() => sendAirControl("close")}
               aria-label="Close Air Menu"
-              title="Close Air Menu (or Closed Fist ✊ / say 'Close')"
+              title="Close Air Menu (or Peace Sign ✌️ / say 'Close')"
               className="grid size-7 shrink-0 place-items-center rounded-md text-content/70 hover:bg-red-500/20 hover:text-red-400"
             >
               <X className="size-3.5" />

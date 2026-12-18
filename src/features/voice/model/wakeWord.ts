@@ -23,10 +23,7 @@ import {
   isMinimizeAppVoicePhrase,
   isSpatialHudOpen,
   isSpatialHudOpenVoicePhrase,
-  SPATIAL_HUD_VOICE_EVENT,
-  SPATIAL_WAKE_KEEP_WORDS,
 } from "../../spatial/model/spatialHudCatalog";
-import { emit } from "@tauri-apps/api/event";
 import { isWebClient } from "../../../platform/web/mode";
 import { isSpatialTourStartPhrase } from "../../spatial/model/spatialVoiceTour";
 
@@ -59,11 +56,16 @@ export const MAX_WAKE_PRONUNCIATIONS = 16;
  */
 const PREFIXED_UMA_STT_ALIASES = [
   "omar",
+  "oman",
   "emma",
   "amma",
   "imma",
   "umaar",
   "oomar",
+  "ooman",
+  "uman",
+  "uban",
+  "umaa",
   "ruma",
   "luma",
   "numa",
@@ -271,21 +273,17 @@ export function subscribeWakeIdentity(onChange: () => void): () => void {
   };
 }
 
-/** Focused Whisper prompt hint to bias local STT toward the owner's assistant name & spatial voice triggers. */
+/** Focused Whisper prompt hint to bias local STT cleanly toward the owner's assistant name & pronunciations. */
 export function wakeWordPromptHint(identity: WakeIdentity = loadWakeIdentity()): string {
   const n = identity.name || DEFAULT_ASSISTANT_NAME;
   const variants = resolvePronunciations(n, identity.pronunciations);
-  return `Hey ${n}, ${n}, Hi ${n}, OK ${n}, ${variants.slice(0, 8).join(", ")}. Open items, open menu, show menu, brief me, minimize app.`;
+  return `Hey ${n}, ${n}, Hi ${n}, OK ${n}, ${variants.slice(0, 8).join(", ")}.`;
 }
 
 /**
- * Compact engine `keep_words` for wake phrases (<= 14 entries) so Inmem's STT noise filter keeps
- * calm, normal-volume "Hey Uma" / "Uma" utterances instead of forcing the owner to shout loudly,
- * while staying well within the engine's `MAX_KEEP_WORDS` budget alongside voice commands.
- */
-/**
  * Compact engine `keep_words` for wake phrases (<= 14 entries) used alongside `SEND_WORDS`
- * and `commandKeepWords` inside `dictation.ts` so total keep words stay well under `MAX_KEEP_WORDS`.
+ * and `commandKeepWords` inside `dictation.ts` so total keep words stay well under `MAX_KEEP_WORDS`
+ * without diluting in-app wake-word accuracy.
  */
 export function wakeWordKeepWords(identity: WakeIdentity = loadWakeIdentity()): string[] {
   const variants = resolvePronunciations(identity.name || DEFAULT_ASSISTANT_NAME, identity.pronunciations);
@@ -296,7 +294,6 @@ export function wakeWordKeepWords(identity: WakeIdentity = loadWakeIdentity()): 
     `hi ${primary}`,
     `ok ${primary}`,
     `okay ${primary}`,
-    ...SPATIAL_WAKE_KEEP_WORDS,
   ]);
   for (const v of variants.slice(1, 8)) {
     out.add(v);
@@ -306,10 +303,9 @@ export function wakeWordKeepWords(identity: WakeIdentity = loadWakeIdentity()): 
 }
 
 /**
- * Rich engine `keep_words` (<= 155 entries) used exclusively by standby `WakeWordListener`
- * (where all 160 `MAX_KEEP_WORDS` slots are available). Ensures Inmem's Incord-STT-Fast
- * never drops calm 0.55..0.67 confidence hearings of "Hey Uma" / "Hey Omar" / "Hey Umar" /
- * "Hey Huma" / "Hey Youma" / "Hey Emma" / "Hey Amma" across accents.
+ * Rich engine `keep_words` (<= 158 entries) used exclusively by standby `WakeWordListener`
+ * (where all 160 `MAX_KEEP_WORDS` slots are available). Prioritizes "Hey Uma" & accent aliases
+ * FIRST so in-app wake detection is never diluted, then appends only the 3 core standby openers.
  */
 export function standbyWakeKeepWords(identity: WakeIdentity = loadWakeIdentity()): string[] {
   const cleanName = normalisePhrase(identity.name || DEFAULT_ASSISTANT_NAME) || "uma";
@@ -318,7 +314,7 @@ export function standbyWakeKeepWords(identity: WakeIdentity = loadWakeIdentity()
     cleanName === "uma"
       ? Array.from(new Set([...variants, ...DEFAULT_WAKE_PRONUNCIATIONS, ...PREFIXED_UMA_STT_ALIASES]))
       : variants;
-  const out = new Set<string>(SPATIAL_WAKE_KEEP_WORDS);
+  const out = new Set<string>();
   const prefixes = ["hey", "hi", "ok", "okay", "hay", "hai", "he"];
   for (const v of variants) {
     out.add(v);
@@ -331,8 +327,11 @@ export function standbyWakeKeepWords(identity: WakeIdentity = loadWakeIdentity()
   }
   if (cleanName === "uma") {
     for (const merged of ["heyuma", "heyouma", "hiuma", "okuma", "okayuma", "hayuma", "haiuma", "heyomar", "heyumar"]) {
-      if (out.size < 158) out.add(merged);
+      if (out.size < 155) out.add(merged);
     }
+  }
+  for (const trigger of ["open items", "open menu", "brief me"]) {
+    if (out.size < 158) out.add(trigger);
   }
   return [...out];
 }
@@ -740,24 +739,12 @@ export class WakeWordListener {
         // Release standby mic BEFORE Hands-Free opens its own capture to avoid double-mic contention.
         this.stop();
         this.opts.onWake(match);
-      } else if (isSpatialHudOpen() && !isWebClient() && text.trim().length >= 2) {
-        // Air Menu is already open while WakeWordListener is in standby: forward the spoken
-        // command ("brief me", "pass", "read", "draft", "projects", "x", "close menu") straight
-        // into the floating Air Menu without killing standby listening!
-        appLog("voice", `spatial active standby command ${JSON.stringify(text.slice(0, 60))}`);
-        if (isSpatialTourStartPhrase(text)) {
-          void emit(SPATIAL_HUD_VOICE_EVENT, { startTour: true }).catch(() => undefined);
-        } else {
-          void emit(SPATIAL_HUD_VOICE_EVENT, { text }).catch(() => undefined);
-        }
       } else if (
         isSpatialHudOpenVoicePhrase(text) ||
         isSpatialTourStartPhrase(text) ||
         isMinimizeAppVoicePhrase(text) ||
         isGestureToggleVoicePhrase(text)
       ) {
-        // Keep the live standby microphone running uninterrupted so Air Menu voice commands
-        // ("brief me", "pass", "read", "draft", "close menu", "hey uma") keep working immediately!
         appLog("voice", `spatial standby phrase matched ${JSON.stringify(text.slice(0, 60))}`);
         this.opts.onWake({
           matched: true,

@@ -96,6 +96,7 @@ export interface SpatialTile {
 }
 
 export const WATCHMAN_SPATIAL_CHAT_PROMPT_EVENT = "watchman:spatial-chat-prompt";
+export const WATCHMAN_WAKE_VOICE_MODE_EVENT = "watchman:wake-voice-mode";
 export const SPATIAL_HUD_WORKSPACE_ACTION_EVENT = "spatial-hud:workspace-action";
 export const SPATIAL_HUD_VOICE_EVENT = "spatial-hud:voice";
 export const SPATIAL_HUD_OPEN_STATE_EVENT = "spatial-hud:open-state";
@@ -788,23 +789,25 @@ if (typeof window !== "undefined") {
   window.addEventListener("storage", (event) => {
     if (event.key === PREFS_KEY) {
       for (const l of prefListeners) l();
-    } else if (event.key === SPATIAL_HUD_OPEN_STORAGE_KEY && event.newValue === "0") {
-      syncSpatialHudClosedFromOverlay();
+    } else if (event.key === SPATIAL_HUD_OPEN_STORAGE_KEY) {
+      if (event.newValue === "1") syncSpatialHudOpenedFromOverlay();
+      else if (event.newValue === "0") syncSpatialHudClosedFromOverlay();
     }
   });
   if (hasTauriDesktopRuntime()) {
     void listen(SPATIAL_HUD_PREFS_EVENT, () => {
       for (const l of prefListeners) l();
     }).catch(() => undefined);
-    // Keep every window's (Main + MiniBar) local `hudState.open` 100% in sync when the
-    // standalone `spatial-hud` overlay closes, so MiniBar's standby camera & voice listener
-    // ALWAYS resume cleanly and NEVER get stuck thinking Air Menu is still open!
+    // Keep every window's (Main + MiniBar) local `hudState.open` 100% in sync whenever the
+    // standalone `spatial-hud` overlay opens OR closes, so Main yields its mic immediately on
+    // open and MiniBar/Main resume cleanly on close!
     if (!isRunningInSpatialHudWindow()) {
       void listen("spatial-hud:closed", () => {
         syncSpatialHudClosedFromOverlay();
       }).catch(() => undefined);
       void listen<boolean>(SPATIAL_HUD_OPEN_STATE_EVENT, ({ payload }) => {
-        if (!payload) syncSpatialHudClosedFromOverlay();
+        if (payload) syncSpatialHudOpenedFromOverlay();
+        else syncSpatialHudClosedFromOverlay();
       }).catch(() => undefined);
     }
   }
@@ -1012,8 +1015,10 @@ export function openSpatialHud(submenuTileId: string | null = null): void {
   appLog("spatial.hud_open", submenuTileId ? `submenu=${submenuTileId}` : "root");
   writeSpatialHudOpenFlag(true);
   if (hasTauriDesktopRuntime() && !isRunningInSpatialHudWindow()) {
-    // Auto-minimize Watchman onto the floating bar so the desktop is clear behind the transparent Air Menu,
-    // WITHOUT stealing/restarting the active microphone or WakeWordListener!
+    // Ensure Watchman's ONE unified Voice Agent (`VoiceMode`) is active (yielding its mic cleanly
+    // while `spatial-hud` is open), so the single 3D blob glides from Air Menu -> MiniBar -> App!
+    void emit(WATCHMAN_WAKE_VOICE_MODE_EVENT, { ensureOnly: true, hudOpening: true }).catch(() => undefined);
+    // Auto-minimize Watchman onto the floating bar so the desktop is clear behind the transparent Air Menu.
     void goToBar().catch(() => undefined);
     // Launch the dedicated 100% transparent full-screen desktop overlay window over the Mac/Windows screen!
     emitHudState({
@@ -1048,6 +1053,23 @@ export function closeSpatialHud(): void {
   if (!hudState.open) return;
   appLog("spatial.hud_close");
   emitHudState({ open: false, activeSubmenuTileId: null, statusBanner: "" });
+}
+
+/**
+ * Called by Main/MiniBar when another window opens the standalone `spatial-hud` overlay.
+ * Keeps `hudState.open` true across windows so Main immediately yields its mic without contention.
+ */
+export function syncSpatialHudOpenedFromOverlay(): void {
+  lastHudOpenedAt = Date.now();
+  try {
+    if (typeof localStorage !== "undefined") {
+      localStorage.setItem(SPATIAL_HUD_OPEN_STORAGE_KEY, "1");
+    }
+  } catch {
+    // ignore storage errors
+  }
+  if (hudState.open) return;
+  emitHudState({ open: true });
 }
 
 /**

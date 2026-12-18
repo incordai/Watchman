@@ -4,7 +4,7 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
 import { useEffect, useRef, useState, useSyncExternalStore, type MutableRefObject, type RefObject } from "react";
-import { emit } from "@tauri-apps/api/event";
+import { emit, listen } from "@tauri-apps/api/event";
 import { ChevronDown, LoaderCircle, Mic } from "../../../shared/ui/icons";
 import { Popover } from "../../../shared/ui/Popover";
 import { Switch } from "../../memory/ui/Switch";
@@ -105,7 +105,9 @@ import {
   matchGestureToggleVoicePhrase,
   openSpatialHud,
   SPATIAL_HUD_VOICE_EVENT,
+  subscribeSpatialHudUiState,
   tryHandleSpatialHudVoice,
+  WATCHMAN_WAKE_VOICE_MODE_EVENT,
 } from "../../spatial/model/spatialHudCatalog";
 import { goToBar } from "../../minibar/model/minibar";
 import {
@@ -146,6 +148,7 @@ type VoiceSurfaceParticipant = {
   isListening: () => boolean;
   isReady: () => boolean;
   openFromWake: (remainder: string) => void;
+  ensureForSpatial: (hudOpening?: boolean) => void;
   adopt: (muted: boolean) => void;
   yieldToTransfer: () => void;
   pauseForOtherPage: () => void;
@@ -208,14 +211,30 @@ function handleStandbyWake(match: WakeWordMatch): void {
   target.openFromWake(match.remainder);
 }
 
-// Allow gesture wake / openSpatialHud() to automatically turn ON default Voice Mode so the
-// 3D Expressive Blob sits on the minimized bar ready to listen!
+// Unified single Voice Agent sync across Main App <-> MiniBar <-> Air Menu:
+// When MiniBar hears "Hey Uma" or Air Menu opens, ensure Watchman's ONE VoiceMode is active
+// (without spawning a second voice agent or stealing the mic while Air Menu is open).
 if (typeof window !== "undefined") {
   window.addEventListener("watchman:spatial-ensure-voice-mode", () => {
     if (voicePanelOwner || handsFreeFollow.active) return;
     const target = pickWakeTargetParticipant();
-    if (target) target.openFromWake("");
+    if (target) target.ensureForSpatial();
   });
+  if (!isWebClient() && !isRunningInSpatialHudWindow()) {
+    void listen<{ remainder?: string; ensureOnly?: boolean; hudOpening?: boolean }>(
+      WATCHMAN_WAKE_VOICE_MODE_EVENT,
+      ({ payload }) => {
+        const target = pickWakeTargetParticipant();
+        if (!target) return;
+        if (payload?.ensureOnly) {
+          if (voicePanelOwner || handsFreeFollow.active) return;
+          target.ensureForSpatial(Boolean(payload.hudOpening));
+          return;
+        }
+        target.openFromWake((payload?.remainder ?? "").trim());
+      },
+    ).catch(() => undefined);
+  }
 }
 
 let wakeStandbyRun = 0;
@@ -514,7 +533,9 @@ function handleDictationText(text: string, deps: DictationFlowDeps) {
           deps.pausedForSpeech.current = false;
           deps.voiceDoneAt.current = 0;
           deps.showSendHold();
-          const merged = consumeInterruptedCorrection(text);
+          const merged = isImmediateCorrection
+            ? consumeInterruptedCorrection(text)
+            : { applied: false, prompt: text };
           const outgoing = merged.applied ? merged.prompt : text;
           beginDuplexTurn({ summary: text, source: "voice" });
           deps.handlers.current.onText(outgoing);
@@ -628,9 +649,14 @@ function createVoiceRouterInstance(
         deps.handlers.current.clearDraft?.();
       }
       deps.clearHeldNotice();
-      const merged = !deps.dictatedDraftRef.current
-        ? consumeInterruptedCorrection(text)
-        : { applied: false, interrupted: null, prompt: text };
+      const isCorrectionPhrase =
+        /^(?:wait|hold\s+on|no\b|nope|actually|instead|scratch\s+that|never\s*mind|keep\s+the|only\s+change|change\s+only|change\s+that|don'?t\s+)/i.test(
+          text.trim(),
+        );
+      const merged =
+        !deps.dictatedDraftRef.current && isCorrectionPhrase
+          ? consumeInterruptedCorrection(text)
+          : { applied: false, interrupted: null, prompt: text };
       const finalText = merged.applied ? merged.prompt : text;
       if (!deps.dictatedDraftRef.current) {
         beginDuplexTurn({ summary: text, source: "voice" });
@@ -1469,7 +1495,7 @@ function useVoiceModeController(
       latestOpts.current.setStopped(false);
       latestOpts.current.setChat(false);
       setChatMode(false);
-      latestOpts.current.dictationRef.current?.setCommandsOnly(false);
+      latestOpts.current.dictationRef.current?.setCommandsOnly?.(false);
       latestOpts.current.dictationRef.current?.stop();
       return;
     }
@@ -1480,7 +1506,7 @@ function useVoiceModeController(
       latestOpts.current.setAuto(false);
       latestOpts.current.routerRef.current!.stopped = false;
       latestOpts.current.setStopped(false);
-      latestOpts.current.dictationRef.current?.setCommandsOnly(false);
+      latestOpts.current.dictationRef.current?.setCommandsOnly?.(false);
       latestOpts.current.hold.unsent.current = false;
       latestOpts.current.dictationRef.current?.start();
     });
@@ -1513,6 +1539,23 @@ function useVoiceModeController(
         latestOpts.current.handlers.current.onSend?.();
       }
     });
+  const ensureVoiceModeForSpatial = (hudOpening = false) =>
+    whenReady(() => {
+      if (!mounted.current) return;
+      // Keep the ONE unified VoiceMode active (so the single blob lives in Air Menu -> MiniBar -> App),
+      // but if the desktop Air Menu is opening or currently owns the microphone, defer starting Main Dictation until it closes!
+      const startMicIfNotHud = () => {
+        if ((hudOpening || isSpatialHudOpen()) && !isWebClient() && !isRunningInSpatialHudWindow()) {
+          latestOpts.current.hold.unsent.current = false;
+          latestOpts.current.setVoiceError(null);
+          latestOpts.current.setAuto(true);
+          setWakeCanBeHeard(true);
+          return;
+        }
+        startHandsFree();
+      };
+      openVoicePanelSession(latestOpts.current, panelOwner, startMicIfNotHud);
+    });
   const endVoiceMode = () => closeVoicePanelSession(latestOpts.current, panelOwner, cancelGoodbye);
   panelOwner.current.end = endVoiceMode;
 
@@ -1525,6 +1568,7 @@ function useVoiceModeController(
       isListening: () => latestOpts.current.listening,
       isReady: () => latestOpts.current.ready,
       openFromWake: openVoiceModeFromWake,
+      ensureForSpatial: ensureVoiceModeForSpatial,
       adopt: (muted) => adoptVoicePanelSession(latestOpts.current, panelOwner, startHandsFree, muted),
       yieldToTransfer: () => yieldVoicePanelSession(latestOpts.current, panelOwner, cancelGoodbye),
       pauseForOtherPage: () => pauseVoicePanelForOtherPage(latestOpts.current),
@@ -1577,6 +1621,30 @@ function useVoiceModeController(
       syncHandsFreeToSurface(activeVoiceSurface());
     }
   }, [participantMeta.voiceScope, opts.sessionId]);
+
+  // Strict single-microphone handoff with desktop Air Menu (`spatial-hud`):
+  // When Air Menu opens, yield Main's active Dictation mic (keeping VoiceMode & blob state ON!).
+  // The instant Air Menu closes, automatically resume Main's Dictation so the ONE Voice Agent
+  // keeps listening seamlessly on MiniBar or back inside the app!
+  useEffect(() => {
+    if (isWebClient() || isRunningInSpatialHudWindow()) return;
+    let wasHudOpen = isSpatialHudOpen();
+    return subscribeSpatialHudUiState(() => {
+      const nowOpen = isSpatialHudOpen();
+      if (nowOpen === wasHudOpen) return;
+      wasHudOpen = nowOpen;
+      if (voicePanelOwner !== panelOwner.current) return;
+      if (!latestOpts.current.voiceModeRef.current || !latestOpts.current.autoRef.current) return;
+      if (nowOpen) {
+        appLog("voice", "yielding main mic while Air Menu is open");
+        latestOpts.current.hold.cancelSend();
+        latestOpts.current.dictationRef.current?.stop();
+      } else if (activeVoiceSurface() !== OTHER_VOICE_SCOPE) {
+        appLog("voice", "resuming main mic after Air Menu closed");
+        latestOpts.current.dictationRef.current?.start();
+      }
+    });
+  }, []);
 
   return { clearStopped, wakeCharacter, sayGoodbye, toggleMic, toggleAuto, openVoiceMode, endVoiceMode };
 }

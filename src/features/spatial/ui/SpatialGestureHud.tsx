@@ -17,7 +17,7 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, useS
 import { emit, listen } from "@tauri-apps/api/event";
 import { appLog } from "../../../shared/appLog";
 import { updateUserGazePresence } from "../../voice/model/haruVoiceFilter";
-import { speak, stopSpeaking } from "../../voice/model/speech";
+import { isSpeaking, speak, speechLevel, stopSpeaking, subscribeSpeaking } from "../../voice/model/speech";
 import { loadVoicePreferences } from "../../voice/model/voicePreferences";
 import { listEmailItems } from "../../inbox/model/agentMailInbox";
 import type { InboxItem } from "../../inbox/model/githubTasks";
@@ -199,6 +199,8 @@ function SpatialGestureHudActive({
   const [liveEmails, setLiveEmails] = useState<InboxItem[]>([]);
   const [liveBtc, setLiveBtc] = useState<{ usd: number; change24h: number } | null>(null);
   const [cameraError, setCameraError] = useState("");
+  const [hudSpeaking, setHudSpeaking] = useState<boolean>(() => isSpeaking());
+  useEffect(() => subscribeSpeaking(setHudSpeaking), []);
   const [, setFps] = useState(0);
   void cameraError;
 
@@ -1817,7 +1819,8 @@ function SpatialGestureHudActive({
             <ExpressiveBlobAvatar
               emotion={umaStage.emotion}
               morph={umaStage.morph}
-              speaking={tourActive}
+              speaking={tourActive || hudSpeaking}
+              level={speechLevel}
               lookAt={umaLookAt}
               compact
               width={umaStage.size}

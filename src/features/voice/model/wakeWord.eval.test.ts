@@ -13,6 +13,8 @@ import {
   matchWakeWord,
   parsePronunciationInput,
   saveWakeIdentity,
+  standbyWakeKeepWords,
+  wakeWordKeepWords,
   wakeWordPromptHint,
 } from "./wakeWord";
 import { VoiceRouter } from "./voiceRouter";
@@ -26,8 +28,13 @@ describe("wakeWord identity & pronunciation matching (eval)", () => {
     const id = loadWakeIdentity();
     expect(id.name).toBe(DEFAULT_ASSISTANT_NAME);
     expect(id.pronunciations).toEqual([...DEFAULT_WAKE_PRONUNCIATIONS]);
-    expect(wakeWordPromptHint(id)).toContain("Hey Uma");
-    expect(wakeWordPromptHint(id)).toContain("ooma");
+    const hint = wakeWordPromptHint(id);
+    expect(hint).toContain("Hey Uma");
+    expect(hint).toContain("ooma");
+    // Prompt hint & compact keep words stay pure and undiluted by spatial menu/gesture commands.
+    expect(hint).not.toMatch(/open items|gesture|minimize/i);
+    expect(wakeWordKeepWords(id)).not.toContain("gesture off");
+    expect(standbyWakeKeepWords(id).slice(0, 5)).toContain("uma");
   });
 
   it("activates in standby on BOTH prefixed wake phrases ('Hey Uma') AND bare 'Uma' + multi-accent variants", () => {
@@ -40,6 +47,9 @@ describe("wakeWord identity & pronunciation matching (eval)", () => {
       ["Hay Uma", ""],
       ["Hai Uma, open Chrome", "open Chrome"],
       ["Hey Omar.", ""],
+      ["Hey Oman.", ""],
+      ["Hey Uban.", ""],
+      ["Hey Uman.", ""],
       ["Hey Umar.", ""],
       ["Hey Emma.", ""],
       ["Hey Amma.", ""],
