@@ -96,18 +96,13 @@ function speakSpatialPrompt(text: string): void {
   });
 }
 
-const ARC_OFFSETS_LEFT = [36, 14, 0, 0, 14, 36];
-const ARC_OFFSETS_RIGHT = [-36, -14, 0, 0, -14, -36];
+const ARC_OFFSETS_LEFT = [28, 10, 0, 0, 10, 28];
+const ARC_OFFSETS_RIGHT = [-28, -10, 0, 0, -10, -28];
 const OPTION_LETTERS = ["A", "B", "C", "D", "E", "F", "G", "H"] as const;
-const LEFT_BESIDE_SLOTS = ["left-[104px] top-10", "bottom-10 left-[104px]"] as const;
-const RIGHT_BESIDE_SLOTS = ["right-[104px] top-10", "bottom-10 right-[104px]"] as const;
-/** Where the 3D Uma Blob smoothly flies and perches right below each opened corner app window. */
-const CORNER_UMA_PERCH: readonly { left: string; top: string }[] = [
-  { left: "24%", top: "59%" }, // right below Top-Left card beside rail
-  { left: "24%", top: "90%" }, // right below Bottom-Left card beside rail
-  { left: "76%", top: "59%" }, // right below Top-Right card beside rail
-  { left: "76%", top: "90%" }, // right below Bottom-Right card beside rail
-];
+const LEFT_BESIDE_SINGLE = "left-[96px] top-1/2 -translate-y-1/2 max-h-[72%]";
+const LEFT_BESIDE_SLOTS = ["left-[96px] top-5 max-h-[44%]", "left-[96px] bottom-5 max-h-[44%]"] as const;
+const RIGHT_BESIDE_SINGLE = "right-[96px] top-1/2 -translate-y-1/2 max-h-[72%]";
+const RIGHT_BESIDE_SLOTS = ["right-[96px] top-5 max-h-[44%]", "right-[96px] bottom-5 max-h-[44%]"] as const;
 const DEFAULT_DASHBOARD_IDS = ["projects", "gmail", "x", "spotify"] as const;
 
 function prefsSnapshot(): string {
@@ -373,6 +368,7 @@ function SpatialGestureHudActive({
   const headDetectorRef = useRef(new HeadNodShakeDetector());
   const lastActionTriggeredAtRef = useRef(0);
   const lastHoverOrPinchAtRef = useRef(0);
+  const lastHoveredTileRef = useRef<{ tile: SpatialTile; at: number } | null>(null);
   const submenuConfirmReadyAtRef = useRef(0);
   const lastTargetTriggerRef = useRef<{ id: string; at: number }>({ id: "", at: 0 });
   const pinchDragRef = useRef<{
@@ -1085,20 +1081,35 @@ function SpatialGestureHudActive({
         if (hitId || obs.pinching) {
           lastHoverOrPinchAtRef.current = now;
         }
+        if (hitId && hitId.startsWith("tile:")) {
+          const hoveredTile = [...latestRef.current.leftTiles, ...latestRef.current.rightTiles].find(
+            (t) => t.id === hitId.slice(5),
+          );
+          if (hoveredTile) {
+            lastHoveredTileRef.current = { tile: hoveredTile, at: now };
+          }
+        }
 
         // 2-Finger Pinch-and-Drag to Center: grab any root app icon with a pinch, drag it smoothly
         // at 1.0x speed into the center drop zone around Uma, and release to open its main page directly!
-        // Includes 320 ms release grace so a 1-frame camera flicker mid-drag NEVER drops the icon!
+        // Uses a 350 ms hover grace so curling thumb+index onto an icon ALWAYS grabs THAT icon,
+        // and a 320 ms release grace so a 1-frame webcam flicker mid-drag NEVER drops the icon!
         const activeDrag = pinchDragRef.current;
         if (obs.pinching && obs.cursor) {
-          if (!activeDrag && hitId && hitId.startsWith("tile:")) {
-            const tileId = hitId.slice(5);
-            const tile = [...latestRef.current.leftTiles, ...latestRef.current.rightTiles].find(
-              (t) => t.id === tileId,
-            );
-            if (tile) {
+          if (!activeDrag) {
+            let grabTile: SpatialTile | null = null;
+            if (hitId && hitId.startsWith("tile:")) {
+              grabTile =
+                [...latestRef.current.leftTiles, ...latestRef.current.rightTiles].find(
+                  (t) => t.id === hitId.slice(5),
+                ) ?? null;
+            } else if (lastHoveredTileRef.current && now - lastHoveredTileRef.current.at <= 350) {
+              grabTile = lastHoveredTileRef.current.tile;
+            }
+            if (grabTile) {
+              appLog("spatial.pinch_drag_start", `tile=${grabTile.id} ratio=${obs.pinchRatio.toFixed(2)}`);
               pinchDragRef.current = {
-                tile,
+                tile: grabTile,
                 startX: obs.cursor.x,
                 startY: obs.cursor.y,
                 curX: obs.cursor.x,
@@ -1107,7 +1118,7 @@ function SpatialGestureHudActive({
                 releaseStartedAt: 0,
               };
               setDragVisual({
-                tile,
+                tile: grabTile,
                 x: obs.cursor.x,
                 y: obs.cursor.y,
                 inCenter: false,
@@ -1116,15 +1127,15 @@ function SpatialGestureHudActive({
               setDwellProgress(0);
               return;
             }
-          } else if (activeDrag) {
+          } else {
             activeDrag.releaseStartedAt = 0;
             activeDrag.curX = obs.cursor.x;
             activeDrag.curY = obs.cursor.y;
             const moved = Math.hypot(activeDrag.curX - activeDrag.startX, activeDrag.curY - activeDrag.startY);
-            if (moved >= 0.04) {
+            if (moved >= 0.035) {
               activeDrag.dragged = true;
             }
-            const inCenter = Math.hypot(activeDrag.curX - 0.5, activeDrag.curY - 0.5) <= 0.24;
+            const inCenter = Math.hypot(activeDrag.curX - 0.5, activeDrag.curY - 0.5) <= 0.28;
             setDragVisual({
               tile: activeDrag.tile,
               x: activeDrag.curX,
@@ -1149,7 +1160,11 @@ function SpatialGestureHudActive({
           }
           pinchDragRef.current = null;
           setDragVisual(null);
-          const inCenter = Math.hypot(activeDrag.curX - 0.5, activeDrag.curY - 0.5) <= 0.24;
+          const inCenter = Math.hypot(activeDrag.curX - 0.5, activeDrag.curY - 0.5) <= 0.28;
+          appLog(
+            "spatial.pinch_drag_drop",
+            `tile=${activeDrag.tile.id} dragged=${activeDrag.dragged} inCenter=${inCenter}`,
+          );
           // STRICT 1 GESTURE = 1 TASK: Pinch on a root app icon is EXCLUSIVELY for Drag-to-Center
           // direct launch (zero confusion with Index Point hold which opens the sub-menu!).
           if (activeDrag.dragged && inCenter) {
@@ -1170,9 +1185,9 @@ function SpatialGestureHudActive({
         }
 
         // ZERO CONTRADICTION between Pick/Pinch and Sub-Menu Dwell:
-        // The instant thumb approaches index (`pinchRatio < 0.65`), reset dwell immediately so
+        // The instant thumb approaches index (`pinchRatio < 0.72`), reset dwell immediately so
         // preparing to pinch an icon NEVER accidentally opens its sub-menu!
-        if (obs.pinchRatio < 0.65) {
+        if (obs.pinchRatio < 0.72) {
           dwellRef.current.reset();
           setDwellProgress(0);
           return;
@@ -1184,6 +1199,7 @@ function SpatialGestureHudActive({
         const dwell = dwellRef.current.update(dwellTargetId, now, obs.pinching);
         setDwellProgress(dwell.progress);
         if (dwell.triggeredId) {
+          appLog("spatial.dwell_open", `target=${dwell.triggeredId} ratio=${obs.pinchRatio.toFixed(2)}`);
           triggerTargetById(dwell.triggeredId);
           return;
         }
@@ -1278,12 +1294,10 @@ function SpatialGestureHudActive({
       return { left: "50%", top: "50%", size: 120, morph: 1.0, emotion: "delighted" };
     }
     if (openCornerTiles.length > 0) {
-      const latestSlotIdx = (openCornerTiles.length - 1) % CORNER_UMA_PERCH.length;
-      const perch = CORNER_UMA_PERCH[latestSlotIdx]!;
       return {
-        left: perch.left,
-        top: perch.top,
-        size: 108,
+        left: "50%",
+        top: "50%",
+        size: 136,
         morph: 1.0,
         emotion: closeCycleIndex !== null ? "curious" : pinching ? "delighted" : "warm",
       };
@@ -1411,13 +1425,19 @@ function SpatialGestureHudActive({
         {openCornerTiles.length > 0 ? (
           <div className="pointer-events-none absolute inset-0 z-20">
             {(() => {
+              const leftTotal = openCornerTiles.filter((t) => !rightTiles.some((rt) => rt.id === t.id)).length;
+              const rightTotal = openCornerTiles.length - leftTotal;
               let leftCount = 0;
               let rightCount = 0;
               return openCornerTiles.map((tile, slotIdx) => {
                 const isRightRailTile = rightTiles.some((t) => t.id === tile.id);
                 const slotClass = isRightRailTile
-                  ? RIGHT_BESIDE_SLOTS[rightCount++ % RIGHT_BESIDE_SLOTS.length]!
-                  : LEFT_BESIDE_SLOTS[leftCount++ % LEFT_BESIDE_SLOTS.length]!;
+                  ? rightTotal === 1
+                    ? RIGHT_BESIDE_SINGLE
+                    : RIGHT_BESIDE_SLOTS[rightCount++ % RIGHT_BESIDE_SLOTS.length]!
+                  : leftTotal === 1
+                    ? LEFT_BESIDE_SINGLE
+                    : LEFT_BESIDE_SLOTS[leftCount++ % LEFT_BESIDE_SLOTS.length]!;
                 const subs = resolveSubActionsForTile(tile);
                 const isLightCard = tile.id === "gmail" || tile.id === "github" || tile.id === "drive";
                 const closeTargetId = `close-corner:${tile.id}`;
@@ -1428,7 +1448,7 @@ function SpatialGestureHudActive({
                 return (
                   <div
                     key={tile.id}
-                    className={`liquid-glass edge-light pointer-events-auto absolute ${slotClass} w-[280px] max-h-[42%] overflow-y-auto rounded-[24px] border p-3.5 shadow-[0_24px_60px_rgba(0,0,0,0.48)] backdrop-blur-2xl transition-all duration-200 ${
+                    className={`liquid-glass edge-light pointer-events-auto absolute ${slotClass} w-[272px] overflow-y-auto rounded-[24px] border p-3.5 shadow-[0_24px_60px_rgba(0,0,0,0.48)] backdrop-blur-2xl transition-all duration-200 ${
                     isCloseBlinkTarget
                       ? "border-red-400 ring-2 ring-red-400 shadow-[0_0_38px_rgba(248,113,113,0.75)] animate-pulse"
                       : isLightCard
@@ -1654,14 +1674,14 @@ function SpatialGestureHudActive({
 
         {/* Left & Right Curved Icon Rails (always on top z-30 — sub-menus open cleanly BESIDE them, never on top!) */}
         <>
-            {/* Left Curved Icon Rail (~20% closer to center for effortless low-travel hand pointing) */}
+            {/* Left Curved Icon Rail: strictly 58px icon width (hover label is absolute & pointer-events-none so it NEVER inflates rail width or overlaps sub-menus!) */}
             <div
-              className={`absolute top-1/2 z-30 flex -translate-y-1/2 flex-col gap-4 transition-all duration-300 ${
+              className={`absolute top-1/2 z-30 flex -translate-y-1/2 flex-col transition-all duration-300 ${
                 zoomingTile
-                  ? "left-[18%] opacity-20"
+                  ? "left-[15%] gap-3.5 opacity-20"
                   : hasDockedWindows
-                    ? "left-4 scale-[0.84] opacity-95 hover:opacity-100"
-                    : "left-[18%] opacity-100"
+                    ? "left-5 gap-2.5 opacity-100"
+                    : "left-[15%] gap-3.5 opacity-100"
               }`}
             >
               {leftTiles.map((tile, idx) => {
@@ -1678,12 +1698,12 @@ function SpatialGestureHudActive({
                     type="button"
                     onClick={() => void triggerTile(tile)}
                     style={{
-                      transform: `translateX(${offsetX}px) scale(${isFlash ? 1.22 : isTourFocus ? 1.18 : isHover ? 1.15 : 1})`,
+                      transform: `translateX(${offsetX}px) scale(${isFlash ? 1.16 : isTourFocus ? 1.12 : isHover ? 1.1 : 1})`,
                     }}
-                    className="group relative flex items-center gap-3 transition-transform duration-200 focus:outline-none"
+                    className="group relative flex size-[58px] items-center justify-center transition-transform duration-200 focus:outline-none"
                   >
                     <div
-                      className={`liquid-glass edge-light relative flex size-[62px] items-center justify-center overflow-hidden rounded-[20px] bg-white/[0.14] text-white shadow-[0_14px_34px_rgba(0,0,0,0.42),inset_0_1px_1px_rgba(255,255,255,0.55)] ring-1 backdrop-blur-2xl transition-all duration-200 ${
+                      className={`liquid-glass edge-light relative flex size-[58px] items-center justify-center overflow-hidden rounded-[18px] bg-white/[0.14] text-white shadow-[0_14px_34px_rgba(0,0,0,0.42),inset_0_1px_1px_rgba(255,255,255,0.55)] ring-1 backdrop-blur-2xl transition-all duration-200 ${
                         isFlash
                           ? "ring-2 ring-emerald-400 shadow-[0_0_28px_rgba(52,211,153,0.75)]"
                           : isTourFocus
@@ -1716,26 +1736,28 @@ function SpatialGestureHudActive({
                         </span>
                       ) : null}
                     </div>
-                    <span
-                      className={`liquid-glass edge-light rounded-xl px-2.5 py-1 text-[12px] font-medium text-white backdrop-blur-xl transition-opacity duration-150 ${
-                        isHover || isTourFocus ? "opacity-100" : "opacity-0 group-hover:opacity-100"
-                      }`}
-                    >
-                      {tile.label}
-                    </span>
+                    {!hasDockedWindows ? (
+                      <span
+                        className={`liquid-glass edge-light pointer-events-none absolute left-full ml-3 whitespace-nowrap rounded-xl px-2.5 py-1 text-[12px] font-medium text-white backdrop-blur-xl transition-opacity duration-150 ${
+                          isHover || isTourFocus ? "opacity-100" : "opacity-0 group-hover:opacity-100"
+                        }`}
+                      >
+                        {tile.label}
+                      </span>
+                    ) : null}
                   </button>
                 );
               })}
             </div>
 
-            {/* Right Curved Icon Rail */}
+            {/* Right Curved Icon Rail: strictly 58px icon width, always safely inset inside screen */}
             <div
-              className={`absolute top-1/2 z-30 flex -translate-y-1/2 flex-col items-end gap-4 transition-all duration-300 ${
+              className={`absolute top-1/2 z-30 flex -translate-y-1/2 flex-col items-end transition-all duration-300 ${
                 zoomingTile
-                  ? "right-[18%] opacity-20"
+                  ? "right-[15%] gap-3.5 opacity-20"
                   : hasDockedWindows
-                    ? "right-4 scale-[0.84] opacity-95 hover:opacity-100"
-                    : "right-[18%] opacity-100"
+                    ? "right-5 gap-2.5 opacity-100"
+                    : "right-[15%] gap-3.5 opacity-100"
               }`}
             >
               {rightTiles.map((tile, idx) => {
@@ -1752,12 +1774,12 @@ function SpatialGestureHudActive({
                     type="button"
                     onClick={() => void triggerTile(tile)}
                     style={{
-                      transform: `translateX(${offsetX}px) scale(${isFlash ? 1.22 : isTourFocus ? 1.18 : isHover ? 1.15 : 1})`,
+                      transform: `translateX(${offsetX}px) scale(${isFlash ? 1.16 : isTourFocus ? 1.12 : isHover ? 1.1 : 1})`,
                     }}
-                    className="group relative flex flex-row-reverse items-center gap-3 transition-transform duration-200 focus:outline-none"
+                    className="group relative flex size-[58px] items-center justify-center transition-transform duration-200 focus:outline-none"
                   >
                     <div
-                      className={`liquid-glass edge-light relative flex size-[62px] items-center justify-center overflow-hidden rounded-[20px] bg-white/[0.14] text-white shadow-[0_14px_34px_rgba(0,0,0,0.42),inset_0_1px_1px_rgba(255,255,255,0.55)] ring-1 backdrop-blur-2xl transition-all duration-200 ${
+                      className={`liquid-glass edge-light relative flex size-[58px] items-center justify-center overflow-hidden rounded-[18px] bg-white/[0.14] text-white shadow-[0_14px_34px_rgba(0,0,0,0.42),inset_0_1px_1px_rgba(255,255,255,0.55)] ring-1 backdrop-blur-2xl transition-all duration-200 ${
                         isFlash
                           ? "ring-2 ring-emerald-400 shadow-[0_0_28px_rgba(52,211,153,0.75)]"
                           : isTourFocus
@@ -1790,13 +1812,15 @@ function SpatialGestureHudActive({
                         </span>
                       ) : null}
                     </div>
-                    <span
-                      className={`liquid-glass edge-light rounded-xl px-2.5 py-1 text-[12px] font-medium text-white backdrop-blur-xl transition-opacity duration-150 ${
-                        isHover || isTourFocus ? "opacity-100" : "opacity-0 group-hover:opacity-100"
-                      }`}
-                    >
-                      {tile.label}
-                    </span>
+                    {!hasDockedWindows ? (
+                      <span
+                        className={`liquid-glass edge-light pointer-events-none absolute right-full mr-3 whitespace-nowrap rounded-xl px-2.5 py-1 text-[12px] font-medium text-white backdrop-blur-xl transition-opacity duration-150 ${
+                          isHover || isTourFocus ? "opacity-100" : "opacity-0 group-hover:opacity-100"
+                        }`}
+                      >
+                        {tile.label}
+                      </span>
+                    ) : null}
                   </button>
                 );
               })}

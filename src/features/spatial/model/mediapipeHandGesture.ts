@@ -561,8 +561,15 @@ export function isClosedFistPose(lm: readonly NormalizedLandmark[]): boolean {
     const pip = lm[pipIdx]!;
     const mcp = lm[mcpIdx]!;
     const cosF = jointStraightness(mcp, pip, tip);
-    const tipNearPalm = dist2D(wrist, tip) <= dist2D(wrist, pip) * 1.05;
-    if (tipNearPalm || cosF < 0.25) tightCount++;
+    const dTip = dist2D(wrist, tip);
+    const dPip = dist2D(wrist, pip);
+    const dMcp = dist2D(wrist, mcp);
+    // A finger is clenched in a fist ONLY if its tip is actually folded down close to the
+    // palm/knuckle (`dTip <= dMcp * 1.15`). A real human 2-finger "O" pinch bends the index
+    // PIP joint (`cosF < 0.25`) while reaching OUT past the knuckle (`dTip > dMcp * 1.18`),
+    // so checking `dTip <= dMcp * 1.15` prevents a real pinch from EVER being killed as a fist!
+    const foldedIntoPalm = dTip <= dMcp * 1.15 && (dTip <= dPip * 1.05 || cosF < 0.25);
+    if (foldedIntoPalm) tightCount++;
   }
   return tightCount === 4;
 }
@@ -656,9 +663,9 @@ export function classifyHandGesture(
 /*  Stateful Air-Cursor, Pinch Hysteresis, Gesture Debounce & Dwell Tracker   */
 /* -------------------------------------------------------------------------- */
 
-const PINCH_ENTER_RATIO = 0.42;
-const PINCH_EXIT_RATIO = 0.58;
-const PINCH_PRELOCK_RATIO = 0.52;
+const PINCH_ENTER_RATIO = 0.48;
+const PINCH_EXIT_RATIO = 0.66;
+const PINCH_PRELOCK_RATIO = 0.56;
 const CURSOR_DEADZONE = 0.0075;
 const MISSING_HAND_GRACE_MS = 220;
 const GESTURE_VOTE_WINDOW = 5;
@@ -769,12 +776,17 @@ export class SpatialHandSession {
 
     this.lastSeenAt = nowMs;
     const indexTip = landmarks[8]!;
-    // Expand [0.15..0.85] -> [0..1] so gentle wrist motion reaches both inner icon arcs comfortably!
-    const mirroredX = 1 - indexTip.x;
-    const expand = (v: number) => Math.max(0, Math.min(1, (v - 0.15) / 0.7));
-    const rawTip: Point2D = { x: expand(mirroredX), y: expand(indexTip.y) };
-
+    const thumbTip = landmarks[4]!;
     const pinchRatio = computePinchRatio(landmarks);
+    // While actively pinching (or closing into a pinch), track the thumb-index midpoint so
+    // curling the index finger downward toward the thumb never jerks the cursor off the icon!
+    const trackX = this.pinching ? (indexTip.x + thumbTip.x) * 0.5 : indexTip.x;
+    const trackY = this.pinching ? (indexTip.y + thumbTip.y) * 0.5 : indexTip.y;
+    // Expand [0.15..0.85] -> [0..1] so gentle wrist motion reaches both inner icon arcs comfortably!
+    const mirroredX = 1 - trackX;
+    const expand = (v: number) => Math.max(0, Math.min(1, (v - 0.15) / 0.7));
+    const rawTip: Point2D = { x: expand(mirroredX), y: expand(trackY) };
+
     const filtered = this.smoother.filter(rawTip, nowMs);
 
     // Micro-deadzone + Pre-Pinch stabilization:

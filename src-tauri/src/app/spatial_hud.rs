@@ -258,19 +258,39 @@ pub(crate) fn spatial_hud_watch_external_app(
 
         #[cfg(target_os = "macos")]
         {
-            let watched_app = if kind == "app" && !target.trim().is_empty() {
+            let mut watched_app = if kind == "app" && !target.trim().is_empty() {
                 target.trim().to_string()
             } else {
-                osascript_stdout(
-                    r#"tell application "System Events" to get name of first application process whose frontmost is true"#,
-                )
-                .unwrap_or_default()
+                String::new()
             };
+            if watched_app.is_empty() {
+                for _ in 0..4 {
+                    let front = osascript_stdout(
+                        r#"tell application "System Events" to get name of first application process whose frontmost is true"#,
+                    )
+                    .unwrap_or_default();
+                    if !front.is_empty()
+                        && !front.eq_ignore_ascii_case("Watchman")
+                        && !front.eq_ignore_ascii_case("Finder")
+                    {
+                        watched_app = front;
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_millis(800));
+                    if EXTERNAL_WATCH_GEN.load(Ordering::SeqCst) != my_gen {
+                        return;
+                    }
+                }
+            }
 
             if watched_app.is_empty()
                 || watched_app.eq_ignore_ascii_case("Watchman")
                 || watched_app.eq_ignore_ascii_case("Finder")
             {
+                crate::app_log::line(
+                    "spatial.external_watch_skip",
+                    &format!("kind={kind} target={target} frontmost={watched_app}"),
+                );
                 return;
             }
 
@@ -286,6 +306,14 @@ pub(crate) fn spatial_hud_watch_external_app(
                 .and_then(|h| macos_browser_has_url_host(&watched_app, h))
                 .unwrap_or(false);
             let mut closed_streak: u8 = 0;
+
+            crate::app_log::line(
+                "spatial.external_watch_start",
+                &format!(
+                    "kind={kind} app={watched_app} host={} saw_open={saw_open} saw_tab={saw_host_tab}",
+                    target_host.as_deref().unwrap_or("none")
+                ),
+            );
 
             // Watch up to 15 minutes (600 ticks × 1.5 s)
             for _ in 0..600 {
@@ -327,6 +355,10 @@ pub(crate) fn spatial_hud_watch_external_app(
                     if EXTERNAL_WATCH_GEN.load(Ordering::SeqCst) != my_gen {
                         return;
                     }
+                    crate::app_log::line(
+                        "spatial.external_watch_reopen",
+                        &format!("app={watched_app} app_closed={app_closed} host_tab_closed={host_tab_closed}"),
+                    );
                     let app_reopen = app_bg.clone();
                     let _ = app_bg.run_on_main_thread(move || {
                         if app_reopen.get_webview_window(LABEL).is_none()

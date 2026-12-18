@@ -133,6 +133,19 @@ describe("Module 2 — MediaPipe Hand Landmarker & Spatial Gesture Engine", () =
       classifyHandGesture(makeHand({ indexUp: true, middleUp: true, ringUp: true }), false),
     ).toBe("Three_Fingers");
     expect(classifyHandGesture(makeHand({ indexUp: true, thumbMode: "pinch" }), true)).toBe("Pinch");
+
+    // Real human "O" pinch: middle/ring/pinky curled, index bent at PIP toward thumb tip OUT in front
+    // of the MCP knuckle (dTip > dMcp * 1.15). MUST detect as Pinch, NEVER killed as Closed_Fist!
+    const curvedHumanPinch = makeHand({ thumbMode: "tucked" });
+    curvedHumanPinch[6] = { x: 0.42, y: 0.50, z: 0, visibility: 1 };
+    curvedHumanPinch[7] = { x: 0.40, y: 0.52, z: 0, visibility: 1 };
+    curvedHumanPinch[8] = { x: 0.41, y: 0.55, z: 0, visibility: 1 };
+    curvedHumanPinch[3] = { x: 0.42, y: 0.60, z: 0, visibility: 1 };
+    curvedHumanPinch[4] = { x: 0.42, y: 0.56, z: 0, visibility: 1 };
+    const pinchSession = new SpatialHandSession(200, 1200, 300);
+    const pinchFrame = pinchSession.update(curvedHumanPinch, 100);
+    expect(pinchFrame.pinching).toBe(true);
+    expect(pinchFrame.gesture).toBe("Pinch");
   });
 
   it("computes normalized pinch ratio, fires a single rising-edge air-pinch click, and debounces held gestures", () => {

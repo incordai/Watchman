@@ -9,8 +9,8 @@ import { listen } from "@tauri-apps/api/event";
 import { installNativeContextMenuGuard } from "../../shared/lib/nativeContextMenu";
 import { SpatialGestureHud } from "./ui/SpatialGestureHud";
 import {
-  closeSpatialHud,
   openSpatialHud,
+  syncSpatialHudClosedFromOverlay,
   tryHandleSpatialHudVoice,
 } from "./model/spatialHudCatalog";
 import { startSpatialHudVoiceMic } from "./model/spatialHudVoiceMic";
@@ -33,7 +33,10 @@ openSpatialHud(null);
 const stopHudVoiceMic = startSpatialHudVoiceMic();
 window.addEventListener("beforeunload", () => {
   stopHudVoiceMic();
-  closeSpatialHud();
+  // Do NOT call `invoke("spatial_hud_close")` here: destroying the overlay for an external app
+  // launch (`spatial_hud_watch_external_app`) triggers `beforeunload`, and calling `spatial_hud_close`
+  // would cancel the Rust external-app watcher so Air Menu would never reopen when the app closes!
+  syncSpatialHudClosedFromOverlay();
 });
 
 // Receive voice commands & tour triggers forwarded from Watchman's main window.
