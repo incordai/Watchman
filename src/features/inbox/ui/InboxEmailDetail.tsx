@@ -34,7 +34,13 @@ export function EmailAddressCounts({ items }: { items: readonly InboxItem[] }) {
  * plain text only (React escapes it; `whitespace-pre-wrap` keeps its lines): never HTML or Markdown, and no link in it is made
  * clickable or opened. Used by `InboxView.tsx` for an item whose provider is "email" (`agentMailInbox.ts`).
  */
-export function InboxEmailDetail({ item }: { item: InboxItem }) {
+export function InboxEmailDetail({
+  item,
+  onDraftReply,
+}: {
+  item: InboxItem;
+  onDraftReply?: (draft: { to: string; subject: string; body: string }) => void;
+}) {
   const [opened, setOpened] = useState<OpenedEmail | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -67,6 +73,22 @@ export function InboxEmailDetail({ item }: { item: InboxItem }) {
           </p>
           <p className="mt-0.5 text-[11.5px] text-content/40">{item.teamName}</p>
         </div>
+        {onDraftReply && sender ? (
+          <button
+            type="button"
+            onClick={() => {
+              const subj = opened?.subject || item.title;
+              onDraftReply({
+                to: sender,
+                subject: /^re:/i.test(subj) ? subj : `Re: ${subj}`,
+                body: "",
+              });
+            }}
+            className="shrink-0 rounded-md border border-accent/35 bg-accent/15 px-2.5 py-1 text-[11.5px] font-medium text-accent hover:bg-accent/25"
+          >
+            Draft Reply
+          </button>
+        ) : null}
       </div>
       <p className="mt-3 text-[11.5px] text-amber-400/90">Written by the sender: links in it are not opened, and it is shown as plain text.</p>
       {error ? (

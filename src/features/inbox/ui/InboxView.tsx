@@ -48,6 +48,15 @@ import {
 import { InboxConnectMenu } from "./InboxConnectMenu";
 import { InboxProviderMark } from "./InboxProviderMark";
 import { EmailAddressCounts, InboxEmailDetail } from "./InboxEmailDetail";
+import {
+  EmailComposePane,
+  EmailDraftsOrSentList,
+  EmailFolderTabs,
+  UnifiedEmailDetailPane,
+  useEmailMailbox,
+  type EmailMailboxFolder,
+} from "./InboxEmailMailbox";
+import type { UnifiedEmailItem } from "../../chat/model/inagentClient";
 import { InboxSourceTabs } from "./InboxSourceTabs";
 import { ProjectLogoIcon } from "../../projects/ui/ProjectLogoIcon";
 import { ProjectMascot } from "../../projects/ui/ProjectMascot";
@@ -471,6 +480,12 @@ export function InboxView({
       jiraHiddenProjectIds,
     ],
   );
+
+  const [emailFolder, setEmailFolder] = useState<EmailMailboxFolder>("incoming");
+  const [emailAccountFilter, setEmailAccountFilter] = useState<string | null>(null);
+  const [selectedUnifiedEmail, setSelectedUnifiedEmail] = useState<UnifiedEmailItem | null>(null);
+  const [emailComposeInit, setEmailComposeInit] = useState<{ to: string; subject: string; body: string } | null>(null);
+  const emailMailbox = useEmailMailbox(source === "email");
 
   const resize = useDragResize({
     min: MIN_WIDTH,
@@ -973,11 +988,57 @@ export function InboxView({
           {readStatusError}
         </p>
       ) : null}
+      {source === "email" ? (
+        <EmailFolderTabs
+          folder={emailFolder}
+          onChange={(next) => {
+            setEmailFolder(next);
+            setEmailComposeInit(null);
+            if (next === "incoming") setSelectedUnifiedEmail(null);
+          }}
+          incomingCount={visibleItems.length + (emailMailbox.mailbox?.incoming.length ?? 0)}
+          draftsCount={emailMailbox.mailbox?.drafts.length ?? 0}
+          sentCount={emailMailbox.mailbox?.sent.length ?? 0}
+          accounts={emailMailbox.mailbox?.access?.accounts ?? []}
+          selectedAccount={emailAccountFilter}
+          onSelectAccount={setEmailAccountFilter}
+          onRefresh={() => {
+            setRefresh((v) => v + 1);
+            void emailMailbox.refresh();
+          }}
+          refreshing={loading || emailMailbox.loading}
+          onOpenCompose={() => {
+            setSelectedUnifiedEmail(null);
+            setEmailComposeInit({ to: "", subject: "", body: "" });
+            split.showDetail();
+          }}
+        />
+      ) : null}
       <div
         ref={setListScrollRef}
         className="min-h-0 flex-1 overflow-y-auto overscroll-none"
       >
-        {noSourcesConnected ? (
+        {source === "email" && (emailFolder === "drafts" || emailFolder === "sent") ? (
+          <EmailDraftsOrSentList
+            folder={emailFolder}
+            items={(emailFolder === "drafts"
+              ? emailMailbox.mailbox?.drafts ?? []
+              : emailMailbox.mailbox?.sent ?? []
+            ).filter(
+              (m) =>
+                !emailAccountFilter ||
+                m.account.toLowerCase().includes(emailAccountFilter.toLowerCase()) ||
+                m.from.toLowerCase().includes(emailAccountFilter.toLowerCase()),
+            )}
+            selectedId={selectedUnifiedEmail?.id ?? null}
+            loading={emailMailbox.loading}
+            onSelect={(m) => {
+              setEmailComposeInit(null);
+              setSelectedUnifiedEmail(m);
+              split.showDetail();
+            }}
+          />
+        ) : noSourcesConnected ? (
           <p className="px-3 py-3 text-[12px] text-content/50">
             Add a connection to start using the Inbox.
           </p>
@@ -1138,21 +1199,46 @@ export function InboxView({
         {list}
         <div className="relative flex min-h-0 min-w-0 flex-1">
           <div className="min-h-0 min-w-0 flex-1">
-            <InboxDetailBody
-              item={selected}
-              cwd={cwd}
-              projects={projectOptions}
-              revision={refresh}
-              relatedSessions={
-                selected ? relatedSessionsForInboxItem(selected, sessions) : []
-              }
-              onDiscuss={() => setDiscussionOpen(true)}
-              onStart={onStart}
-              repairSessions={repairSessions}
-              onRepairChecks={onRepairChecks}
-              onOpenSession={onOpenSession}
-              onItemChange={updateInboxItem}
-            />
+            {source === "email" && emailComposeInit ? (
+              <EmailComposePane
+                initialTo={emailComposeInit.to}
+                initialSubject={emailComposeInit.subject}
+                initialBody={emailComposeInit.body}
+                onClose={() => setEmailComposeInit(null)}
+                onCreated={() => {
+                  void emailMailbox.refresh();
+                }}
+              />
+            ) : source === "email" && selectedUnifiedEmail ? (
+              <UnifiedEmailDetailPane
+                item={selectedUnifiedEmail}
+                onMutated={() => {
+                  setSelectedUnifiedEmail(null);
+                  void emailMailbox.refresh();
+                }}
+              />
+            ) : (
+              <InboxDetailBody
+                item={selected}
+                cwd={cwd}
+                projects={projectOptions}
+                revision={refresh}
+                relatedSessions={
+                  selected ? relatedSessionsForInboxItem(selected, sessions) : []
+                }
+                onDiscuss={() => setDiscussionOpen(true)}
+                onStart={onStart}
+                repairSessions={repairSessions}
+                onRepairChecks={onRepairChecks}
+                onOpenSession={onOpenSession}
+                onItemChange={updateInboxItem}
+                onDraftEmailReply={(draft) => {
+                  setSelectedUnifiedEmail(null);
+                  setEmailComposeInit(draft);
+                  split.showDetail();
+                }}
+              />
+            )}
           </div>
           {discussionOpen && selected ? (
             <InboxDiscussionPanel
@@ -1212,6 +1298,7 @@ export function LinkedWorkItemPanel({
   );
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(cachedItem == null);
+
   const resize = useDragResize({
     min: LINKED_PANEL_MIN_WIDTH,
     max: () =>
@@ -1352,6 +1439,7 @@ function InboxDetailBody({
   onRepairChecks,
   onOpenSession,
   onItemChange,
+  onDraftEmailReply,
 }: {
   item: InboxItem | null;
   cwd: string;
@@ -1364,6 +1452,7 @@ function InboxDetailBody({
   onRepairChecks?: CiRepairProps["onRepairChecks"];
   onOpenSession?: (sessionId: string) => void | Promise<void>;
   onItemChange?: (item: InboxItem) => void;
+  onDraftEmailReply?: (draft: { to: string; subject: string; body: string }) => void;
 }) {
   if (!item) {
     return (
@@ -1375,7 +1464,7 @@ function InboxDetailBody({
   }
   // An email is shown as plain text only: no comments, no Markdown, no discussion that would put its words in a prompt.
   if (item.provider === "email") {
-    return <InboxEmailDetail key={inboxItemKey(item)} item={item} />;
+    return <InboxEmailDetail key={inboxItemKey(item)} item={item} onDraftReply={onDraftEmailReply} />;
   }
   return (
     <InboxDetail

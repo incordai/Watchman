@@ -47,6 +47,7 @@ import {
   type ObserveRunReport,
 } from "../model/dnaEngine";
 import { AiDnaPanel } from "./AiDnaPanel";
+import { AgentOutreachDnaPanel } from "./AgentOutreachDnaPanel";
 import { DnaHelix } from "./DnaHelix";
 import { DnaPrivacyPanel } from "./DnaPrivacyPanel";
 import { DnaTablesSection } from "./DnaTablesSection";
@@ -385,39 +386,81 @@ function UserDna() {
 function AgentDna() {
   const { agents } = useSpaces();
   const [chosen, setChosen] = useState<string | null>(null);
+  const [subTab, setSubTab] = useState<"playbook" | "outreach">("playbook");
   const pickerId = useId();
   const agent = agents.find((item) => item.id === chosen) ?? agents[0] ?? null;
   return (
-    <div className="flex min-w-0 flex-col gap-6">
-      {agent ? (
-        <div className="flex min-w-0 flex-col gap-4">
-          <label htmlFor={pickerId} className="flex min-w-0 flex-wrap items-center gap-2 text-[12px] text-content/55">
-            Agent
-            <select
-              id={pickerId}
-              data-dna-agent-picker
-              value={agent.id}
-              onChange={(event) => setChosen(event.target.value)}
-              className="min-w-0 max-w-full rounded-md border border-content/15 bg-content/5 px-2 py-1 text-[13px] text-content"
-            >
-              {agents.map((item) => (
-                <option key={item.id} value={item.id}>
-                  {item.name}
-                </option>
-              ))}
-            </select>
-          </label>
-          {/* Keyed by the agent, so the chosen pair of one agent never carries over to the next. */}
-          <DnaView key={agent.id} sections={agentDna(agent)} whose={`${agent.name}'s DNA`} note={null} />
-        </div>
-      ) : (
-        <p data-dna-no-agents className="py-4 text-[13px] text-content/55">
-          You have no custom agents yet. Make one from the Agents list in the sidebar, and its playbook shows here above the shared behavioral playbook.
-        </p>
-      )}
-      <div className="border-t border-stroke pt-5">
-        <AiDnaPanel />
+    <div className="flex min-w-0 flex-col gap-5">
+      <div
+        role="tablist"
+        aria-label="Agent DNA views"
+        className="inline-flex items-center gap-0.5 self-start rounded-lg border border-content/10 bg-content/[0.02] p-0.5 text-[11.5px]"
+      >
+        <button
+          type="button"
+          role="tab"
+          aria-selected={subTab === "playbook"}
+          data-agent-dna-subtab="playbook"
+          onClick={() => setSubTab("playbook")}
+          className={`rounded-[6px] px-2.5 py-1 transition-colors ${
+            subTab === "playbook"
+              ? "bg-selection font-medium text-content"
+              : "text-content/55 hover:bg-content/5 hover:text-content"
+          }`}
+        >
+          Playbook &amp; Helix
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={subTab === "outreach"}
+          data-agent-dna-subtab="outreach"
+          onClick={() => setSubTab("outreach")}
+          className={`rounded-[6px] px-2.5 py-1 transition-colors ${
+            subTab === "outreach"
+              ? "bg-selection font-medium text-content"
+              : "text-content/55 hover:bg-content/5 hover:text-content"
+          }`}
+        >
+          Outreach &amp; Leads DNA
+        </button>
       </div>
+
+      {subTab === "outreach" ? (
+        <AgentOutreachDnaPanel />
+      ) : (
+        <div className="flex min-w-0 flex-col gap-6">
+          {agent ? (
+            <div className="flex min-w-0 flex-col gap-4">
+              <label htmlFor={pickerId} className="flex min-w-0 flex-wrap items-center gap-2 text-[12px] text-content/55">
+                Agent
+                <select
+                  id={pickerId}
+                  data-dna-agent-picker
+                  value={agent.id}
+                  onChange={(event) => setChosen(event.target.value)}
+                  className="min-w-0 max-w-full rounded-md border border-content/15 bg-content/5 px-2 py-1 text-[13px] text-content"
+                >
+                  {agents.map((item) => (
+                    <option key={item.id} value={item.id}>
+                      {item.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              {/* Keyed by the agent, so the chosen pair of one agent never carries over to the next. */}
+              <DnaView key={agent.id} sections={agentDna(agent)} whose={`${agent.name}'s DNA`} note={null} />
+            </div>
+          ) : (
+            <p data-dna-no-agents className="py-4 text-[13px] text-content/55">
+              You have no custom agents yet. Make one from the Agents list in the sidebar, and its playbook shows here above the shared behavioral playbook.
+            </p>
+          )}
+          <div className="border-t border-stroke pt-5">
+            <AiDnaPanel />
+          </div>
+        </div>
+      )}
     </div>
   );
 }

@@ -131,10 +131,63 @@ fn inject_watchman_connector_env(
     };
     let mut github_set = false;
     let mut email_set = false;
+    let mut resend_set = false;
     let mut x_set = false;
     let mut discord_set = false;
     for rec in records {
         match (rec.kind.as_str(), rec.auth.as_str()) {
+            ("agent_mail", "resend") if !resend_set => {
+                if let Ok(key) = crate::connectors::secret(&rec.id, "RESEND_API_KEY") {
+                    if !key.trim().is_empty() {
+                        cmd.env("INAGENT_RESEND_API_KEY", key.trim());
+                        let domain = rec
+                            .config
+                            .get("domain")
+                            .and_then(|v| v.as_str())
+                            .map(str::trim)
+                            .unwrap_or("");
+                        if !domain.is_empty() {
+                            cmd.env("INAGENT_RESEND_DOMAIN", domain);
+                        }
+                        let mut addresses: Vec<String> = Vec::new();
+                        if let Some(arr) = rec.config.get("addresses").and_then(|v| v.as_array()) {
+                            for entry in arr {
+                                if let Some(addr) = entry
+                                    .get("address")
+                                    .and_then(|v| v.as_str())
+                                    .map(str::trim)
+                                    .filter(|s| s.contains('@'))
+                                {
+                                    addresses.push(addr.to_ascii_lowercase());
+                                }
+                            }
+                        }
+                        if !addresses.is_empty() {
+                            cmd.env("INAGENT_RESEND_FROM", &addresses[0]);
+                            cmd.env("INAGENT_RESEND_ADDRESSES", addresses.join(","));
+                        } else if let Some(acc) = rec
+                            .config
+                            .get("account_email")
+                            .and_then(|v| v.as_str())
+                            .map(str::trim)
+                            .filter(|s| s.contains('@'))
+                        {
+                            cmd.env("INAGENT_RESEND_FROM", acc);
+                        }
+                        if let Some(base) = crate::memory_engine::settings()
+                            .setup_sources
+                            .get("services")
+                            .and_then(|s| s.get("resend"))
+                            .and_then(|v| v.as_str())
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty())
+                        {
+                            cmd.env("INAGENT_RESEND_API_BASE", base);
+                        }
+                        resend_set = true;
+                    }
+                }
+            }
             ("github", "token") if !github_set => {
                 if let Ok(tok) = crate::connectors::secret(&rec.id, "GITHUB_TOKEN") {
                     if !tok.trim().is_empty() {
@@ -290,8 +343,22 @@ fn has_watchman_email_credentials(app: &AppHandle) -> bool {
     })
 }
 
+fn has_watchman_resend_credentials(app: &AppHandle) -> bool {
+    let Ok(records) = crate::connectors::all(app) else {
+        return false;
+    };
+    records.iter().any(|rec| {
+        rec.kind == "agent_mail"
+            && rec.auth == "resend"
+            && crate::connectors::secret(&rec.id, "RESEND_API_KEY")
+                .is_ok_and(|k| !k.trim().is_empty())
+    })
+}
+
 fn running_inagent_missing_imap(app: &AppHandle) -> bool {
-    if !has_watchman_email_credentials(app) {
+    let want_imap = has_watchman_email_credentials(app);
+    let want_resend = has_watchman_resend_credentials(app);
+    if !want_imap && !want_resend {
         return false;
     }
     let url = format!("{DEFAULT_ORIGIN}/v1/personal/connectors/live/status");
@@ -304,9 +371,17 @@ fn running_inagent_missing_imap(app: &AppHandle) -> bool {
     let Ok(val) = serde_json::from_str::<serde_json::Value>(&body) else {
         return false;
     };
-    val.pointer("/connectors/gmail/imap_ready")
-        .and_then(|v| v.as_bool())
-        == Some(false)
+    let missing_imap = want_imap
+        && val
+            .pointer("/connectors/gmail/imap_ready")
+            .and_then(|v| v.as_bool())
+            == Some(false);
+    let missing_resend = want_resend
+        && val
+            .pointer("/connectors/resend/configured")
+            .and_then(|v| v.as_bool())
+            == Some(false);
+    missing_imap || missing_resend
 }
 
 fn stop_unmanaged_inagent() {

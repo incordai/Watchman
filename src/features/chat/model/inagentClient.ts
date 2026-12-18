@@ -1241,6 +1241,10 @@ export interface ScheduledSocialPost {
   approved: boolean;
   activity_id?: string | null;
   note?: string | null;
+  title?: string | null;
+  media_url?: string | null;
+  timezone?: string | null;
+  slot_reason?: string | null;
 }
 
 export interface ScheduleSocialPostRequest {
@@ -1251,6 +1255,20 @@ export interface ScheduleSocialPostRequest {
   target_community?: string;
   reply_to_id?: string;
   approved?: boolean;
+  title?: string;
+  media_url?: string;
+  timezone?: string;
+  slot_reason?: string;
+}
+
+export interface BestTimeSlot {
+  platform: string;
+  scheduled_at_unix: number;
+  local_date: string;
+  local_time: string;
+  weekday: string;
+  score: number;
+  reason: string;
 }
 
 export interface SocialPlatformOpportunity {
@@ -1469,6 +1487,49 @@ export async function scheduleSocialPost(
   };
 }
 
+/** `PUT /v1/personal/social/schedule/{id}` — edit/reschedule a pending scheduled post. */
+export async function updateScheduledSocialPost(
+  id: string,
+  patch: {
+    body?: string;
+    scheduled_at_unix?: number;
+    title?: string;
+    media_url?: string;
+    timezone?: string;
+    slot_reason?: string;
+  },
+  signal?: AbortSignal,
+): Promise<InagentResult<ScheduledSocialPost>> {
+  const res = await inagentHttp(
+    "PUT",
+    `/v1/personal/social/schedule/${encodeURIComponent(id)}`,
+    patch,
+    signal,
+  );
+  if (!res.ok) return res;
+  const obj = asRecord(res.data);
+  return { ok: true, status: res.status, source: "inagent", data: obj.post as ScheduledSocialPost };
+}
+
+/** `GET /v1/personal/social/best-times` — Postiz-style peak-view slots in user's local timezone. */
+export async function fetchSocialBestTimes(
+  platform: string,
+  utcOffsetMinutes: number,
+  days = 7,
+  signal?: AbortSignal,
+): Promise<InagentResult<BestTimeSlot[]>> {
+  const qs = `platform=${encodeURIComponent(platform)}&utc_offset_minutes=${encodeURIComponent(String(utcOffsetMinutes))}&days=${encodeURIComponent(String(days))}`;
+  const res = await inagentHttp("GET", `/v1/personal/social/best-times?${qs}`, undefined, signal);
+  if (!res.ok) return res;
+  const obj = asRecord(res.data);
+  return {
+    ok: true,
+    status: res.status,
+    source: "inagent",
+    data: Array.isArray(obj.slots) ? (obj.slots as BestTimeSlot[]) : [],
+  };
+}
+
 /** `DELETE /v1/personal/social/schedule/{id}` — cancel a scheduled post before it fires. */
 export async function cancelScheduledSocialPost(
   id: string,
@@ -1605,6 +1666,14 @@ export async function fetchConnectedAppsSummary(
 
 // ─── Email Access Audit, Inbrowse Full Surface & Multi-Channel Outreach ─────
 
+export interface EmailAccountSummary {
+  provider: string;
+  address: string;
+  can_read: boolean;
+  can_draft: boolean;
+  can_send: boolean;
+}
+
 export interface EmailAccessCheckResult {
   can_read: boolean;
   can_draft: boolean;
@@ -1613,7 +1682,114 @@ export interface EmailAccessCheckResult {
   account?: string | null;
   read_routes: string[];
   send_routes: string[];
+  accounts?: EmailAccountSummary[];
   next_step?: string | null;
+}
+
+export interface UnifiedEmailItem {
+  id: string;
+  folder: "incoming" | "draft" | "sent" | string;
+  provider: string;
+  account: string;
+  from: string;
+  to: string;
+  subject: string;
+  snippet: string;
+  body?: string | null;
+  timestamp_unix: number;
+  card_id?: number | null;
+  status?: string | null;
+  lead_id?: string | null;
+  attachments?: string[];
+}
+
+export interface EmailMailboxResponse {
+  access: EmailAccessCheckResult;
+  incoming: UnifiedEmailItem[];
+  drafts: UnifiedEmailItem[];
+  sent: UnifiedEmailItem[];
+  warnings: string[];
+}
+
+export interface OutreachAttachment {
+  kind: "post_link" | "video" | "doc" | "calendar_link" | string;
+  label: string;
+  url: string;
+}
+
+export interface OutreachProspectItem {
+  id: string;
+  name: string;
+  role?: string | null;
+  company?: string | null;
+  company_domain?: string | null;
+  website_url?: string | null;
+  email?: string | null;
+  email_confidence?: string | null;
+  linkedin_url?: string | null;
+  x_handle?: string | null;
+  github_url?: string | null;
+  source: string;
+  signal_reason: string;
+  fit_score: number;
+  preferred_channel: string;
+  status: string;
+  draft_subject?: string | null;
+  draft_body?: string | null;
+  card_id?: number | null;
+  created_at_unix: number;
+  updated_at_unix: number;
+  sent_at_unix?: number | null;
+  touch_count?: number;
+  next_eligible_at_unix?: number | null;
+  last_reply_at_unix?: number | null;
+  last_reply_text?: string | null;
+  last_reply_channel?: string | null;
+  timezone?: string | null;
+  meeting_requested?: boolean;
+  proposed_slots?: string[];
+  attached_assets?: OutreachAttachment[];
+  dna_synced?: boolean;
+}
+
+export interface OutreachDnaSnapshot {
+  generated_at_unix: number;
+  config: {
+    background_prospecting_enabled: boolean;
+    interval_secs: number;
+    offer_summary: string;
+    cta_url?: string | null;
+    auto_send: boolean;
+    linkedin_auto_send: boolean;
+    daily_cap_email: number;
+    daily_cap_x_dm: number;
+    daily_cap_linkedin_dm: number;
+    undo_window_secs: number;
+    min_cooldown_hours?: number;
+    max_touches?: number;
+    booking_link?: string | null;
+    owner_timezone?: string | null;
+    default_attachments?: OutreachAttachment[];
+  };
+  daily_counts: {
+    date_ymd: string;
+    email_sent: number;
+    x_dm_sent: number;
+    linkedin_dm_sent: number;
+  };
+  last_sweep_unix?: number | null;
+  last_reply_heartbeat_unix?: number | null;
+  email_access: EmailAccessCheckResult;
+  stats: {
+    total_leads: number;
+    sent_count: number;
+    pending_drafts: number;
+    replied_count: number;
+    meetings_drafted: number;
+    suppressed_count: number;
+  };
+  prospects: OutreachProspectItem[];
+  suppressed: string[];
 }
 
 export interface InbrowseCapabilitiesResult {
@@ -1833,6 +2009,66 @@ export async function suppressOutreachTarget(
   signal?: AbortSignal,
 ): Promise<InagentResult<Record<string, unknown>>> {
   const res = await inagentHttp("POST", "/v1/personal/outreach/suppress", { value }, signal);
+  if (!res.ok) return res;
+  return { ok: true, status: res.status, source: "inagent", data: asRecord(res.data) };
+}
+
+/** `GET /v1/personal/email/mailbox` — unified Incoming / Drafts / Sent email mailbox across Resend + Gmail + IMAP/SMTP. */
+export async function fetchEmailMailbox(
+  folder: "all" | "incoming" | "drafts" | "sent" = "all",
+  account?: string,
+  signal?: AbortSignal,
+): Promise<InagentResult<EmailMailboxResponse>> {
+  const qs = `folder=${encodeURIComponent(folder)}${account ? `&account=${encodeURIComponent(account)}` : ""}`;
+  const res = await inagentHttp("GET", `/v1/personal/email/mailbox?${qs}`, undefined, signal);
+  if (!res.ok) return res;
+  const obj = asRecord(res.data);
+  return {
+    ok: true,
+    status: res.status,
+    source: "inagent",
+    data: {
+      access: obj.access as EmailAccessCheckResult,
+      incoming: Array.isArray(obj.incoming) ? (obj.incoming as UnifiedEmailItem[]) : [],
+      drafts: Array.isArray(obj.drafts) ? (obj.drafts as UnifiedEmailItem[]) : [],
+      sent: Array.isArray(obj.sent) ? (obj.sent as UnifiedEmailItem[]) : [],
+      warnings: Array.isArray(obj.warnings) ? (obj.warnings as string[]) : [],
+    },
+  };
+}
+
+/** `POST /v1/personal/email/draft` — create an email draft or send via Resend/Gmail/SMTP (with optional booking link & video/post attachments). */
+export async function createEmailDraft(
+  req: {
+    to: string;
+    subject: string;
+    body: string;
+    provider?: string;
+    attachments?: string[];
+    include_booking_link?: boolean;
+    send_now?: boolean;
+  },
+  signal?: AbortSignal,
+): Promise<InagentResult<Record<string, unknown>>> {
+  const res = await inagentHttp("POST", "/v1/personal/email/draft", req, signal);
+  if (!res.ok) return res;
+  return { ok: true, status: res.status, source: "inagent", data: asRecord(res.data) };
+}
+
+/** `GET /v1/personal/outreach/dna` — structured Agent Outreach DNA snapshot (leads, touch history, replies, booking slots, anti-spam status). */
+export async function fetchOutreachDnaSnapshot(
+  signal?: AbortSignal,
+): Promise<InagentResult<OutreachDnaSnapshot>> {
+  const res = await inagentHttp("GET", "/v1/personal/outreach/dna", undefined, signal);
+  if (!res.ok) return res;
+  return { ok: true, status: res.status, source: "inagent", data: res.data as OutreachDnaSnapshot };
+}
+
+/** `POST /v1/personal/outreach/heartbeat` — poll Resend/email replies, update DNA, and auto-draft meeting slots + booking links. */
+export async function triggerOutreachHeartbeat(
+  signal?: AbortSignal,
+): Promise<InagentResult<Record<string, unknown>>> {
+  const res = await inagentHttp("POST", "/v1/personal/outreach/heartbeat", {}, signal);
   if (!res.ok) return res;
   return { ok: true, status: res.status, source: "inagent", data: asRecord(res.data) };
 }

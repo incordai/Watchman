@@ -29,6 +29,8 @@ import ArrowUp01Icon from "@hugeicons/core-free-icons/ArrowUp01Icon";
 import BotIcon from "@hugeicons/core-free-icons/BotIcon";
 import Brain02Icon from "@hugeicons/core-free-icons/Brain02Icon";
 import Building03Icon from "@hugeicons/core-free-icons/Building03Icon";
+import Calendar03Icon from "@hugeicons/core-free-icons/Calendar03Icon";
+import SentIcon from "@hugeicons/core-free-icons/SentIcon";
 import Dna01Icon from "@hugeicons/core-free-icons/Dna01Icon";
 import Mail01Icon from "@hugeicons/core-free-icons/Mail01Icon";
 import Database01Icon from "@hugeicons/core-free-icons/Database01Icon";
@@ -228,6 +230,8 @@ export const ArrowLeft = wrap(ArrowLeft01Icon, "ArrowLeft");
 export const ArrowUp = wrap(ArrowUp01Icon, "ArrowUp");
 export const Bot = wrap(BotIcon, "Bot");
 export const Building = wrap(Building03Icon, "Building");
+export const Calendar = wrap(Calendar03Icon, "Calendar");
+export const Send = wrap(SentIcon, "Send");
 export const Mail = wrap(Mail01Icon, "Mail");
 export const Database = wrap(Database01Icon, "Database");
 // The brand marks bare, like X's, with no circle or box drawn around them (the owner, 2026-11-27: "make every icon

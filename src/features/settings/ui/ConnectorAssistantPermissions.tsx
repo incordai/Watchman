@@ -23,6 +23,7 @@ export const LINKEDIN_REPLY_LOCK_REASON =
 
 export type AssistantConnectorId =
   | "whatsapp"
+  | "resend"
   | "gmail"
   | "email"
   | "x"
@@ -76,6 +77,7 @@ const CONNECTOR_ORDER: readonly {
   replyLockReason?: string;
 }[] = [
   { connector: "whatsapp", label: "WhatsApp", hint: "Chats & personal threads" },
+  { connector: "resend", label: "Resend", hint: "Inbound, drafts & outbound domain email" },
   { connector: "gmail", label: "Gmail", hint: "Google inbox & threads" },
   { connector: "email", label: "Email", hint: "IMAP & SMTP mailboxes" },
   { connector: "x", label: "X", hint: "Mentions, DMs & trends" },

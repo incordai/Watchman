@@ -7,12 +7,11 @@ import { useCallback, useEffect, useState } from "react";
 import { openLink } from "../../browser/model/openLink";
 import {
   ChartBreakoutSquare,
-  Clock,
   RefreshCw,
   Sparkles,
-  Trash2,
   X,
 } from "../../../shared/ui/icons";
+import { SocialScheduleCalendar } from "./SocialScheduleCalendar";
 import {
   cancelScheduledSocialPost,
   draftSocialAction,
@@ -97,13 +96,6 @@ export function SocialGrowthPanel({ onClose, onSyncComplete }: SocialGrowthPanel
   const [config, setConfig] = useState<XGrowthConfig | null>(null);
   const [xGrowth, setXGrowth] = useState<XGrowthSnapshot | null>(null);
   const [socialGrowth, setSocialGrowth] = useState<SocialGrowthSnapshot | null>(null);
-
-  // Schedule composer form state
-  const [schedPlatform, setSchedPlatform] = useState<"x" | "linkedin" | "reddit" | "youtube">("x");
-  const [schedBody, setSchedBody] = useState("");
-  const [schedCommunity, setSchedCommunity] = useState("");
-  const [schedOffsetHours, setSchedOffsetHours] = useState<number>(2);
-  const [scheduling, setScheduling] = useState(false);
 
   // Watch Rules & Handles form state
   const [nicheInput, setNicheInput] = useState("");
@@ -209,30 +201,34 @@ export function SocialGrowthPanel({ onClose, onSyncComplete }: SocialGrowthPanel
     [loadSnapshot],
   );
 
-  const handleCreateSchedule = useCallback(async () => {
-    const clean = schedBody.trim();
-    if (!clean) return;
-    setScheduling(true);
-    setError(null);
-    setNotice(null);
-    const scheduledAt = Math.floor(Date.now() / 1000) + Math.max(1, schedOffsetHours) * 3600;
-    const res = await scheduleSocialPost({
-      platform: schedPlatform,
-      body: clean,
-      scheduled_at_unix: scheduledAt,
-      ...(schedCommunity.trim() ? { target_community: schedCommunity.trim() } : {}),
-      approved: true,
-    });
-    setScheduling(false);
-    if (!res.ok) {
-      setError(res.error);
-      return;
-    }
-    setSchedBody("");
-    setSchedCommunity("");
-    setNotice(`Scheduled ${res.data.platform.toUpperCase()} post for ${formatScheduledTime(res.data.scheduled_at_unix)}.`);
-    void loadSnapshot();
-  }, [loadSnapshot, schedBody, schedCommunity, schedOffsetHours, schedPlatform]);
+  const handleScheduleFromCalendar = useCallback(
+    async (req: {
+      platform: string;
+      body: string;
+      scheduled_at_unix: number;
+      target_community?: string;
+      media_url?: string;
+      timezone?: string;
+      slot_reason?: string;
+    }): Promise<boolean> => {
+      setError(null);
+      setNotice(null);
+      const res = await scheduleSocialPost({
+        ...req,
+        approved: true,
+      });
+      if (!res.ok) {
+        setError(res.error);
+        return false;
+      }
+      setNotice(
+        `Scheduled ${res.data.platform.toUpperCase()} post for ${formatScheduledTime(res.data.scheduled_at_unix)}.`,
+      );
+      await loadSnapshot();
+      return true;
+    },
+    [loadSnapshot],
+  );
 
   const handleCancelScheduled = useCallback(
     async (id: string) => {
@@ -662,118 +658,13 @@ export function SocialGrowthPanel({ onClose, onSyncComplete }: SocialGrowthPanel
 
         {tab === "schedule" ? (
           <div className="space-y-3">
-            {/* Schedule New Post */}
-            <div className="space-y-2 rounded-md border border-stroke/70 bg-content/[0.02] p-2.5">
-              <div className="flex items-center justify-between">
-                <span className="flex items-center gap-1 text-[11px] font-semibold text-content/85">
-                  <Clock className="h-3.5 w-3.5 text-accent" aria-hidden="true" />
-                  <span>Schedule Post (Policy-Checked · 30s Undo)</span>
-                </span>
-                <button
-                  type="button"
-                  onClick={() => void handleFlushDue()}
-                  className="rounded border border-stroke px-2 py-0.5 text-[10px] text-content/70 hover:bg-content/10"
-                >
-                  Flush Due Now
-                </button>
-              </div>
-              <div className="flex flex-wrap items-center gap-2">
-                <select
-                  aria-label="Schedule platform"
-                  value={schedPlatform}
-                  onChange={(e) => setSchedPlatform(e.target.value as typeof schedPlatform)}
-                  className="rounded border border-stroke bg-surface px-2 py-1 text-[11px] text-content"
-                >
-                  <option value="x">X (Twitter)</option>
-                  <option value="linkedin">LinkedIn (Assisted)</option>
-                  <option value="reddit">Reddit</option>
-                  <option value="youtube">YouTube (Assisted)</option>
-                </select>
-                <select
-                  aria-label="Schedule delay"
-                  value={schedOffsetHours}
-                  onChange={(e) => setSchedOffsetHours(Number(e.target.value))}
-                  className="rounded border border-stroke bg-surface px-2 py-1 text-[11px] text-content"
-                >
-                  <option value={1}>In 1 hour</option>
-                  <option value={2}>In 2 hours</option>
-                  <option value={4}>In 4 hours</option>
-                  <option value={8}>In 8 hours</option>
-                  <option value={24}>Tomorrow (+24h)</option>
-                </select>
-                {schedPlatform === "reddit" ? (
-                  <input
-                    type="text"
-                    placeholder="r/subreddit"
-                    value={schedCommunity}
-                    onChange={(e) => setSchedCommunity(e.target.value)}
-                    className="rounded border border-stroke bg-surface px-2 py-1 text-[11px] text-content"
-                  />
-                ) : null}
-              </div>
-              <textarea
-                rows={3}
-                placeholder="Write a post to schedule (max 280 chars & 2 hashtags on X)…"
-                value={schedBody}
-                onChange={(e) => setSchedBody(e.target.value)}
-                className="w-full rounded border border-stroke bg-surface p-2 text-[11px] text-content placeholder:text-content/40"
-              />
-              <div className="flex items-center justify-between">
-                <span className="text-[10px] text-content/50">
-                  {schedBody.length} chars · LinkedIn &amp; YouTube always stay assisted-manual.
-                </span>
-                <button
-                  type="button"
-                  data-social-schedule-submit
-                  disabled={scheduling || !schedBody.trim()}
-                  onClick={() => void handleCreateSchedule()}
-                  className="rounded bg-accent px-2.5 py-1 text-[11px] font-medium text-white hover:opacity-90 disabled:opacity-45"
-                >
-                  {scheduling ? "Scheduling…" : "Add to Queue"}
-                </button>
-              </div>
-            </div>
-
-            {/* Queued Posts */}
-            {scheduledPosts.length > 0 ? (
-              <div className="space-y-1.5">
-                <div className="text-[11px] font-semibold text-content/80">Scheduled Queue</div>
-                {scheduledPosts.map((sp) => (
-                  <div
-                    key={sp.id}
-                    className="flex items-start justify-between gap-2 rounded-md border border-stroke/60 bg-content/[0.02] p-2"
-                  >
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-1.5">
-                        <span
-                          className={`rounded border px-1.5 py-0.5 text-[9px] font-semibold uppercase ${platformBadgeClass(sp.platform)}`}
-                        >
-                          {sp.platform}
-                        </span>
-                        <span className="text-[10px] text-content/65">
-                          {formatScheduledTime(sp.scheduled_at_unix)}
-                        </span>
-                        <span className="rounded bg-content/10 px-1.5 py-0.5 text-[9px] text-content/75">
-                          {sp.status}
-                        </span>
-                      </div>
-                      <p className="mt-1 text-[11px] text-content/90">{sp.body}</p>
-                      {sp.note ? <p className="mt-0.5 text-[10px] text-content/50">{sp.note}</p> : null}
-                    </div>
-                    {sp.status === "scheduled" ? (
-                      <button
-                        type="button"
-                        aria-label={`Cancel scheduled post ${sp.id}`}
-                        onClick={() => void handleCancelScheduled(sp.id)}
-                        className="rounded p-1 text-content/50 hover:bg-rose-500/15 hover:text-rose-300"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                      </button>
-                    ) : null}
-                  </div>
-                ))}
-              </div>
-            ) : null}
+            <SocialScheduleCalendar
+              posts={scheduledPosts}
+              onSchedule={handleScheduleFromCalendar}
+              onCancel={handleCancelScheduled}
+              onFlushDue={handleFlushDue}
+              onReload={loadSnapshot}
+            />
 
             {/* Niche Topics, Handles & OpenMagpie Semantic Watch Rules */}
             <div className="space-y-2 rounded-md border border-stroke/70 bg-content/[0.02] p-2.5">
