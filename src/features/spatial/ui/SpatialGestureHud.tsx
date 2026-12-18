@@ -212,6 +212,14 @@ function SpatialGestureHudActive({
       return [...prev.slice(-3), activeSubmenuTileId];
     });
     setSubCycleIndex(0);
+    // Lock out lingering hand/head gestures while the sub-menu opens and Uma asks for confirmation!
+    const nowMs = performance.now();
+    lastActionTriggeredAtRef.current = nowMs;
+    submenuConfirmReadyAtRef.current = nowMs + 2_600;
+    dwellRef.current.reset();
+    sessionRef.current.reset();
+    headDetectorRef.current.reset();
+    setDwellProgress(0);
     if (lastAnnouncedSubmenuRef.current !== activeSubmenuTileId) {
       lastAnnouncedSubmenuRef.current = activeSubmenuTileId;
       const tile = getAllSpatialTiles(latestRef.current.prefs).find((t) => t.id === activeSubmenuTileId);
@@ -328,6 +336,7 @@ function SpatialGestureHudActive({
     activeSubActions,
     allCornerSubActions,
     openCornerTiles,
+    minimizedCornerIds,
     focusedCornerTile,
     focusedSubActions,
     closeCycleIndex,
@@ -344,6 +353,7 @@ function SpatialGestureHudActive({
     activeSubActions,
     allCornerSubActions,
     openCornerTiles,
+    minimizedCornerIds,
     focusedCornerTile,
     focusedSubActions,
     closeCycleIndex,
@@ -355,6 +365,7 @@ function SpatialGestureHudActive({
   const sessionRef = useRef(new SpatialHandSession(650, 1800, 550));
   const headDetectorRef = useRef(new HeadNodShakeDetector());
   const lastActionTriggeredAtRef = useRef(0);
+  const submenuConfirmReadyAtRef = useRef(0);
   const lastTargetTriggerRef = useRef<{ id: string; at: number }>({ id: "", at: 0 });
   const dwellRef = useRef(new DwellTracker(prefs.dwellMs, 1800));
   useEffect(() => {
@@ -410,8 +421,9 @@ function SpatialGestureHudActive({
   );
 
   const triggerSubAction = useCallback(
-    async (action: SpatialSubAction) => {
+    async (action: SpatialSubAction, source = "ui") => {
       lastActionTriggeredAtRef.current = performance.now();
+      appLog("spatial.subaction_source", `id=${action.id} source=${source}`);
       flashTarget(`sub:${action.id}`);
       if (latestRef.current.prefs.soundEnabled) playSpatialChime("open");
       const res = await executeSpatialSubAction(action, latestRef.current.prefs);
@@ -522,7 +534,7 @@ function SpatialGestureHudActive({
     if (cur.focusedSubActions.length > 0) {
       const sub = cur.focusedSubActions[cur.subCycleIndex % cur.focusedSubActions.length]!;
       appLog("spatial.confirm_yes", `mode=submenu sub=${sub.id}`);
-      void triggerSubAction(sub);
+      void triggerSubAction(sub, "confirm_yes");
       return { handled: true, summary: `Selected ${sub.label}` };
     }
     return { handled: false };
@@ -535,6 +547,8 @@ function SpatialGestureHudActive({
       const nextIdx = (cur.closeCycleIndex + 1) % cur.openCornerTiles.length;
       const nextTile = cur.openCornerTiles[nextIdx]!;
       setCloseCycleIndex(nextIdx);
+      submenuConfirmReadyAtRef.current = performance.now() + 1_400;
+      headDetectorRef.current.reset();
       appLog("spatial.cycle_no", `mode=close_window next=${nextTile.id}`);
       const msg = `Close ${nextTile.label}? Nod Yes ↕️ / Say “Yes” · Shake No ↔️ / Say “No”`;
       setSpatialHudBanner(msg);
@@ -545,6 +559,8 @@ function SpatialGestureHudActive({
       const nextSub = cur.focusedSubActions[nextIdx]!;
       const letter = OPTION_LETTERS[nextIdx] ?? String(nextIdx + 1);
       setSubCycleIndex(nextIdx);
+      submenuConfirmReadyAtRef.current = performance.now() + 1_800;
+      headDetectorRef.current.reset();
       appLog("spatial.cycle_no", `mode=submenu next=${nextSub.id}`);
       const msg = `Option ${letter}: ${nextSub.label}? Nod Yes ↕️ / Say “Yes” · Shake No ↔️ / Say “No” · “Pass” to exit`;
       setSpatialHudBanner(msg);
@@ -554,24 +570,98 @@ function SpatialGestureHudActive({
     return { handled: false };
   }, []);
 
-  /** Exit active sub-menu ("pass" / "back" inside an opened app card) back to main Air Menu! */
+  /** Exit active sub-menu ("pass" / "go back" / "back") back to previous card or main Air Menu! */
   const handleExitSubmenu = useCallback((): { handled: boolean; summary?: string } => {
     const cur = latestRef.current;
+    stopSpeaking();
+    stopSpatialVoiceTour(false);
     const target = cur.focusedCornerTile;
     if (!target) return { handled: false };
     appLog("spatial.exit_submenu", `tile=${target.id}`);
     setCloseCycleIndex(null);
     closeCornerTile(target);
-    const msg = `Exited ${target.label} — say any app name or point`;
+    const msg = `Went back from ${target.label} — say any app name or point`;
     setSpatialHudBanner(msg);
-    speakSpatialPrompt(`Exited ${target.label}.`);
     return { handled: true, summary: msg };
   }, [closeCornerTile]);
 
-  // Register unified command handler so Voice ("yes", "no", "pass", "close", "minimize", "cancel", "four corners", "clear corners") drives identical Air-HUD logic!
+  /** Go Back ("go back" / "back"): steps back one level cleanly (close-cycle -> open sub-menu -> restore minimized -> main menu). */
+  const handleGoBack = useCallback((): { handled: boolean; summary?: string } => {
+    const cur = latestRef.current;
+    stopSpeaking();
+    stopSpatialVoiceTour(false);
+    if (cur.closeCycleIndex !== null) {
+      setCloseCycleIndex(null);
+      const msg = "Cancelled close mode — back to open apps";
+      setSpatialHudBanner(msg);
+      return { handled: true, summary: msg };
+    }
+    if (cur.focusedCornerTile) {
+      return handleExitSubmenu();
+    }
+    if (cur.minimizedCornerIds.length > 0) {
+      const lastMinId = cur.minimizedCornerIds[cur.minimizedCornerIds.length - 1]!;
+      setMinimizedCornerIds((prev) => prev.filter((id) => id !== lastMinId));
+      setOpenCornerIds((prev) => (prev.includes(lastMinId) ? prev : [...prev.slice(-3), lastMinId]));
+      openSpatialSubmenu(lastMinId);
+      const msg = "Restored previous app";
+      setSpatialHudBanner(msg);
+      return { handled: true, summary: msg };
+    }
+    setSpatialHudBanner("Main menu — say any app name or close menu");
+    return { handled: true, summary: "Back at main menu" };
+  }, [handleExitSubmenu]);
+
+  /** Stop ("stop" / "stop talking" / "quiet"): immediately silences Uma & stops any active tour without losing your place! */
+  const handleStopSpeech = useCallback((): { handled: boolean; summary?: string } => {
+    stopSpeaking();
+    stopSpatialVoiceTour(false);
+    headDetectorRef.current.reset();
+    dwellRef.current.reset();
+    setDwellProgress(0);
+    appLog("spatial.stop_speech");
+    const msg = "Stopped — say go back, close app, or any item";
+    setSpatialHudBanner(msg);
+    return { handled: true, summary: msg };
+  }, []);
+
+  /** Close Named App ("close x", "close spotify", "close brave") */
+  const handleCloseNamedApp = useCallback(
+    (name?: string): { handled: boolean; summary?: string } => {
+      const q = (name ?? "").trim().toLowerCase();
+      if (!q) return handleSmartClose();
+      const cur = latestRef.current;
+      const match =
+        cur.openCornerTiles.find(
+          (t) =>
+            t.id === q ||
+            t.label.toLowerCase().includes(q) ||
+            (t.voiceAliases ?? []).some((a) => a.toLowerCase() === q),
+        ) ??
+        getAllSpatialTiles(cur.prefs).find(
+          (t) =>
+            t.id === q ||
+            t.label.toLowerCase().includes(q) ||
+            (t.voiceAliases ?? []).some((a) => a.toLowerCase() === q),
+        );
+      if (match) {
+        closeCornerTile(match);
+        const msg = `Closed ${match.label}`;
+        setSpatialHudBanner(msg);
+        return { handled: true, summary: msg };
+      }
+      return { handled: false };
+    },
+    [closeCornerTile, handleSmartClose],
+  );
+
+  // Register unified command handler so Voice ("stop", "go back", "yes", "no", "pass", "close", "close app", "minimize", "cancel", "four corners", "clear corners") drives identical Air-HUD logic!
   useEffect(() => {
-    return registerSpatialHudCommandHandler((cmd: SpatialHudCommand) => {
+    return registerSpatialHudCommandHandler((cmd: SpatialHudCommand, payload?: string) => {
+      if (cmd === "stop_speech") return handleStopSpeech();
+      if (cmd === "go_back") return handleGoBack();
       if (cmd === "close") return handleSmartClose();
+      if (cmd === "close_named_app") return handleCloseNamedApp(payload);
       if (cmd === "minimize_last") return handleMinimizeLastApp();
       if (cmd === "confirm_yes") return handleConfirmYes();
       if (cmd === "cycle_no") return handleCycleNo();
@@ -600,7 +690,16 @@ function SpatialGestureHudActive({
       }
       return { handled: false };
     });
-  }, [handleConfirmYes, handleCycleNo, handleExitSubmenu, handleMinimizeLastApp, handleSmartClose]);
+  }, [
+    handleCloseNamedApp,
+    handleConfirmYes,
+    handleCycleNo,
+    handleExitSubmenu,
+    handleGoBack,
+    handleMinimizeLastApp,
+    handleSmartClose,
+    handleStopSpeech,
+  ]);
 
   // Listen to controls from Watchman's SINGLE expanded MiniBar (no second bar!)
   useEffect(() => {
@@ -639,6 +738,16 @@ function SpatialGestureHudActive({
         triggerBack();
         return;
       }
+      if (targetId.startsWith("goback:")) {
+        handleGoBack();
+        return;
+      }
+      if (targetId.startsWith("closeapp:")) {
+        const id = targetId.slice(9);
+        const tile = cur.openCornerTiles.find((t) => t.id === id);
+        if (tile) closeCornerTile(tile);
+        return;
+      }
       if (targetId.startsWith("close-corner:")) {
         const id = targetId.slice(13);
         const tile = cur.openCornerTiles.find((t) => t.id === id);
@@ -664,10 +773,10 @@ function SpatialGestureHudActive({
         const sub =
           cur.activeSubActions.find((s) => s.id === id) ??
           cur.allCornerSubActions.find((s) => s.id === id);
-        if (sub) void triggerSubAction(sub);
+        if (sub) void triggerSubAction(sub, "pinch");
       }
     },
-    [closeCornerTile, triggerBack, triggerSubAction, triggerTile],
+    [closeCornerTile, handleGoBack, triggerBack, triggerSubAction, triggerTile],
   );
 
   const handleConfirmedGesture = useCallback(
@@ -677,27 +786,19 @@ function SpatialGestureHudActive({
       if (performance.now() - lastActionTriggeredAtRef.current < 1_800) {
         return;
       }
-      const cur = latestRef.current;
-      // STRICT 1 GESTURE = 1 TASK inside Air Menu:
+      // STRICT 1 GESTURE = 1 TASK inside Air Menu (never auto-launch sub-menu items from stray finger poses!):
       //   - ✊ Closed_Fist  -> Smart Stacked Close (0 apps -> close menu, 1 app -> close app, 2+ -> blinking close cycle)
       //   - 👎 Thumb_Down   -> Minimize Last Opened App (or minimize Watchman to bar when 0 apps open)
-      //   - 👍 / ✌️ / 🤟    -> Direct Option A / B / C in active sub-menu (when not in close mode)
+      //   - 🤏 Pinch        -> Select hovered icon/button directly
+      //   - ↕️ / ↔️ Head    -> Confirm Yes / Cycle No on blinking sub-menu or close-target (after prompt grace)
       //   - 🖐️ Open_Palm    -> Does NOTHING here (only wakes Air Menu from standby)
       if (gesture === "Closed_Fist") {
         handleSmartClose();
       } else if (gesture === "Thumb_Down") {
         handleMinimizeLastApp();
-      } else if (cur.closeCycleIndex === null) {
-        if (gesture === "Thumb_Up" && cur.focusedSubActions[0]) {
-          void triggerSubAction(cur.focusedSubActions[0]);
-        } else if (gesture === "Two_Fingers" && cur.focusedSubActions[1]) {
-          void triggerSubAction(cur.focusedSubActions[1]);
-        } else if (gesture === "Three_Fingers" && cur.focusedSubActions[2]) {
-          void triggerSubAction(cur.focusedSubActions[2]);
-        }
       }
     },
-    [handleMinimizeLastApp, handleSmartClose, triggerSubAction],
+    [handleMinimizeLastApp, handleSmartClose],
   );
 
   // Keyboard shortcuts: Esc closes sub-menu first, then HUD
@@ -857,26 +958,32 @@ function SpatialGestureHudActive({
               });
           } else if (faceLandmarker && now - lastFaceInferAt >= 135) {
             lastFaceInferAt = now;
-            try {
-              const faceRes = faceLandmarker.detectForVideo(inputEl, ts);
-              const faceLm = faceRes.faceLandmarks?.[0] ?? null;
-              const pose = faceLm ? extractHeadPose(faceLm) : null;
-              const headGesture = headDetectorRef.current.update(pose, now);
-              if (headGesture) {
-                appLog("spatial.head_gesture", headGesture);
-                setHeadGestureBadge(headGesture);
-                window.setTimeout(
-                  () => setHeadGestureBadge((cur) => (cur === headGesture ? null : cur)),
-                  1_300,
-                );
-                if (headGesture === "Nod_Yes") {
-                  handleConfirmYes();
-                } else {
-                  handleCycleNo();
+            // Respect spoken prompt grace window so Uma finishes asking "Do you want ...?"
+            // before Head Nod Yes / Shake No can confirm or cycle!
+            if (now < submenuConfirmReadyAtRef.current) {
+              headDetectorRef.current.reset();
+            } else {
+              try {
+                const faceRes = faceLandmarker.detectForVideo(inputEl, ts);
+                const faceLm = faceRes.faceLandmarks?.[0] ?? null;
+                const pose = faceLm ? extractHeadPose(faceLm) : null;
+                const headGesture = headDetectorRef.current.update(pose, now);
+                if (headGesture) {
+                  appLog("spatial.head_gesture", headGesture);
+                  setHeadGestureBadge(headGesture);
+                  window.setTimeout(
+                    () => setHeadGestureBadge((cur) => (cur === headGesture ? null : cur)),
+                    1_300,
+                  );
+                  if (headGesture === "Nod_Yes") {
+                    handleConfirmYes();
+                  } else {
+                    handleCycleNo();
+                  }
                 }
+              } catch {
+                // ignore transient face frame errors
               }
-            } catch {
-              // ignore transient face frame errors
             }
           }
         } else {
@@ -916,13 +1023,20 @@ function SpatialGestureHudActive({
         setHoveredId(hitId);
 
         if (obs.pinchClick && hitId) {
+          // Enforce prompt grace window on sub-menu items so opening a sub-menu never auto-clicks it!
+          if (hitId.startsWith("sub:") && now < submenuConfirmReadyAtRef.current) {
+            return;
+          }
           dwellRef.current.reset();
           setDwellProgress(0);
           triggerTargetById(hitId);
           return;
         }
 
-        const dwell = dwellRef.current.update(hitId, now, obs.pinching);
+        // Never blind-dwell auto-click sub-menu action buttons (`sub:*`): require explicit Pinch,
+        // Voice ("yes"/"option A"/name), Click, or deliberate Head Nod Yes after prompt grace!
+        const dwellTargetId = hitId && hitId.startsWith("sub:") ? null : hitId;
+        const dwell = dwellRef.current.update(dwellTargetId, now, obs.pinching);
         setDwellProgress(dwell.progress);
         if (dwell.triggeredId) {
           triggerTargetById(dwell.triggeredId);
@@ -1258,6 +1372,40 @@ function SpatialGestureHudActive({
                         </button>
                       );
                     })}
+                  </div>
+                  <div
+                    className={`mt-2 flex items-center justify-between gap-1.5 border-t pt-2 ${
+                      isLightCard ? "border-zinc-200/80" : "border-white/10"
+                    }`}
+                  >
+                    <button
+                      ref={registerTarget(`goback:${tile.id}`)}
+                      type="button"
+                      onClick={() => void handleGoBack()}
+                      className={`flex-1 rounded-lg px-2 py-1 text-[11px] font-semibold transition-colors ${
+                        hoveredId === `goback:${tile.id}`
+                          ? "bg-cyan-500 text-white"
+                          : isLightCard
+                            ? "bg-zinc-100 text-zinc-700 hover:bg-zinc-200"
+                            : "bg-white/10 text-white/80 hover:bg-white/20"
+                      }`}
+                    >
+                      ← Go Back
+                    </button>
+                    <button
+                      ref={registerTarget(`closeapp:${tile.id}`)}
+                      type="button"
+                      onClick={() => closeCornerTile(tile)}
+                      className={`flex-1 rounded-lg px-2 py-1 text-[11px] font-semibold transition-colors ${
+                        hoveredId === `closeapp:${tile.id}`
+                          ? "bg-red-500 text-white"
+                          : isLightCard
+                            ? "bg-red-50 text-red-700 hover:bg-red-100"
+                            : "bg-red-500/20 text-red-200 hover:bg-red-500/35"
+                      }`}
+                    >
+                      ✕ Close App
+                    </button>
                   </div>
                 </div>
               );

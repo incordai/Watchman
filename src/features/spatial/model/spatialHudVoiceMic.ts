@@ -18,7 +18,7 @@
 import { appLog } from "../../../shared/appLog";
 import { openMicrophone, type Capture } from "../../voice/model/dictation";
 import { denoiseVoicePcm } from "../../voice/model/sonoraAudio";
-import { isSpeaking, saidRecently, wordsBeingSaid } from "../../voice/model/speech";
+import { isSpeaking, saidRecently, stopSpeaking, wordsBeingSaid } from "../../voice/model/speech";
 import { isVoiceEcho } from "../../voice/model/voiceEcho";
 import { languageCode, transcribePhrase } from "../../voice/model/voiceEngine";
 import { dictationLanguage } from "../../voice/model/voicePreferences";
@@ -27,9 +27,11 @@ import {
   setSpatialHudBanner,
   tryHandleSpatialHudVoice,
 } from "./spatialHudCatalog";
-import { tryHandleSpatialTourVoice } from "./spatialVoiceTour";
+import { stopSpatialVoiceTour, tryHandleSpatialTourVoice } from "./spatialVoiceTour";
 
 const HUD_VOICE_KEEP_WORDS: readonly string[] = [
+  "stop",
+  "stop talking",
   "yes",
   "no",
   "confirm",
@@ -78,6 +80,7 @@ const HUD_VOICE_KEEP_WORDS: readonly string[] = [
   "option c",
   "option d",
   "back",
+  "go back",
   "exit",
   "close",
   "close app",
@@ -88,7 +91,7 @@ const HUD_VOICE_KEEP_WORDS: readonly string[] = [
 ];
 
 const HUD_VOICE_PROMPT =
-  "Air Menu commands: yes, no, pass, next, brief me, projects, open projects, chat, open chat, X, open X, Twitter, YouTube, Spotify, GitHub, Gmail, email, Apple TV, Google Drive, ChatGPT, search, draft, post, option A, option B, option C, back, close, close menu, minimize, four corners.";
+  "Air Menu commands: stop, go back, back, close app, close, yes, no, pass, next, brief me, projects, open projects, chat, open chat, X, open X, Twitter, YouTube, Spotify, GitHub, Gmail, email, Apple TV, Google Drive, ChatGPT, search, draft, post, option A, option B, option C, close menu, minimize, four corners.";
 
 export interface SpatialHudVoiceMicDeps {
   openMic?: typeof openMicrophone;
@@ -97,10 +100,25 @@ export interface SpatialHudVoiceMicDeps {
   handleTour?: typeof tryHandleSpatialTourVoice;
   handleHud?: typeof tryHandleSpatialHudVoice;
   speakingNow?: () => boolean;
+  stopSpeech?: () => void;
+  isEcho?: (text: string) => boolean;
+}
+
+function frameRms(samples: Float32Array): number {
+  if (samples.length === 0) return 0;
+  let sum = 0;
+  for (let i = 0; i < samples.length; i++) {
+    const s = samples[i]!;
+    sum += s * s;
+  }
+  return Math.sqrt(sum / samples.length);
 }
 
 /**
  * Starts a self-contained microphone listener for the visible `spatial-hud` window.
+ * Supports real-time barge-in: even while Uma is speaking an explanation or briefing,
+ * saying "stop", "go back", "close app", or any other command immediately interrupts TTS
+ * (while filtering out Uma's own speaker echo) and runs your command right away.
  * Returns a synchronous stop function that immediately releases the microphone tracks.
  */
 export function startSpatialHudVoiceMic(deps: SpatialHudVoiceMicDeps = {}): () => void {
@@ -110,6 +128,8 @@ export function startSpatialHudVoiceMic(deps: SpatialHudVoiceMicDeps = {}): () =
   const handleTour = deps.handleTour ?? tryHandleSpatialTourVoice;
   const handleHud = deps.handleHud ?? tryHandleSpatialHudVoice;
   const speakingNow = deps.speakingNow ?? isSpeaking;
+  const stopSpeech = deps.stopSpeech ?? stopSpeaking;
+  const checkEcho = deps.isEcho ?? ((t: string) => isVoiceEcho(t, saidRecently(), wordsBeingSaid()));
 
   let stopped = false;
   let capture: Capture | null = null;
@@ -126,7 +146,7 @@ export function startSpatialHudVoiceMic(deps: SpatialHudVoiceMicDeps = {}): () =
     maxMs: 6_000,
   });
 
-  const handleSamples = async (samples: Float32Array) => {
+  const handleSamples = async (samples: Float32Array, capturedWhileSpeaking: boolean) => {
     if (stopped || inFlight >= 1) return;
     inFlight += 1;
     try {
@@ -144,11 +164,21 @@ export function startSpatialHudVoiceMic(deps: SpatialHudVoiceMicDeps = {}): () =
       if (stopped) return;
       const text = rawText.trim();
       if (!text || isNonSpeech(text)) return;
-      if (isVoiceEcho(text, saidRecently(), wordsBeingSaid())) {
+      if (checkEcho(text)) {
         appLog("spatial.hud_voice_echo_dropped", `chars=${text.length}`);
         return;
       }
-      appLog("spatial.hud_voice_heard", `text=${JSON.stringify(text.slice(0, 80))}`);
+      appLog(
+        "spatial.hud_voice_heard",
+        `text=${JSON.stringify(text.slice(0, 80))}${capturedWhileSpeaking ? " barge_in=1" : ""}`,
+      );
+
+      // Immediate barge-in: the moment the user speaks ANY real non-echo command while Uma is
+      // talking, cut off current TTS right away instead of making them wait for the full explanation!
+      if (capturedWhileSpeaking || speakingNow()) {
+        stopSpeech();
+      }
+
       const tourRes = await handleTour(text);
       if (tourRes.handled) {
         appLog("spatial.hud_voice_handled", `kind=tour summary=${tourRes.summary ?? "ok"}`);
@@ -156,6 +186,8 @@ export function startSpatialHudVoiceMic(deps: SpatialHudVoiceMicDeps = {}): () =
       }
       const hudRes = await handleHud(text);
       if (hudRes.handled) {
+        // Switching to a direct HUD command ("go back", "close app", "open X", "stop") interrupts any running tour cleanly
+        stopSpatialVoiceTour(false);
         appLog("spatial.hud_voice_handled", `kind=hud summary=${hudRes.summary ?? "ok"}`);
         if (hudRes.summary) setSpatialHudBanner(hudRes.summary);
       }
@@ -165,9 +197,15 @@ export function startSpatialHudVoiceMic(deps: SpatialHudVoiceMicDeps = {}): () =
   };
 
   void openMic((samples) => {
-    if (stopped || speakingNow()) return;
+    if (stopped) return;
+    const isTtsActive = speakingNow();
+    // During active TTS playback, still listen for user barge-in ("stop", "go back", "open X")
+    // while ignoring low-level speaker rumble below 0.014 RMS.
+    if (isTtsActive && frameRms(samples) < 0.014) {
+      return;
+    }
     for (const phrase of segmenter.push(samples)) {
-      void handleSamples(phrase.samples);
+      void handleSamples(phrase.samples, isTtsActive);
     }
   })
     .then((cap) => {

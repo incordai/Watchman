@@ -349,7 +349,8 @@ const PASS_NEXT_RE =
 
 const PREV_STEP_RE = /^(?:previous|prev|go\s+back|last\s+one)\s*[.!?]*$/i;
 const REPEAT_STEP_RE = /^(?:repeat|say\s+again|again|what\s+did\s+you\s+say)\s*[.!?]*$/i;
-const STOP_TOUR_RE = /^(?:stop\s+tour|stop\s+briefing|end\s+tour|pause\s+tour|stop\s+reading)\s*[.!?]*$/i;
+const STOP_TOUR_RE =
+  /^(?:hey\s+uma\s*,?\s*)?(?:please\s+)?(?:stop|stop\s+talking|stop\s+speaking|quiet|be\s+quiet|silence|shut\s+up|hold\s+on|stop\s+tour|stop\s+briefing|end\s+tour|pause\s+tour|stop\s+reading)\s*[.!?]*$/i;
 
 export function isSpatialTourStartPhrase(utterance: string): boolean {
   return START_TOUR_RE.test(utterance.trim());

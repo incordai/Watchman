@@ -53,25 +53,53 @@ describe("spatialHudVoiceMic — direct microphone listener for standalone Air-H
     expect(stopCapture).toHaveBeenCalledTimes(1);
   });
 
-  it("ignores mic samples while TTS is actively speaking to prevent self-triggering", async () => {
+  it("supports instant barge-in while TTS is speaking ('stop', 'go back') while dropping speaker echo", async () => {
     let feedSamples: ((samples: Float32Array) => void) | null = null;
-    const transcribe = vi.fn(async () => "Close menu");
+    const stopSpeech = vi.fn();
+    const handleHud = vi.fn(async () => ({ handled: true, summary: "Stopped" }));
 
-    const stop = startSpatialHudVoiceMic({
+    // Case 1: Speaker echo while TTS is talking -> dropped cleanly, does NOT interrupt or trigger command
+    const stopEcho = startSpatialHudVoiceMic({
       openMic: async (cb) => {
         feedSamples = cb;
         return { stop: vi.fn() };
       },
       denoise: async (pcm) => ({ pcm, denoised: false }),
-      transcribe,
+      transcribe: async () => "Options are create post",
       speakingNow: () => true,
+      stopSpeech,
+      isEcho: () => true,
+      handleTour: async () => ({ handled: false }),
+      handleHud,
     });
 
     await Promise.resolve();
     feedSamples!(makeVoicedPhrase(400, 600));
     await new Promise((r) => setTimeout(r, 30));
+    expect(stopSpeech).not.toHaveBeenCalled();
+    expect(handleHud).not.toHaveBeenCalled();
+    stopEcho();
 
-    expect(transcribe).not.toHaveBeenCalled();
-    stop();
+    // Case 2: Real user barge-in ("Stop.") while TTS is talking -> immediately cuts off TTS & handles command!
+    const stopBarge = startSpatialHudVoiceMic({
+      openMic: async (cb) => {
+        feedSamples = cb;
+        return { stop: vi.fn() };
+      },
+      denoise: async (pcm) => ({ pcm, denoised: false }),
+      transcribe: async () => "Stop.",
+      speakingNow: () => true,
+      stopSpeech,
+      isEcho: () => false,
+      handleTour: async () => ({ handled: false }),
+      handleHud,
+    });
+
+    await Promise.resolve();
+    feedSamples!(makeVoicedPhrase(400, 600));
+    await new Promise((r) => setTimeout(r, 30));
+    expect(stopSpeech).toHaveBeenCalledTimes(1);
+    expect(handleHud).toHaveBeenCalledWith("Stop.");
+    stopBarge();
   });
 });

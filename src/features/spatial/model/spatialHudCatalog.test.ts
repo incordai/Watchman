@@ -127,6 +127,13 @@ describe("Module 2 — Unified Spatial Air-Menu (Gesture + Voice + Sub-Menus)", 
       expect((await tryHandleSpatialHudVoice("Pass.")).summary).toBe("handled:exit_submenu");
       expect((await tryHandleSpatialHudVoice("Open X.")).handled).toBe(true);
       expect(getSpatialHudUiState().activeSubmenuTileId).toBe("x");
+      expect((await tryHandleSpatialHudVoice("Pass.")).summary).toBe("handled:exit_submenu");
+      // Local STT frequently transcribes spoken "X" as "Ex."
+      expect((await tryHandleSpatialHudVoice("Ex.")).handled).toBe(true);
+      expect(getSpatialHudUiState().activeSubmenuTileId).toBe("x");
+      expect((await tryHandleSpatialHudVoice("Stop.")).summary).toBe("handled:stop_speech");
+      expect((await tryHandleSpatialHudVoice("Go back.")).summary).toBe("handled:go_back");
+      expect((await tryHandleSpatialHudVoice("Close X.")).summary).toBe("handled:close_named_app");
       expect(received).toEqual([
         "close",
         "cycle_no",
@@ -137,6 +144,10 @@ describe("Module 2 — Unified Spatial Air-Menu (Gesture + Voice + Sub-Menus)", 
         "clear_corners",
         "cancel_mode",
         "exit_submenu",
+        "exit_submenu",
+        "stop_speech",
+        "go_back",
+        "close_named_app",
       ]);
     } finally {
       unreg();

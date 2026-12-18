@@ -168,9 +168,10 @@ export class HeadNodShakeDetector {
 
   constructor(
     private readonly windowMs = 1_100,
-    private readonly cooldownMs = 1_150,
-    private readonly shakeThreshold = 0.22,
-    private readonly nodThreshold = 0.14,
+    private readonly cooldownMs = 1_500,
+    private readonly shakeThreshold = 0.26,
+    private readonly nodThreshold = 0.19,
+    private readonly minGestureSpanMs = 360,
   ) {}
 
   reset(): void {
@@ -209,6 +210,10 @@ export class HeadNodShakeDetector {
     if (this.samples.length < 5 || nowMs - this.lastFiredAt < this.cooldownMs) {
       return null;
     }
+    const elapsedSpanMs = nowMs - this.samples[0]!.t;
+    if (elapsedSpanMs < this.minGestureSpanMs) {
+      return null;
+    }
 
     let minY = Infinity;
     let maxY = -Infinity;
@@ -228,8 +233,8 @@ export class HeadNodShakeDetector {
     const yawSpan = maxY - minY;
     const pitchSpan = maxP - minP;
 
-    // Head Shake Left-Right (No): strong horizontal oscillation with >= 2 side flips
-    if (yawSpan >= this.shakeThreshold && yawSpan >= pitchSpan * 1.45) {
+    // Head Shake Left-Right (No): strong deliberate horizontal oscillation with >= 2 side flips
+    if (yawSpan >= this.shakeThreshold && yawSpan >= pitchSpan * 1.5) {
       const flips = this.countExtremaCrossings(yaws, yawSpan * 0.5);
       if (flips >= 2) {
         this.lastFiredAt = nowMs;
@@ -238,8 +243,8 @@ export class HeadNodShakeDetector {
       }
     }
 
-    // Head Nod Up-Down (Yes): clear vertical pitch cycle with >= 2 vertical flips
-    if (pitchSpan >= this.nodThreshold && pitchSpan >= yawSpan * 1.35) {
+    // Head Nod Up-Down (Yes): clear deliberate vertical pitch cycle with >= 2 vertical flips
+    if (pitchSpan >= this.nodThreshold && pitchSpan >= yawSpan * 1.5) {
       const flips = this.countExtremaCrossings(pitches, pitchSpan * 0.5);
       if (flips >= 2) {
         this.lastFiredAt = nowMs;

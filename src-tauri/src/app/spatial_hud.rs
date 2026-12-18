@@ -160,56 +160,84 @@ fn macos_app_window_count(app_name: &str) -> Option<usize> {
     );
     let raw = osascript_stdout(&script)?;
     let n: i64 = raw.trim().parse().ok()?;
-    if n < 0 {
-        None
+    if n <= 0 {
+        Some(0)
     } else {
         Some(n as usize)
     }
 }
 
 #[cfg(target_os = "macos")]
-fn macos_browser_tab_count(browser_name: &str) -> Option<usize> {
-    let safe = browser_name.replace('"', "");
-    let script = if safe == "Safari" {
-        r#"tell application "Safari"
-            if not running then return "-1"
-            set c to 0
-            repeat with w in windows
-                set c to c + (count of tabs of w)
-            end repeat
-            return c as text
-        end tell"#
-            .to_string()
+fn extract_url_host(url: &str) -> Option<String> {
+    let trimmed = url.trim();
+    let without_scheme = trimmed
+        .strip_prefix("https://")
+        .or_else(|| trimmed.strip_prefix("http://"))
+        .unwrap_or(trimmed);
+    let host_port = without_scheme.split(['/', '?', '#']).next()?.trim();
+    let host = host_port.split(':').next()?.trim().to_ascii_lowercase();
+    let host = host.strip_prefix("www.").unwrap_or(&host).to_string();
+    if host.is_empty() || !host.contains('.') {
+        None
+    } else {
+        Some(host)
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn macos_browser_has_url_host(browser_name: &str, host: &str) -> Option<bool> {
+    let safe_browser = browser_name.replace('"', "");
+    let safe_host = host.replace('"', "").to_ascii_lowercase();
+    if safe_host.is_empty() {
+        return None;
+    }
+    let script = if safe_browser == "Safari" {
+        format!(
+            r#"tell application "Safari"
+                if not running then return "closed"
+                repeat with w in windows
+                    repeat with t in tabs of w
+                        try
+                            if (URL of t as text) contains "{safe_host}" then return "yes"
+                        end try
+                    end repeat
+                end repeat
+                return "no"
+            end tell"#
+        )
     } else if matches!(
-        safe.as_str(),
+        safe_browser.as_str(),
         "Google Chrome" | "Brave Browser" | "Arc" | "Microsoft Edge" | "Chromium"
     ) {
         format!(
-            r#"tell application "{safe}"
-                if not running then return "-1"
-                set c to 0
+            r#"tell application "{safe_browser}"
+                if not running then return "closed"
                 repeat with w in windows
-                    set c to c + (count of tabs of w)
+                    repeat with t in tabs of w
+                        try
+                            if (URL of t as text) contains "{safe_host}" then return "yes"
+                        end try
+                    end repeat
                 end repeat
-                return c as text
+                return "no"
             end tell"#
         )
     } else {
         return None;
     };
     let raw = osascript_stdout(&script)?;
-    let n: i64 = raw.trim().parse().ok()?;
-    if n < 0 {
-        None
-    } else {
-        Some(n as usize)
+    match raw.trim() {
+        "yes" => Some(true),
+        "no" | "closed" => Some(false),
+        _ => None,
     }
 }
 
 /// Auto-minimizes the Air Menu when the user launches an external app or browser site
 /// (so Chrome/Brave/Spotify/Apple TV is NEVER trapped behind the Air Menu!), and watches
-/// quietly in the background: once the user closes that app/window/tab while Watchman is
-/// still on the floating MiniBar, automatically reopens the Air Menu!
+/// quietly in the background: once the user actually closes that specific site tab or app
+/// (confirmed across 2 consecutive checks so transient AppleScript errors or redirect tabs
+/// NEVER pop Air Menu back over an open browser!), automatically reopens the Air Menu!
 #[tauri::command]
 pub(crate) fn spatial_hud_watch_external_app(
     app: AppHandle,
@@ -222,8 +250,8 @@ pub(crate) fn spatial_hud_watch_external_app(
 
     let app_bg = app.clone();
     std::thread::spawn(move || {
-        // Give the external browser/app time to launch and come to the foreground.
-        std::thread::sleep(Duration::from_millis(2200));
+        // Give the external browser/app time to launch and load the target tab.
+        std::thread::sleep(Duration::from_millis(2600));
         if EXTERNAL_WATCH_GEN.load(Ordering::SeqCst) != my_gen {
             return;
         }
@@ -246,13 +274,18 @@ pub(crate) fn spatial_hud_watch_external_app(
                 return;
             }
 
-            let initial_tabs = if kind == "site" {
-                macos_browser_tab_count(&watched_app)
+            let target_host = if kind == "site" {
+                extract_url_host(&target)
             } else {
                 None
             };
-            let mut saw_open = macos_app_window_count(&watched_app).unwrap_or(0) > 0
-                || initial_tabs.unwrap_or(0) > 0;
+
+            let mut saw_open = macos_app_window_count(&watched_app).unwrap_or(0) > 0;
+            let mut saw_host_tab = target_host
+                .as_deref()
+                .and_then(|h| macos_browser_has_url_host(&watched_app, h))
+                .unwrap_or(false);
+            let mut closed_streak: u8 = 0;
 
             // Watch up to 15 minutes (600 ticks × 1.5 s)
             for _ in 0..600 {
@@ -268,24 +301,29 @@ pub(crate) fn spatial_hud_watch_external_app(
                 }
 
                 let win_count = macos_app_window_count(&watched_app);
-                let tab_count = if initial_tabs.is_some() {
-                    macos_browser_tab_count(&watched_app)
-                } else {
-                    None
-                };
+                let host_present = target_host
+                    .as_deref()
+                    .and_then(|h| macos_browser_has_url_host(&watched_app, h));
 
-                if win_count.unwrap_or(0) > 0 || tab_count.unwrap_or(0) > 0 {
+                if win_count.unwrap_or(0) > 0 {
                     saw_open = true;
                 }
+                if host_present == Some(true) {
+                    saw_host_tab = true;
+                }
 
-                let app_closed = saw_open && win_count.unwrap_or(0) == 0;
-                let tab_closed = match (initial_tabs, tab_count) {
-                    (Some(init), Some(cur)) if init > 0 && cur < init => true,
-                    (Some(_), None) => saw_open,
-                    _ => false,
-                };
+                // Only count as closed when macOS positively confirms the window or specific host
+                // tab is gone — NEVER reopen on transient AppleScript `None` errors or unrelated tab changes!
+                let app_closed = saw_open && matches!(win_count, Some(0));
+                let host_tab_closed = saw_host_tab && host_present == Some(false);
 
-                if app_closed || tab_closed {
+                if app_closed || host_tab_closed {
+                    closed_streak = closed_streak.saturating_add(1);
+                } else {
+                    closed_streak = 0;
+                }
+
+                if closed_streak >= 2 {
                     if EXTERNAL_WATCH_GEN.load(Ordering::SeqCst) != my_gen {
                         return;
                     }

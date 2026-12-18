@@ -36,6 +36,7 @@ import {
 import { openInBrowserTab } from "../../browser/model/browserTabs";
 import { goToBar } from "../../minibar/model/minibar";
 import { loadRecents } from "../../projects/model/recents";
+import { stopSpeaking } from "../../voice/model/speech";
 
 export type SpatialTileKind = "site" | "app" | "surface" | "submenu" | "project" | "prompt" | "incu_key";
 export type SpatialRailSide = "left" | "right";
@@ -209,7 +210,7 @@ export const BUILTIN_SPATIAL_TILES: readonly SpatialTile[] = [
     label: "X (Twitter)",
     kind: "submenu",
     target: "https://x.com",
-    voiceAliases: ["x", "twitter", "x.com", "tweet", "social"],
+    voiceAliases: ["x", "ex", "twitter", "x.com", "tweet", "social"],
     subActions: [
       {
         id: "x-post",
@@ -1155,16 +1156,20 @@ export async function minimizeNativeSpatialTile(tile: SpatialTile): Promise<bool
 
 export type SpatialHudCommand =
   | "close"
+  | "close_named_app"
   | "minimize_last"
   | "confirm_yes"
   | "cycle_no"
   | "exit_submenu"
+  | "go_back"
+  | "stop_speech"
   | "cancel_mode"
   | "dashboard_4corners"
   | "clear_corners";
 
 export type SpatialHudCommandHandler = (
   cmd: SpatialHudCommand,
+  payload?: string,
 ) => Promise<{ handled: boolean; summary?: string }> | { handled: boolean; summary?: string };
 
 let activeHudCommandHandler: SpatialHudCommandHandler | null = null;
@@ -1178,9 +1183,10 @@ export function registerSpatialHudCommandHandler(handler: SpatialHudCommandHandl
 
 export async function dispatchSpatialHudCommand(
   cmd: SpatialHudCommand,
+  payload?: string,
 ): Promise<{ handled: boolean; summary?: string }> {
   if (activeHudCommandHandler) {
-    return activeHudCommandHandler(cmd);
+    return activeHudCommandHandler(cmd, payload);
   }
   return { handled: false };
 }
@@ -1207,7 +1213,16 @@ const CLOSE_MENU_EXPLICIT_RE =
   /^(?:close|hide|exit|dismiss)\s+(?:the\s+)?(?:menu|items|air\s+menu|air\s+hud|spatial\s+menu|spatial\s+hud|gesture\s+menu|hud|all)\s*[.!?]*$/i;
 
 const SMART_CLOSE_RE =
-  /^(?:please\s+)?(?:close|close\s+(?:this|it|app|window|this\s+app|this\s+window|the\s+app|the\s+window))\s*[.!?]*$/i;
+  /^(?:hey\s+uma\s*,?\s*)?(?:please\s+)?(?:close|close\s+(?:this|it|app|window|this\s+app|this\s+window|the\s+app|the\s+window|current\s+app))\s*[.!?]*$/i;
+
+const CLOSE_NAMED_APP_RE =
+  /^(?:hey\s+uma\s*,?\s*)?(?:please\s+)?(?:close|quit|exit)\s+(?:the\s+)?([a-z0-9.\s]{1,32})\s*[.!?]*$/i;
+
+const STOP_SPEECH_RE =
+  /^(?:hey\s+uma\s*,?\s*)?(?:please\s+)?(?:stop|stop\s+talking|stop\s+speaking|quiet|be\s+quiet|silence|shut\s+up|hold\s+on|wait)\s*[.!?]*$/i;
+
+const GO_BACK_RE =
+  /^(?:hey\s+uma\s*,?\s*)?(?:please\s+)?(?:go\s+back|back|return|previous|step\s+back)\s*[.!?]*$/i;
 
 const CONFIRM_YES_RE =
   /^(?:yes|yeah|yep|yup|confirm|do\s+it|ok|okay|sure|close\s+it|open\s+it|select\s+it|that\s+one)\s*[.!?]*$/i;
@@ -1282,11 +1297,33 @@ export async function tryHandleSpatialHudVoice(
   }
 
   if (CLOSE_MENU_EXPLICIT_RE.test(utterance.trim())) {
+    stopSpeaking();
     closeSpatialHud();
     return { handled: true, summary: "Closed Spatial Air-Menu" };
   }
 
+  if (STOP_SPEECH_RE.test(utterance.trim())) {
+    stopSpeaking();
+    const res = await dispatchSpatialHudCommand("stop_speech");
+    if (res.handled) return res;
+    setSpatialHudBanner("Stopped — say go back, close app, or any item");
+    return { handled: true, summary: "Stopped speaking" };
+  }
+
+  if (GO_BACK_RE.test(utterance.trim())) {
+    stopSpeaking();
+    const res = await dispatchSpatialHudCommand("go_back");
+    if (res.handled) return res;
+    if (hudState.activeSubmenuTileId) {
+      openSpatialSubmenu(null);
+      setSpatialHudBanner("Main menu — point or say an app name");
+      return { handled: true, summary: "Returned to main menu" };
+    }
+    return { handled: true, summary: "Already at main menu" };
+  }
+
   if (CANCEL_MODE_RE.test(utterance.trim())) {
+    stopSpeaking();
     const res = await dispatchSpatialHudCommand("cancel_mode");
     if (res.handled) return res;
   }
@@ -1302,20 +1339,45 @@ export async function tryHandleSpatialHudVoice(
   }
 
   if (CONFIRM_YES_RE.test(utterance.trim())) {
+    stopSpeaking();
     const res = await dispatchSpatialHudCommand("confirm_yes");
     if (res.handled) return res;
   }
 
   if (CYCLE_NO_RE.test(utterance.trim())) {
+    stopSpeaking();
     const res = await dispatchSpatialHudCommand("cycle_no");
     if (res.handled) return res;
   }
 
   if (SMART_CLOSE_RE.test(utterance.trim())) {
+    stopSpeaking();
     const res = await dispatchSpatialHudCommand("close");
     if (res.handled) return res;
     closeSpatialHud();
     return { handled: true, summary: "Closed Spatial Air-Menu" };
+  }
+
+  const closeNamedMatch = utterance.trim().match(CLOSE_NAMED_APP_RE);
+  if (closeNamedMatch?.[1]) {
+    const targetName = normVoice(closeNamedMatch[1]);
+    if (targetName && !/^(?:menu|items|hud|air menu|all|this|it|app|window)$/.test(targetName)) {
+      stopSpeaking();
+      const res = await dispatchSpatialHudCommand("close_named_app", targetName);
+      if (res.handled) return res;
+      const hitTile = getAllSpatialTiles(prefs).find(
+        (t) =>
+          normVoice(t.label) === targetName ||
+          t.id === targetName ||
+          (t.voiceAliases ?? []).some((a) => normVoice(a) === targetName),
+      );
+      if (hitTile) {
+        await closeNativeSpatialTile(hitTile).catch(() => undefined);
+        return { handled: true, summary: `Closed ${hitTile.label}` };
+      }
+      await callIncu("quit_app", { name: targetName }).catch(() => undefined);
+      return { handled: true, summary: `Closed ${targetName}` };
+    }
   }
 
   if (MINIMIZE_APP_RE.test(utterance.trim())) {
