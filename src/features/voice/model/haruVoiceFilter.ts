@@ -319,7 +319,7 @@ const CLEAR_AI_WORK_RE =
   /\b(?:fix|build|compile|deploy|commit|push|pull|merge|refactor|debug|test|vitest|cargo|pytest|docker|ssh|vps|github|git|branch|pr|api|endpoint|server|database|sql|bug|error|crash|stack\s*trace|file|folder|code|function|component|css|html|rust|python|typescript|react|tauri|watchman|inmem|incu|haru|sonora|rustpotter|harbor|benchmark|summarize|explain|analyze|search|draft|write|generate|create|orchestrator|session|whiteboard|memory\s+graph|inveda|codex|claude|gemini|opus|sonnet)\b/i;
 
 const EXPLICIT_AI_REQUEST_RE =
-  /^\s*(?:(?:also|then|now|next|please)\s+)?(?:(?:can|could|would|will)\s+you\s+(?:please\s+)?(?:tell|show|explain|help|give|find|search|check|open|close|play|watch|list|compare|translate|calculate|define|write|summarize|draft|fix|build|run|make|create|read|look\s+up|send|schedule|remind)|(?:what|who|when|why|how|which)\s+(?:is|are|was|were|do|does|did|can|could|should|would|'s)\b|(?:tell|show|give|help)\s+me\b|(?:explain|summarize|compare|translate|calculate|define|list|check|find|search|look\s+up|remind\s+me|schedule|weather|news|price\s+of|stock\s+of|option\s+[a-d]|open\s+[a-d]|play\s+[a-d])\b)/i;
+  /^\s*(?:(?:also|then|now|next|please)\s+)?(?:(?:can|could|would|will)\s+you\s+(?:please\s+)?(?:tell|show|explain|help|give|find|search|check|open|close|play|watch|list|compare|translate|calculate|define|write|summarize|draft|fix|build|run|make|create|read|look\s+up|send|schedule|remind)|(?:what|who|when|why|how|which)(?:'s|’s)?\s+(?:is|are|was|were|do|does|did|can|could|should|would|up|new|happening|going|the|my|our|your|this|that|update|updates|status|news|weather|time|date|price)\b|(?:what's|what’s|whats|who's|how's|where's|when's)\b|(?:any\s+updates?|give\s+me\s+(?:an?\s+)?update|status\s+update|latest\s+update)\b|(?:tell|show|give|help)\s+me\b|(?:explain|summarize|compare|translate|calculate|define|list|check|find|search|look\s+up|remind\s+me|schedule|weather|news|price\s+of|stock\s+of|option\s+[a-d]|open\s+[a-d]|play\s+[a-d])\b)/i;
 
 const PHONE_CALL_PATTERNS: readonly RegExp[] = [
   /^\s*(?:hello|hey|hi|haan|hanji|ji|bolo)\s*[?,!.]+\s*(?:who(?:'s| is) this|yeah|yes|speaking|how are you|what(?:'s| is) up|bro|bhai|dude|man|mom|dad|honey|babe|baby|sir|ma'?am|bolo|kya\s+hua|kahan\s+ho|sun|suno)\b/i,
@@ -578,11 +578,14 @@ export async function evaluateVoiceInputForAutoSend(
   const classifier = options?.classifyWithHaru ?? defaultClassifyWithHaru;
   const verdict = await classifier(clean, recentTurns).catch(() => null);
   if (!verdict) {
-    // CRITICAL SAFETY: When Haru is offline/slow, NEVER blindly auto-send unrelated side-talk
-    // or phone chatter to the AI! Allow only if it matches the active chat topic (overlap >= 1)
-    // OR looks like an explicit AI question/request with zero phone/side cues; otherwise HOLD
-    // safely inside the input box so the user can still click "Send anyway" if intended.
-    if (!hasPhoneCue && !hasSideCue && (overlap >= 1 || hasExplicitAiRequest)) {
+    // When Haru is offline (e.g. 8 GB Mac without local 10 GB Mini-LLM):
+    // - Always allow if there is topic overlap OR an explicit AI question/request (`what's update`, etc.)
+    // - On a brand-new empty chat (`recentTurns.length === 0`), allow normal multi-word questions/starters
+    //   that have zero phone/side cues (never falsely claim "unrelated to recent chat" when there is no chat!).
+    // - Still hold unrelated room chatter when there IS an active chat topic (`recentTurns.length > 0`).
+    const wordCount = clean.split(/\s+/).filter(Boolean).length;
+    const isFreshChatStarter = recentTurns.length === 0 && (wordCount >= 2 || clean.endsWith("?"));
+    if (!hasPhoneCue && !hasSideCue && (overlap >= 1 || hasExplicitAiRequest || isFreshChatStarter)) {
       return { allow: true, reason: "fallback", source: "haru_fallback" };
     }
     const holdReason = hasPhoneCue ? "phone_call" : "side_conversation";

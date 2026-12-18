@@ -175,6 +175,20 @@ describe("haruVoiceFilter", () => {
     expect(question.allow).toBe(true);
     expect(question.source).toBe("haru_fallback");
 
+    // Contractions ("what's update", "whats update") and fresh empty-chat questions MUST pass when Haru is offline!
+    const whatsUpdate = await evaluateVoiceInputForAutoSend("what's update", {
+      enabled: true,
+      recentTurns: [],
+      classifyWithHaru: haru,
+    });
+    expect(whatsUpdate.allow).toBe(true);
+    const freshChat = await evaluateVoiceInputForAutoSend("any new updates today", {
+      enabled: true,
+      recentTurns: [],
+      classifyWithHaru: haru,
+    });
+    expect(freshChat.allow).toBe(true);
+
     // Unrelated mobile/room side talk with 0 topic overlap and no AI request cue MUST be held even when Haru is offline!
     const sideTalk = await evaluateVoiceInputForAutoSend(
       "yeah I left the keys near the stairs next to the blue jacket",
