@@ -80,26 +80,29 @@ describe("spatialHudVoiceMic — direct microphone listener for standalone Air-H
     expect(handleHud).not.toHaveBeenCalled();
     stopEcho();
 
-    // Case 2: Real user barge-in ("Stop.") while TTS is talking -> immediately cuts off TTS & handles command!
+    // Case 2: Real user barge-in ("Next." / "Stop.") while TTS is talking — EVEN when isEcho would
+    // match the word inside Uma's own prompt ("Say yes, no for next, or pass") — cuts off TTS immediately!
     const stopBarge = startSpatialHudVoiceMic({
       openMic: async (cb) => {
         feedSamples = cb;
         return { stop: vi.fn() };
       },
       denoise: async (pcm) => ({ pcm, denoised: false }),
-      transcribe: async () => "Stop.",
+      transcribe: async () => "Next.",
       speakingNow: () => true,
       stopSpeech,
-      isEcho: () => false,
+      isEcho: () => true,
       handleTour: async () => ({ handled: false }),
       handleHud,
     });
 
     await Promise.resolve();
-    feedSamples!(makeVoicedPhrase(400, 600));
+    // Feed voiced speech chunk FOLLOWED by separate silent chunk (verifies silence frames are NEVER dropped during TTS!)
+    feedSamples!(makeVoicedPhrase(300, 0));
+    feedSamples!(new Float32Array(Math.round((16_000 * 450) / 1000)));
     await new Promise((r) => setTimeout(r, 30));
     expect(stopSpeech).toHaveBeenCalledTimes(1);
-    expect(handleHud).toHaveBeenCalledWith("Stop.");
+    expect(handleHud).toHaveBeenCalledWith("Next.");
     stopBarge();
   });
 });

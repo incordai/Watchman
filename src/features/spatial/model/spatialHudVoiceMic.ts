@@ -126,21 +126,18 @@ export interface SpatialHudVoiceMicDeps {
   isEcho?: (text: string) => boolean;
 }
 
-function frameRms(samples: Float32Array): number {
-  if (samples.length === 0) return 0;
-  let sum = 0;
-  for (let i = 0; i < samples.length; i++) {
-    const s = samples[i]!;
-    sum += s * s;
-  }
-  return Math.sqrt(sum / samples.length);
-}
+/**
+ * Explicit Air Menu barge-in control words that MUST NEVER be dropped by `isVoiceEcho`
+ * (because Uma's own prompt literally mentions words like "yes", "no", "next", "pass", "exit"!).
+ */
+const BARGE_IN_CONTROL_RE =
+  /^(?:(?:hey|hi|ok|okay)\s+(?:uma|ooma)\s*,?\s*)?(?:stop|stop\s+talking|stop\s+speaking|quiet|be\s+quiet|silence|shut\s+up|hold\s+on|back|go\s+back|return|previous|next|pass|past|path|pause|skip|yes|yeah|yep|no|nope|close|close\s+app|close\s+menu|cancel|minimize|minimize\s+app|close\s+gesture|close\s+gestures|stop\s+gesture|gesture\s+off|voice\s+only|turn\s+off\s+gestures?)\s*[.!?]*$/i;
 
 /**
  * Starts a self-contained microphone listener for the visible `spatial-hud` window.
  * Supports real-time barge-in: even while Uma is speaking an explanation or briefing,
- * saying "stop", "go back", "close app", or any other command immediately interrupts TTS
- * (while filtering out Uma's own speaker echo) and runs your command right away.
+ * saying "stop", "go back", "next", "pass", "close app", or any other command immediately
+ * interrupts TTS and runs your command right away (never starving the segmenter of silence frames!).
  * Returns a synchronous stop function that immediately releases the microphone tracks.
  */
 export function startSpatialHudVoiceMic(deps: SpatialHudVoiceMicDeps = {}): () => void {
@@ -160,11 +157,11 @@ export function startSpatialHudVoiceMic(deps: SpatialHudVoiceMicDeps = {}): () =
   const segmenter = new PhraseSegmenter({
     minLevel: 0.004,
     aboveFloor: 2.2,
-    voicing: 0.38,
-    minVoicedMs: 110,
-    minCommandMs: 75,
-    preRollMs: 480,
-    silenceMs: 460,
+    voicing: 0.36,
+    minVoicedMs: 95,
+    minCommandMs: 70,
+    preRollMs: 420,
+    silenceMs: 320,
     maxMs: 6_000,
   });
 
@@ -186,7 +183,9 @@ export function startSpatialHudVoiceMic(deps: SpatialHudVoiceMicDeps = {}): () =
       if (stopped) return;
       const text = rawText.trim();
       if (!text || isNonSpeech(text) || isInvalidAmbientUtterance(text)) return;
-      if (checkEcho(text)) {
+
+      const isBargeControl = BARGE_IN_CONTROL_RE.test(text);
+      if (!isBargeControl && checkEcho(text)) {
         appLog("spatial.hud_voice_echo_dropped", `chars=${text.length}`);
         return;
       }
@@ -195,9 +194,9 @@ export function startSpatialHudVoiceMic(deps: SpatialHudVoiceMicDeps = {}): () =
         `text=${JSON.stringify(text.slice(0, 80))}${capturedWhileSpeaking ? " barge_in=1" : ""}`,
       );
 
-      // Immediate barge-in: the moment the user speaks ANY real non-echo command while Uma is
+      // Immediate barge-in: the moment the user speaks ANY control or non-echo command while Uma is
       // talking, cut off current TTS right away instead of making them wait for the full explanation!
-      if (capturedWhileSpeaking || speakingNow()) {
+      if (capturedWhileSpeaking || speakingNow() || isBargeControl) {
         stopSpeech();
       }
 
@@ -221,11 +220,9 @@ export function startSpatialHudVoiceMic(deps: SpatialHudVoiceMicDeps = {}): () =
   void openMic((samples) => {
     if (stopped) return;
     const isTtsActive = speakingNow();
-    // During active TTS playback, still listen for user barge-in ("stop", "go back", "open X")
-    // while ignoring low-level speaker rumble below 0.014 RMS.
-    if (isTtsActive && frameRms(samples) < 0.014) {
-      return;
-    }
+    // CRITICAL: ALWAYS push EVERY audio frame (speech AND trailing silence!) into `segmenter`
+    // so short barge-in commands ("stop", "next", "back") close & fire in ~320 ms while TTS is
+    // still playing instead of waiting for Uma's speech to end!
     for (const phrase of segmenter.push(samples)) {
       void handleSamples(phrase.samples, isTtsActive);
     }

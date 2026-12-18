@@ -380,10 +380,13 @@ function SpatialGestureHudActive({
     curX: number;
     curY: number;
     dragged: boolean;
+    releaseStartedAt: number;
   } | null>(null);
-  const dwellRef = useRef(new DwellTracker(prefs.dwellMs, 1800));
+  // Root-icon dwell uses at least 1100 ms so bringing thumb+index together to Pinch-Drag NEVER
+  // accidentally fires dwell and opens the sub-menu first!
+  const dwellRef = useRef(new DwellTracker(Math.max(1_100, prefs.dwellMs), 1_800));
   useEffect(() => {
-    dwellRef.current.setDwellMs(prefs.dwellMs);
+    dwellRef.current.setDwellMs(Math.max(1_100, prefs.dwellMs));
   }, [prefs.dwellMs]);
 
   useEffect(() => {
@@ -1081,8 +1084,9 @@ function SpatialGestureHudActive({
           lastHoverOrPinchAtRef.current = now;
         }
 
-        // 2-Finger Pinch-and-Drag to Center: grab any root app icon with a pinch, drag it
-        // into the center drop zone around Uma, and release to open the app's main page directly!
+        // 2-Finger Pinch-and-Drag to Center: grab any root app icon with a pinch, drag it smoothly
+        // at 1.0x speed into the center drop zone around Uma, and release to open its main page directly!
+        // Includes 320 ms release grace so a 1-frame camera flicker mid-drag NEVER drops the icon!
         const activeDrag = pinchDragRef.current;
         if (obs.pinching && obs.cursor) {
           if (!activeDrag && hitId && hitId.startsWith("tile:")) {
@@ -1098,35 +1102,52 @@ function SpatialGestureHudActive({
                 curX: obs.cursor.x,
                 curY: obs.cursor.y,
                 dragged: false,
+                releaseStartedAt: 0,
               };
+              setDragVisual({
+                tile,
+                x: obs.cursor.x,
+                y: obs.cursor.y,
+                inCenter: false,
+              });
               dwellRef.current.reset();
               setDwellProgress(0);
               return;
             }
           } else if (activeDrag) {
+            activeDrag.releaseStartedAt = 0;
             activeDrag.curX = obs.cursor.x;
             activeDrag.curY = obs.cursor.y;
             const moved = Math.hypot(activeDrag.curX - activeDrag.startX, activeDrag.curY - activeDrag.startY);
-            if (moved >= 0.05) {
+            if (moved >= 0.04) {
               activeDrag.dragged = true;
             }
-            if (activeDrag.dragged) {
-              const inCenter = Math.hypot(activeDrag.curX - 0.5, activeDrag.curY - 0.5) <= 0.22;
-              setDragVisual({
-                tile: activeDrag.tile,
-                x: activeDrag.curX,
-                y: activeDrag.curY,
-                inCenter,
-              });
-            }
+            const inCenter = Math.hypot(activeDrag.curX - 0.5, activeDrag.curY - 0.5) <= 0.24;
+            setDragVisual({
+              tile: activeDrag.tile,
+              x: activeDrag.curX,
+              y: activeDrag.curY,
+              inCenter,
+            });
             dwellRef.current.reset();
             setDwellProgress(0);
             return;
           }
         } else if (!obs.pinching && activeDrag) {
+          if (obs.cursor) {
+            activeDrag.curX = obs.cursor.x;
+            activeDrag.curY = obs.cursor.y;
+          }
+          if (activeDrag.releaseStartedAt === 0) {
+            activeDrag.releaseStartedAt = now;
+            return;
+          }
+          if (now - activeDrag.releaseStartedAt < 280) {
+            return;
+          }
           pinchDragRef.current = null;
           setDragVisual(null);
-          const inCenter = Math.hypot(activeDrag.curX - 0.5, activeDrag.curY - 0.5) <= 0.22;
+          const inCenter = Math.hypot(activeDrag.curX - 0.5, activeDrag.curY - 0.5) <= 0.24;
           // STRICT 1 GESTURE = 1 TASK: Pinch on a root app icon is EXCLUSIVELY for Drag-to-Center
           // direct launch (zero confusion with Index Point hold which opens the sub-menu!).
           if (activeDrag.dragged && inCenter) {
@@ -1143,6 +1164,15 @@ function SpatialGestureHudActive({
           dwellRef.current.reset();
           setDwellProgress(0);
           triggerTargetById(hitId);
+          return;
+        }
+
+        // ZERO CONTRADICTION between Pick/Pinch and Sub-Menu Dwell:
+        // The instant thumb approaches index (`pinchRatio < 0.65`), reset dwell immediately so
+        // preparing to pinch an icon NEVER accidentally opens its sub-menu!
+        if (obs.pinchRatio < 0.65) {
+          dwellRef.current.reset();
+          setDwellProgress(0);
           return;
         }
 

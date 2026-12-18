@@ -656,9 +656,9 @@ export function classifyHandGesture(
 /*  Stateful Air-Cursor, Pinch Hysteresis, Gesture Debounce & Dwell Tracker   */
 /* -------------------------------------------------------------------------- */
 
-const PINCH_ENTER_RATIO = 0.34;
-const PINCH_EXIT_RATIO = 0.46;
-const PINCH_PRELOCK_RATIO = 0.56;
+const PINCH_ENTER_RATIO = 0.42;
+const PINCH_EXIT_RATIO = 0.58;
+const PINCH_PRELOCK_RATIO = 0.52;
 const CURSOR_DEADZONE = 0.0075;
 const MISSING_HAND_GRACE_MS = 220;
 const GESTURE_VOTE_WINDOW = 5;
@@ -777,10 +777,11 @@ export class SpatialHandSession {
     const pinchRatio = computePinchRatio(landmarks);
     const filtered = this.smoother.filter(rawTip, nowMs);
 
-    // Micro-deadzone + Pinch-Lock stabilization:
+    // Micro-deadzone + Pre-Pinch stabilization:
     //   - Ignore tiny <0.0075 tremor when hovering still
-    //   - When thumb closes toward index (`pinchRatio < 0.56`), damp cursor drift heavily
-    //     so the index finger curling down to pinch never slips off the aimed icon!
+    //   - Once actively pinching (`this.pinching === true`), move at FULL 1.0× speed so
+    //     Pinch-and-Drag-to-Center tracks your hand smoothly all the way to the center!
+    //   - Only damp gently right BEFORE the fingers close (`!this.pinching && pinchRatio < 0.52`).
     let cursor = filtered;
     if (this.lastStableCursor) {
       const dx = filtered.x - this.lastStableCursor.x;
@@ -788,10 +789,10 @@ export class SpatialHandSession {
       const dist = Math.hypot(dx, dy);
       if (dist < CURSOR_DEADZONE) {
         cursor = this.lastStableCursor;
-      } else if (this.pinching || pinchRatio < PINCH_PRELOCK_RATIO) {
+      } else if (!this.pinching && pinchRatio < PINCH_PRELOCK_RATIO) {
         cursor = {
-          x: this.lastStableCursor.x + dx * 0.18,
-          y: this.lastStableCursor.y + dy * 0.18,
+          x: this.lastStableCursor.x + dx * 0.45,
+          y: this.lastStableCursor.y + dy * 0.45,
         };
       }
     }
