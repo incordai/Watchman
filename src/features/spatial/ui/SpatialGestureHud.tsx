@@ -1368,35 +1368,39 @@ function SpatialGestureHudActive({
         {/* Pinch-Drag-to-Center Target Ring + Floating Apple Liquid Glass Ghost Icon */}
         {dragVisual ? (
           <div className="pointer-events-none absolute inset-0 z-40">
-            <div
-              className={`liquid-glass edge-light absolute left-1/2 top-1/2 flex size-52 -translate-x-1/2 -translate-y-1/2 flex-col items-center justify-center rounded-full border-2 backdrop-blur-xl transition-all duration-150 ${
-                dragVisual.inCenter
-                  ? "scale-110 border-emerald-400 bg-emerald-500/20 shadow-[0_0_55px_rgba(52,211,153,0.65)]"
-                  : "border-cyan-300/60 bg-white/10 shadow-[0_0_38px_rgba(34,211,238,0.35)]"
-              }`}
-            >
-              <span className="mt-24 rounded-full bg-black/65 px-3 py-1 text-[11.5px] font-semibold text-white backdrop-blur-md">
-                {dragVisual.inCenter ? `Release to open ${dragVisual.tile.label}` : `Drag to center to open`}
-              </span>
+            <div className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2">
+              <div
+                className={`liquid-glass edge-light flex size-52 flex-col items-center justify-center rounded-full border-2 backdrop-blur-xl transition-all duration-150 ${
+                  dragVisual.inCenter
+                    ? "scale-110 border-emerald-400 bg-emerald-500/20 shadow-[0_0_55px_rgba(52,211,153,0.65)]"
+                    : "border-cyan-300/60 bg-white/10 shadow-[0_0_38px_rgba(34,211,238,0.35)]"
+                }`}
+              >
+                <span className="mt-24 rounded-full bg-black/65 px-3 py-1 text-[11.5px] font-semibold text-white backdrop-blur-md">
+                  {dragVisual.inCenter ? `Release to open ${dragVisual.tile.label}` : `Drag to center to open`}
+                </span>
+              </div>
             </div>
             <div
               style={{
                 left: `${dragVisual.x * 100}%`,
                 top: `${dragVisual.y * 100}%`,
               }}
-              className="liquid-glass edge-light absolute flex size-[70px] -translate-x-1/2 -translate-y-1/2 items-center justify-center overflow-hidden rounded-[22px] bg-white/25 text-white shadow-[0_22px_50px_rgba(0,0,0,0.6)] ring-2 ring-white/80 backdrop-blur-2xl"
+              className="absolute -translate-x-1/2 -translate-y-1/2"
             >
-              <span
-                aria-hidden
-                style={{ background: dragVisual.tile.bg }}
-                className="pointer-events-none absolute inset-1.5 rounded-[16px] opacity-40 blur-[6px]"
-              />
-              <span
-                style={{ color: dragVisual.tile.bg === "#FFFFFF" ? dragVisual.tile.fg : "#FFFFFF" }}
-                className="relative z-10 scale-110 drop-shadow-[0_2px_6px_rgba(0,0,0,0.45)]"
-              >
-                <SpatialTileGlyph tile={dragVisual.tile} />
-              </span>
+              <div className="liquid-glass edge-light flex size-[70px] items-center justify-center overflow-hidden rounded-[22px] bg-white/25 text-white shadow-[0_22px_50px_rgba(0,0,0,0.6)] ring-2 ring-white/80 backdrop-blur-2xl">
+                <span
+                  aria-hidden
+                  style={{ background: dragVisual.tile.bg }}
+                  className="pointer-events-none absolute inset-1.5 rounded-[16px] opacity-40 blur-[6px]"
+                />
+                <span
+                  style={{ color: dragVisual.tile.bg === "#FFFFFF" ? dragVisual.tile.fg : "#FFFFFF" }}
+                  className="relative z-10 scale-110 drop-shadow-[0_2px_6px_rgba(0,0,0,0.45)]"
+                >
+                  <SpatialTileGlyph tile={dragVisual.tile} />
+                </span>
+              </div>
             </div>
           </div>
         ) : null}
@@ -1448,7 +1452,10 @@ function SpatialGestureHudActive({
                 return (
                   <div
                     key={tile.id}
-                    className={`liquid-glass edge-light pointer-events-auto absolute ${slotClass} w-[272px] overflow-y-auto rounded-[24px] border p-3.5 shadow-[0_24px_60px_rgba(0,0,0,0.48)] backdrop-blur-2xl transition-all duration-200 ${
+                    className={`pointer-events-auto absolute ${slotClass} w-[272px]`}
+                  >
+                  <div
+                    className={`liquid-glass edge-light max-h-full w-full overflow-y-auto rounded-[24px] border p-3.5 shadow-[0_24px_60px_rgba(0,0,0,0.48)] backdrop-blur-2xl transition-all duration-200 ${
                     isCloseBlinkTarget
                       ? "border-red-400 ring-2 ring-red-400 shadow-[0_0_38px_rgba(248,113,113,0.75)] animate-pulse"
                       : isLightCard
@@ -1631,6 +1638,7 @@ function SpatialGestureHudActive({
                     </button>
                   </div>
                 </div>
+                </div>
                 );
               });
             })()}
@@ -1703,7 +1711,7 @@ function SpatialGestureHudActive({
                     className="group relative flex size-[58px] items-center justify-center transition-transform duration-200 focus:outline-none"
                   >
                     <div
-                      className={`liquid-glass edge-light relative flex size-[58px] items-center justify-center overflow-hidden rounded-[18px] bg-white/[0.14] text-white shadow-[0_14px_34px_rgba(0,0,0,0.42),inset_0_1px_1px_rgba(255,255,255,0.55)] ring-1 backdrop-blur-2xl transition-all duration-200 ${
+                      className={`liquid-glass edge-light relative flex size-[58px] shrink-0 items-center justify-center overflow-hidden rounded-[18px] bg-white/[0.14] text-white shadow-[0_14px_34px_rgba(0,0,0,0.42),inset_0_1px_1px_rgba(255,255,255,0.55)] ring-1 backdrop-blur-2xl transition-all duration-200 ${
                         isFlash
                           ? "ring-2 ring-emerald-400 shadow-[0_0_28px_rgba(52,211,153,0.75)]"
                           : isTourFocus
@@ -1737,13 +1745,15 @@ function SpatialGestureHudActive({
                       ) : null}
                     </div>
                     {!hasDockedWindows ? (
-                      <span
-                        className={`liquid-glass edge-light pointer-events-none absolute left-full ml-3 whitespace-nowrap rounded-xl px-2.5 py-1 text-[12px] font-medium text-white backdrop-blur-xl transition-opacity duration-150 ${
+                      <div
+                        className={`pointer-events-none absolute left-full top-1/2 ml-3 -translate-y-1/2 transition-opacity duration-150 ${
                           isHover || isTourFocus ? "opacity-100" : "opacity-0 group-hover:opacity-100"
                         }`}
                       >
-                        {tile.label}
-                      </span>
+                        <span className="liquid-glass edge-light block whitespace-nowrap rounded-xl px-2.5 py-1 text-[12px] font-medium text-white backdrop-blur-xl">
+                          {tile.label}
+                        </span>
+                      </div>
                     ) : null}
                   </button>
                 );
@@ -1779,7 +1789,7 @@ function SpatialGestureHudActive({
                     className="group relative flex size-[58px] items-center justify-center transition-transform duration-200 focus:outline-none"
                   >
                     <div
-                      className={`liquid-glass edge-light relative flex size-[58px] items-center justify-center overflow-hidden rounded-[18px] bg-white/[0.14] text-white shadow-[0_14px_34px_rgba(0,0,0,0.42),inset_0_1px_1px_rgba(255,255,255,0.55)] ring-1 backdrop-blur-2xl transition-all duration-200 ${
+                      className={`liquid-glass edge-light relative flex size-[58px] shrink-0 items-center justify-center overflow-hidden rounded-[18px] bg-white/[0.14] text-white shadow-[0_14px_34px_rgba(0,0,0,0.42),inset_0_1px_1px_rgba(255,255,255,0.55)] ring-1 backdrop-blur-2xl transition-all duration-200 ${
                         isFlash
                           ? "ring-2 ring-emerald-400 shadow-[0_0_28px_rgba(52,211,153,0.75)]"
                           : isTourFocus
@@ -1813,13 +1823,15 @@ function SpatialGestureHudActive({
                       ) : null}
                     </div>
                     {!hasDockedWindows ? (
-                      <span
-                        className={`liquid-glass edge-light pointer-events-none absolute right-full mr-3 whitespace-nowrap rounded-xl px-2.5 py-1 text-[12px] font-medium text-white backdrop-blur-xl transition-opacity duration-150 ${
+                      <div
+                        className={`pointer-events-none absolute right-full top-1/2 mr-3 -translate-y-1/2 transition-opacity duration-150 ${
                           isHover || isTourFocus ? "opacity-100" : "opacity-0 group-hover:opacity-100"
                         }`}
                       >
-                        {tile.label}
-                      </span>
+                        <span className="liquid-glass edge-light block whitespace-nowrap rounded-xl px-2.5 py-1 text-[12px] font-medium text-white backdrop-blur-xl">
+                          {tile.label}
+                        </span>
+                      </div>
                     ) : null}
                   </button>
                 );
