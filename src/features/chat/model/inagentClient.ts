@@ -1717,6 +1717,19 @@ export interface OutreachAttachment {
   url: string;
 }
 
+export interface OutreachInteraction {
+  id: string;
+  parent_id?: string | null;
+  graph_node_id?: string | null;
+  direction: "outbound" | "inbound" | string;
+  channel: string;
+  subject?: string | null;
+  body: string;
+  attachments?: string[];
+  outcome: string;
+  timestamp_unix: number;
+}
+
 export interface OutreachProspectItem {
   id: string;
   name: string;
@@ -1750,6 +1763,8 @@ export interface OutreachProspectItem {
   proposed_slots?: string[];
   attached_assets?: OutreachAttachment[];
   dna_synced?: boolean;
+  graph_node_id?: string | null;
+  interactions?: OutreachInteraction[];
 }
 
 export interface OutreachDnaSnapshot {

@@ -837,6 +837,68 @@ export function AgentOutreachDnaPanel() {
                 </div>
               </section>
 
+              {/* Contact Thread Tree (Inmem redb Knowledge Graph + DNA) */}
+              <section className="space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <h5 className="text-[11px] font-semibold uppercase tracking-wide text-content/50">
+                    Contact Thread Tree ({selectedLead.interactions?.length ?? 0})
+                  </h5>
+                  {selectedLead.graph_node_id ? (
+                    <span
+                      title={`Inmem redb Knowledge Graph node: ${selectedLead.graph_node_id}`}
+                      className="rounded border border-emerald-500/30 bg-emerald-500/10 px-1.5 py-0.5 text-[9.5px] font-medium text-emerald-300"
+                    >
+                      Graph synced
+                    </span>
+                  ) : null}
+                </div>
+                {selectedLead.interactions && selectedLead.interactions.length > 0 ? (
+                  <ol className="space-y-2 border-l-2 border-content/15 pl-3">
+                    {selectedLead.interactions.map((msg, i) => {
+                      const isInbound = msg.direction === "inbound";
+                      return (
+                        <li
+                          key={msg.id}
+                          className={`rounded-lg border p-2.5 ${
+                            isInbound
+                              ? "border-emerald-500/30 bg-emerald-500/5"
+                              : "border-content/10 bg-content/[0.02]"
+                          }`}
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-1 text-[10.5px]">
+                            <div className="flex items-center gap-1.5">
+                              <span
+                                className={`rounded px-1.5 py-0.5 font-semibold uppercase ${
+                                  isInbound
+                                    ? "bg-emerald-500/20 text-emerald-300"
+                                    : "bg-sky-500/20 text-sky-300"
+                                }`}
+                              >
+                                {isInbound ? "Reply" : `Touch #${i + 1}`} · {msg.channel}
+                              </span>
+                              <span className="text-content/50">{msg.outcome}</span>
+                            </div>
+                            <span className="text-content/45">{fmtTime(msg.timestamp_unix)}</span>
+                          </div>
+                          {msg.subject ? (
+                            <div className="mt-1 text-[11.5px] font-medium text-content">
+                              {msg.subject}
+                            </div>
+                          ) : null}
+                          <pre className="mt-1 whitespace-pre-wrap break-words font-sans text-[11px] leading-relaxed text-content/75">
+                            {msg.body}
+                          </pre>
+                        </li>
+                      );
+                    })}
+                  </ol>
+                ) : (
+                  <p className="rounded-lg border border-content/10 bg-content/[0.02] px-3 py-2 text-[11.5px] text-content/50">
+                    No messages sent or replies received yet. Every outbound touch and inbound reply across Email, LinkedIn, and X will chain here and sync into Inmem&apos;s redb Knowledge Graph.
+                  </p>
+                )}
+              </section>
+
               {/* Draft Preview */}
               {selectedLead.draft_subject || selectedLead.draft_body ? (
                 <section className="space-y-1.5">
