@@ -10,6 +10,7 @@ import {
   createEmailDraft,
   decideApprovalCard,
   fetchEmailMailbox,
+  fetchEmailMessageBody,
   type EmailMailboxResponse,
   type UnifiedEmailItem,
 } from "../../chat/model/inagentClient";
@@ -68,9 +69,6 @@ export function EmailFolderTabs({
   incomingCount,
   draftsCount,
   sentCount,
-  accounts,
-  selectedAccount,
-  onSelectAccount,
   onOpenCompose,
 }: {
   folder: EmailMailboxFolder;
@@ -78,9 +76,6 @@ export function EmailFolderTabs({
   incomingCount: number;
   draftsCount: number;
   sentCount: number;
-  accounts: { provider: string; address: string; can_send: boolean }[];
-  selectedAccount: string | null;
-  onSelectAccount: (acc: string | null) => void;
   onOpenCompose: () => void;
 }) {
   const tabs: {
@@ -129,38 +124,16 @@ export function EmailFolderTabs({
           );
         })}
       </div>
-      <div className="flex shrink-0 items-center gap-1">
-        {accounts.length > 1 ? (
-          <select
-            aria-label="Filter by email account"
-            title="Filter by connected email account"
-            value={selectedAccount ?? ""}
-            onChange={(e) => onSelectAccount(e.target.value || null)}
-            className="h-6 max-w-[84px] rounded-md border border-content/10 bg-content/[0.03] px-1 text-[10px] font-medium text-content/75 outline-none hover:bg-content/8"
-          >
-            <option value="">All</option>
-            {accounts.map((acc) => {
-              const filterKey = `${acc.provider}:${acc.address}`;
-              const label = acc.provider.charAt(0).toUpperCase() + acc.provider.slice(1);
-              return (
-                <option key={filterKey} value={filterKey} title={`${label} · ${acc.address}`}>
-                  {label}
-                </option>
-              );
-            })}
-          </select>
-        ) : null}
-        <button
-          type="button"
-          title="Compose or draft email"
-          aria-label="Compose or draft email"
-          data-email-compose-btn
-          onClick={onOpenCompose}
-          className="grid size-6 shrink-0 place-items-center rounded-md border border-accent/35 bg-accent/15 text-accent transition-colors hover:bg-accent/25"
-        >
-          <Plus className="size-3.5" strokeWidth={2} />
-        </button>
-      </div>
+      <button
+        type="button"
+        title="Compose or draft email"
+        aria-label="Compose or draft email"
+        data-email-compose-btn
+        onClick={onOpenCompose}
+        className="grid size-6 shrink-0 place-items-center rounded-md border border-accent/35 bg-accent/15 text-accent transition-colors hover:bg-accent/25"
+      >
+        <Plus className="size-3.5" strokeWidth={2} />
+      </button>
     </div>
   );
 }
@@ -257,6 +230,38 @@ export function UnifiedEmailDetailPane({
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [loadedBody, setLoadedBody] = useState<string | null>(item.body ?? null);
+  const [loadingBody, setLoadingBody] = useState(false);
+
+  useEffect(() => {
+    setNotice(null);
+    setError(null);
+    if (item.body && item.body.trim().length > 0) {
+      setLoadedBody(item.body);
+      setLoadingBody(false);
+      return;
+    }
+    if (item.provider.toLowerCase() !== "resend" || item.folder === "draft") {
+      setLoadedBody(null);
+      setLoadingBody(false);
+      return;
+    }
+    let cancelled = false;
+    setLoadedBody(null);
+    setLoadingBody(true);
+    void fetchEmailMessageBody(item.id, item.folder).then((res) => {
+      if (cancelled) return;
+      setLoadingBody(false);
+      if (res.ok && res.data.body.trim().length > 0) {
+        setLoadedBody(res.data.body);
+      } else if (!res.ok) {
+        setError(res.error);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [item.id, item.body, item.folder, item.provider]);
 
   const handleDecision = async (decision: "approve" | "reject") => {
     if (!item.card_id) return;
@@ -346,9 +351,16 @@ export function UnifiedEmailDetailPane({
         </p>
       ) : null}
 
-      <pre className="mt-4 whitespace-pre-wrap break-words rounded-lg border border-stroke/60 bg-content/[0.02] p-3.5 font-sans text-[12.5px] leading-relaxed text-content/85">
-        {item.body || item.snippet || "(empty body)"}
-      </pre>
+      {loadingBody ? (
+        <div className="mt-6 flex items-center gap-2 text-[12px] text-content/50">
+          <LoaderCircle className="size-4 animate-spin" strokeWidth={1.75} />
+          <span>Loading full email…</span>
+        </div>
+      ) : (
+        <pre className="mt-4 whitespace-pre-wrap break-words rounded-lg border border-stroke/60 bg-content/[0.02] p-3.5 font-sans text-[12.5px] leading-relaxed text-content/85">
+          {loadedBody || item.snippet || "(empty body)"}
+        </pre>
+      )}
     </div>
   );
 }
@@ -357,24 +369,35 @@ export function EmailComposePane({
   initialTo = "",
   initialSubject = "",
   initialBody = "",
+  activeProvider = "resend",
+  fromAddresses = [],
   onClose,
   onCreated,
 }: {
   initialTo?: string;
   initialSubject?: string;
   initialBody?: string;
+  activeProvider?: string;
+  fromAddresses?: string[];
   onClose: () => void;
   onCreated: () => void;
 }) {
   const [to, setTo] = useState(initialTo);
   const [subject, setSubject] = useState(initialSubject);
   const [body, setBody] = useState(initialBody);
-  const [provider, setProvider] = useState<"resend" | "gmail" | "email">("resend");
+  const provider = activeProvider || "resend";
+  const [fromAddress, setFromAddress] = useState(fromAddresses[0] ?? "");
   const [attachmentUrl, setAttachmentUrl] = useState("");
   const [includeBooking, setIncludeBooking] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (fromAddresses.length > 0 && !fromAddresses.includes(fromAddress)) {
+      setFromAddress(fromAddresses[0]);
+    }
+  }, [fromAddresses, fromAddress]);
 
   const submit = async (sendNow: boolean) => {
     setBusy(true);
@@ -382,6 +405,7 @@ export function EmailComposePane({
     setNotice(null);
     const res = await createEmailDraft({
       to: to.trim(),
+      from: fromAddress.trim() || undefined,
       subject: subject.trim(),
       body: body.trim(),
       provider,
@@ -424,16 +448,29 @@ export function EmailComposePane({
           />
         </label>
         <label className="flex flex-col gap-1 text-[11px] text-content/65">
-          <span>Account / Provider</span>
-          <select
-            value={provider}
-            onChange={(e) => setProvider(e.target.value as typeof provider)}
-            className="rounded-md border border-stroke bg-surface px-2.5 py-1.5 text-[12px] text-content"
-          >
-            <option value="resend">Resend (Primary)</option>
-            <option value="gmail">Gmail</option>
-            <option value="email">IMAP / SMTP</option>
-          </select>
+          <span>From</span>
+          {fromAddresses.length > 1 ? (
+            <select
+              aria-label="From address"
+              value={fromAddress}
+              onChange={(e) => setFromAddress(e.target.value)}
+              className="rounded-md border border-stroke bg-surface px-2.5 py-1.5 text-[12px] text-content"
+            >
+              {fromAddresses.map((addr) => (
+                <option key={addr} value={addr}>
+                  {addr}
+                </option>
+              ))}
+            </select>
+          ) : (
+            <input
+              type="text"
+              readOnly
+              aria-label="From address"
+              value={fromAddress || provider}
+              className="rounded-md border border-stroke/60 bg-content/[0.03] px-2.5 py-1.5 text-[12px] text-content/80 outline-none"
+            />
+          )}
         </label>
       </div>
       <label className="flex flex-col gap-1 text-[11px] text-content/65">

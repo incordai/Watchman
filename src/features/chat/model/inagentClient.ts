@@ -2037,10 +2037,34 @@ export async function fetchEmailMailbox(
   };
 }
 
+/** `GET /v1/personal/email/message` — fetch full plain-text body for a Resend incoming or sent email on open. */
+export async function fetchEmailMessageBody(
+  id: string,
+  folder: "incoming" | "draft" | "sent" | string,
+  signal?: AbortSignal,
+): Promise<InagentResult<{ id: string; from: string; subject: string; body: string }>> {
+  const qs = `id=${encodeURIComponent(id)}&folder=${encodeURIComponent(folder)}`;
+  const res = await inagentHttp("GET", `/v1/personal/email/message?${qs}`, undefined, signal);
+  if (!res.ok) return res;
+  const obj = asRecord(res.data);
+  return {
+    ok: true,
+    status: res.status,
+    source: "inagent",
+    data: {
+      id: typeof obj.id === "string" ? obj.id : id,
+      from: typeof obj.from === "string" ? obj.from : "",
+      subject: typeof obj.subject === "string" ? obj.subject : "",
+      body: typeof obj.body === "string" ? obj.body : "",
+    },
+  };
+}
+
 /** `POST /v1/personal/email/draft` — create an email draft or send via Resend/Gmail/SMTP (with optional booking link & video/post attachments). */
 export async function createEmailDraft(
   req: {
     to: string;
+    from?: string;
     subject: string;
     body: string;
     provider?: string;

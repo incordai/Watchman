@@ -483,9 +483,58 @@ export function InboxView({
 
   const [emailFolder, setEmailFolder] = useState<EmailMailboxFolder>("incoming");
   const [emailAccountFilter, setEmailAccountFilter] = useState<string | null>(null);
+  const [emailAccountMenuOpen, setEmailAccountMenuOpen] = useState(false);
+  const emailAccountBtnRef = useRef<HTMLButtonElement>(null);
   const [selectedUnifiedEmail, setSelectedUnifiedEmail] = useState<UnifiedEmailItem | null>(null);
   const [emailComposeInit, setEmailComposeInit] = useState<{ to: string; subject: string; body: string } | null>(null);
   const emailMailbox = useEmailMailbox(source === "email");
+  const emailAccounts = emailMailbox.mailbox?.access?.accounts ?? [];
+  const activeEmailProvider = useMemo(() => {
+    if (emailAccountFilter) {
+      return emailAccountFilter.split(":", 2)[0] || "resend";
+    }
+    const route = (emailMailbox.mailbox?.access?.active_send_route ?? "").toLowerCase();
+    if (route === "resend") return "resend";
+    if (route.includes("gmail")) return "gmail";
+    return emailAccounts[0]?.provider ?? "resend";
+  }, [emailAccountFilter, emailMailbox.mailbox?.access?.active_send_route, emailAccounts]);
+
+  const activeEmailFromAddresses = useMemo(() => {
+    const prov = activeEmailProvider.toLowerCase();
+    const seen = new Set<string>();
+    const add = (raw?: string | null) => {
+      const s = (raw ?? "").trim();
+      if (s && s.includes("@")) seen.add(s);
+    };
+    for (const acc of emailAccounts) {
+      if (acc.provider.toLowerCase() === prov) add(acc.address);
+    }
+    if (prov === "resend") {
+      // Include addresses on the same verified Resend domain seen in incoming/sent mail
+      const domain =
+        [...seen][0]?.split("@")[1]?.toLowerCase() ??
+        emailMailbox.mailbox?.access?.account?.split("@")[1]?.toLowerCase() ??
+        "";
+      for (const m of [
+        ...(emailMailbox.mailbox?.sent ?? []),
+        ...(emailMailbox.mailbox?.incoming ?? []),
+      ]) {
+        if (m.provider.toLowerCase() !== "resend") continue;
+        const cand = m.folder === "sent" ? m.from : m.to;
+        if (cand && cand.includes("@")) {
+          const bare = cand.replace(/^.*<([^>]+)>.*$/, "$1").trim();
+          if (!domain || bare.toLowerCase().endsWith(`@${domain}`)) {
+            add(bare);
+          }
+        }
+      }
+    }
+    if (seen.size === 0) {
+      const fallback = emailAccounts.find((a) => a.provider.toLowerCase() === prov)?.address;
+      if (fallback) seen.add(fallback);
+    }
+    return [...seen];
+  }, [activeEmailProvider, emailAccounts, emailMailbox.mailbox]);
 
   const resize = useDragResize({
     min: MIN_WIDTH,
@@ -905,6 +954,24 @@ export function InboxView({
             onSelect={onSourceChange}
           />
         ) : null}
+        {source === "email" && emailAccounts.length > 1 ? (
+          <button
+            ref={emailAccountBtnRef}
+            type="button"
+            title="Switch email account"
+            aria-label="Switch email account"
+            aria-haspopup="menu"
+            aria-expanded={emailAccountMenuOpen}
+            onClick={() => setEmailAccountMenuOpen((open) => !open)}
+            className={`grid size-6 shrink-0 place-items-center rounded-md transition-colors ${
+              emailAccountMenuOpen || emailAccountFilter
+                ? "bg-selection text-content"
+                : "text-content/45 hover:bg-content/8 hover:text-content"
+            }`}
+          >
+            <ChevronDown className="size-3.5" strokeWidth={1.75} />
+          </button>
+        ) : null}
         {connectableSources.length > 0 ? (
           <button
             ref={connectButtonRef}
@@ -1002,9 +1069,6 @@ export function InboxView({
           incomingCount={visibleItems.length + (emailMailbox.mailbox?.incoming.length ?? 0)}
           draftsCount={emailMailbox.mailbox?.drafts.length ?? 0}
           sentCount={emailMailbox.mailbox?.sent.length ?? 0}
-          accounts={emailMailbox.mailbox?.access?.accounts ?? []}
-          selectedAccount={emailAccountFilter}
-          onSelectAccount={setEmailAccountFilter}
           onOpenCompose={() => {
             setSelectedUnifiedEmail(null);
             setEmailComposeInit({ to: "", subject: "", body: "" });
@@ -1252,6 +1316,8 @@ export function InboxView({
                 initialTo={emailComposeInit.to}
                 initialSubject={emailComposeInit.subject}
                 initialBody={emailComposeInit.body}
+                activeProvider={activeEmailProvider}
+                fromAddresses={activeEmailFromAddresses}
                 onClose={() => setEmailComposeInit(null)}
                 onCreated={() => {
                   void emailMailbox.refresh();
@@ -1307,6 +1373,55 @@ export function InboxView({
       </div>
       {filtersPortal}
       {connectPortal}
+      {source === "email" && emailAccountMenuOpen && emailAccounts.length > 1 ? (
+        <Popover
+          anchor={emailAccountBtnRef}
+          onDismiss={() => setEmailAccountMenuOpen(false)}
+          align="end"
+          width={210}
+        >
+          <div role="menu" aria-label="Email accounts" className="flex flex-col p-1 text-[12px]">
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                setEmailAccountFilter(null);
+                setEmailAccountMenuOpen(false);
+              }}
+              className="flex items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left text-content/85 hover:bg-content/8"
+            >
+              <span>All accounts</span>
+              {emailAccountFilter === null ? <Check className="size-3.5 text-accent" /> : null}
+            </button>
+            {emailAccounts.map((acc) => {
+              const filterKey = `${acc.provider}:${acc.address}`;
+              const label = acc.provider.charAt(0).toUpperCase() + acc.provider.slice(1);
+              return (
+                <button
+                  key={filterKey}
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setEmailAccountFilter(filterKey);
+                    setEmailAccountMenuOpen(false);
+                  }}
+                  className="flex items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left text-content/85 hover:bg-content/8"
+                >
+                  <span className="min-w-0 truncate">
+                    <span className="font-medium">{label}</span>
+                    {acc.address && acc.address !== acc.provider ? (
+                      <span className="ml-1 text-content/50">{acc.address}</span>
+                    ) : null}
+                  </span>
+                  {emailAccountFilter === filterKey ? (
+                    <Check className="size-3.5 shrink-0 text-accent" />
+                  ) : null}
+                </button>
+              );
+            })}
+          </div>
+        </Popover>
+      ) : null}
     </div>
   );
 }
