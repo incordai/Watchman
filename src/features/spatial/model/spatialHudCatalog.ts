@@ -49,6 +49,8 @@ export interface SpatialSubAction {
   kind: "site" | "app" | "surface" | "project" | "prompt" | "incu_key";
   /** URL (`site`), app name (`app`), surface (`surface`), folder path (`project`), chat prompt (`prompt`), or media key (`incu_key`). */
   target: string;
+  /** Optional platform app-name aliases tried before falling back to `fallbackUrl` (e.g. `["TV", "Apple TV"]`). */
+  appAliases?: readonly string[];
   fallbackUrl?: string;
 }
 
@@ -58,6 +60,7 @@ export interface SpatialTile {
   kind: SpatialTileKind;
   /** Primary target when opened directly (or fallback if no sub-menu). */
   target: string;
+  appAliases?: readonly string[];
   fallbackUrl?: string;
   /** Voice keywords that match this root tile when the menu is open (e.g. "twitter", "x", "projects"). */
   voiceAliases?: readonly string[];
@@ -227,10 +230,11 @@ export const BUILTIN_SPATIAL_TILES: readonly SpatialTile[] = [
       {
         id: "x-home",
         label: "Open X Home",
-        subtitle: "Browse your timeline feed",
+        subtitle: "Open X app (or browser if not installed)",
         voiceAliases: ["open", "home", "feed", "timeline"],
-        kind: "site",
-        target: "https://x.com/home",
+        kind: "app",
+        target: "X",
+        fallbackUrl: "https://x.com/home",
       },
       {
         id: "x-notifications",
@@ -255,10 +259,11 @@ export const BUILTIN_SPATIAL_TILES: readonly SpatialTile[] = [
       {
         id: "yt-home",
         label: "Open YouTube",
-        subtitle: "Home feed",
+        subtitle: "Open YouTube app (or browser if not installed)",
         voiceAliases: ["open", "home", "feed"],
-        kind: "site",
-        target: "https://www.youtube.com",
+        kind: "app",
+        target: "YouTube",
+        fallbackUrl: "https://www.youtube.com",
       },
       {
         id: "yt-search",
@@ -382,10 +387,11 @@ export const BUILTIN_SPATIAL_TILES: readonly SpatialTile[] = [
       {
         id: "gmail-inbox",
         label: "Open Inbox",
-        subtitle: "Check latest emails",
+        subtitle: "Open Gmail app (or browser if not installed)",
         voiceAliases: ["open", "inbox", "check", "read"],
-        kind: "site",
-        target: "https://mail.google.com/mail/u/0/#inbox",
+        kind: "app",
+        target: "Gmail",
+        fallbackUrl: "https://mail.google.com/mail/u/0/#inbox",
       },
       {
         id: "gmail-compose",
@@ -427,10 +433,11 @@ export const BUILTIN_SPATIAL_TILES: readonly SpatialTile[] = [
       {
         id: "tv-open",
         label: "Open Apple TV",
-        subtitle: "Launch TV app on Mac",
+        subtitle: "Launch TV app (or web if not installed)",
         voiceAliases: ["open", "launch", "watch"],
         kind: "app",
         target: "TV",
+        appAliases: ["TV", "Apple TV"],
         fallbackUrl: "https://tv.apple.com",
       },
       {
@@ -493,8 +500,9 @@ export const BUILTIN_SPATIAL_TILES: readonly SpatialTile[] = [
   {
     id: "chatgpt",
     label: "ChatGPT",
-    kind: "site",
-    target: "https://chatgpt.com",
+    kind: "app",
+    target: "ChatGPT",
+    fallbackUrl: "https://chatgpt.com",
     voiceAliases: ["chatgpt", "gpt", "openai"],
     glyph: "chatgpt",
     bg: "#FFFFFF",
@@ -544,8 +552,9 @@ export const BUILTIN_SPATIAL_TILES: readonly SpatialTile[] = [
   {
     id: "claude",
     label: "Claude",
-    kind: "site",
-    target: "https://claude.ai",
+    kind: "app",
+    target: "Claude",
+    fallbackUrl: "https://claude.ai",
     voiceAliases: ["claude", "anthropic"],
     glyph: "claude",
     bg: "#F5EFE6",
@@ -879,14 +888,34 @@ export interface SpatialExecuteResult {
   openedSubmenuId?: string;
 }
 
+type SpatialIncuInvoker = (
+  tool: string,
+  args: Record<string, unknown>,
+) => Promise<{ ok?: boolean; isError?: boolean; error?: string }>;
+
+let spatialIncuTestInvoker: SpatialIncuInvoker | null = null;
+
+/** Test hook to deterministically test native-app-first vs browser-fallback launching in Vitest. */
+export function setSpatialIncuTestInvoker(fn: SpatialIncuInvoker | null): void {
+  spatialIncuTestInvoker = fn;
+}
+
 async function callIncu(tool: string, args: Record<string, unknown>): Promise<boolean> {
+  if (spatialIncuTestInvoker) {
+    try {
+      const res = await spatialIncuTestInvoker(tool, args);
+      return res?.ok !== false && res?.isError !== true && !res?.error;
+    } catch {
+      return false;
+    }
+  }
   if (isWebClient()) return false;
   try {
-    const res = await invoke<{ ok?: boolean }>("incu_call", {
+    const res = await invoke<{ ok?: boolean; isError?: boolean; error?: string }>("incu_call", {
       tool,
       arguments: args,
     });
-    return res?.ok !== false;
+    return res?.ok !== false && res?.isError !== true && !res?.error;
   } catch {
     return false;
   }
@@ -1028,23 +1057,36 @@ export async function executeSpatialSubAction(
     }
   }
 
-  // Native desktop app (`Spotify`, `TV`, `Brave Browser`, `Slack`)
-  const launched = await callIncu("open_app", { app: action.target });
-  if (launched) {
-    const watched = minimizeAirMenuForExternalApp("app", action.target);
-    return {
-      ok: true,
-      summary: `Launched ${action.label} — Air Menu minimized until closed`,
-      shouldCloseHud: !watched,
-    };
+  // Native desktop app first (`Spotify`, `TV`/`Apple TV`, `ChatGPT`, `Claude`, `X`, `YouTube`, `Gmail`, `Brave Browser`, `Slack`).
+  // If not installed on this machine, automatically fall back to opening `fallbackUrl` in the browser!
+  const appCandidates =
+    action.appAliases && action.appAliases.length > 0 ? action.appAliases : [action.target];
+  for (const appName of appCandidates) {
+    const launched = await callIncu("open_app", { name: appName });
+    if (launched) {
+      const watched = minimizeAirMenuForExternalApp("app", appName);
+      return {
+        ok: true,
+        summary: `Launched ${action.label} — Air Menu minimized until closed`,
+        shouldCloseHud: !watched,
+      };
+    }
   }
   if (action.fallbackUrl) {
+    if (prefs.openSitesInWatchmanBrowser) {
+      openInBrowserTab(action.fallbackUrl, action.label);
+      return {
+        ok: true,
+        summary: `Opened ${action.label} in Watchman Browser`,
+        shouldCloseHud: true,
+      };
+    }
     const viaUrl = await callIncu("open_url", { url: action.fallbackUrl });
     if (viaUrl) {
       const watched = minimizeAirMenuForExternalApp("site", action.fallbackUrl);
       return {
         ok: true,
-        summary: `Opened ${action.label} on Web`,
+        summary: `Opened ${action.label} in browser`,
         shouldCloseHud: !watched,
       };
     }
@@ -1053,7 +1095,7 @@ export async function executeSpatialSubAction(
       const watched = minimizeAirMenuForExternalApp("site", action.fallbackUrl);
       return {
         ok: true,
-        summary: `Opened ${action.label} on Web`,
+        summary: `Opened ${action.label} in browser`,
         shouldCloseHud: !watched,
       };
     } catch {
@@ -1084,6 +1126,7 @@ export async function executeSpatialTile(
       label: tile.label,
       kind: tile.kind as SpatialSubAction["kind"],
       target: tile.target,
+      appAliases: tile.appAliases,
       fallbackUrl: tile.fallbackUrl,
     },
     prefs,

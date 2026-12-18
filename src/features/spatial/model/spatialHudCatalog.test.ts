@@ -8,11 +8,13 @@ import { registerWatchmanOperatorUI } from "../../agent-app/model/watchmanOperat
 import {
   BUILTIN_SPATIAL_TILES,
   closeSpatialHud,
+  executeSpatialTile,
   getSpatialHudUiState,
   isSpatialHudOpenVoicePhrase,
   openSpatialHud,
   registerSpatialHudCommandHandler,
   resolveSubActionsForTile,
+  setSpatialIncuTestInvoker,
   tryHandleSpatialHudVoice,
   type SpatialHudCommand,
 } from "./spatialHudCatalog";
@@ -20,6 +22,7 @@ import {
 afterEach(() => {
   closeSpatialHud();
   registerWatchmanOperatorUI(null);
+  setSpatialIncuTestInvoker(null);
 });
 
 describe("Module 2 — Unified Spatial Air-Menu (Gesture + Voice + Sub-Menus)", () => {
@@ -138,5 +141,33 @@ describe("Module 2 — Unified Spatial Air-Menu (Gesture + Voice + Sub-Menus)", 
     } finally {
       unreg();
     }
+  });
+
+  it("opens native desktop app first when installed, and falls back to browser URL when not installed", async () => {
+    const chatgptTile = BUILTIN_SPATIAL_TILES.find((t) => t.id === "chatgpt")!;
+    const calls: Array<{ tool: string; args: Record<string, unknown> }> = [];
+
+    // Case 1: Desktop app installed -> launches native app via open_app({ name }) and never opens browser
+    setSpatialIncuTestInvoker(async (tool, args) => {
+      calls.push({ tool, args });
+      return { ok: true };
+    });
+    const nativeRes = await executeSpatialTile(chatgptTile);
+    expect(nativeRes.ok).toBe(true);
+    expect(calls).toEqual([{ tool: "open_app", args: { name: "ChatGPT" } }]);
+
+    // Case 2: Desktop app NOT installed (isError: true) -> automatically opens browser fallback URL
+    calls.length = 0;
+    setSpatialIncuTestInvoker(async (tool, args) => {
+      calls.push({ tool, args });
+      if (tool === "open_app") return { ok: true, isError: true };
+      return { ok: true };
+    });
+    const webRes = await executeSpatialTile(chatgptTile);
+    expect(webRes.ok).toBe(true);
+    expect(calls).toEqual([
+      { tool: "open_app", args: { name: "ChatGPT" } },
+      { tool: "open_url", args: { url: "https://chatgpt.com" } },
+    ]);
   });
 });
