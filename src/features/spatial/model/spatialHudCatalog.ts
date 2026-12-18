@@ -25,7 +25,7 @@
  */
 
 import { invoke } from "@tauri-apps/api/core";
-import { emit } from "@tauri-apps/api/event";
+import { emit, listen } from "@tauri-apps/api/event";
 import { isWebClient } from "../../../platform/web/mode";
 import { appLog } from "../../../shared/appLog";
 import {
@@ -71,6 +71,8 @@ export interface SpatialTile {
   glyph:
     | "projects"
     | "x"
+    | "instagram"
+    | "tiktok"
     | "chatgpt"
     | "youtube"
     | "spotify"
@@ -99,6 +101,7 @@ export const SPATIAL_HUD_VOICE_EVENT = "spatial-hud:voice";
 export const SPATIAL_HUD_OPEN_STATE_EVENT = "spatial-hud:open-state";
 export const SPATIAL_HUD_CONTROL_EVENT = "spatial-hud:control";
 export const SPATIAL_HUD_CONTROL_STATE_EVENT = "spatial-hud:control-state";
+export const SPATIAL_HUD_PREFS_EVENT = "spatial-hud:prefs-changed";
 export const SPATIAL_HUD_OPEN_STORAGE_KEY = "watchman.spatialHud.open.v1";
 
 export type SpatialHudMiniBarControlAction = "toggle_pause" | "toggle_customize" | "close";
@@ -499,6 +502,191 @@ export const BUILTIN_SPATIAL_TILES: readonly SpatialTile[] = [
     fg: "#1A73E8",
   },
   {
+    id: "instagram",
+    label: "Instagram",
+    kind: "submenu",
+    target: "Instagram",
+    fallbackUrl: "https://www.instagram.com",
+    voiceAliases: ["instagram", "insta", "ig", "reels"],
+    subActions: [
+      {
+        id: "ig-home",
+        label: "Open Instagram",
+        subtitle: "Open Instagram app (or browser if not installed)",
+        voiceAliases: ["open", "home", "feed"],
+        kind: "app",
+        target: "Instagram",
+        fallbackUrl: "https://www.instagram.com",
+      },
+      {
+        id: "ig-reels",
+        label: "Watch Reels",
+        subtitle: "Browse short videos & reels",
+        voiceAliases: ["reels", "videos", "watch"],
+        kind: "site",
+        target: "https://www.instagram.com/reels/",
+      },
+      {
+        id: "ig-dm",
+        label: "Direct Messages",
+        subtitle: "Open Instagram inbox & chats",
+        voiceAliases: ["messages", "dm", "dms", "inbox", "chat"],
+        kind: "site",
+        target: "https://www.instagram.com/direct/inbox/",
+      },
+      {
+        id: "ig-explore",
+        label: "Explore",
+        subtitle: "Discover trending posts",
+        voiceAliases: ["explore", "search", "trending"],
+        kind: "site",
+        target: "https://www.instagram.com/explore/",
+      },
+    ],
+    glyph: "instagram",
+    bg: "linear-gradient(135deg, #F58529 0%, #DD2A7B 50%, #8134AF 100%)",
+    fg: "#FFFFFF",
+  },
+  {
+    id: "tiktok",
+    label: "TikTok",
+    kind: "submenu",
+    target: "TikTok",
+    fallbackUrl: "https://www.tiktok.com",
+    voiceAliases: ["tiktok", "tik tok", "short videos"],
+    subActions: [
+      {
+        id: "tt-home",
+        label: "Open TikTok",
+        subtitle: "Open TikTok app (or browser if not installed)",
+        voiceAliases: ["open", "home", "for you", "feed"],
+        kind: "app",
+        target: "TikTok",
+        fallbackUrl: "https://www.tiktok.com",
+      },
+      {
+        id: "tt-following",
+        label: "Following Feed",
+        subtitle: "Latest videos from creators you follow",
+        voiceAliases: ["following", "creators"],
+        kind: "site",
+        target: "https://www.tiktok.com/following",
+      },
+      {
+        id: "tt-explore",
+        label: "Explore TikTok",
+        subtitle: "Browse trending videos",
+        voiceAliases: ["explore", "trending", "discover"],
+        kind: "site",
+        target: "https://www.tiktok.com/explore",
+      },
+      {
+        id: "tt-search",
+        label: "Search TikTok",
+        subtitle: "Ask Uma to search TikTok videos",
+        voiceAliases: ["search", "find"],
+        kind: "prompt",
+        target: "Open TikTok and search for trending videos. Ask me what to search for.",
+      },
+    ],
+    glyph: "tiktok",
+    bg: "#0B0B0F",
+    fg: "#FFFFFF",
+  },
+  {
+    id: "notes",
+    label: "Notepad & Pages",
+    kind: "submenu",
+    target: "notes",
+    voiceAliases: ["notepad", "note pad", "notes", "note", "pages", "page", "docs", "documents"],
+    subActions: [
+      {
+        id: "notes-browse",
+        label: "Open Notepad & Pages",
+        subtitle: "Open Watchman's built-in Notepad & saved pages",
+        voiceAliases: ["open", "notepad", "browse", "all", "notes", "pages"],
+        kind: "surface",
+        target: "notes",
+      },
+      {
+        id: "notes-draft",
+        label: "New Note / Page",
+        subtitle: "Ask Uma to draft a new note or explainer page",
+        voiceAliases: ["new", "draft", "create", "explainer", "write", "new note"],
+        kind: "prompt",
+        target: "Create a new structured note / explainer page in Watchman Notes. Ask me the topic first.",
+      },
+      {
+        id: "notes-graph",
+        label: "Open Memory Graph",
+        subtitle: "Explore connected notes & project memory",
+        voiceAliases: ["graph", "memory"],
+        kind: "surface",
+        target: "graph",
+      },
+    ],
+    glyph: "notes",
+    bg: "linear-gradient(145deg, #F59E0B, #D97706)",
+    fg: "#FFFFFF",
+  },
+  {
+    id: "graph",
+    label: "Memory Graph",
+    kind: "submenu",
+    target: "graph",
+    voiceAliases: ["graph", "memory", "memory graph", "knowledge"],
+    subActions: [
+      {
+        id: "graph-open",
+        label: "Open Memory Graph",
+        subtitle: "Visual architecture & knowledge graph",
+        voiceAliases: ["open", "graph", "view"],
+        kind: "surface",
+        target: "graph",
+      },
+      {
+        id: "graph-search",
+        label: "Search Memory",
+        subtitle: "Ask Uma to recall past work & decisions",
+        voiceAliases: ["search", "recall", "find"],
+        kind: "prompt",
+        target: "Search my Watchman memory and summarize our latest active work.",
+      },
+    ],
+    glyph: "graph",
+    bg: "linear-gradient(145deg, #4F46E5, #7C3AED)",
+    fg: "#FFFFFF",
+  },
+  {
+    id: "whiteboard",
+    label: "Whiteboard",
+    kind: "submenu",
+    target: "whiteboard",
+    voiceAliases: ["whiteboard", "board", "canvas", "draw", "diagram"],
+    subActions: [
+      {
+        id: "wb-open",
+        label: "Open Whiteboard",
+        subtitle: "Launch Watchman visual drawing studio",
+        voiceAliases: ["open", "board", "draw"],
+        kind: "surface",
+        target: "whiteboard",
+      },
+      {
+        id: "wb-diagram",
+        label: "Diagram Architecture",
+        subtitle: "Ask Uma to sketch a flowchart on the board",
+        voiceAliases: ["diagram", "flowchart", "sketch", "create"],
+        kind: "prompt",
+        target: "Open Watchman Whiteboard and help me sketch an architecture diagram. Ask me what to draw.",
+      },
+    ],
+    glyph: "whiteboard",
+    bg: "linear-gradient(145deg, #0EA5E9, #2563EB)",
+    fg: "#FFFFFF",
+  },
+  // Extra built-in tiles users can swap onto either rail in Customize
+  {
     id: "chatgpt",
     label: "ChatGPT",
     kind: "app",
@@ -508,37 +696,6 @@ export const BUILTIN_SPATIAL_TILES: readonly SpatialTile[] = [
     glyph: "chatgpt",
     bg: "#FFFFFF",
     fg: "#0B0B0D",
-  },
-  // Extra built-in tiles users can swap onto either rail in Customize
-  {
-    id: "notes",
-    label: "Pages & Notes",
-    kind: "surface",
-    target: "notes",
-    voiceAliases: ["notes", "pages", "docs"],
-    glyph: "notes",
-    bg: "linear-gradient(145deg, #B91C1C, #7F1D1D)",
-    fg: "#FFFFFF",
-  },
-  {
-    id: "graph",
-    label: "Memory Graph",
-    kind: "surface",
-    target: "graph",
-    voiceAliases: ["graph", "memory", "memory graph"],
-    glyph: "graph",
-    bg: "linear-gradient(145deg, #4F46E5, #7C3AED)",
-    fg: "#FFFFFF",
-  },
-  {
-    id: "whiteboard",
-    label: "Whiteboard",
-    kind: "surface",
-    target: "whiteboard",
-    voiceAliases: ["whiteboard", "board", "canvas"],
-    glyph: "whiteboard",
-    bg: "linear-gradient(145deg, #0EA5E9, #2563EB)",
-    fg: "#FFFFFF",
   },
   {
     id: "sessions",
@@ -595,8 +752,8 @@ export const BUILTIN_SPATIAL_TILES: readonly SpatialTile[] = [
   },
 ];
 
-export const DEFAULT_LEFT_RAIL_IDS = ["projects", "chat", "x", "youtube", "spotify"];
-export const DEFAULT_RIGHT_RAIL_IDS = ["github", "gmail", "appletv", "drive", "chatgpt"];
+export const DEFAULT_LEFT_RAIL_IDS = ["projects", "chat", "notes", "whiteboard", "x", "instagram"];
+export const DEFAULT_RIGHT_RAIL_IDS = ["tiktok", "youtube", "spotify", "gmail", "appletv", "graph"];
 
 export interface SpatialHudPrefs {
   leftIds: string[];
@@ -610,7 +767,8 @@ export interface SpatialHudPrefs {
   gestureWakeEnabled: boolean;
 }
 
-const PREFS_KEY = "watchman.spatialHud.prefs.v2";
+const PREFS_KEY = "watchman.spatialHud.prefs.v3";
+const LEGACY_PREFS_KEY_V2 = "watchman.spatialHud.prefs.v2";
 
 const DEFAULT_PREFS: SpatialHudPrefs = {
   leftIds: [...DEFAULT_LEFT_RAIL_IDS],
@@ -624,6 +782,7 @@ const DEFAULT_PREFS: SpatialHudPrefs = {
 };
 
 const prefListeners = new Set<() => void>();
+let memoryPrefsFallback: SpatialHudPrefs | null = null;
 
 if (typeof window !== "undefined") {
   window.addEventListener("storage", (event) => {
@@ -631,13 +790,42 @@ if (typeof window !== "undefined") {
       for (const l of prefListeners) l();
     }
   });
+  if (hasTauriDesktopRuntime()) {
+    void listen(SPATIAL_HUD_PREFS_EVENT, () => {
+      for (const l of prefListeners) l();
+    }).catch(() => undefined);
+  }
 }
 
 export function loadSpatialHudPrefs(): SpatialHudPrefs {
   try {
-    if (typeof localStorage === "undefined") return { ...DEFAULT_PREFS };
+    if (typeof localStorage === "undefined") {
+      return memoryPrefsFallback ? { ...memoryPrefsFallback } : { ...DEFAULT_PREFS };
+    }
     const raw = localStorage.getItem(PREFS_KEY);
-    if (!raw) return { ...DEFAULT_PREFS };
+    if (!raw) {
+      // Carry forward user settings (gestures, sound, dwell, custom tiles) from v2 while upgrading default rails
+      const rawV2 = localStorage.getItem(LEGACY_PREFS_KEY_V2);
+      if (rawV2) {
+        const parsedV2 = JSON.parse(rawV2) as Partial<SpatialHudPrefs>;
+        return {
+          ...DEFAULT_PREFS,
+          customTiles: Array.isArray(parsedV2.customTiles) ? parsedV2.customTiles : [],
+          dwellMs:
+            typeof parsedV2.dwellMs === "number"
+              ? Math.max(300, Math.min(1800, parsedV2.dwellMs))
+              : DEFAULT_PREFS.dwellMs,
+          soundEnabled:
+            typeof parsedV2.soundEnabled === "boolean" ? parsedV2.soundEnabled : DEFAULT_PREFS.soundEnabled,
+          openSitesInWatchmanBrowser: Boolean(parsedV2.openSitesInWatchmanBrowser),
+          closeOnWatchmanSurface:
+            typeof parsedV2.closeOnWatchmanSurface === "boolean" ? parsedV2.closeOnWatchmanSurface : true,
+          gestureWakeEnabled:
+            typeof parsedV2.gestureWakeEnabled === "boolean" ? parsedV2.gestureWakeEnabled : true,
+        };
+      }
+      return memoryPrefsFallback ? { ...memoryPrefsFallback } : { ...DEFAULT_PREFS };
+    }
     const parsed = JSON.parse(raw) as Partial<SpatialHudPrefs>;
     return {
       leftIds: Array.isArray(parsed.leftIds) && parsed.leftIds.length > 0 ? parsed.leftIds : [...DEFAULT_LEFT_RAIL_IDS],
@@ -658,12 +846,16 @@ export function loadSpatialHudPrefs(): SpatialHudPrefs {
 
 export function saveSpatialHudPrefs(patch: Partial<SpatialHudPrefs>): SpatialHudPrefs {
   const next: SpatialHudPrefs = { ...loadSpatialHudPrefs(), ...patch };
+  memoryPrefsFallback = next;
   try {
     if (typeof localStorage !== "undefined") {
       localStorage.setItem(PREFS_KEY, JSON.stringify(next));
     }
   } catch {
     // ignore storage errors
+  }
+  if (hasTauriDesktopRuntime()) {
+    void emit(SPATIAL_HUD_PREFS_EVENT, next).catch(() => undefined);
   }
   for (const l of prefListeners) l();
   return next;
@@ -1134,6 +1326,29 @@ export async function executeSpatialTile(
   );
 }
 
+/**
+ * Directly launches an app/tile's primary main page (used by 2-finger Pinch-Drag-to-Center!).
+ * Skips the sub-menu and opens the native desktop app (or browser/Watchman surface fallback) right away.
+ */
+export async function executeSpatialTileMainPage(
+  tile: SpatialTile,
+  prefs: SpatialHudPrefs = loadSpatialHudPrefs(),
+): Promise<SpatialExecuteResult> {
+  const subs = resolveSubActionsForTile(tile);
+  if (subs.length > 0) {
+    const primary =
+      subs.find(
+        (s) =>
+          (s.kind === "app" || s.kind === "site" || s.kind === "surface" || s.kind === "project") &&
+          (s.voiceAliases ?? []).some((a) => a.toLowerCase() === "open" || a.toLowerCase() === "home"),
+      ) ??
+      subs.find((s) => s.kind === "app" || s.kind === "surface" || s.kind === "project" || s.kind === "site") ??
+      subs[0]!;
+    return executeSpatialSubAction(primary, prefs);
+  }
+  return executeSpatialTile(tile, prefs);
+}
+
 export async function closeNativeSpatialTile(tile: SpatialTile): Promise<boolean> {
   if (tile.kind === "app") {
     return callIncu("quit_app", { name: tile.target });
@@ -1204,7 +1419,46 @@ export const SPATIAL_WAKE_KEEP_WORDS: readonly string[] = [
   "brief me",
   "minimize app",
   "minimize",
+  "gesture off",
+  "gestures off",
+  "close gesture",
+  "stop gesture",
+  "turn off gestures",
+  "voice only",
+  "gesture on",
+  "turn on gestures",
 ];
+
+const GESTURE_OFF_RE =
+  /^(?:(?:hey|hi|ok|okay)\s+(?:uma|ooma|omar|emma|amma)\s*,?\s*|(?:uma|ooma)\s*,?\s*)?(?:can\s+you\s+|please\s+)?(?:(?:close|stop|disable|mute|deactivate|kill|end|pause|switch\s+off|turn\s+off|shut\s+off)\s+(?:the\s+|my\s+)?(?:hand\s+|camera\s+|air\s+)?(?:gesture|gestures|gesture\s+mode|gesture\s+control|gesture\s+function|hand\s+tracking)|(?:turn|switch)\s+(?:the\s+|my\s+)?(?:hand\s+|camera\s+)?(?:gesture|gestures)\s+off|(?:hand\s+|camera\s+)?(?:gesture|gestures)\s+(?:off|disabled|stop|close)|no\s+(?:more\s+)?(?:hand\s+)?(?:gesture|gestures)|(?:switch\s+to\s+|use\s+|enable\s+|go\s+)?(?:voice\s+only(?:\s+mode)?|only\s+voice(?:\s+mode)?))\s*[.!?]*$/i;
+
+const GESTURE_ON_RE =
+  /^(?:(?:hey|hi|ok|okay)\s+(?:uma|ooma|omar|emma|amma)\s*,?\s*|(?:uma|ooma)\s*,?\s*)?(?:can\s+you\s+|please\s+)?(?:(?:open|start|enable|activate|resume|unmute|switch\s+on|turn\s+on)\s+(?:the\s+|my\s+)?(?:hand\s+|camera\s+|air\s+)?(?:gesture|gestures|gesture\s+mode|gesture\s+control|gesture\s+function|hand\s+tracking)|(?:turn|switch)\s+(?:the\s+|my\s+)?(?:hand\s+|camera\s+)?(?:gesture|gestures)\s+on|(?:hand\s+|camera\s+)?(?:gesture|gestures)\s+(?:on|enabled))\s*[.!?]*$/i;
+
+/** Matches natural voice phrases to disable ("close gesture", "voice only", "turn off gestures") or enable ("turn on gestures") hand gestures. */
+export function matchGestureToggleVoicePhrase(utterance: string): "off" | "on" | null {
+  const trimmed = utterance.trim();
+  if (!trimmed) return null;
+  if (GESTURE_OFF_RE.test(trimmed)) return "off";
+  if (GESTURE_ON_RE.test(trimmed)) return "on";
+  return null;
+}
+
+export function isGestureToggleVoicePhrase(utterance: string): boolean {
+  return matchGestureToggleVoicePhrase(utterance) !== null;
+}
+
+/** Applies a voice-driven hand-gesture toggle (`off` = voice-only mode, `on` = gestures enabled) immediately across all windows. */
+export function applyGestureToggleVoice(mode: "off" | "on"): { handled: true; summary: string } {
+  const enabled = mode === "on";
+  saveSpatialHudPrefs({ gestureWakeEnabled: enabled });
+  const summary = enabled
+    ? "Hand gestures turned on"
+    : "Hand gestures turned off — voice-only mode active";
+  appLog("spatial.gesture_voice_toggle", `enabled=${enabled}`);
+  setSpatialHudBanner(summary);
+  return { handled: true, summary };
+}
 
 const OPEN_MENU_RE =
   /^(?:(?:hey|hi|ok|okay)\s+(?:uma|ooma|omar|emma|amma)\s*,?\s*|(?:uma|ooma)\s*,?\s*)?(?:can\s+you\s+|please\s+)?(?:(?:show|open|launch|start)\s+(?:the\s+|my\s+|all\s+)?(?:item|items|menu|menus|app|apps|app\s+menu|apps\s+menu|all\s+items|all\s+apps|air\s+menu|air\s+hud|spatial\s+menu|spatial\s+hud|gesture\s+menu|gesture\s+hud|hand\s+menu)|(?:air\s+menu|items\s+menu|apps\s+menu))\s*[.!?]*$/i;
@@ -1286,6 +1540,12 @@ export async function tryHandleSpatialHudVoice(
 ): Promise<{ handled: boolean; summary?: string }> {
   const clean = normVoice(utterance);
   if (!clean) return { handled: false };
+
+  const gestureToggle = matchGestureToggleVoicePhrase(utterance);
+  if (gestureToggle) {
+    stopSpeaking();
+    return applyGestureToggleVoice(gestureToggle);
+  }
 
   if (OPEN_MENU_RE.test(utterance.trim())) {
     openSpatialHud(null);

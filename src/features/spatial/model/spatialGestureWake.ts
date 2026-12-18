@@ -31,9 +31,11 @@ import {
 } from "./mediapipeHandGesture";
 import {
   isSpatialHudOpen,
+  isSpatialHudOpenCrossWindow,
   loadSpatialHudPrefs,
   openSpatialHud,
   SPATIAL_HUD_OPEN_STATE_EVENT,
+  SPATIAL_HUD_PREFS_EVENT,
   subscribeSpatialHudOpenOrPrefs,
 } from "./spatialHudCatalog";
 
@@ -65,10 +67,16 @@ export function mountSpatialGestureWake(): () => void {
     running = false;
   };
 
+  const isThisWindowActive = (): boolean => {
+    if (typeof document !== "undefined" && document.hidden) return false;
+    return true;
+  };
+
   const startSensor = () => {
     if (disposed || running) return;
+    if (!isThisWindowActive()) return;
     const prefs = loadSpatialHudPrefs();
-    if (!prefs.gestureWakeEnabled || isSpatialHudOpen()) return;
+    if (!prefs.gestureWakeEnabled || isSpatialHudOpen() || isSpatialHudOpenCrossWindow()) return;
     if (typeof navigator === "undefined" || !navigator.mediaDevices?.getUserMedia) return;
 
     running = true;
@@ -146,7 +154,12 @@ export function mountSpatialGestureWake(): () => void {
 
       const step = () => {
         if (cancelled) return;
-        if (isSpatialHudOpen() || !loadSpatialHudPrefs().gestureWakeEnabled) {
+        if (
+          !isThisWindowActive() ||
+          isSpatialHudOpen() ||
+          isSpatialHudOpenCrossWindow() ||
+          !loadSpatialHudPrefs().gestureWakeEnabled
+        ) {
           cleanup();
           return;
         }
@@ -234,7 +247,12 @@ export function mountSpatialGestureWake(): () => void {
   const reconcile = () => {
     if (disposed) return;
     const prefs = loadSpatialHudPrefs();
-    if (prefs.gestureWakeEnabled && !isSpatialHudOpen()) {
+    if (
+      isThisWindowActive() &&
+      prefs.gestureWakeEnabled &&
+      !isSpatialHudOpen() &&
+      !isSpatialHudOpenCrossWindow()
+    ) {
       startSensor();
     } else {
       stopSensor();
@@ -248,29 +266,58 @@ export function mountSpatialGestureWake(): () => void {
     window.setTimeout(reconcile, 350);
   };
 
+  const onVisibilityOrFocus = () => {
+    if (typeof document !== "undefined" && document.hidden) {
+      stopSensor();
+      return;
+    }
+    window.setTimeout(reconcile, 300);
+  };
+
   const unsub = subscribeSpatialHudOpenOrPrefs(reconcile);
   let unlistenClosed: (() => void) | null = null;
   let unlistenOpenState: (() => void) | null = null;
+  let unlistenPrefs: (() => void) | null = null;
+  if (typeof document !== "undefined") {
+    document.addEventListener("visibilitychange", onVisibilityOrFocus);
+  }
+  if (typeof window !== "undefined") {
+    window.addEventListener("focus", onVisibilityOrFocus);
+  }
   if (!isWebClient() && typeof window !== "undefined") {
     void listen("spatial-hud:closed", onHudClosed).then(
       (fn) => (disposed ? fn() : (unlistenClosed = fn)),
       () => undefined,
     );
     void listen<boolean>(SPATIAL_HUD_OPEN_STATE_EVENT, ({ payload }) => {
-      if (!payload) onHudClosed();
+      if (payload) stopSensor();
+      else onHudClosed();
     }).then(
       (fn) => (disposed ? fn() : (unlistenOpenState = fn)),
       () => undefined,
     );
+    void listen(SPATIAL_HUD_PREFS_EVENT, () => {
+      reconcile();
+    }).then(
+      (fn) => (disposed ? fn() : (unlistenPrefs = fn)),
+      () => undefined,
+    );
   }
-  const bootTimer = window.setTimeout(reconcile, 1_500);
+  const bootTimer = window.setTimeout(reconcile, 600);
 
   return () => {
     disposed = true;
     window.clearTimeout(bootTimer);
+    if (typeof document !== "undefined") {
+      document.removeEventListener("visibilitychange", onVisibilityOrFocus);
+    }
+    if (typeof window !== "undefined") {
+      window.removeEventListener("focus", onVisibilityOrFocus);
+    }
     unsub();
     unlistenClosed?.();
     unlistenOpenState?.();
+    unlistenPrefs?.();
     stopSensor();
   };
 }

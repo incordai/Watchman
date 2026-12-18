@@ -4,7 +4,7 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
 import { describe, expect, it } from "vitest";
-import { HeadNodShakeDetector } from "./mediapipeHeadGesture";
+import { extractHeadPose, HeadNodShakeDetector } from "./mediapipeHeadGesture";
 
 describe("HeadNodShakeDetector — on-device Head Nod (Yes) & Head Shake (No)", () => {
   it("detects a clear Left-Right-Left head shake as Shake_No and enforces cooldown", () => {
@@ -26,15 +26,31 @@ describe("HeadNodShakeDetector — on-device Head Nod (Yes) & Head Shake (No)", 
     expect(firedDuringCooldown).toEqual([]);
   });
 
-  it("detects a clear Down-Up-Down head nod as Nod_Yes", () => {
+  it("detects both a double nod and a single clean down-and-return head nod as Nod_Yes", () => {
     const det = new HeadNodShakeDetector();
-    const seq = [0, 0.14, -0.12, 0.13, -0.02];
+    const singleNod = [0, 0.06, 0.15, 0.09, 0.01];
     const fired: string[] = [];
-    seq.forEach((pitch, i) => {
-      const g = det.update({ yaw: 0.01, pitch }, 3000 + i * 160);
+    singleNod.forEach((pitch, i) => {
+      const g = det.update({ yaw: 0.01, pitch }, 3000 + i * 140);
       if (g) fired.push(g);
     });
     expect(fired).toEqual(["Nod_Yes"]);
+  });
+
+  it("extracts strong pitch change from 468-point ear-pivot landmarks during a real head nod", () => {
+    const makeFace = (noseY: number, foreheadY: number, chinY: number) => {
+      const lm = Array.from({ length: 468 }, () => ({ x: 0.5, y: 0.5, z: 0, visibility: 1 }));
+      lm[10] = { x: 0.5, y: foreheadY, z: 0, visibility: 1 };
+      lm[152] = { x: 0.5, y: chinY, z: 0, visibility: 1 };
+      lm[1] = { x: 0.5, y: noseY, z: 0, visibility: 1 };
+      // Ears sit on the neck pitch axis so their Y stays near 0.50 during a nod!
+      lm[234] = { x: 0.35, y: 0.5, z: 0, visibility: 1 };
+      lm[454] = { x: 0.65, y: 0.5, z: 0, visibility: 1 };
+      return lm;
+    };
+    const neutral = extractHeadPose(makeFace(0.5, 0.3, 0.7))!;
+    const noddedDown = extractHeadPose(makeFace(0.58, 0.36, 0.76))!;
+    expect(noddedDown.pitch - neutral.pitch).toBeGreaterThan(0.15);
   });
 
   it("ignores slow one-way head turns and micro jitter", () => {

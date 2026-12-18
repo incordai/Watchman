@@ -23,7 +23,11 @@
 import { ENGINE_API } from "../../../config/engineApi";
 import { fetchEngine } from "../../memory/model/memoryEngine";
 import { isComputerUseRequest } from "../../chat/model/incuClient";
-import { isSpatialHudOpen, isSpatialHudOpenVoicePhrase } from "../../spatial/model/spatialHudCatalog";
+import {
+  isGestureToggleVoicePhrase,
+  isSpatialHudOpen,
+  isSpatialHudOpenVoicePhrase,
+} from "../../spatial/model/spatialHudCatalog";
 import { isSpatialTourStartPhrase } from "../../spatial/model/spatialVoiceTour";
 import { loadPersonalPhrases } from "./personalPhrases";
 import { extractBtwVoicePrefix, matchVoiceCommand } from "./voiceCommands";
@@ -492,7 +496,12 @@ export async function evaluateVoiceInputForAutoSend(
     };
   }
 
-  if (isSpatialHudOpen() || isSpatialHudOpenVoicePhrase(clean) || isSpatialTourStartPhrase(clean)) {
+  if (
+    isSpatialHudOpen() ||
+    isSpatialHudOpenVoicePhrase(clean) ||
+    isGestureToggleVoicePhrase(clean) ||
+    isSpatialTourStartPhrase(clean)
+  ) {
     return { allow: true, reason: "voice_command", source: "fast_allow" };
   }
 

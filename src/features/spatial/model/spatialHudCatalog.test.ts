@@ -9,11 +9,16 @@ import {
   BUILTIN_SPATIAL_TILES,
   closeSpatialHud,
   executeSpatialTile,
+  executeSpatialTileMainPage,
   getSpatialHudUiState,
+  isGestureToggleVoicePhrase,
   isSpatialHudOpenVoicePhrase,
+  loadSpatialHudPrefs,
+  matchGestureToggleVoicePhrase,
   openSpatialHud,
   registerSpatialHudCommandHandler,
   resolveSubActionsForTile,
+  saveSpatialHudPrefs,
   setSpatialIncuTestInvoker,
   tryHandleSpatialHudVoice,
   type SpatialHudCommand,
@@ -179,6 +184,60 @@ describe("Module 2 — Unified Spatial Air-Menu (Gesture + Voice + Sub-Menus)", 
     expect(calls).toEqual([
       { tool: "open_app", args: { name: "ChatGPT" } },
       { tool: "open_url", args: { url: "https://chatgpt.com" } },
+    ]);
+  });
+
+  it("turns hand gestures OFF and ON via natural voice phrases ('close gesture', 'voice only', 'turn off gestures', 'turn on gestures')", async () => {
+    saveSpatialHudPrefs({ gestureWakeEnabled: true });
+    for (const phrase of [
+      "close gesture",
+      "close gestures",
+      "stop gesture",
+      "turn off hand gestures",
+      "gesture off",
+      "disable gestures",
+      "no gestures",
+      "voice only",
+      "switch to voice only mode",
+      "Hey Uma, close gesture.",
+    ]) {
+      expect(matchGestureToggleVoicePhrase(phrase)).toBe("off");
+      expect(isGestureToggleVoicePhrase(phrase)).toBe(true);
+    }
+
+    const offRes = await tryHandleSpatialHudVoice("Hey Uma, voice only mode.");
+    expect(offRes.handled).toBe(true);
+    expect(loadSpatialHudPrefs().gestureWakeEnabled).toBe(false);
+
+    for (const phrase of [
+      "turn on gestures",
+      "gesture on",
+      "enable hand gestures",
+      "start gesture",
+      "resume gestures",
+    ]) {
+      expect(matchGestureToggleVoicePhrase(phrase)).toBe("on");
+    }
+
+    const onRes = await tryHandleSpatialHudVoice("turn on gestures");
+    expect(onRes.handled).toBe(true);
+    expect(loadSpatialHudPrefs().gestureWakeEnabled).toBe(true);
+  });
+
+  it("Pinch-Drag-to-Center opens the app main page directly (native app first, browser fallback)", async () => {
+    const xTile = BUILTIN_SPATIAL_TILES.find((t) => t.id === "x")!;
+    const calls: Array<{ tool: string; args: Record<string, unknown> }> = [];
+    setSpatialIncuTestInvoker(async (tool, args) => {
+      calls.push({ tool, args });
+      if (tool === "open_app") return { ok: true, isError: true };
+      return { ok: true };
+    });
+
+    const res = await executeSpatialTileMainPage(xTile);
+    expect(res.ok).toBe(true);
+    expect(calls).toEqual([
+      { tool: "open_app", args: { name: "X" } },
+      { tool: "open_url", args: { url: "https://x.com/home" } },
     ]);
   });
 });

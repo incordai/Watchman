@@ -127,24 +127,42 @@ export interface HeadPoseAngles {
 }
 
 /**
- * Computes scale-invariant head yaw & pitch from key MediaPipe 468-point face landmarks:
+ * Computes true anatomical head yaw & pitch from MediaPipe 468/478-point face landmarks
+ * around the real neck/ear pivot axis:
  *   - `#1` nose tip
- *   - `#33` left eye outer corner, `#263` right eye outer corner
- *   - `#10` forehead top, `#152` chin bottom
+ *   - `#234` left ear/cheek tragus, `#454` right ear/cheek tragus (pivot axis for BOTH pitch & yaw!)
+ *   - `#10` forehead top, `#152` chin bottom (scale normalization `faceH`)
+ *
+ * Why ear-pivot beats forehead/chin midpoint for nodding:
+ *   During a real nod, forehead + nose + chin all move down together, so `(nose.y - faceMidY)`
+ *   barely changes (~0.05). Meanwhile the ears sit on the neck's pitch pivot axis, so
+ *   `(nose.y - earMidY) / faceH` swings 3–4× more strongly on a real nod while staying
+ *   invariant to whole-body slouching or camera distance!
  */
 export function extractHeadPose(lm: readonly NormalizedLandmark[]): HeadPoseAngles | null {
   if (lm.length < 264) return null;
   const nose = lm[1]!;
-  const leftEye = lm[33]!;
-  const rightEye = lm[263]!;
   const forehead = lm[10]!;
   const chin = lm[152]!;
+  const faceH = Math.max(0.06, Math.abs(chin.y - forehead.y));
 
+  if (lm.length >= 455 && lm[234] && lm[454]) {
+    const leftEar = lm[234]!;
+    const rightEar = lm[454]!;
+    const earMidX = (leftEar.x + rightEar.x) * 0.5;
+    const earMidY = (leftEar.y + rightEar.y) * 0.5;
+    const earDist = Math.max(0.06, Math.hypot(rightEar.x - leftEar.x, rightEar.y - leftEar.y));
+    return {
+      yaw: (nose.x - earMidX) / earDist,
+      pitch: (nose.y - earMidY) / faceH,
+    };
+  }
+
+  const leftEye = lm[33]!;
+  const rightEye = lm[263]!;
   const eyeMidX = (leftEye.x + rightEye.x) * 0.5;
   const eyeDist = Math.max(0.04, Math.hypot(rightEye.x - leftEye.x, rightEye.y - leftEye.y));
   const faceMidY = (forehead.y + chin.y) * 0.5;
-  const faceH = Math.max(0.06, Math.abs(chin.y - forehead.y));
-
   return {
     yaw: (nose.x - eyeMidX) / eyeDist,
     pitch: (nose.y - faceMidY) / faceH,
@@ -167,21 +185,41 @@ export class HeadNodShakeDetector {
   private lastFiredAt = 0;
 
   constructor(
-    private readonly windowMs = 1_100,
-    private readonly cooldownMs = 1_500,
-    private readonly shakeThreshold = 0.26,
-    private readonly nodThreshold = 0.19,
-    private readonly minGestureSpanMs = 360,
+    private readonly windowMs = 1_250,
+    private readonly cooldownMs = 1_400,
+    private readonly shakeThreshold = 0.18,
+    private readonly nodThreshold = 0.13,
+    private readonly minGestureSpanMs = 300,
   ) {}
 
   reset(): void {
     this.samples = [];
   }
 
+  /** Returns live peak-to-peak spans for diagnostics in watchman.log. */
+  getDebugSpans(): { yawSpan: number; pitchSpan: number; sampleCount: number } {
+    if (this.samples.length === 0) return { yawSpan: 0, pitchSpan: 0, sampleCount: 0 };
+    let minY = Infinity;
+    let maxY = -Infinity;
+    let minP = Infinity;
+    let maxP = -Infinity;
+    for (const s of this.samples) {
+      if (s.yaw < minY) minY = s.yaw;
+      if (s.yaw > maxY) maxY = s.yaw;
+      if (s.pitch < minP) minP = s.pitch;
+      if (s.pitch > maxP) maxP = s.pitch;
+    }
+    return {
+      yawSpan: maxY - minY,
+      pitchSpan: maxP - minP,
+      sampleCount: this.samples.length,
+    };
+  }
+
   private countExtremaCrossings(values: readonly number[], halfSpan: number): number {
     if (values.length < 4 || halfSpan <= 0) return 0;
     const mean = values.reduce((a, b) => a + b, 0) / values.length;
-    const thresh = halfSpan * 0.42;
+    const thresh = halfSpan * 0.36;
     let lastSign = 0;
     let flips = 0;
     for (const v of values) {
@@ -193,6 +231,26 @@ export class HeadNodShakeDetector {
       }
     }
     return flips;
+  }
+
+  /** Detects a single clean down-and-return nod (start near neutral -> dip down -> return up) without false-firing on a one-way look down. */
+  private hasReturnCycle(values: readonly number[], span: number): boolean {
+    if (values.length < 4 || span <= 0) return false;
+    const start = values[0]!;
+    const end = values[values.length - 1]!;
+    let maxDev = 0;
+    let peakIdx = 0;
+    for (let i = 1; i < values.length - 1; i++) {
+      const dev = Math.abs(values[i]! - start);
+      if (dev > maxDev) {
+        maxDev = dev;
+        peakIdx = i;
+      }
+    }
+    if (peakIdx === 0 || maxDev < span * 0.65) return false;
+    // Must return at least 45% of the way back toward the starting head position (rules out one-way looks!)
+    const endDev = Math.abs(end - start);
+    return endDev <= maxDev * 0.55;
   }
 
   update(pose: HeadPoseAngles | null, nowMs: number): HeadGestureKind | null {
@@ -233,8 +291,8 @@ export class HeadNodShakeDetector {
     const yawSpan = maxY - minY;
     const pitchSpan = maxP - minP;
 
-    // Head Shake Left-Right (No): strong deliberate horizontal oscillation with >= 2 side flips
-    if (yawSpan >= this.shakeThreshold && yawSpan >= pitchSpan * 1.5) {
+    // Head Shake Left-Right (No): deliberate horizontal oscillation (left-right-back)
+    if (yawSpan >= this.shakeThreshold && yawSpan >= pitchSpan * 1.35) {
       const flips = this.countExtremaCrossings(yaws, yawSpan * 0.5);
       if (flips >= 2) {
         this.lastFiredAt = nowMs;
@@ -243,10 +301,10 @@ export class HeadNodShakeDetector {
       }
     }
 
-    // Head Nod Up-Down (Yes): clear deliberate vertical pitch cycle with >= 2 vertical flips
-    if (pitchSpan >= this.nodThreshold && pitchSpan >= yawSpan * 1.5) {
+    // Head Nod Up-Down (Yes): clear vertical pitch cycle (either 2+ flips OR a clean down-and-return nod)
+    if (pitchSpan >= this.nodThreshold && pitchSpan >= yawSpan * 1.35) {
       const flips = this.countExtremaCrossings(pitches, pitchSpan * 0.5);
-      if (flips >= 2) {
+      if (flips >= 2 || this.hasReturnCycle(pitches, pitchSpan)) {
         this.lastFiredAt = nowMs;
         this.samples = [];
         return "Nod_Yes";

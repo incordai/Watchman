@@ -31,6 +31,33 @@ export function SpatialTileGlyph({ tile }: { tile: SpatialTile }) {
           <path d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z" />
         </svg>
       );
+    case "instagram":
+      return (
+        <svg viewBox="0 0 24 24" className={cls} fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+          <rect x="3" y="3" width="18" height="18" rx="5" />
+          <circle cx="12" cy="12" r="4.2" />
+          <circle cx="17.4" cy="6.6" r="1.1" fill="currentColor" stroke="none" />
+        </svg>
+      );
+    case "tiktok":
+      return (
+        <svg viewBox="0 0 24 24" className={cls} fill="none">
+          <path
+            d="M15.6 3.5c.4 2.1 1.8 3.6 3.9 4v3a7.1 7.1 0 0 1-3.9-1.2v6.1a5.4 5.4 0 1 1-4.7-5.35v3.1a2.35 2.35 0 1 0 1.65 2.25V3.5h3.05Z"
+            fill="#25F4EE"
+            transform="translate(-0.9 -0.6)"
+          />
+          <path
+            d="M15.6 3.5c.4 2.1 1.8 3.6 3.9 4v3a7.1 7.1 0 0 1-3.9-1.2v6.1a5.4 5.4 0 1 1-4.7-5.35v3.1a2.35 2.35 0 1 0 1.65 2.25V3.5h3.05Z"
+            fill="#FE2C55"
+            transform="translate(0.9 0.6)"
+          />
+          <path
+            d="M15.6 3.5c.4 2.1 1.8 3.6 3.9 4v3a7.1 7.1 0 0 1-3.9-1.2v6.1a5.4 5.4 0 1 1-4.7-5.35v3.1a2.35 2.35 0 1 0 1.65 2.25V3.5h3.05Z"
+            fill="#FFFFFF"
+          />
+        </svg>
+      );
     case "chatgpt":
       return (
         <svg viewBox="0 0 24 24" className={cls} fill="none" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round">

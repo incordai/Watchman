@@ -19,6 +19,7 @@ import { DEFAULTS, PhraseSegmenter, isNonSpeech, toPcm16 } from "./voiceSegmente
 import { likeness, normalisePhrase } from "./voiceCommands";
 import { appLog } from "../../../shared/appLog";
 import {
+  isGestureToggleVoicePhrase,
   isMinimizeAppVoicePhrase,
   isSpatialHudOpen,
   isSpatialHudOpenVoicePhrase,
@@ -752,7 +753,8 @@ export class WakeWordListener {
       } else if (
         isSpatialHudOpenVoicePhrase(text) ||
         isSpatialTourStartPhrase(text) ||
-        isMinimizeAppVoicePhrase(text)
+        isMinimizeAppVoicePhrase(text) ||
+        isGestureToggleVoicePhrase(text)
       ) {
         // Keep the live standby microphone running uninterrupted so Air Menu voice commands
         // ("brief me", "pass", "read", "draft", "close menu", "hey uma") keep working immediately!

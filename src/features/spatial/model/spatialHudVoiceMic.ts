@@ -74,8 +74,19 @@ const HUD_VOICE_KEEP_WORDS: readonly string[] = [
   "drive",
   "google drive",
   "open drive",
-  "chatgpt",
-  "open chatgpt",
+  "instagram",
+  "open instagram",
+  "tiktok",
+  "open tiktok",
+  "notepad",
+  "open notepad",
+  "notes",
+  "pages",
+  "open notes",
+  "whiteboard",
+  "open whiteboard",
+  "memory graph",
+  "graph",
   "option a",
   "option b",
   "option c",
@@ -88,11 +99,21 @@ const HUD_VOICE_KEEP_WORDS: readonly string[] = [
   "close menu",
   "minimize",
   "minimize app",
+  "gesture off",
+  "gestures off",
+  "close gesture",
+  "stop gesture",
+  "turn off gestures",
+  "disable gestures",
+  "voice only",
+  "only voice",
+  "gesture on",
+  "turn on gestures",
   "open",
 ];
 
 const HUD_VOICE_PROMPT =
-  "Air Menu commands: stop, go back, back, close app, close, yes, no, pass, next, brief me, projects, open projects, chat, open chat, X, open X, Twitter, YouTube, Spotify, GitHub, Gmail, email, Apple TV, Google Drive, ChatGPT, search, draft, post, option A, option B, option C, close menu, minimize, four corners.";
+  "Air Menu commands: stop, go back, back, close app, close, gesture off, close gesture, stop gesture, turn off gestures, voice only, gesture on, turn on gestures, yes, no, pass, next, brief me, projects, open projects, chat, open chat, notepad, notes, pages, whiteboard, memory graph, X, open X, Twitter, Instagram, TikTok, YouTube, Spotify, GitHub, Gmail, email, Apple TV, Google Drive, search, draft, post, option A, option B, option C, close menu, minimize, four corners.";
 
 export interface SpatialHudVoiceMicDeps {
   openMic?: typeof openMicrophone;

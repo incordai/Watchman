@@ -94,11 +94,14 @@ import {
 } from "../model/duplexTurnFence";
 import { isComputerUseRequest } from "../../chat/model/incuClient";
 import {
+  applyGestureToggleVoice,
   closeSpatialHud,
+  isGestureToggleVoicePhrase,
   isMinimizeAppVoicePhrase,
   isRunningInSpatialHudWindow,
   isSpatialHudOpen,
   isSpatialHudOpenVoicePhrase,
+  matchGestureToggleVoicePhrase,
   openSpatialHud,
   SPATIAL_HUD_VOICE_EVENT,
   tryHandleSpatialHudVoice,
@@ -174,6 +177,11 @@ function handleStandbyWake(match: WakeWordMatch): void {
   // "Open items" / "Open menu" / "Show menu" / "Brief me" spoken in standby:
   // turn ON default Voice Mode (so the 3D Blob sits on the minimized bar listening),
   // minimize Watchman onto the bar, and open the transparent desktop Air Menu!
+  if (isGestureToggleVoicePhrase(rem)) {
+    const mode = matchGestureToggleVoicePhrase(rem);
+    if (mode) applyGestureToggleVoice(mode);
+    return;
+  }
   if (isMinimizeAppVoicePhrase(rem)) {
     appLog("voice.minimize_app_standby", rem);
     closeSpatialHud();
@@ -390,6 +398,13 @@ type DictationFlowDeps = {
 
 function handleDictationText(text: string, deps: DictationFlowDeps) {
   clearError("voice:dictation");
+  // Voice gesture toggle ("close gesture", "turn off gestures", "voice only", "turn on gestures"):
+  if (isGestureToggleVoicePhrase(text)) {
+    const mode = matchGestureToggleVoicePhrase(text);
+    stopSpeaking();
+    if (mode) applyGestureToggleVoice(mode);
+    return;
+  }
   // Voice minimize command ("minimize app", "minimize watchman", "go to bar", "hide app"):
   if (isMinimizeAppVoicePhrase(text)) {
     appLog("voice.minimize_app", text);

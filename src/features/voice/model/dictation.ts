@@ -15,6 +15,7 @@ import { isWebClient } from "../../../platform/web/mode";
 import { appLog } from "../../../shared/appLog";
 import { isComputerUseRequest } from "../../chat/model/incuClient";
 import {
+  isGestureToggleVoicePhrase,
   isMinimizeAppVoicePhrase,
   isSpatialHudOpen,
   isSpatialHudOpenVoicePhrase,
@@ -468,6 +469,7 @@ export class Dictation {
         const isSpatialCommand =
           isSpatialHudOpenVoicePhrase(text) ||
           isMinimizeAppVoicePhrase(text) ||
+          isGestureToggleVoicePhrase(text) ||
           isSpatialTourStartPhrase(text) ||
           isSpatialHudOpen();
         if (
@@ -495,6 +497,7 @@ export class Dictation {
             !isSpatialHudOpen() &&
             !isSpatialHudOpenVoicePhrase(text) &&
             !isMinimizeAppVoicePhrase(text) &&
+            !isGestureToggleVoicePhrase(text) &&
             !isSpatialTourStartPhrase(text) &&
             matchVoiceCommand(text) === null &&
             !isComputerUseRequest(text)

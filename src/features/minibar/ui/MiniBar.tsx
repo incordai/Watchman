@@ -8,10 +8,13 @@ import { emit, listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { Eye, GripVertical, Pause, Play, SlidersHorizontal, X } from "../../../shared/ui/icons";
 import {
+  applyGestureToggleVoice,
   closeSpatialHud,
+  isGestureToggleVoicePhrase,
   isSpatialHudOpenCrossWindow,
   isSpatialHudOpenVoicePhrase,
   loadSpatialHudPrefs,
+  matchGestureToggleVoicePhrase,
   openSpatialHud,
   saveSpatialHudPrefs,
   SPATIAL_HUD_CONTROL_EVENT,
@@ -23,6 +26,7 @@ import {
   type SpatialHudControlState,
   type SpatialHudMiniBarControlAction,
 } from "../../spatial/model/spatialHudCatalog";
+import { mountSpatialGestureWake } from "../../spatial/model/spatialGestureWake";
 import { isSpatialTourStartPhrase } from "../../spatial/model/spatialVoiceTour";
 import { loadWakeIdentity, WakeWordListener } from "../../voice/model/wakeWord";
 import { dictationLanguage, loadVoicePreferences } from "../../voice/model/voicePreferences";
@@ -257,6 +261,11 @@ export function MiniBar() {
       onWake: (match) => {
         const rem = match.remainder.trim();
         appLog("minibar.wake_word", `phrase=${JSON.stringify(match.matchedPhrase)} rem=${JSON.stringify(rem.slice(0, 60))}`);
+        if (isGestureToggleVoicePhrase(rem)) {
+          const mode = matchGestureToggleVoicePhrase(rem);
+          if (mode) applyGestureToggleVoice(mode);
+          return;
+        }
         if (isSpatialTourStartPhrase(rem) || isSpatialHudOpenVoicePhrase(rem)) {
           listener.stop();
           openSpatialHud(null);
@@ -279,6 +288,18 @@ export function MiniBar() {
       listener.stop();
     };
   }, [airHudOpen]);
+
+  // Keep the standby hand-raise camera alive while Watchman is minimized on the MiniBar!
+  // On macOS, hiding the Main window suspends its camera stream, so the visible MiniBar takes
+  // exclusive ownership of standby gesture wake (and immediately yields when Air Menu opens or
+  // Gestures are toggled OFF).
+  useEffect(() => {
+    if (airHudOpen || !gestureOn) return;
+    const unmount = mountSpatialGestureWake();
+    return () => {
+      unmount();
+    };
+  }, [airHudOpen, gestureOn]);
 
   const sendAirControl = (action: SpatialHudMiniBarControlAction) => {
     if (action === "close") {
