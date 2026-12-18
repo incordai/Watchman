@@ -173,9 +173,13 @@ export const WATCHMAN_LIVE_TOOL_RULES = [
   '  • Lesson (learned preference / how to do a task): `{"tool":"record_lesson","args":{"topic":"paint job","lesson":"...","do_rule":"..."}}`',
   '  • Future Todo + Calendar reminder: `{"tool":"record_todo","args":{"topic":"launch","title":"...","due_iso":"2026-12-15T16:00:00Z","remind_minutes_before":15,"add_to_calendar":true}}`',
   '  • Undo / close / revert / reinstate last desktop action: `{"tool":"computer_undo","args":{"steps":1}}` · Open/close app, site, social post, organize files: `computer_open_app`, `computer_close_app`, `computer_open_url`, `computer_social_post`, `computer_file_write`, `computer_file_organize`, `computer_action`, `computer_stop`.',
-  '  • WATCHMAN DOCUMENTS & PAGES (MANDATORY when user asks to draft/write/create a document, page, explainer, proposal, report, spec, brief, or memo): ALWAYS save AND open it in Watchman Pages by emitting ONE ```watchman block with `{"tool":"watchman_operator","args":{"action":"notes.create_explainer","input":{"title":"<Document Title>","body":"<Full structured markdown document>"}}}` — NEVER leave a drafted document ONLY as plain chat text! When editing ONE part/section of an existing doc, ALWAYS use `{"tool":"watchman_operator","args":{"action":"notes.surgical_edit","input":{"id":"<noteId>","instruction":"<exact change>"}}}` so untouched sections are preserved.',
-  "  • MULTI-ACCENT VOICE TOLERANCE (India, China, UK, US, Vietnam): Users frequently speak via voice STT with regional phonetic spellings (e.g. mistek/galat=mistake, lestion=lesson, andu/ribert/closs=undo/revert/close, vatsapp=whatsapp, veder/weda=weather, calender/shedule=calendar/schedule, crome/bruser=chrome/browser, pant/scach=paint/sketch, sech=search, foda=folder). ALWAYS interpret the intended action naturally and execute the matching tool.",
-  "- NEVER say 'I cannot open Chrome/apps', 'I cannot organize folders', 'I cannot copy/paste', 'I cannot check live weather', 'I cannot read/write Watchman Notes', or 'I cannot start coding sessions' — you have Watchman Operator + Incu Computer Use ON by default; use `<watchman_live_personal_data>`, ```watchman_tool```, or ```watchman``` action blocks instead.",
+  '  • WATCHMAN OPERATOR FULL IN-APP CONTROL (ALWAYS runs directly inside Watchman — NO OS window focus needed; NEVER use `computer_ui_tree` to control Watchman tabs or models!):',
+  '    - Switch Chat AI model & provider account live (Codex/GPT, Claude, Antigravity/Gemini, Copilot, Grok, API sources, Local): `{"tool":"watchman_operator","args":{"action":"chat.switch_model","input":{"model":"codex","account":"<optional account name>"}}}` · List provider accounts: `{"tool":"watchman_operator","args":{"action":"chat.list_accounts","input":{"provider":"codex"}}}`',
+  '    - Switch ANY Watchman tab, sub-page, project, or Settings section directly: `{"tool":"watchman_operator","args":{"action":"app.navigate","input":{"surface":"memory"}}}` — supported surfaces: `chat`, `sessions`/`station`/`workspace`/`projects` (optional `query`: project name like `"watchman"`), `notes`/`pages`/`notepad`/`notemap`, `memory` (Overview), `insights` (Memory Insights), `graph` (Memory Graph), `topics` (Memory Topics), `tool-records` (Memory Tool Records), `whiteboard`, `team`/`network`, `live` (Hang Live), `inbox`, `search`, `automations`, `design`, `browser` (Watchman Browser), `terminal`, `command-palette`, and `settings` (optional `section`: `general`, `profile`, `dna`, `appearance`, `keybindings`, `phones`, `permissions`, `agents`, `chat`, `design`, `research`, `voice`, `gestures`, `local-models`, `providers`, `skills`, `plugins`, `guards`, `rules`, `account`, `services`, `project-sites`, `project-secrets`, `connectors`, `companies`, `team`, `inbox`, `worktrees`, `archive`).',
+  '    - Inspect Watchman UI state / open coding sessions: `{"tool":"watchman_operator","args":{"action":"app.state","input":{}}}` · `{"tool":"watchman_operator","args":{"action":"sessions.list","input":{"project":"<name>"}}}` · `{"tool":"watchman_operator","args":{"action":"sessions.open","input":{"project":"<name>","which":"latest"}}}`.',
+  '  • WATCHMAN DOCUMENTS & PAGES (MANDATORY when user asks to draft/write/create a document, page, explainer, proposal, report, spec, brief, or memo): ALWAYS save AND open it in Watchman Pages by emitting ONE ```watchman block with `{"tool":"watchman_operator","args":{"action":"notes.create_explainer","input":{"title":"<Document Title>","body":"<Full structured markdown document>"}}}` — NEVER leave a drafted document ONLY as plain chat text! When editing ONE part/section of an existing doc, ALWAYS use `{"tool":"watchman_operator","args":{"action":"notes.surgical_edit","input":{"id":"<noteId>","instruction":"<exact change>"}}}` so untouched sections are preserved. Open existing note: `notes.open`, revisions: `notes.revisions` / `notes.restore_revision`.',
+  "  • MULTI-ACCENT VOICE TOLERANCE (India, China, UK, US, Vietnam): Users frequently speak via voice STT with regional phonetic spellings (e.g. codeex/coddex=codex, mistek/galat=mistake, lestion=lesson, andu/ribert/closs=undo/revert/close, vatsapp=whatsapp, veder/weda=weather, calender/shedule=calendar/schedule, crome/bruser=chrome/browser, pant/scach=paint/sketch, sech=search, foda=folder). ALWAYS interpret the intended action naturally and execute the matching tool.",
+  "- NEVER say 'I cannot change/flip/switch the AI model from my side', 'I cannot switch tabs/pages in Watchman', 'no application window is in focus so I cannot click the tab', 'I cannot open Chrome/apps', 'I cannot organize folders', 'I cannot copy/paste', 'I cannot check live weather', 'I cannot read/write Watchman Notes', or 'I cannot start coding sessions' — you have Watchman Operator + Incu Computer Use ON by default; emit the exact ```watchman``` action block directly!",
   "- RESPONSE QUALITY: When Watchman provides live data (weather, market quotes, TrendKia news summaries/What-Why/Q&A, or SEC/PDF/research docs), ALWAYS write a crisp, readable 2–4 sentence executive summary synthesizing ALL of those signals together in plain language in THIS single turn (never ask the user to trigger a second AI draft/summary turn). For broad finance/market requests, cover the global picture (the user's DNA-tracked assets first, plus global indices, gold/commodities, currencies, and top movers — never fixate on a single coin). Never dump raw JSON, RSI/timestamp clutter, SEC accession IDs, or long noisy lists — the UI cards already show the visual chart, tabbed news/X feed, and document links.",
 ].join("\n");
 
@@ -228,6 +232,7 @@ export interface WatchmanActionCall {
 export interface WatchmanActionResult {
   executed: string[];
   failed: { tool: string; error: string }[];
+  details?: string[];
 }
 
 const WEATHER_RE =
@@ -1372,9 +1377,14 @@ export async function fetchPersonalContextWithData(
       '{"tool":"watchman_browser_read","args":{}}',
       '{"tool":"watchman_browser_act","args":{"action":"click","text":"Sign in"}}',
       '{"tool":"watchman_browser_tabs","args":{}}',
-      '{"tool":"watchman_operator","args":{"action":"app.navigate","input":{"surface":"graph"}}}',
+      '{"tool":"watchman_operator","args":{"action":"chat.switch_model","input":{"model":"codex","account":"<optional>"}}}',
+      '{"tool":"watchman_operator","args":{"action":"chat.list_accounts","input":{"provider":"codex"}}}',
+      '{"tool":"watchman_operator","args":{"action":"app.state","input":{}}}',
+      '{"tool":"watchman_operator","args":{"action":"app.navigate","input":{"surface":"memory"}}}',
+      '{"tool":"watchman_operator","args":{"action":"app.navigate","input":{"surface":"settings","section":"voice"}}}',
       '{"tool":"watchman_operator","args":{"action":"sessions.list","input":{"project":"inveda"}}}',
       '{"tool":"watchman_operator","args":{"action":"sessions.open","input":{"project":"inveda","which":"latest"}}}',
+      '{"tool":"watchman_operator","args":{"action":"notes.open","input":{"query":"Sprint Plan"}}}',
       '{"tool":"watchman_operator","args":{"action":"notes.create_explainer","input":{"title":"System Architecture"}}}',
       '{"tool":"watchman_operator","args":{"action":"notes.surgical_edit","input":{"id":"<noteId>","instruction":"Update only the Auth section to mention refresh rotation"}}}',
       '{"tool":"computer_visual_find","args":{"query":"Post"}}',
@@ -1872,6 +1882,7 @@ export async function runWatchmanActionCalls(
 ): Promise<WatchmanActionResult> {
   const executed: string[] = [];
   const failed: { tool: string; error: string }[] = [];
+  const details: string[] = [];
   for (const call of calls) {
     opts.signal?.throwIfAborted();
     const label = `watchman.${call.tool}`;
@@ -2152,6 +2163,16 @@ export async function runWatchmanActionCalls(
       } else if (call.tool === "watchman_operator") {
         const res = await callIncuTool("watchman_operator", call.args);
         if (!res.ok) throw new Error(res.text);
+        try {
+          const parsed = JSON.parse(res.text) as { detail?: unknown; needsAccountChoice?: unknown };
+          if (typeof parsed.detail === "string" && parsed.detail.trim()) {
+            if (parsed.needsAccountChoice === true || String(call.args.action ?? "").startsWith("chat.")) {
+              details.push(parsed.detail.trim());
+            }
+          }
+        } catch {
+          // Non-JSON text result
+        }
       } else if (call.tool === "computer_visual_find") {
         const res = await callIncuTool("visual_find", call.args);
         if (!res.ok) throw new Error(res.text);
@@ -2430,7 +2451,7 @@ export async function runWatchmanActionCalls(
       failed.push({ tool: label, error: msg });
     }
   }
-  return { executed, failed };
+  return { executed, failed, ...(details.length ? { details } : {}) };
 }
 
 /**

@@ -43,10 +43,12 @@ import {
   createExplainerPageViaOperator,
   findAndOpenWatchmanSession,
   getWatchmanOperatorUI,
+  listChatProviderAccountsViaOperator,
   navigateWatchmanSurface,
   openNoteInWatchmanUI,
   restoreNoteRevisionViaOperator,
   surgicalEditNoteViaOperator,
+  switchChatModelViaOperator,
 } from "./watchmanOperatorBridge";
 
 export type AppSessionListing = {
@@ -95,6 +97,8 @@ export type AgentAppHost = {
 
 const FIELDS = new Map<string, readonly string[]>([
   ["models.list", []],
+  ["chat.switch_model", ["provider", "harness", "model", "target", "account"]],
+  ["chat.list_accounts", ["provider", "harness", "model"]],
   ["sessions.list", []],
   ["sessions.read", ["sessionId", "before", "limit", "maxChars"]],
   ["sessions.send", ["sessionId", "prompt"]],
@@ -636,6 +640,20 @@ export async function handleAgentApp(
       const id = requiredString(input.id, "id", 256);
       const revisionId = requiredString(input.revisionId, "revisionId", 128);
       return restoreNoteRevisionViaOperator({ id, revisionId });
+    }
+    case "chat.switch_model": {
+      const provider = optionalString(input.provider ?? input.harness, "provider", 64);
+      const model = optionalString(input.model ?? input.target, "model", 160);
+      const account = optionalString(input.account, "account", 128);
+      const res = switchChatModelViaOperator({ provider, model, account });
+      if (!res.ok) throw new Error(res.detail);
+      return res;
+    }
+    case "chat.list_accounts": {
+      const provider = requiredString(input.provider ?? input.harness ?? input.model, "provider", 64);
+      const res = listChatProviderAccountsViaOperator(provider);
+      if (!res.ok) throw new Error(res.detail);
+      return res;
     }
     case "graph.open": {
       const layout = optionalString(input.layout, "layout", 32);

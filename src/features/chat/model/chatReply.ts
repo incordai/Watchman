@@ -920,6 +920,12 @@ export async function produceReply(req: ReplyRequest, hooks: ReplyHooks, turn: R
       if (res.failed.length) {
         const first = res.failed[0]!;
         notes.push(`Watchman action ${first.tool} failed: ${first.error}.`);
+      } else if (res.details?.length) {
+        for (const d of res.details) {
+          if (!out.toLowerCase().includes(d.toLowerCase().slice(0, 32))) {
+            notes.push(d);
+          }
+        }
       } else if (!out) {
         out = "Done via Watchman personal tools.";
       }

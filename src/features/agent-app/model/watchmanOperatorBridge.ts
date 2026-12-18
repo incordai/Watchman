@@ -68,6 +68,9 @@ export type WatchmanSurface =
   | "pages"
   | "memory"
   | "graph"
+  | "insights"
+  | "topics"
+  | "tool-records"
   | "whiteboard"
   | "team"
   | "network"
@@ -164,48 +167,196 @@ export function getWatchmanOperatorUI(): WatchmanOperatorUI | null {
   return activeOperatorUI;
 }
 
-const SETTINGS_SECTIONS = new Set<string>([
+const SETTINGS_SECTIONS = new Set<SettingsSectionId>([
   "general",
-  "providers",
+  "profile",
+  "dna",
   "appearance",
+  "keybindings",
+  "phones",
+  "permissions",
+  "agents",
+  "chat",
+  "design",
+  "research",
   "voice",
+  "gestures",
+  "local-models",
+  "providers",
+  "skills",
+  "plugins",
+  "guards",
+  "rules",
+  "account",
+  "services",
+  "project-sites",
+  "project-secrets",
   "connectors",
+  "companies",
+  "team",
   "inbox",
   "worktrees",
-  "companies",
-  "design",
-  "models",
-  "account",
-  "memory",
-  "security",
-  "privacy",
-  "devices",
+  "archive",
 ]);
 
+const SETTINGS_SECTION_ALIASES: Record<string, SettingsSectionId> = {
+  general: "general",
+  profile: "profile",
+  "my-profile": "profile",
+  dna: "dna",
+  "user-dna": "dna",
+  "agent-dna": "dna",
+  "dna-helix": "dna",
+  appearance: "appearance",
+  theme: "appearance",
+  "dark-mode": "appearance",
+  "light-mode": "appearance",
+  keybindings: "keybindings",
+  shortcuts: "keybindings",
+  "keyboard-shortcuts": "keybindings",
+  hotkeys: "keybindings",
+  phones: "phones",
+  phone: "phones",
+  mobile: "phones",
+  "phone-access": "phones",
+  devices: "phones",
+  permissions: "permissions",
+  approvals: "permissions",
+  agents: "agents",
+  "coding-agents": "agents",
+  chat: "chat",
+  design: "design",
+  research: "research",
+  "web-search": "research",
+  voice: "voice",
+  speech: "voice",
+  gestures: "gestures",
+  gesture: "gestures",
+  "hand-gestures": "gestures",
+  "air-menu": "gestures",
+  "local-models": "local-models",
+  "local-model": "local-models",
+  "incord-mini": "local-models",
+  "offline-models": "local-models",
+  models: "providers",
+  providers: "providers",
+  provider: "providers",
+  "provider-accounts": "providers",
+  "api-keys": "providers",
+  skills: "skills",
+  "agent-skills": "skills",
+  plugins: "plugins",
+  mcp: "plugins",
+  extensions: "plugins",
+  guards: "guards",
+  "safety-guards": "guards",
+  rules: "rules",
+  "global-rules": "rules",
+  account: "account",
+  billing: "account",
+  services: "services",
+  engine: "services",
+  "project-sites": "project-sites",
+  sites: "project-sites",
+  "project-secrets": "project-secrets",
+  secrets: "project-secrets",
+  connectors: "connectors",
+  integrations: "connectors",
+  companies: "companies",
+  spaces: "companies",
+  departments: "companies",
+  team: "team",
+  inbox: "inbox",
+  notifications: "inbox",
+  worktrees: "worktrees",
+  "git-worktrees": "worktrees",
+  archive: "archive",
+  archived: "archive",
+  memory: "services",
+  security: "permissions",
+  privacy: "permissions",
+};
+
+export function normalizeSettingsSection(raw: string | undefined): SettingsSectionId | undefined {
+  if (!raw) return undefined;
+  const key = raw
+    .trim()
+    .toLowerCase()
+    .replace(/\b(?:settings?|preferences?|prefs?|tab|section|page)\b/gi, " ")
+    .replace(/[_\s]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+  if (!key) return undefined;
+  if (SETTINGS_SECTIONS.has(key as SettingsSectionId)) return key as SettingsSectionId;
+  return SETTINGS_SECTION_ALIASES[key];
+}
+
 export function normalizeWatchmanSurface(raw: string): WatchmanSurface | null {
-  const s = raw.trim().toLowerCase().replace(/[_\s]+/g, "-");
+  const s = raw
+    .trim()
+    .toLowerCase()
+    .replace(/\b(?:tab|page|view|screen|window|panel|section)\b/gi, " ")
+    .replace(/[_\s]+/g, "-")
+    .replace(/^-+|-+$/g, "");
   if (!s) return null;
-  if (s === "chat" || s === "uma" || s === "assistant") return "chat";
-  if (s === "sessions" || s === "session" || s === "coding" || s === "code") return "sessions";
+  if (s === "chat" || s === "uma" || s === "assistant" || s === "personal-chat") return "chat";
+  if (
+    s === "sessions" ||
+    s === "session" ||
+    s === "station" ||
+    s === "stations" ||
+    s === "coding" ||
+    s === "coding-station" ||
+    s === "coding-sessions" ||
+    s === "code"
+  ) {
+    return "sessions";
+  }
   if (s === "workspace" || s === "home" || s === "main") return "workspace";
   if (s === "projects" || s === "project") return "projects";
-  if (s === "notes" || s === "note" || s === "pages" || s === "page" || s === "docs" || s === "doc")
+  if (
+    s === "notes" ||
+    s === "note" ||
+    s === "notepad" ||
+    s === "note-pad" ||
+    s === "notemap" ||
+    s === "note-map" ||
+    s === "pages" ||
+    s === "page" ||
+    s === "docs" ||
+    s === "doc"
+  ) {
     return "notes";
+  }
   if (s === "graph" || s === "memory-graph" || s === "knowledge-graph") return "graph";
-  if (s === "memory" || s === "brain") return "memory";
+  if (s === "insights" || s === "memory-insights" || s === "telemetry" || s === "benchmarks")
+    return "insights";
+  if (s === "topics" || s === "memory-topics") return "topics";
+  if (s === "tool-records" || s === "memory-tool-records" || s === "tool-logs")
+    return "tool-records";
+  if (s === "memory" || s === "memories" || s === "memory-overview" || s === "brain")
+    return "memory";
   if (s === "whiteboard" || s === "board" || s === "canvas") return "whiteboard";
   if (s === "live" || s === "hang-live" || s === "hang" || s === "call" || s === "meeting")
     return "live";
   if (s === "team" || s === "team-chat" || s === "network" || s === "teams") return "network";
-  if (s === "inbox" || s === "mail" || s === "email") return "inbox";
-  if (s === "search" || s === "find") return "search";
+  if (s === "inbox" || s === "notifications" || s === "mail" || s === "email") return "inbox";
+  if (s === "search" || s === "global-search" || s === "find") return "search";
   if (s === "automations" || s === "automation" || s === "jobs" || s === "cron")
     return "automations";
-  if (s === "design" || s === "studio") return "design";
+  if (s === "design" || s === "studio" || s === "design-studio") return "design";
   if (s === "settings" || s === "setting" || s === "preferences" || s === "prefs")
     return "settings";
-  if (s === "browser" || s === "watchman-browser" || s === "web") return "browser";
-  if (s === "terminal" || s === "shell") return "terminal";
+  if (
+    s === "browser" ||
+    s === "watchman-browser" ||
+    s === "inbuilt-browser" ||
+    s === "built-in-browser" ||
+    s === "web"
+  ) {
+    return "browser";
+  }
+  if (s === "terminal" || s === "project-terminal" || s === "agent-terminal" || s === "shell")
+    return "terminal";
   if (s === "command-palette" || s === "commands" || s === "palette") return "command-palette";
   return null;
 }
@@ -234,13 +385,30 @@ export async function navigateWatchmanSurface(params: {
       return { ok: true, surface, detail: "Opened Watchman Chat." };
     case "sessions":
     case "workspace":
-    case "projects":
+    case "projects": {
+      const projQuery = params.query?.trim().toLowerCase();
+      if (projQuery && ui!.listProjects && ui!.selectProject) {
+        const projects = ui!.listProjects();
+        const hit =
+          projects.find((p) => p.name.toLowerCase() === projQuery) ??
+          projects.find(
+            (p) =>
+              p.name.toLowerCase().includes(projQuery) ||
+              p.cwd.toLowerCase().includes(projQuery),
+          );
+        if (hit) {
+          ui!.selectProject(hit.cwd);
+          ui!.openWorkspace();
+          return { ok: true, surface: "projects", detail: `Opened project ${hit.name} in Watchman.` };
+        }
+      }
       ui!.openWorkspace();
       return { ok: true, surface, detail: "Switched to Watchman coding workspace." };
+    }
     case "notes":
     case "pages":
       ui!.openNotes();
-      return { ok: true, surface: "notes", detail: "Opened Watchman Pages & Notes." };
+      return { ok: true, surface: "notes", detail: "Opened Watchman Notes & Pages." };
     case "graph":
       requestMemoryPage("graph");
       ui!.openMemory();
@@ -252,7 +420,20 @@ export async function navigateWatchmanSurface(params: {
         );
       }
       return { ok: true, surface: "graph", detail: "Opened Watchman Memory Graph v2." };
+    case "insights":
+      requestMemoryPage("insights");
+      ui!.openMemory();
+      return { ok: true, surface: "insights", detail: "Opened Watchman Memory Insights." };
+    case "topics":
+      requestMemoryPage("topics");
+      ui!.openMemory();
+      return { ok: true, surface: "topics", detail: "Opened Watchman Memory Topics." };
+    case "tool-records":
+      requestMemoryPage("tool-records");
+      ui!.openMemory();
+      return { ok: true, surface: "tool-records", detail: "Opened Watchman Memory Tool Records." };
     case "memory":
+      requestMemoryPage("overview");
       ui!.openMemory();
       return { ok: true, surface: "memory", detail: "Opened Watchman Memory." };
     case "network":
@@ -278,8 +459,7 @@ export async function navigateWatchmanSurface(params: {
       ui!.openDesign();
       return { ok: true, surface: "design", detail: "Opened Watchman Design." };
     case "settings": {
-      const sec = params.section?.trim().toLowerCase();
-      const validSec = sec && SETTINGS_SECTIONS.has(sec) ? (sec as SettingsSectionId) : undefined;
+      const validSec = normalizeSettingsSection(params.section);
       ui!.openSettings(validSec);
       return {
         ok: true,
@@ -495,7 +675,7 @@ function surfaceMatchesExpected(actual: string, expected: string): boolean {
   if (a === e) return true;
   if ((e === "sessions" || e === "projects" || e === "workspace") && a === "workspace") return true;
   if ((e === "pages" || e === "notes") && a === "notes") return true;
-  if ((e === "graph" || e === "memory") && a === "memory") return true;
+  if ((e === "graph" || e === "memory" || e === "insights" || e === "topics" || e === "tool-records") && a === "memory") return true;
   if ((e === "team" || e === "live" || e === "network") && a === "network") return true;
   return false;
 }
@@ -714,15 +894,15 @@ const HARNESS_VOICE_ALIASES: ReadonlyArray<{ harness: HarnessId; pattern: RegExp
   {
     harness: "codex",
     pattern:
-      /\b(?:codex|coddex|codexx|codix|codax|kodex|codecs|code[\s-]?x|open\s*ai|chat\s*gpt|chat\s*chpt|chpt|gpt(?:-[a-z0-9.]+)?|o3|o4|sol|astra|tera|luna)\b/i,
+      /\b(?:codex|codeex|coodex|coddex|codexx|codix|codax|kodex|codecs|codeks|codacs|code[\s-]?x|open\s*ai|chat\s*gpt|chat\s*chpt|chpt|gpt(?:-[a-z0-9.]+)?|o3|o4|sol|astra|tera|luna)\b/i,
   },
   {
     harness: "claude",
-    pattern: /\b(?:claude|claud|clod|clode|claudie|anthropic|sonnet|sonet|opus|opas|haiku|hyku)\b/i,
+    pattern: /\b(?:claude|claud|claudee|clod|clode|claudie|anthropic|sonnet|sonet|opus|opas|haiku|hyku)\b/i,
   },
   {
     harness: "antigravity",
-    pattern: /\b(?:antigravity|anti[\s-]?gravity|agy|gemini|jiminy|neon|hydrogen|carbon)\b/i,
+    pattern: /\b(?:antigravity|anti[\s-]?gravity|agy|gemini|gemni|jiminy|neon|hydrogen|carbon)\b/i,
   },
   {
     harness: "grok",
@@ -770,6 +950,65 @@ const HARNESS_VOICE_ALIASES: ReadonlyArray<{ harness: HarnessId; pattern: RegExp
   },
 ];
 
+/** Canonical keywords for lightweight Whisper STT typo tolerance ("codeex" -> "codex", "gemni" -> "gemini"). */
+const FUZZY_HARNESS_KEYWORDS: ReadonlyArray<readonly [string, HarnessId]> = [
+  ["codex", "codex"],
+  ["chatgpt", "codex"],
+  ["openai", "codex"],
+  ["claude", "claude"],
+  ["sonnet", "claude"],
+  ["haiku", "claude"],
+  ["anthropic", "claude"],
+  ["antigravity", "antigravity"],
+  ["gemini", "antigravity"],
+  ["hydrogen", "antigravity"],
+  ["carbon", "antigravity"],
+  ["grok", "grok"],
+  ["incode", "incode"],
+  ["openrouter", "incode"],
+  ["manthan", "incode"],
+  ["deepseek", "incode"],
+  ["cursor", "cursor"],
+  ["opencode", "opencode"],
+  ["copilot", "copilot"],
+  ["hermes", "hermes"],
+];
+
+function levenshteinDistance(a: string, b: string): number {
+  if (a === b) return 0;
+  if (!a.length) return b.length;
+  if (!b.length) return a.length;
+  const prev = new Array<number>(b.length + 1);
+  const curr = new Array<number>(b.length + 1);
+  for (let j = 0; j <= b.length; j += 1) prev[j] = j;
+  for (let i = 1; i <= a.length; i += 1) {
+    curr[0] = i;
+    for (let j = 1; j <= b.length; j += 1) {
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+      curr[j] = Math.min(prev[j]! + 1, curr[j - 1]! + 1, prev[j - 1]! + cost);
+    }
+    for (let j = 0; j <= b.length; j += 1) prev[j] = curr[j]!;
+  }
+  return prev[b.length]!;
+}
+
+function matchHarnessFuzzyToken(tokens: readonly string[]): HarnessId | null {
+  let best: { harness: HarnessId; dist: number } | null = null;
+  for (const tok of tokens) {
+    if (tok.length < 4) continue;
+    for (const [kw, harness] of FUZZY_HARNESS_KEYWORDS) {
+      if (Math.abs(tok.length - kw.length) > 2) continue;
+      if (tok[0] !== kw[0]) continue;
+      const maxDist = kw.length >= 6 ? 2 : 1;
+      const dist = levenshteinDistance(tok, kw);
+      if (dist <= maxDist && (!best || dist < best.dist)) {
+        best = { harness, dist };
+      }
+    }
+  }
+  return best?.harness ?? null;
+}
+
 function resolveChatModelTarget(rawQuery: string): {
   harness: HarnessId;
   model: string;
@@ -778,6 +1017,12 @@ function resolveChatModelTarget(rawQuery: string): {
   const clean = rawQuery.trim().toLowerCase();
   if (!clean) return null;
 
+  const tokens = clean
+    .replace(/\b(?:model|moder|modal|modle|cli|provider|chat|switch|change|flip|set|to|the|my|use|agent|engine|ai|please|now|for|me|here|back)\b/gi, " ")
+    .replace(/[^a-z0-9.\s-]+/g, " ")
+    .split(/\s+/)
+    .filter((t) => t.length >= 2);
+
   let matchedHarness: HarnessId | null = null;
   for (const entry of HARNESS_VOICE_ALIASES) {
     if (entry.pattern.test(clean)) {
@@ -785,16 +1030,32 @@ function resolveChatModelTarget(rawQuery: string): {
       break;
     }
   }
+  if (!matchedHarness && tokens.length > 0) {
+    matchedHarness = matchHarnessFuzzyToken(tokens);
+  }
+
+  // First check configured API sources (Z.ai, OpenRouter, Manthan, Anthropic API, xAI/Grok via API)
+  // so Chat switches directly to `harness: "api"` (`api:<value>`) when a matching API model is configured!
+  if (tokens.length > 0 && (!matchedHarness || matchedHarness === "api" || matchedHarness === "incode" || matchedHarness === "grok")) {
+    for (const src of apiSourcesSnapshot()) {
+      const srcHay = `${src.key} ${src.title}`.toLowerCase();
+      const apiHit = src.models.find((m) => {
+        const hay = `${srcHay} ${m.value} ${m.label} ${m.group ?? ""}`.toLowerCase();
+        return tokens.every((tok) => hay.includes(tok));
+      });
+      if (apiHit) {
+        return {
+          harness: "api",
+          model: `api:${apiHit.value}`,
+          modelName: apiHit.label,
+        };
+      }
+    }
+  }
 
   const searchHarnesses: readonly HarnessId[] = matchedHarness
     ? [matchedHarness]
     : ALL_OPERATOR_HARNESSES;
-
-  const tokens = clean
-    .replace(/\b(?:model|moder|modal|modle|cli|provider|chat|switch|change|set|to|the|use|agent|engine|ai)\b/gi, " ")
-    .replace(/[^a-z0-9.\s-]+/g, " ")
-    .split(/\s+/)
-    .filter((t) => t.length >= 2);
 
   let specificHit: AgentModel | null = null;
   for (const h of searchHarnesses) {
@@ -813,25 +1074,6 @@ function resolveChatModelTarget(rawQuery: string): {
       if (specificHit) {
         matchedHarness = h;
         break;
-      }
-    }
-  }
-
-  // Also dynamically search ALL configured API sources (Z.ai, OpenRouter, Manthan, Anthropic API, etc.)
-  // so ANY model the user configured in Settings works automatically without hardcoding!
-  if (!specificHit && tokens.length > 0) {
-    for (const src of apiSourcesSnapshot()) {
-      const srcHay = `${src.key} ${src.title}`.toLowerCase();
-      const apiHit = src.models.find((m) => {
-        const hay = `${srcHay} ${m.value} ${m.label} ${m.group ?? ""}`.toLowerCase();
-        return tokens.every((tok) => hay.includes(tok));
-      });
-      if (apiHit) {
-        return {
-          harness: "incode",
-          model: `incode:${apiHit.value}`,
-          modelName: apiHit.label,
-        };
       }
     }
   }
@@ -1063,13 +1305,121 @@ export function resolvePendingChatModelAccountChoice(
 }
 
 const SWITCH_MODEL_VOICE_RE =
-  /^(?:(?:hey|hi|ok|okay)\s+(?:uma|ooma|watchman)\s*,?\s*)?(?:can\s+you\s+|could\s+you\s+|please\s+)?(?:change|switch|set|use|move|select|pick|swap)\s+(?:the\s+|my\s+)?(?:(?:chat\s+)?(?:models?|moders?|modals?|modles?|providers?|engines?|agents?|ai)\s+(?:to\s+)?|chat\s+to\s+(?:the\s+)?|to\s+(?:the\s+)?)?(.+?)(?:\s+(?:with|using|on|from)\s+(.+?)\s*(?:account)?)?[.!?]*$/i;
+  /^(?:(?:hey|hi|ok|okay)\s+(?:uma|ooma|omar|watchman)\s*,?\s*)?(?:can\s+you\s+|could\s+you\s+|would\s+you\s+|please\s+|i\s+want\s+to\s+|let'?s\s+)*(?:change|switch|flip|set|use|move|select|pick|swap|turn)\s+(?:back\s+)?(?:(?:the|my|our|active|current|chat|ai|coding)\s+)*(?:(?:models?|moders?|modals?|modles?|providers?|engines?|agents?|ai)\s+(?:back\s+)?(?:to\s+)?|chat\s+(?:back\s+)?to\s+(?:the\s+)?|(?:back\s+)?to\s+(?:the\s+)?)?(.+?)(?:\s+(?:with|using|on|from)\s+(.+?)\s*(?:account)?)?(?:\s+(?:please|now|for\s+me|in\s+chat|here))?[.!?]*$/i;
 
-const OPERATOR_SURFACE_NAV_RE =
-  /^(?:(?:hey|hi|ok|okay)\s+(?:uma|ooma|watchman)\s*,?\s*)?(?:can\s+you\s+|could\s+you\s+|please\s+)?(?:open|show|go\s+to|switch\s+to|bring\s+up|launch|toggle)\s+(?:the\s+|my\s+|watchman\s+)?(?:chat|sessions?|station|workspace|projects?|notes?|pages?|memory(?:\s+graph)?|graph|whiteboard|team|network|live|inbox|search|automations?|design|settings?|browser|terminal|command\s+palette)\b/i;
+const WATCHMAN_NAV_VOICE_RE =
+  /^(?:(?:hey|hi|ok|okay)\s+(?:uma|ooma|omar|watchman)\s*,?\s*)?(?:can\s+you\s+|could\s+you\s+|would\s+you\s+|please\s+|let'?s\s+)*(?:(?:open|show|bring\s+up|launch|toggle)\s+(?:the\s+|my\s+|watchman\s+)?|(?:go|switch|change|move|flip|jump|take\s+me|navigate)\s+(?:(?:the\s+|my\s+|watchman\s+)?(?:tab|page|view|screen|window|panel)\s+)?(?:back\s+)?to\s+(?:the\s+|my\s+|watchman\s+)?)([a-z][a-z\s-]{1,40}?)(?:\s+(?:tab|page|view|screen|window|panel))?(?:\s+(?:in\s+watchman|please|now|for\s+me))?[.!?]*$/i;
+
+const EXTERNAL_APP_NAV_GUARD_RE =
+  /\b(?:system\s+(?:settings|preferences)|apple\s+(?:notes|mail|calendar|music|tv|books)|mac\s*os|chrome|safari|brave|firefox|arc|edge|youtube|twitter|instagram|facebook|tiktok|spotify|slack|finder|calculator|photos|messages)\b/i;
 
 const OPERATOR_ACCOUNT_LIST_RE =
   /\b(?:list|show|check|which|what)\s+(?:my\s+|available\s+)?(?:models?|providers?|accounts?|sessions?|worktrees?|folders?|notes?|pages?|revisions?)\b/i;
+
+export interface WatchmanSurfaceNavVoiceCommand {
+  surface: WatchmanSurface;
+  section?: SettingsSectionId;
+  query?: string;
+  label: string;
+}
+
+const DIRECT_SETTINGS_VOICE_TARGETS = new Set<string>([
+  "dna",
+  "user dna",
+  "agent dna",
+  "dna helix",
+  "profile",
+  "my profile",
+  "keybindings",
+  "shortcuts",
+  "keyboard shortcuts",
+  "hotkeys",
+  "connectors",
+  "integrations",
+  "worktrees",
+  "git worktrees",
+  "skills",
+  "agent skills",
+  "plugins",
+  "guards",
+  "rules",
+  "local models",
+  "project sites",
+  "project secrets",
+  "companies",
+  "archive",
+  "archived",
+  "providers",
+  "gestures",
+  "appearance",
+]);
+
+/**
+ * Parses natural voice/chat commands that switch Watchman's own tabs/pages/projects/settings
+ * (e.g. "Can you change the tab to memory?", "open notemap", "open notepad", "open project watchman",
+ * "open memory insights", "open memory topics", "open user dna", "open gestures settings",
+ * "switch to inbox", "go to projects", "open voice settings", "toggle terminal").
+ * Carefully ignores external desktop apps ("open Apple Notes", "open System Settings", "open Chrome").
+ */
+export function parseWatchmanSurfaceNavVoiceCommand(
+  utterance: string,
+): WatchmanSurfaceNavVoiceCommand | null {
+  const clean = utterance.trim();
+  if (!clean || clean.length > 140) return null;
+  if (EXTERNAL_APP_NAV_GUARD_RE.test(clean)) return null;
+  // Never steal "open notes and create a new note ..." or compound multi-step prompts
+  if (/\b(?:and|then|create|write|send|draft|check|read)\b/i.test(clean)) {
+    return null;
+  }
+
+  const m = WATCHMAN_NAV_VOICE_RE.exec(clean);
+  if (!m?.[1]) return null;
+  const rawTarget = m[1].trim().replace(/^watchman\s+/i, "").trim();
+  if (!rawTarget) return null;
+
+  // Named Watchman project switcher: "open project watchman", "switch to project inveda"
+  const projectMatch = /^project\s+([a-z0-9._ -]{2,40})$/i.exec(rawTarget);
+  if (projectMatch?.[1]) {
+    const projName = projectMatch[1].trim();
+    return { surface: "projects", query: projName, label: `project ${projName}` };
+  }
+
+  // Settings subsection forms: "voice settings", "gestures settings", "local models settings", "settings voice"
+  const settingsSecBefore = /^([a-z\s-]{2,28})\s+settings?$/i.exec(rawTarget);
+  if (settingsSecBefore?.[1]) {
+    const sec = normalizeSettingsSection(settingsSecBefore[1]);
+    if (sec) return { surface: "settings", section: sec, label: `${sec} settings` };
+  }
+  const settingsSecAfter = /^settings?\s+([a-z\s-]{2,28})$/i.exec(rawTarget);
+  if (settingsSecAfter?.[1]) {
+    const sec = normalizeSettingsSection(settingsSecAfter[1]);
+    if (sec) return { surface: "settings", section: sec, label: `${sec} settings` };
+  }
+
+  const rawLower = rawTarget.toLowerCase();
+  if (DIRECT_SETTINGS_VOICE_TARGETS.has(rawLower)) {
+    const sec = normalizeSettingsSection(rawLower);
+    if (sec) return { surface: "settings", section: sec, label: `${rawTarget} settings` };
+  }
+
+  // Avoid stealing bare "open mail" / "open email" / "open notes" / "open terminal"
+  // (desktop Apple Mail / Notes / Terminal unless explicit tab/watchman or toggle!)
+  const explicitWatchmanTab =
+    /\b(?:tab|page|view|screen|watchman)\b/i.test(clean) ||
+    /^(?:switch|change|go|move|flip|jump|navigate|toggle)\b/i.test(
+      clean.replace(/^(?:(?:hey|hi|ok|okay)\s+(?:uma|ooma|omar|watchman)\s*,?\s*)?(?:can\s+you\s+|could\s+you\s+|please\s+)?/i, ""),
+    );
+  if ((rawLower === "mail" || rawLower === "email" || rawLower === "notes" || rawLower === "note" || rawLower === "terminal") && !explicitWatchmanTab) {
+    return null;
+  }
+
+  const surface = normalizeWatchmanSurface(rawTarget);
+  if (!surface) return null;
+  // Bare "web" is too ambiguous for desktop browser vs Watchman browser
+  if (rawLower === "web" && !explicitWatchmanTab) return null;
+
+  return { surface, label: rawTarget };
+}
 
 export function parseChatModelSwitchVoiceCommand(
   utterance: string,
@@ -1095,14 +1445,14 @@ export function isChatModelSwitchVoicePhrase(utterance: string): boolean {
 
 /**
  * True when a spoken or typed command invokes ANY Watchman Operator capability
- * (chat model/account switching, Watchman surface navigation, listing models/accounts/sessions/notes/worktrees).
+ * (chat model/account switching, Watchman surface/tab navigation, listing models/accounts/sessions/notes/worktrees).
  * Shared directly with Haru (`haruVoiceFilter.ts`) so Operator tool commands are NEVER blocked!
  */
 export function isWatchmanOperatorVoiceCommand(utterance: string): boolean {
   const clean = utterance.trim();
   if (!clean) return false;
   if (isChatModelSwitchVoicePhrase(clean)) return true;
-  if (OPERATOR_SURFACE_NAV_RE.test(clean)) return true;
+  if (parseWatchmanSurfaceNavVoiceCommand(clean) !== null) return true;
   if (OPERATOR_ACCOUNT_LIST_RE.test(clean)) return true;
   return false;
 }

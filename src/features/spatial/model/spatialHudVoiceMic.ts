@@ -124,7 +124,7 @@ const HUD_VOICE_KEEP_WORDS: readonly string[] = [
 ];
 
 const HUD_VOICE_PROMPT =
-  "Hey Uma, Uma, open Watchman, stop, go back, back, close app, close, gesture off, close gesture, voice only, gesture on, yes, no, pass, next, brief me, projects, open projects, chat, open chat, notepad, notes, whiteboard, memory graph, X, open X, Instagram, TikTok, YouTube, Spotify, GitHub, Gmail, email, Apple TV, option A, option B, option C, close menu, minimize, four corners.";
+  "Hey Uma, Uma, open Watchman, stop, go back, back, close app, close, gesture off, close gesture, voice only, gesture on, yes, no, pass, next, brief me, projects, open projects, chat, open chat, notepad, notemap, notes, pages, memory, memory graph, insights, topics, tool records, whiteboard, inbox, automations, design, search, team, hang live, settings, voice settings, gestures settings, user DNA, Watchman browser, Codex, Claude, Gemini, Antigravity, Grok, X, open X, Instagram, TikTok, YouTube, Spotify, GitHub, Gmail, email, Apple TV, option A, option B, option C, close menu, minimize, four corners.";
 
 const OPEN_WATCHMAN_RE =
   /^(?:(?:hey|hi|ok|okay)\s+(?:uma|ooma|omar|oman)\s*,?\s*)?(?:open|show|bring\s+back|back\s+to|return\s+to|focus|restore)\s+(?:watchman|the\s+app|main\s+app|full\s+app)\s*[.!?]*$/i;

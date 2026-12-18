@@ -28,6 +28,7 @@ import {
   normalizeWatchmanSurface,
   openNoteInWatchmanUI,
   parseChatModelSwitchVoiceCommand,
+  parseWatchmanSurfaceNavVoiceCommand,
   resolvePendingChatModelAccountChoice,
   restoreNoteRevisionViaOperator,
   surgicalEditNoteViaOperator,
@@ -2190,6 +2191,7 @@ export function isComputerUseRequest(raw: string): boolean {
   const norm = normalizeAccentText(raw).trim();
   if (!norm || norm.length > 260) return false;
   if (isChatModelSwitchVoicePhrase(norm)) return true;
+  if (parseWatchmanSurfaceNavVoiceCommand(norm)) return true;
   if (parseWindowGeometryCommand(norm)) return true;
   if (matchInstantCommand(norm)) return true;
   if (
@@ -2351,26 +2353,10 @@ export interface FastIncuResult {
 export async function tryFastIncuPlan(raw: string): Promise<FastIncuResult> {
   const norm = normalizeAccentText(raw).replace(/\s+/g, " ").trim();
   if (!norm || norm.length > 220) return { matched: false, ok: false, reply: "", toolsUsed: [] };
-  if (COMPLEX_LLM_GUARD_RE.test(norm)) return { matched: false, ok: false, reply: "", toolsUsed: [] };
-  if (
-    TOPIC_LLM_GUARD_RE.test(norm) &&
-    !SITE_KEYWORDS.some(([re]) => re.test(norm)) &&
-    !detectBrowserName(norm)
-  ) {
-    return { matched: false, ok: false, reply: "", toolsUsed: [] };
-  }
 
-  // 1. Stop computer use
-  if (/^(?:please\s+)?(?:stop|halt|kill|cancel)\s+computer\s+use[.!?]*$/i.test(norm)) {
-    computerUseVision.stop();
-    incuStuckDetector.reset();
-    resetInstantCommandMemory();
-    await stopIncuComputerUse().catch(() => false);
-    resetIncuSession();
-    return { matched: true, ok: true, reply: "Stopped computer use.", toolsUsed: ["incu.stop"] };
-  }
-
-  // 1a-0. Watchman Operator Chat Model & Account Switcher (Voice + Chat):
+  // 0a. Watchman Operator Chat Model & Account Switcher (Voice + Chat) — runs BEFORE
+  //     COMPLEX_LLM_GUARD_RE / TOPIC_LLM_GUARD_RE so "change coding model to codex"
+  //     or "can you change the model to codeex?" NEVER gets hijacked by LLM guards!
   //   - Turn 1: "change to codex model" -> asks which Codex account (Option A / B / C) if 2+ accounts exist
   //   - Turn 2: "xyz account" / "Option B" -> switches the chat input box model & account immediately!
   const pendingModelChoice = resolvePendingChatModelAccountChoice(norm);
@@ -2396,20 +2382,42 @@ export async function tryFastIncuPlan(raw: string): Promise<FastIncuResult> {
     };
   }
 
-  // 1a. Watchman App Operator instant voice/chat commands ("open Watchman settings", "open Memory Graph", "open Watchman notes", "open Hang Live", "open Whiteboard")
-  const wmNavMatch =
-    /^(?:please\s+)?(?:open|go\s+to|switch\s+to|show)\s+(?:watchman\s+)?(settings|memory\s+graph|knowledge\s+graph|whiteboard|hang\s+live|team\s+chat|automations|watchman\s+notes|watchman\s+pages|watchman\s+inbox|watchman\s+memory|watchman\s+chat)(?:\s+in\s+watchman)?[.!?]*$/i.exec(
-      norm,
-    );
-  if (wmNavMatch && getWatchmanOperatorUI()) {
-    const rawTarget = wmNavMatch[1].replace(/^watchman\s+/i, "").trim();
-    const res = await runWatchmanAppOperatorTool("watchman_navigate", { surface: rawTarget });
+  // 0b. Watchman App Operator direct tab/surface navigation ("Can you change the tab to memory?",
+  //     "open inbox", "go to projects", "open memory graph", "open voice settings", "open whiteboard",
+  //     "switch to station", "open automations", "open design", "open hang live") — runs BEFORE
+  //     COMPLEX_LLM_GUARD_RE / TOPIC_LLM_GUARD_RE (which contain `\binbox\b` and `\bcoding\b`)!
+  const wmNavCmd = parseWatchmanSurfaceNavVoiceCommand(norm);
+  if (wmNavCmd && wmNavCmd.surface !== "browser" && (getWatchmanOperatorUI() || wmNavCmd.surface === "whiteboard")) {
+    const res = await runWatchmanAppOperatorTool("watchman_navigate", {
+      surface: wmNavCmd.surface,
+      ...(wmNavCmd.section ? { section: wmNavCmd.section } : {}),
+      ...(wmNavCmd.query ? { query: wmNavCmd.query } : {}),
+    });
     return {
       matched: true,
       ok: res.ok,
-      reply: res.ok ? `Opened ${rawTarget} in Watchman.` : res.text,
+      reply: res.ok ? `Switched to ${wmNavCmd.label} in Watchman.` : res.text,
       toolsUsed: ["watchman.operator.navigate"],
     };
+  }
+
+  if (COMPLEX_LLM_GUARD_RE.test(norm)) return { matched: false, ok: false, reply: "", toolsUsed: [] };
+  if (
+    TOPIC_LLM_GUARD_RE.test(norm) &&
+    !SITE_KEYWORDS.some(([re]) => re.test(norm)) &&
+    !detectBrowserName(norm)
+  ) {
+    return { matched: false, ok: false, reply: "", toolsUsed: [] };
+  }
+
+  // 1. Stop computer use
+  if (/^(?:please\s+)?(?:stop|halt|kill|cancel)\s+computer\s+use[.!?]*$/i.test(norm)) {
+    computerUseVision.stop();
+    incuStuckDetector.reset();
+    resetInstantCommandMemory();
+    await stopIncuComputerUse().catch(() => false);
+    resetIncuSession();
+    return { matched: true, ok: true, reply: "Stopped computer use.", toolsUsed: ["incu.stop"] };
   }
 
   // 1b. 0-ms Instant local navigation grammar (scroll, page scroll, again, a little more, next/prev tab, zoom, press chord, literal type)

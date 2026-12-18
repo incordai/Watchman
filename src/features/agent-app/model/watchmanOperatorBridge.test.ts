@@ -327,8 +327,10 @@ describe("Watchman App Operator & Incu connection", () => {
       expect(direct.ok).toBe(true);
       expect(selectedProviderAccountId("codex", undefined)).toBe("default");
 
-      // STT phonetic/typo variants ("coddex", "chat chpt", "chatgpt", "gpt", "change moder to codex") all match!
+      // STT phonetic/typo variants — including real Mac Whisper transcripts ("Can you change the model to codeex?")
       for (const variant of [
+        "Can you change the model to codeex?",
+        "Can you flip the AI model to coodex please?",
         "change moder to codex",
         "switch model to coddex",
         "change to chat chpt",
@@ -352,6 +354,50 @@ describe("Watchman App Operator & Incu connection", () => {
       window.removeEventListener(WATCHMAN_CHAT_SWITCH_MODEL_EVENT, onSwitch);
       removeProviderAccount("codex", xyz.id);
       clearPendingChatModelAccountChoice();
+    }
+  });
+
+  it("Watchman Operator switches EVERY tab/surface via natural voice/chat phrasings (including 'Can you change the tab to memory?')", async () => {
+    const { ui, calls } = makeMockUI();
+    registerWatchmanOperatorUI(ui);
+
+    const cases: Array<{ phrase: string; expectedCall: string }> = [
+      { phrase: "Can you change the tab to memory?", expectedCall: "memory" },
+      { phrase: "open memory insights", expectedCall: "memory" },
+      { phrase: "open memory topics", expectedCall: "memory" },
+      { phrase: "open tool records", expectedCall: "memory" },
+      { phrase: "open memory graph", expectedCall: "memory" },
+      { phrase: "open notepad", expectedCall: "notes" },
+      { phrase: "open notemap", expectedCall: "notes" },
+      { phrase: "switch to notes", expectedCall: "notes" },
+      { phrase: "open pages", expectedCall: "notes" },
+      { phrase: "switch the tab to inbox", expectedCall: "inbox" },
+      { phrase: "open inbox", expectedCall: "inbox" },
+      { phrase: "go to projects", expectedCall: "workspace" },
+      { phrase: "switch to coding tab", expectedCall: "workspace" },
+      { phrase: "open station", expectedCall: "workspace" },
+      { phrase: "switch tab to design", expectedCall: "design" },
+      { phrase: "open automations", expectedCall: "automations" },
+      { phrase: "open search", expectedCall: "search" },
+      { phrase: "switch to team", expectedCall: "network" },
+      { phrase: "open hang live", expectedCall: "network" },
+      { phrase: "open voice settings", expectedCall: "settings:voice" },
+      { phrase: "open gestures settings", expectedCall: "settings:gestures" },
+      { phrase: "open local models settings", expectedCall: "settings:local-models" },
+      { phrase: "open user dna", expectedCall: "settings:dna" },
+      { phrase: "open connectors", expectedCall: "settings:connectors" },
+      { phrase: "open keybindings", expectedCall: "settings:keybindings" },
+      { phrase: "open command palette", expectedCall: "palette" },
+      { phrase: "toggle terminal", expectedCall: "terminal" },
+      { phrase: "switch tab to chat", expectedCall: "chat" },
+    ];
+
+    for (const c of cases) {
+      calls.length = 0;
+      const res = await tryFastIncuPlan(c.phrase);
+      expect(res.matched, c.phrase).toBe(true);
+      expect(res.ok, `${c.phrase}: ${res.reply}`).toBe(true);
+      expect(calls, c.phrase).toContain(c.expectedCall);
     }
   });
 });
