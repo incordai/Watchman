@@ -1114,10 +1114,10 @@ function SpatialGestureHudActive({
           pinchDragRef.current = null;
           setDragVisual(null);
           const inCenter = Math.hypot(activeDrag.curX - 0.5, activeDrag.curY - 0.5) <= 0.22;
+          // STRICT 1 GESTURE = 1 TASK: Pinch on a root app icon is EXCLUSIVELY for Drag-to-Center
+          // direct launch (zero confusion with Index Point hold which opens the sub-menu!).
           if (activeDrag.dragged && inCenter) {
             void triggerTileMainPage(activeDrag.tile);
-          } else if (!activeDrag.dragged) {
-            void triggerTile(activeDrag.tile);
           }
           return;
         }

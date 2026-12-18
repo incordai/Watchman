@@ -1512,8 +1512,47 @@ function normVoice(raw: string): string {
 const MINIMIZE_APP_RE =
   /^(?:hey\s+uma\s*,?\s*)?(?:please\s+)?(?:minimize(?:\s+(?:the\s+)?(?:last\s+)?(?:app|watchman|window|this))?|hide\s+(?:the\s+)?(?:last\s+)?(?:app|watchman|window)|go\s+to\s+(?:the\s+)?(?:mini\s*)?bar|mini\s*bar|compact\s+mode|tuck\s+(?:the\s+)?(?:last\s+)?app)\s*[.!?]*$/i;
 
+/**
+ * Splits a multi-task spoken utterance into sequential commands so users can say things like:
+ *   - "open menu open x open music" -> ["open menu", "open x", "open music"]
+ *   - "open items and open X and open Spotify" -> ["open items", "open X", "open Spotify"]
+ *   - "open x, open instagram, close youtube" -> ["open x", "open instagram", "close youtube"]
+ */
+export function splitSpatialVoiceCommands(utterance: string): string[] {
+  const raw = utterance.trim();
+  if (!raw) return [];
+  // Normalize explicit chain delimiters into a sentinel before splitting on repeated command verbs.
+  const marked = raw
+    .replace(/\s*(?:,\s*|\s*;\s*|\band\s+then\b|\bthen\b)\s*/gi, " || ")
+    .replace(
+      /\s+\band\s+(?=(?:open|show|launch|start|close|quit|minimize|brief|go\s+back|stop|turn\s+(?:on|off)|play|search|draft|post)\b)/gi,
+      " || ",
+    )
+    // Split adjacent verb-led clauses with no comma ("open menu open x open music")
+    .replace(
+      /(?<=\S)\s+(?=(?:open|show|launch|start|close|quit|minimize|brief\s+me|go\s+back)\s+[a-z0-9])/gi,
+      " || ",
+    );
+  const parts = marked
+    .split("||")
+    .map((p) => p.replace(/^[\s,.;!?]+|[\s,.;!?]+$/g, "").trim())
+    .filter(Boolean);
+  return parts.length > 0 ? parts : [raw];
+}
+
 export function isSpatialHudOpenVoicePhrase(utterance: string): boolean {
-  return OPEN_MENU_RE.test(utterance.trim());
+  const trimmed = utterance.trim();
+  if (OPEN_MENU_RE.test(trimmed)) return true;
+  const steps = splitSpatialVoiceCommands(trimmed);
+  return steps.length > 1 && OPEN_MENU_RE.test(steps[0]!);
+}
+
+/** Returns remaining chained sub-commands after an initial "open menu" / "open items" trigger (e.g. "open x, open music"). */
+export function extractPostOpenSpatialCommands(utterance: string): string | null {
+  const steps = splitSpatialVoiceCommands(utterance);
+  if (steps.length <= 1 || !OPEN_MENU_RE.test(steps[0]!)) return null;
+  const rest = steps.slice(1).join(", ").trim();
+  return rest || null;
 }
 
 export function isMinimizeAppVoicePhrase(utterance: string): boolean {
@@ -1521,20 +1560,60 @@ export function isMinimizeAppVoicePhrase(utterance: string): boolean {
 }
 
 /**
- * Handles voice utterances for the Spatial Air-HUD:
- *   1. Anywhere: "show menu" / "open items" / "open air menu" opens the HUD!
- *   2. While HUD is open:
- *        - "yes" / "confirm" / "close it" / "open it" confirms blinking Close-Target or blinking Sub-Menu item
- *        - "no" / "next" / "skip" / "pass" advances blinking highlight to next open app or next sub-menu item
- *        - "close" / "close app" runs Smart Stacked Close (0 apps → close menu, 1 app → close app, 2+ → blink cycle)
- *        - "close menu" / "exit hud" closes the entire Air Menu immediately
- *        - "minimize" / "minimize app" / "minimize last app" tucks the last opened corner app (or minimizes Watchman to bar)
- *        - "back" / "main menu" returns from sub-menu to root icons
- *        - In a sub-menu: "option A" / "1" / "post" / "search" / "<project name>" executes that item!
- *        - At root menu: "projects" / "open x" / "twitter" / "gmail" / "youtube" / "apple tv" opens that sub-menu!
+ * Handles single OR multi-task chained voice utterances for the Spatial Air-HUD:
+ *   - Multi-task chaining: "open menu open x open music", "open x and open spotify", etc.
+ *   - Anywhere: "show menu" / "open items" / "open air menu" opens the HUD!
+ *   - While HUD is open:
+ *        - "stop" / "go back" / "close app" / "close <app>" / "yes" / "no" / "pass" / "minimize"
+ *        - "close gesture" / "voice only" / "turn on gestures"
+ *        - App names & sub-actions ("projects", "open x", "instagram", "tiktok", "notepad", "music", "option A")
  * Returns `{ handled: true, summary }` if consumed by the Spatial HUD, or `{ handled: false }`.
  */
 export async function tryHandleSpatialHudVoice(
+  utterance: string,
+  prefs: SpatialHudPrefs = loadSpatialHudPrefs(),
+): Promise<{ handled: boolean; summary?: string }> {
+  const steps = splitSpatialVoiceCommands(utterance);
+  if (steps.length > 1) {
+    const summaries: string[] = [];
+    let anyHandled = false;
+    for (let i = 0; i < steps.length; i++) {
+      const step = steps[i]!;
+      // When launching the desktop Air Menu from the main/minibar window on step 0, forward remaining
+      // steps into the freshly opened standalone Air Menu overlay so all cards dock cleanly!
+      if (
+        i === 0 &&
+        OPEN_MENU_RE.test(step) &&
+        hasTauriDesktopRuntime() &&
+        !isRunningInSpatialHudWindow()
+      ) {
+        openSpatialHud(null);
+        const remaining = steps.slice(1).join(", ");
+        window.setTimeout(() => {
+          void emit(SPATIAL_HUD_VOICE_EVENT, { text: remaining }).catch(() => undefined);
+        }, 700);
+        return {
+          handled: true,
+          summary: `Opened Air Menu → running ${steps.slice(1).join(" · ")}`,
+        };
+      }
+      const res = await handleSingleSpatialHudVoice(step, prefs);
+      if (res.handled) {
+        anyHandled = true;
+        if (res.summary) summaries.push(res.summary);
+      }
+    }
+    if (anyHandled) {
+      const joined = summaries.join(" · ");
+      if (joined) setSpatialHudBanner(joined);
+      return { handled: true, summary: joined || "Completed voice commands" };
+    }
+    return { handled: false };
+  }
+  return handleSingleSpatialHudVoice(utterance, prefs);
+}
+
+async function handleSingleSpatialHudVoice(
   utterance: string,
   prefs: SpatialHudPrefs = loadSpatialHudPrefs(),
 ): Promise<{ handled: boolean; summary?: string }> {

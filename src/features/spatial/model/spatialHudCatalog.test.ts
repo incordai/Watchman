@@ -20,6 +20,7 @@ import {
   resolveSubActionsForTile,
   saveSpatialHudPrefs,
   setSpatialIncuTestInvoker,
+  splitSpatialVoiceCommands,
   tryHandleSpatialHudVoice,
   type SpatialHudCommand,
 } from "./spatialHudCatalog";
@@ -239,5 +240,23 @@ describe("Module 2 — Unified Spatial Air-Menu (Gesture + Voice + Sub-Menus)", 
       { tool: "open_app", args: { name: "X" } },
       { tool: "open_url", args: { url: "https://x.com/home" } },
     ]);
+  });
+
+  it("chains multi-task voice commands ('open menu open x open music', 'open x and open instagram')", async () => {
+    expect(splitSpatialVoiceCommands("open menu open x open music")).toEqual([
+      "open menu",
+      "open x",
+      "open music",
+    ]);
+    expect(isSpatialHudOpenVoicePhrase("open menu open x open music")).toBe(true);
+
+    const chained = await tryHandleSpatialHudVoice("open menu open x open music");
+    expect(chained.handled).toBe(true);
+    expect(getSpatialHudUiState().open).toBe(true);
+    // All steps executed sequentially: Air Menu opened -> X opened -> Spotify (music) opened!
+    expect(chained.summary).toContain("Opened Spatial Air-Menu");
+    expect(chained.summary).toContain("X (Twitter)");
+    expect(chained.summary).toContain("Spotify");
+    expect(getSpatialHudUiState().activeSubmenuTileId).toBe("spotify");
   });
 });

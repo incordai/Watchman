@@ -10,6 +10,7 @@ import { Eye, GripVertical, Pause, Play, SlidersHorizontal, X } from "../../../s
 import {
   applyGestureToggleVoice,
   closeSpatialHud,
+  extractPostOpenSpatialCommands,
   isGestureToggleVoicePhrase,
   isSpatialHudOpenCrossWindow,
   isSpatialHudOpenVoicePhrase,
@@ -273,6 +274,13 @@ export function MiniBar() {
             window.setTimeout(() => {
               void emit(SPATIAL_HUD_VOICE_EVENT, { startTour: true }).catch(() => undefined);
             }, 650);
+          } else {
+            const followUp = extractPostOpenSpatialCommands(rem);
+            if (followUp) {
+              window.setTimeout(() => {
+                void emit(SPATIAL_HUD_VOICE_EVENT, { text: followUp }).catch(() => undefined);
+              }, 700);
+            }
           }
           return;
         }

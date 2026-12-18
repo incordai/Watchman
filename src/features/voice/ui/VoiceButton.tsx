@@ -96,6 +96,7 @@ import { isComputerUseRequest } from "../../chat/model/incuClient";
 import {
   applyGestureToggleVoice,
   closeSpatialHud,
+  extractPostOpenSpatialCommands,
   isGestureToggleVoicePhrase,
   isMinimizeAppVoicePhrase,
   isRunningInSpatialHudWindow,
@@ -194,6 +195,13 @@ function handleStandbyWake(match: WakeWordMatch): void {
       window.setTimeout(() => {
         void emit(SPATIAL_HUD_VOICE_EVENT, { startTour: true }).catch(() => undefined);
       }, 650);
+    } else if (!isWebClient()) {
+      const followUp = extractPostOpenSpatialCommands(rem);
+      if (followUp) {
+        window.setTimeout(() => {
+          void emit(SPATIAL_HUD_VOICE_EVENT, { text: followUp }).catch(() => undefined);
+        }, 700);
+      }
     }
     return;
   }
@@ -433,6 +441,12 @@ function handleDictationText(text: string, deps: DictationFlowDeps) {
       }
       if (isSpatialHudOpenVoicePhrase(text)) {
         openSpatialHud(null);
+        const followUp = extractPostOpenSpatialCommands(text);
+        if (followUp) {
+          window.setTimeout(() => {
+            void emit(SPATIAL_HUD_VOICE_EVENT, { text: followUp }).catch(() => undefined);
+          }, 700);
+        }
         stopSpeaking();
         return;
       }

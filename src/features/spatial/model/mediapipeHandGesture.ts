@@ -406,48 +406,40 @@ export interface SpatialGestureGuideItem {
   voiceEquivalent: string;
 }
 
-/** Single source of truth for Settings › Gestures and General gesture icons guide (strict 1 Gesture = 1 Task). */
+/** Single source of truth for Settings › Gestures and General gesture icons guide (strict 1 Gesture = 1 Task — zero gesture overlap). */
 export const SPATIAL_GESTURE_GUIDE: readonly SpatialGestureGuideItem[] = [
   {
     id: "Open_Palm",
-    emoji: "🖐️",
-    label: "Open Palm",
-    standbyAction: "Hold ~0.6 s to open the transparent Air Menu (works from full app AND minimized MiniBar!)",
+    emoji: "🪷",
+    label: "Open Lotus (Open Hand)",
+    standbyAction: "Hold ~0.6 s to bloom open the transparent Air Menu (works from full app AND minimized MiniBar!)",
     menuAction: "Does nothing while Air Menu is already open (no accidental repeats)",
     voiceEquivalent: "“Open items” / “Show menu”",
   },
   {
-    id: "Pointing",
-    emoji: "☝️",
-    label: "Index Point",
-    standbyAction: "— (never accidentally opens Air Menu)",
-    menuAction: "Move the glowing air cursor smoothly; hold steady over a root app icon to open its sub-menu beside the rail",
-    voiceEquivalent: "Say any app name (“X”, “Instagram”, “TikTok”, “Notepad”, “Projects”)",
-  },
-  {
-    id: "Pinch",
-    emoji: "🤏",
-    label: "Quick Pinch (Tap)",
-    standbyAction: "—",
-    menuAction: "Tap an icon to open its sub-menu beside the rail, or tap any sub-menu option to run it",
-    voiceEquivalent: "“Open” / “Option A” / “Select”",
-  },
-  {
-    id: "Pinch_Drag_Center",
-    emoji: "🎯",
-    label: "Pinch & Drag to Center",
-    standbyAction: "—",
-    menuAction: "Pinch any app icon with 2 fingers, drag it into the center drop ring around Uma, and release to open that app’s main page directly (native app or browser fallback)",
-    voiceEquivalent: "“Open X” → “Yes”",
-  },
-  {
     id: "Closed_Fist",
     emoji: "✊",
-    label: "Closed Fist (Smart Close)",
+    label: "Closed Lotus (Closed Hand)",
     standbyAction: "Hold ~0.7 s while full Watchman app is open to minimize onto the floating bar",
     menuAction:
       "0 apps open → close Air Menu · 1 app open → close that app · 2+ apps open → blink windows so Head Shake No / Nod Yes picks which to close",
     voiceEquivalent: "“Close” / “Close app” / “Close <app>” / “Close menu”",
+  },
+  {
+    id: "Pointing",
+    emoji: "☝️",
+    label: "Index Point (Open Sub-Menu)",
+    standbyAction: "— (never accidentally opens Air Menu)",
+    menuAction: "Move the glowing air cursor and hold steady over an app icon to open its sub-menu beside the rail",
+    voiceEquivalent: "Say any app name (“X”, “Instagram”, “TikTok”, “Notepad”, “Projects”)",
+  },
+  {
+    id: "Pinch_Drag_Center",
+    emoji: "🤏",
+    label: "Pinch & Drag to Center (Open App)",
+    standbyAction: "—",
+    menuAction: "Pinch any app icon with 2 fingers, drag it into the center ring around Uma, and release to launch that app’s main page directly (no overlap with Index Point!)",
+    voiceEquivalent: "“Open X” → “Yes”",
   },
   {
     id: "Thumb_Down",
@@ -556,6 +548,29 @@ export function isClosedFistPose(lm: readonly NormalizedLandmark[]): boolean {
 }
 
 /**
+ * Detects a natural blooming "Open Lotus" pose (all 5 fingers spread & slightly cupped upward
+ * toward the camera, like blooming a hand open) in addition to a flat vertical Open Palm.
+ */
+function isOpenLotusPose(lm: readonly NormalizedLandmark[]): boolean {
+  if (lm.length < 21) return false;
+  const wrist = lm[0]!;
+  const palmCenter: NormalizedLandmark = {
+    x: (wrist.x + lm[5]!.x + lm[9]!.x + lm[13]!.x + lm[17]!.x) / 5,
+    y: (wrist.y + lm[5]!.y + lm[9]!.y + lm[13]!.y + lm[17]!.y) / 5,
+    z: 0,
+    visibility: 1,
+  };
+  const palmScale = Math.max(0.04, dist2D(wrist, lm[9]!));
+  const tips = [lm[4]!, lm[8]!, lm[12]!, lm[16]!, lm[20]!];
+  const spreadOut = tips.filter((t) => dist2D(palmCenter, t) > palmScale * 0.72).length;
+  if (spreadOut < 5) return false;
+  // Adjacent fingertips must be clearly separated (rules out a closed fist or 2-finger pinch!)
+  const thumbIndexGap = dist2D(lm[4]!, lm[8]!);
+  const indexPinkySpan = dist2D(lm[8]!, lm[20]!);
+  return thumbIndexGap > palmScale * 0.52 && indexPinkySpan > palmScale * 0.85;
+}
+
+/**
  * Classifies 21-point MediaPipe hand landmarks into crisp, deterministic spatial gestures.
  * Zero extra model download needed — runs in < 0.05 ms per frame!
  */
@@ -575,7 +590,7 @@ export function classifyHandGesture(
 
   const fourUpCount = Number(indexUp) + Number(middleUp) + Number(ringUp) + Number(pinkyUp);
 
-  if (indexUp && middleUp && ringUp && pinkyUp && thumbUp) {
+  if ((indexUp && middleUp && ringUp && pinkyUp && thumbUp) || isOpenLotusPose(lm)) {
     return "Open_Palm";
   }
 
