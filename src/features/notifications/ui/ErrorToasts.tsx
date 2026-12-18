@@ -7,7 +7,7 @@ import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { useDecisionFooterSlot } from "../../../app/shell/decisionFooterSlot";
 import { noticeGroup, useNoticeLayer } from "../../../app/shell/noticeLayer";
-import { AlertCircle, Info, X } from "../../../shared/ui/icons";
+import { AlertCircle, Info, WifiOff, X } from "../../../shared/ui/icons";
 import { NoticeDetails } from "../../../shared/ui/NoticeDetails";
 import {
   MinimizeButton,
@@ -18,11 +18,13 @@ import {
   clearError,
   dismissError,
   loadErrorNotices,
+  OFFLINE_NOTICE_KEY,
   reportError,
   reportInfo,
   subscribeErrorNotices,
   type ErrorNotice,
 } from "../model/errorNotices";
+import { installNetworkStatusListeners } from "../model/networkStatus";
 
 /** More than this is noise; the rest wait until one is closed or clears. */
 const MAX_SHOWN = 4;
@@ -50,6 +52,7 @@ export function ErrorToasts() {
   const layer = useNoticeLayer();
   const footerSlot = useDecisionFooterSlot();
   const [tucked, setTucked] = useState<ReadonlySet<string>>(() => new Set());
+  useEffect(() => installNetworkStatusListeners(), []);
   // Wait until the workspace stack mounts. Option-Shift-N can replay the sample.
   useEffect(() => {
     if (!import.meta.env.DEV || location.port !== "1423" || !layer) return;
@@ -140,6 +143,7 @@ function ErrorToast({ notice, onMinimize }: { notice: ErrorNotice; onMinimize: (
     };
   }, [key]);
   const info = notice.tone === "info";
+  const isOffline = notice.key === OFFLINE_NOTICE_KEY;
   return (
     <article
       ref={card}
@@ -147,12 +151,14 @@ function ErrorToast({ notice, onMinimize }: { notice: ErrorNotice; onMinimize: (
       data-notice-tone={info ? "info" : "error"}
       role={info ? "status" : "alert"}
       className={`approval-toast liquid-glass pointer-events-auto overflow-hidden rounded-xl${
-        info ? "" : " !border-red-400/25"
+        info ? "" : isOffline ? " !border-amber-400/25" : " !border-red-400/25"
       }`}
     >
       <div className="flex items-start gap-2.5 px-3.5 py-3">
         {info ? (
           <Info className="mt-0.5 size-4 shrink-0 text-content/55" strokeWidth={1.75} />
+        ) : isOffline ? (
+          <WifiOff className="mt-0.5 size-4 shrink-0 text-amber-400" strokeWidth={1.75} />
         ) : (
           <AlertCircle className="mt-0.5 size-4 shrink-0 text-red-400" strokeWidth={1.75} />
         )}

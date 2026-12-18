@@ -23,6 +23,11 @@ import {
   type ProviderAccountProvider,
 } from "./providerAccounts";
 import { identityKey } from "./providerAccountIdentity";
+import {
+  isOfflineError,
+  isTechnicalLogLine,
+  reportOfflineOnce,
+} from "../../notifications/model/networkStatus";
 
 const CLOCK_MS = 30_000;
 /** At or below this much headroom an account reads as "Running low". */
@@ -32,7 +37,7 @@ export const LOW_HEADROOM_PERCENT = 20;
 export const accountUsageKey = identityKey;
 
 export type AccountStatusTone =
-  "ready" | "low" | "exhausted" | "checking" | "unknown";
+  "ready" | "low" | "exhausted" | "checking" | "offline" | "unknown";
 
 export type AccountStatus = {
   tone: AccountStatusTone;
@@ -77,12 +82,20 @@ export function accountStatus(
     if (!limits || limits.status === "idle" || limits.status === "fetching") {
       return { tone: "checking", label: "Checking…", detail: null };
     }
+    if (isOfflineError(limits.error)) {
+      reportOfflineOnce(limits.error ?? undefined);
+      return { tone: "offline", label: "No net", detail: null };
+    }
+    const rawErr = limits.error?.trim() ?? "";
+    const cleanLabel =
+      rawErr && !isTechnicalLogLine(rawErr)
+        ? rawErr
+        : limits.status === "unavailable"
+          ? "Not signed in"
+          : "Usage unavailable";
     return {
       tone: "unknown",
-      label:
-        limits.status === "unavailable"
-          ? limits.error || "Not signed in"
-          : limits.error || "Usage unavailable",
+      label: cleanLabel,
       detail: null,
     };
   }

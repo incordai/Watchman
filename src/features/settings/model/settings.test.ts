@@ -684,6 +684,7 @@ describe("settings navigation", () => {
       "dna",
       "appearance",
       "keybindings",
+      "gestures",
       "phones",
       "permissions",
       // SPEC CHANGED, 2026-11-15 (the owner): every agent setting on a page of its own, "Agents",

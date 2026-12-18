@@ -16,7 +16,7 @@ import type {
   AccountStatusTone,
   AccountUsage,
 } from "../model/accountUsage";
-import { RefreshCw } from "../../../shared/ui/icons";
+import { RefreshCw, WifiOff } from "../../../shared/ui/icons";
 import { useShowRemainingUsage } from "../../settings/model/displayPrefs";
 
 const STATUS_DOT: Record<AccountStatusTone, string> = {
@@ -24,6 +24,7 @@ const STATUS_DOT: Record<AccountStatusTone, string> = {
   low: "bg-amber-400",
   exhausted: "bg-red-400",
   checking: "animate-pulse bg-content/25",
+  offline: "bg-content/25",
   unknown: "bg-content/25",
 };
 
@@ -32,10 +33,11 @@ const STATUS_TEXT: Record<AccountStatusTone, string> = {
   low: "text-amber-400/90",
   exhausted: "text-red-400/90",
   checking: "text-content/35",
+  offline: "text-content/45",
   unknown: "text-content/35",
 };
 
-/** Dot + word, e.g. "● Ready" or "● Exhausted back in 31m". */
+/** Dot + word, e.g. "● Ready", "WifiOff No net", or "● Exhausted back in 31m". */
 export function AccountStatusLabel({
   status,
   className = "",
@@ -48,10 +50,14 @@ export function AccountStatusLabel({
       className={`inline-flex min-w-0 items-center gap-1.5 ${className}`}
       title={status.detail ? `${status.label} · ${status.detail}` : status.label}
     >
-      <span
-        className={`size-1.5 shrink-0 rounded-full ${STATUS_DOT[status.tone]}`}
-        aria-hidden
-      />
+      {status.tone === "offline" ? (
+        <WifiOff className="size-3 shrink-0 text-content/45" strokeWidth={1.75} aria-hidden />
+      ) : (
+        <span
+          className={`size-1.5 shrink-0 rounded-full ${STATUS_DOT[status.tone]}`}
+          aria-hidden
+        />
+      )}
       <span
         className={`${status.tone === "unknown" ? "min-w-0 truncate" : "shrink-0"} ${STATUS_TEXT[status.tone]}`}
       >

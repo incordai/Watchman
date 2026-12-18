@@ -46,6 +46,12 @@ import {
 import { HARNESS_TITLE, type HarnessId } from "../../sessions/model/session";
 import { apiSourcesSnapshot } from "../../settings/model/apiSources";
 import type { SettingsSectionId } from "../../settings/model/settings";
+import {
+  clearAllErrors,
+  loadErrorHistory,
+  type ErrorHistoryEntry,
+} from "../../notifications/model/errorNotices";
+import { isNetworkOfflineSnapshot } from "../../notifications/model/networkStatus";
 
 export const WATCHMAN_SELECT_NOTE_EVENT = "watchman:select-note";
 export const WATCHMAN_OPEN_LIVE_EVENT = "watchman:open-live";
@@ -153,9 +159,38 @@ export const WATCHMAN_OPERATOR_ACTIONS = [
   "notes.restore_revision",
   "app.state",
   "app.navigate",
+  "errors.list",
+  "errors.clear",
   "graph.open",
   "whiteboard.open",
 ] as const;
+
+/** Reads Watchman's common error store so Uma / Operator can inspect every app & provider error. */
+export function listAppErrorsViaOperator(limit = 20): {
+  ok: true;
+  offline: boolean;
+  count: number;
+  activeCount: number;
+  errors: readonly ErrorHistoryEntry[];
+  detail: string;
+} {
+  const errors = loadErrorHistory(limit);
+  const offline = isNetworkOfflineSnapshot();
+  const activeCount = errors.filter((e) => e.active).length;
+  const detail =
+    errors.length === 0
+      ? offline
+        ? "Watchman is currently offline (no internet connection)."
+        : "No recent Watchman errors."
+      : `${errors.length} recent error${errors.length === 1 ? "" : "s"} (${activeCount} active)${offline ? " · currently offline" : ""}.`;
+  return { ok: true, offline, count: errors.length, activeCount, errors, detail };
+}
+
+/** Clears Watchman's common error store and active error toasts. */
+export function clearAppErrorsViaOperator(): { ok: true; detail: string } {
+  clearAllErrors();
+  return { ok: true, detail: "Cleared Watchman error notifications." };
+}
 
 let activeOperatorUI: WatchmanOperatorUI | null = null;
 

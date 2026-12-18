@@ -19,6 +19,7 @@
  */
 
 import { invoke } from "@tauri-apps/api/core";
+import { listAppErrorsViaOperator } from "../../agent-app/model/watchmanOperatorBridge";
 import { engineJson } from "../../memory/model/memoryEngine";
 import {
   readMediaSharingPolicy,
@@ -123,6 +124,7 @@ export interface WatchmanLiveToolCall {
     | "computer_file_read"
     | "computer_routine_match"
     | "agent_memory_list"
+    | "app_errors"
     | "get_joke"
     | "query_ai_kb";
   args: Record<string, unknown>;
@@ -164,6 +166,7 @@ export const WATCHMAN_LIVE_TOOL_RULES = [
   '{"tool":"computer_file_read","path":"Documents/notes.md"}',
   '{"tool":"computer_routine_match","phrase":"open chrome and search"}',
   '{"tool":"agent_memory_list"}',
+  '{"tool":"app_errors","limit":15}',
   '{"tool":"get_joke"}',
   '{"tool":"query_ai_kb","query":"procrastination habit psychology","topic":"daily_psychology"}',
   "```",
@@ -176,7 +179,7 @@ export const WATCHMAN_LIVE_TOOL_RULES = [
   '  • WATCHMAN OPERATOR FULL IN-APP CONTROL (ALWAYS runs directly inside Watchman — NO OS window focus needed; NEVER use `computer_ui_tree` to control Watchman tabs or models!):',
   '    - Switch Chat AI model & provider account live (Codex/GPT, Claude, Antigravity/Gemini, Copilot, Grok, API sources, Local): `{"tool":"watchman_operator","args":{"action":"chat.switch_model","input":{"model":"codex","account":"<optional account name>"}}}` · List provider accounts: `{"tool":"watchman_operator","args":{"action":"chat.list_accounts","input":{"provider":"codex"}}}`',
   '    - Switch ANY Watchman tab, sub-page, project, or Settings section directly: `{"tool":"watchman_operator","args":{"action":"app.navigate","input":{"surface":"memory"}}}` — supported surfaces: `chat`, `sessions`/`station`/`workspace`/`projects` (optional `query`: project name like `"watchman"`), `notes`/`pages`/`notepad`/`notemap`, `memory` (Overview), `insights` (Memory Insights), `graph` (Memory Graph), `topics` (Memory Topics), `tool-records` (Memory Tool Records), `whiteboard`, `team`/`network`, `live` (Hang Live), `inbox`, `search`, `automations`, `design`, `browser` (Watchman Browser), `terminal`, `command-palette`, and `settings` (optional `section`: `general`, `profile`, `dna`, `appearance`, `keybindings`, `phones`, `permissions`, `agents`, `chat`, `design`, `research`, `voice`, `gestures`, `local-models`, `providers`, `skills`, `plugins`, `guards`, `rules`, `account`, `services`, `project-sites`, `project-secrets`, `connectors`, `companies`, `team`, `inbox`, `worktrees`, `archive`).',
-  '    - Inspect Watchman UI state / open coding sessions: `{"tool":"watchman_operator","args":{"action":"app.state","input":{}}}` · `{"tool":"watchman_operator","args":{"action":"sessions.list","input":{"project":"<name>"}}}` · `{"tool":"watchman_operator","args":{"action":"sessions.open","input":{"project":"<name>","which":"latest"}}}`.',
+  '    - Inspect Watchman UI state, recent app/provider errors, or open coding sessions: `{"tool":"watchman_operator","args":{"action":"app.state","input":{}}}` · `{"tool":"watchman_operator","args":{"action":"errors.list","input":{"limit":15}}}` · `{"tool":"watchman_operator","args":{"action":"errors.clear","input":{}}}` · `{"tool":"watchman_operator","args":{"action":"sessions.list","input":{"project":"<name>"}}}` · `{"tool":"watchman_operator","args":{"action":"sessions.open","input":{"project":"<name>","which":"latest"}}}`.',
   '  • WATCHMAN DOCUMENTS & PAGES (MANDATORY when user asks to draft/write/create a document, page, explainer, proposal, report, spec, brief, or memo): ALWAYS save AND open it in Watchman Pages by emitting ONE ```watchman block with `{"tool":"watchman_operator","args":{"action":"notes.create_explainer","input":{"title":"<Document Title>","body":"<Full structured markdown document>"}}}` — NEVER leave a drafted document ONLY as plain chat text! When editing ONE part/section of an existing doc, ALWAYS use `{"tool":"watchman_operator","args":{"action":"notes.surgical_edit","input":{"id":"<noteId>","instruction":"<exact change>"}}}` so untouched sections are preserved. Open existing note: `notes.open`, revisions: `notes.revisions` / `notes.restore_revision`.',
   "  • MULTI-ACCENT VOICE TOLERANCE (India, China, UK, US, Vietnam): Users frequently speak via voice STT with regional phonetic spellings (e.g. codeex/coddex=codex, mistek/galat=mistake, lestion=lesson, andu/ribert/closs=undo/revert/close, vatsapp=whatsapp, veder/weda=weather, calender/shedule=calendar/schedule, crome/bruser=chrome/browser, pant/scach=paint/sketch, sech=search, foda=folder). ALWAYS interpret the intended action naturally and execute the matching tool.",
   "- NEVER say 'I cannot change/flip/switch the AI model from my side', 'I cannot switch tabs/pages in Watchman', 'no application window is in focus so I cannot click the tab', 'I cannot open Chrome/apps', 'I cannot organize folders', 'I cannot copy/paste', 'I cannot check live weather', 'I cannot read/write Watchman Notes', or 'I cannot start coding sessions' — you have Watchman Operator + Incu Computer Use ON by default; emit the exact ```watchman``` action block directly!",
@@ -1447,6 +1450,7 @@ const ALLOWED_LIVE_TOOLS = new Set<WatchmanLiveToolCall["tool"]>([
   "computer_file_read",
   "computer_routine_match",
   "agent_memory_list",
+  "app_errors",
   "get_joke",
   "query_ai_kb",
 ]);
@@ -1741,6 +1745,22 @@ export async function runWatchmanLiveToolCalls(
         const res = await callIncuTool("routine_match", { phrase });
         if (!res.ok) throw new Error(res.text);
         blocks.push(`Matching Desktop Routine:\n${res.text.slice(0, 2000)}`);
+      } else if (call.tool === "app_errors") {
+        const limit = typeof call.args.limit === "number" && Number.isFinite(call.args.limit) ? call.args.limit : 15;
+        const snap = listAppErrorsViaOperator(limit);
+        if (snap.errors.length === 0) {
+          blocks.push(`Watchman Common Error Log: ${snap.detail}`);
+        } else {
+          const lines = snap.errors.map((e) => {
+            const stateTag = e.active ? "active" : "resolved";
+            const cnt = e.count > 1 ? ` ×${e.count}` : "";
+            const det = e.detail ? ` | detail: ${e.detail.replace(/\s+/g, " ").slice(0, 220)}` : "";
+            return `- [${stateTag}${cnt}] ${e.key} — ${e.title}: ${e.say}${det}`;
+          });
+          blocks.push(
+            `Watchman Common Error Log (${snap.count} recent, ${snap.activeCount} active${snap.offline ? ", OFFLINE" : ""}):\n${lines.join("\n")}`,
+          );
+        }
       } else if (call.tool === "agent_memory_list") {
         const summary = await listUmaAgentMemory(opts.signal);
         blocks.push(summary);

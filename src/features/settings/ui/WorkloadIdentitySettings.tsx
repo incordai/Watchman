@@ -17,6 +17,8 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { SecondaryButton } from "../../../shared/ui/SecondaryButton";
+import { OfflineBadge } from "../../../shared/ui/OfflineBadge";
+import { isOfflineError, useReportInlineError } from "../../notifications/model/networkStatus";
 import { Group, Row } from "./settingsControls";
 import {
   decodeWagJwtPreview,
@@ -240,13 +242,14 @@ export function WorkloadIdentitySettings() {
     () => grants.filter((g) => !g.revoked && g.exp_ms > Date.now()),
     [grants],
   );
+  useReportInlineError("settings:wag", "Workload identity issue", error);
 
   return (
     <div className="flex min-w-0 flex-col gap-5 overflow-x-hidden">
-      {error ? (
-        <p role="alert" className="rounded-lg border border-red-500/30 bg-red-500/10 px-3.5 py-2 text-[12px] text-red-300">
-          {error}
-        </p>
+      {error && isOfflineError(error) ? (
+        <div>
+          <OfflineBadge compact />
+        </div>
       ) : null}
       {notice ? (
         <p className="rounded-lg border border-emerald-500/25 bg-emerald-500/10 px-3.5 py-2 text-[12px] text-emerald-300">

@@ -194,6 +194,48 @@ const THIRD_PARTY: Group[] = [
     files: ["src/features/chat/ui/NewsBox.tsx"],
     hosts: ["www.google.com", "icons.duckduckgo.com"],
   },
+  {
+    why: "Watchman Operator default browser home URL when opening a blank browser tab",
+    files: ["src/features/agent-app/model/watchmanOperatorBridge.ts"],
+    hosts: ["google.com"],
+  },
+  {
+    why: "official Google MediaPipe hand GestureRecognizer and FaceLandmarker .task model bundles cached locally on first enable",
+    files: [
+      "src/features/spatial/model/mediapipeHandGesture.ts",
+      "src/features/spatial/model/mediapipeHeadGesture.ts",
+    ],
+    hosts: ["storage.googleapis.com"],
+  },
+  {
+    why: "third-party web app launchers in the Spatial Air Menu when a native desktop app is not installed",
+    files: ["src/features/spatial/model/spatialHudCatalog.ts"],
+    hosts: [
+      "x.com",
+      "www.youtube.com",
+      "music.youtube.com",
+      "open.spotify.com",
+      "github.com",
+      "mail.google.com",
+      "tv.apple.com",
+      "drive.google.com",
+      "docs.new",
+      "www.instagram.com",
+      "www.tiktok.com",
+      "chatgpt.com",
+      "claude.ai",
+      "search.brave.com",
+      "app.slack.com",
+    ],
+  },
+  {
+    why: "live public BTC/ETH price ticker in the Spatial Air Menu brief & widget",
+    files: [
+      "src/features/spatial/model/spatialVoiceTour.ts",
+      "src/features/spatial/ui/SpatialGestureHud.tsx",
+    ],
+    hosts: ["api.coingecko.com"],
+  },
 ];
 
 const isReserved = (host: string): boolean =>

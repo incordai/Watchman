@@ -10,6 +10,7 @@ import {
   type IconSvgElement,
 } from "@hugeicons/react";
 import Add01Icon from "@hugeicons/core-free-icons/Add01Icon";
+import WifiOff01Icon from "@hugeicons/core-free-icons/WifiOff01Icon";
 import Moon02Icon from "@hugeicons/core-free-icons/Moon02Icon";
 import Sun03Icon from "@hugeicons/core-free-icons/Sun03Icon";
 import AddSquareIcon from "@hugeicons/core-free-icons/AddSquareIcon";
@@ -381,6 +382,7 @@ export const Video = wrap(CameraVideoIcon, "Video");
 export const Link2 = wrap(Link04Icon, "Link2");
 export const WandSparkles = wrap(MagicWand01Icon, "WandSparkles");
 export const WholeWord = wrap(WholeWordIcon, "WholeWord");
+export const WifiOff = wrap(WifiOff01Icon, "WifiOff");
 export const Wrench = wrap(Wrench01Icon, "Wrench");
 export const X = wrap(Cancel01Icon, "X");
 export const Zap = wrap(FlashIcon, "Zap");

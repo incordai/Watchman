@@ -6,6 +6,7 @@
 import { useSyncExternalStore } from "react";
 import { ImagePlus, Loader } from "../../../shared/ui/icons";
 import { SecondaryButton } from "../../../shared/ui/SecondaryButton";
+import { useReportInlineError } from "../../notifications/model/networkStatus";
 import {
   AccentColorPicker,
   Group,
@@ -255,6 +256,7 @@ function ChatBackgroundPreviewHeader({
   emptyVisibility: number;
 }) {
   const busy = appearance.chatBackgroundBusy;
+  useReportInlineError("settings:chat-background", "Chat background issue", appearance.chatBackgroundError);
   return (
     <div className="border-b border-content/5 p-4 last:border-b-0">
       <div className="overflow-hidden rounded-lg border border-content/10">
@@ -311,9 +313,6 @@ function ChatBackgroundPreviewHeader({
             Remove
           </SecondaryButton>
         </div>
-      ) : null}
-      {appearance.chatBackgroundError ? (
-        <p className="mt-2 text-[12px] text-red-400">{appearance.chatBackgroundError}</p>
       ) : null}
     </div>
   );

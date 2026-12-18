@@ -168,7 +168,13 @@ const blob = () => host.querySelector("[data-blob]");
 const character = () => host.querySelector("[data-vrm-avatar]");
 
 describe("the voice avatar setting", () => {
-  it("shows the bundled character with nothing saved, read from the app's resources", async () => {
+  it("shows the 3D blob with nothing saved, and shows the bundled VRoid character when VRoid is chosen", async () => {
+    await show();
+    expect(blob()).not.toBeNull();
+    expect(character()).toBeNull();
+    expect(made.renderers).toHaveLength(0);
+
+    saveAvatarPreferences({ ...DEFAULT_AVATAR, kind: "vroid" });
     await show();
     expect(character()).not.toBeNull();
     expect(blob()).toBeNull();
@@ -261,7 +267,8 @@ describe("the voice avatar setting", () => {
 describe("while the character is on its way", () => {
   const circle = () => host.querySelector("[data-voice-loading]");
 
-  it("shows a loading circle and no blob from the first moment, before the shipped character is even found", async () => {
+  it("shows a loading circle and no blob from the first moment when VRoid is chosen, before the shipped character is even found", async () => {
+    saveAvatarPreferences({ ...DEFAULT_AVATAR, kind: "vroid" });
     // Rendered and not yet settled: the lookup's answer hasn't arrived.
     act(() => {
       root.render(

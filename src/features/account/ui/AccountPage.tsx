@@ -10,6 +10,8 @@ import { FolderIconButton } from "../../../shared/ui/FolderIconButton";
 import { PrivateText } from "../../../shared/ui/PrivateText";
 import { MEMORY_ENGINE_ORIGIN } from "../../memory/model/memoryEngine";
 import { clearError, reportError } from "../../notifications/model/errorNotices";
+import { isOfflineError } from "../../notifications/model/networkStatus";
+import { OfflineBadge } from "../../../shared/ui/OfflineBadge";
 import { errorText, fetchBindings } from "../../team/model/teamEngine";
 import {
   Block,
@@ -309,7 +311,11 @@ function CloudSyncCard({
         <Spinner label="Reading sync status…" />
       ) : sync.error !== null ? (
         <Block>
-          <span className="text-[12px] text-content/45">Not available</span>
+          {isOfflineError(sync.error) ? (
+            <OfflineBadge compact />
+          ) : (
+            <span className="text-[12px] text-content/45">Not available</span>
+          )}
         </Block>
       ) : status?.linked ? (
         <LinkedSyncRow status={status} failing={failing} stopping={stopping} onAskStop={onAskStop} />
@@ -830,7 +836,11 @@ function EmbeddingModel() {
         <Spinner label="Reading…" />
       ) : settings.error !== null ? (
         <Block>
-          <span className="text-[12px] text-content/45">Not available</span>
+          {isOfflineError(settings.error) ? (
+            <OfflineBadge compact />
+          ) : (
+            <span className="text-[12px] text-content/45">Not available</span>
+          )}
         </Block>
       ) : (
         <EmbeddingModelControls

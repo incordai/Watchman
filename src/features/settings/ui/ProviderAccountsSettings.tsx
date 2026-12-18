@@ -39,6 +39,7 @@ import {
   type AccountUsage,
 } from "../../providers/model/accountUsage";
 import { AccountUsageRefresh } from "../../providers/ui/ProviderAccountUsage";
+import { useReportInlineError } from "../../notifications/model/networkStatus";
 import {
   ProviderAccountEditor,
   type AccountEditor,
@@ -105,6 +106,7 @@ export function ProviderAccountsSettings() {
     PROVIDER_ACCOUNT_PROVIDERS.flatMap(providerAccounts),
     version,
   );
+  useReportInlineError("providers:accounts", "Provider account issue", accounts.error);
 
   return (
     <Group
@@ -139,14 +141,6 @@ export function ProviderAccountsSettings() {
           onRemove={(account) => void accounts.removeAccount(account)}
         />
       ))}
-      {accounts.error ? (
-        <p
-          className="border-t border-content/5 px-4 py-2.5 text-[11px] leading-4 text-red-400"
-          role="alert"
-        >
-          {accounts.error}
-        </p>
-      ) : null}
     </Group>
   );
 }

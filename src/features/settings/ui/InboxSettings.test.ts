@@ -10,6 +10,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
 import { InboxPage } from "./InboxSettings";
 import { loadHiddenLinearTeamIds } from "../../inbox/model/linear";
+import { loadErrorNotices, resetErrorNoticesForTests } from "../../notifications/model/errorNotices";
 
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: vi.fn(),
@@ -24,6 +25,7 @@ let answers: Record<string, (args: Record<string, string>) => unknown>;
 
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  resetErrorNoticesForTests();
   localStorage.clear();
   container = document.createElement("div");
   document.body.append(container);
@@ -145,7 +147,8 @@ describe("GitLab", () => {
     const gitlab = card("gitlab");
     await type("GitLab access token", "glpat-bad");
     await act(async () => buttonIn(gitlab, "Connect").click());
-    expect(gitlab.textContent).toContain("GitLab token rejected");
+    expect(loadErrorNotices().some((n) => n.say.includes("GitLab token rejected") || n.detail.includes("GitLab token rejected"))).toBe(true);
+    expect(gitlab.textContent).not.toContain("GitLab token rejected");
     expect(field("GitLab access token").value).toBe("glpat-bad");
   });
 
@@ -172,7 +175,8 @@ describe("GitLab", () => {
     };
     await renderInbox();
     await openTab("gitlab");
-    expect(card("gitlab").textContent).toContain("credential store locked");
+    expect(loadErrorNotices().some((n) => n.say.includes("credential store locked") || n.detail.includes("credential store locked"))).toBe(true);
+    expect(card("gitlab").textContent).not.toContain("credential store locked");
   });
 });
 

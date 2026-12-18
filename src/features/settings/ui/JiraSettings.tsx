@@ -6,6 +6,8 @@
 import { useCallback, useEffect, useState } from "react";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { SecondaryButton } from "../../../shared/ui/SecondaryButton";
+import { OfflineBadge } from "../../../shared/ui/OfflineBadge";
+import { isOfflineError, useReportInlineError } from "../../notifications/model/networkStatus";
 import { PrivateEmail } from "../../../shared/ui/PrivateEmail";
 import { PrivateText } from "../../../shared/ui/PrivateText";
 import { clearInboxCache } from "../../inbox/model/githubTasks";
@@ -30,6 +32,7 @@ export function JiraSettings() {
   const [checking, setChecking] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  useReportInlineError("inbox:jira", "Jira connection issue", error);
   const [projects, setProjects] = useState<JiraProject[]>([]);
   const [hiddenIds, setHiddenIds] = useState(loadHiddenJiraProjectIds);
 
@@ -195,10 +198,10 @@ export function JiraSettings() {
           </div>
         </form>
       )}
-      {error ? (
-        <p role="alert" className="mt-3 text-[12px] text-red-400/90">
-          {error}
-        </p>
+      {error && isOfflineError(error) ? (
+        <div className="mt-3">
+          <OfflineBadge compact />
+        </div>
       ) : null}
       {status?.connected ? (
         <div className="mt-4 flex flex-col gap-2">

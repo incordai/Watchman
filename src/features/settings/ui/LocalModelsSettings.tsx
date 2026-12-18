@@ -23,6 +23,8 @@ import {
   restartEngine,
 } from "../model/localModelsApi";
 import { Group, Row, Segmented } from "./settingsControls";
+import { OfflineBadge } from "../../../shared/ui/OfflineBadge";
+import { isOfflineError, useReportInlineError } from "../../notifications/model/networkStatus";
 
 /** How often the status is asked again while a model downloads or the engine restarts. */
 const POLL_MS = 3000;
@@ -215,13 +217,14 @@ export function LocalModelsSettings() {
   const { engine, local, problem, busy, restarting, choose, restart } = useLocalModels();
   const rows = localModelRows(engine, local);
   const restartLine = restartText(rows);
+  useReportInlineError("settings:local-models", "Local models issue", problem);
 
   return (
     <>
-      {problem ? (
-        <p role="alert" className="mb-4 text-[12px] leading-relaxed text-red-400">
-          {problem}
-        </p>
+      {problem && isOfflineError(problem) ? (
+        <div className="mb-3">
+          <OfflineBadge compact />
+        </div>
       ) : null}
       {restartLine ? (
         <Group title="Restart needed">

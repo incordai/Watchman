@@ -387,5 +387,22 @@
         ]
       }
     ]
+  },
+  {
+    "path": "settings/gestures",
+    "topics": [
+      {
+        "id": "settings-gestures-summary",
+        "page": true,
+        "title": "Air Gestures & Spatial Menu",
+        "say": "Gestures controls Watchman's local camera hand and head tracking for the Spatial Air Menu. Show an open palm when minimized to open the Air Menu, point at any app to preview its sub-menu, pinch and drag an icon to the center to launch the app directly, nod yes to confirm, shake no to cycle options, or close your fist to dismiss. You can turn camera gestures off anytime or switch to voice-only mode by saying close gesture.",
+        "asks": [
+          "explain this page",
+          "explain gestures settings",
+          "how do air gestures work",
+          "what hand and head gestures are supported"
+        ]
+      }
+    ]
   }
 ]

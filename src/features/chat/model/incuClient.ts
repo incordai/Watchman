@@ -19,10 +19,12 @@ import { openInBrowserTab } from "../../browser/model/browserTabs";
 import { loadOpenLinksInWatchman } from "../../settings/model/displayPrefs";
 import {
   WATCHMAN_OPERATOR_ACTIONS,
+  clearAppErrorsViaOperator,
   createExplainerPageViaOperator,
   findAndOpenWatchmanSession,
   getWatchmanOperatorUI,
   isChatModelSwitchVoicePhrase,
+  listAppErrorsViaOperator,
   listChatProviderAccountsViaOperator,
   navigateWatchmanSurface,
   normalizeWatchmanSurface,
@@ -981,6 +983,12 @@ async function runWatchmanAppOperatorTool(
         });
         return makeOk(res);
       }
+      case "errors.list": {
+        const limit = typeof input.limit === "number" && Number.isFinite(input.limit) ? input.limit : 20;
+        return makeOk(listAppErrorsViaOperator(limit));
+      }
+      case "errors.clear":
+        return makeOk(clearAppErrorsViaOperator());
       case "chat.list_accounts": {
         const provider = String(input.provider ?? input.harness ?? input.model ?? "").trim();
         if (!provider) return makeErr("chat.list_accounts requires provider (e.g. codex, claude, antigravity)");

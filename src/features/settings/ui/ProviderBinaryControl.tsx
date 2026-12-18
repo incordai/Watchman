@@ -20,7 +20,9 @@ import {
 } from "../../../shared/ui/icons";
 import { Popover } from "../../../shared/ui/Popover";
 import { FolderIconButton } from "../../../shared/ui/FolderIconButton";
+import { OfflineBadge } from "../../../shared/ui/OfflineBadge";
 import { SecondaryButton } from "../../../shared/ui/SecondaryButton";
+import { isOfflineError, useReportInlineError } from "../../notifications/model/networkStatus";
 import {
   inspectHarnessBinary,
   type HarnessBinaryInspection,
@@ -445,6 +447,9 @@ function BinaryDetails({
   onReveal: () => void;
   onEdit: () => void;
 }) {
+  useReportInlineError(`provider-binary:${title.toLowerCase()}`, `${title} CLI check failed`, error);
+  useReportInlineError(`provider-binary-reveal:${title.toLowerCase()}`, `Couldn't open ${title} CLI location`, revealError);
+  const offline = Boolean(error && isOfflineError(error));
   return (
     <>
       <div className="mt-2 rounded-md border border-content/10 bg-content/[0.03] px-2.5 py-2">
@@ -457,6 +462,7 @@ function BinaryDetails({
                 ? "CLI could not be resolved"
                 : "Checking the selected CLI…"}
           </span>
+          {offline ? <OfflineBadge compact /> : null}
           {inspection?.path ? (
             <FolderIconButton path={inspection.path} label="Open binary folder" />
           ) : null}
@@ -468,23 +474,6 @@ function BinaryDetails({
           </span>
         ) : null}
       </div>
-      {error ? (
-        <span
-          role="alert"
-          title={error}
-          className="mt-1.5 block max-h-20 overflow-y-auto whitespace-pre-wrap break-words text-[10px] leading-4 text-red-400"
-        >
-          {error}
-        </span>
-      ) : null}
-      {revealError ? (
-        <span
-          role="alert"
-          className="mt-1.5 block max-h-20 overflow-y-auto whitespace-pre-wrap break-words text-[10px] leading-4 text-red-400"
-        >
-          Could not open the CLI location: {revealError}
-        </span>
-      ) : null}
       <div className="mt-3 flex justify-end gap-2">
         {error ? (
           <SecondaryButton

@@ -120,6 +120,7 @@ describe("voice mode away from its page", () => {
     // Back on its page: the figure is there again, in the state it is in now.
     await act(async () => root.render(createElement(VoiceMode, { ...props, shown: true, busy: true })));
     expect(panel()).not.toBeNull();
-    expect(panel()!.querySelector(".incord-blob-thinking")).not.toBeNull();
+    expect(panel()!.querySelector("[data-voice-blob]")).not.toBeNull();
+    expect(lastVoice()?.state).toBe("thinking");
   });
 });

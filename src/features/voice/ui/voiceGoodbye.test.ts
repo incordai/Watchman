@@ -105,7 +105,7 @@ describe("the hands-free popup", () => {
     await act(async () => options.click());
     const guide = document.body.querySelector("[data-voice-command-guide]")!;
     expect(guide).not.toBeNull();
-    for (const words of ["“stop”", "“start”", "“wake”", "“chat mode”", "“approve”", "“bye”", "“end voice mode”"]) {
+    for (const words of ["“stop”", "“start”", "“wake”", "“by the way”", "“approve”", "“bye”", "“end voice mode”"]) {
       expect(guide.textContent).toContain(words);
     }
     expect(guide.textContent).toContain("Tap the mic to come back");

@@ -33,6 +33,25 @@ export type NoticeText = string | { say: string; details?: string };
 /** What an error card says when its caller had only the underlying reason: true of every failure, never a code. */
 export const DEFAULT_SAY = "That did not work. Try again in a moment.";
 
+/** Shared key for the single deduplicated offline popup notification. */
+export const OFFLINE_NOTICE_KEY = "network:offline";
+const OFFLINE_TITLE = "No internet connection";
+const OFFLINE_SAY = "You're offline. Online features will resume automatically once your connection is back.";
+
+const LOCAL_LOOPBACK_RE = /\b(?:127\.0\.0\.1|localhost|::1)\b/i;
+const NETWORK_OUTAGE_RE =
+  /error\s+sending\s+request\s+for\s+url|dns\s+error|failed\s+to\s+lookup\s+address|nodename\s+nor\s+servname|name\s+or\s+service\s+not\s+known|getaddrinfo|\benotfound\b|\beai_again\b|network\s+is\s+unreachable|no\s+route\s+to\s+host|\benetunreach\b|\behostunreach\b|err_internet_disconnected|err_name_not_resolved|err_network_changed|err_connection_timed_out|err_connection_reset|\beconnreset\b|\betimedout\b|socket\s+hang\s+up|failed\s+to\s+fetch|networkerror|network\s+error|no\s+internet|you(?:'re|\s+are)\s+offline|internet\s+connection\s+appears\s+to\s+be\s+offline|could\s+not\s+resolve\s+host|connection\s+timed\s+out|tls\s+handshake/i;
+
+function looksLikeInternetOutage(detail: string): boolean {
+  if (typeof navigator !== "undefined" && navigator.onLine === false) return true;
+  const clean = detail.trim();
+  if (!clean) return false;
+  if (LOCAL_LOOPBACK_RE.test(clean) && !/no\s+internet|err_internet_disconnected/i.test(clean)) {
+    return false;
+  }
+  return NETWORK_OUTAGE_RE.test(clean);
+}
+
 export interface ErrorNotice {
   /** Stable per failing thing, e.g. `memory:overview-graph`. */
   key: string;
@@ -57,9 +76,24 @@ export interface NoticeAction {
   run: () => void;
 }
 
+export interface ErrorHistoryEntry {
+  key: string;
+  title: string;
+  say: string;
+  detail: string;
+  count: number;
+  at: number;
+  active: boolean;
+  offline: boolean;
+}
+
+const MAX_ERROR_HISTORY = 50;
+
 let notices: readonly ErrorNotice[] = [];
 /** What the cards show: newest first, without the dismissed. A stable reference between changes. */
 let visible: readonly ErrorNotice[] = [];
+/** Common app-wide recent error store (survives toast auto-dismiss so Uma & Operator can inspect any error). */
+let history: readonly ErrorHistoryEntry[] = [];
 const dismissed = new Set<string>();
 const listeners = new Set<() => void>();
 
@@ -68,9 +102,18 @@ const emit = () => {
   for (const listener of listeners) listener();
 };
 
-/** Says that something failed. Repeats of the same key update one card. */
+/** Reports the ONE shared offline notification card (all network failures coalesce here). */
+export function reportOfflineError(detail = ""): void {
+  report(OFFLINE_NOTICE_KEY, OFFLINE_TITLE, { say: OFFLINE_SAY, detail }, undefined);
+}
+
+/** Says that something failed. Repeats of the same key update one card; internet outages coalesce into ONE offline card. */
 export function reportError(key: string, title: string, text: NoticeText, action?: NoticeAction): void {
   const words = typeof text === "string" ? { say: DEFAULT_SAY, detail: text } : { say: text.say, detail: text.details ?? "" };
+  if (key !== OFFLINE_NOTICE_KEY && !action && looksLikeInternetOutage(words.detail || words.say)) {
+    reportOfflineError(words.detail || words.say);
+    return;
+  }
   report(key, title, words, undefined, action);
 }
 
@@ -97,6 +140,20 @@ function report(
   notices = existing
     ? notices.map((n) => (n.key === key ? { key, count: n.count + 1, ...fields } : n))
     : [...notices, { key, count: 1, ...fields }];
+  if (tone !== "info") {
+    const prevHist = history.find((h) => h.key === key && h.active);
+    const nextEntry: ErrorHistoryEntry = {
+      key,
+      title,
+      say: words.say,
+      detail: words.detail,
+      count: prevHist ? prevHist.count + 1 : 1,
+      at,
+      active: true,
+      offline: key === OFFLINE_NOTICE_KEY,
+    };
+    history = [nextEntry, ...history.filter((h) => !(h.key === key && h.active))].slice(0, MAX_ERROR_HISTORY);
+  }
   emit();
 }
 
@@ -104,8 +161,25 @@ function report(
 export function clearError(key: string): void {
   const had = notices.some((n) => n.key === key);
   dismissed.delete(key);
+  if (history.some((h) => h.key === key && h.active)) {
+    history = history.map((h) => (h.key === key && h.active ? { ...h, active: false } : h));
+  }
   if (!had) return;
   notices = notices.filter((n) => n.key !== key);
+  emit();
+}
+
+/** Reads Watchman's common recent error store (newest first) for Uma & Watchman Operator. */
+export function loadErrorHistory(limit = 25): readonly ErrorHistoryEntry[] {
+  const cap = Math.max(1, Math.min(MAX_ERROR_HISTORY, Math.floor(limit)));
+  return history.slice(0, cap);
+}
+
+/** Clears every active error card and resets the common error log. */
+export function clearAllErrors(): void {
+  notices = [];
+  history = [];
+  dismissed.clear();
   emit();
 }
 
@@ -125,9 +199,10 @@ export function subscribeErrorNotices(listener: () => void): () => void {
 /** Text for a thrown value, as the engine clients raise them. */
 export const reasonText = (reason: unknown) => (reason instanceof Error ? reason.message : String(reason));
 
-/** For tests only: forget every card and every dismissal. */
+/** For tests only: forget every card, history entry, and dismissal. */
 export function resetErrorNoticesForTests(): void {
   notices = [];
+  history = [];
   dismissed.clear();
   emit();
 }

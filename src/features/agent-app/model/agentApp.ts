@@ -40,9 +40,11 @@ import { listNoteRevisions } from "../../notes/model/noteRevisions";
 import { sessionConversationPage } from "./sessionConversation";
 import {
   WATCHMAN_OPERATOR_ACTIONS,
+  clearAppErrorsViaOperator,
   createExplainerPageViaOperator,
   findAndOpenWatchmanSession,
   getWatchmanOperatorUI,
+  listAppErrorsViaOperator,
   listChatProviderAccountsViaOperator,
   navigateWatchmanSurface,
   openNoteInWatchmanUI,
@@ -136,6 +138,8 @@ const FIELDS = new Map<string, readonly string[]>([
   ["sessions.open", ["sessionId", "project", "query", "which"]],
   ["app.state", []],
   ["app.navigate", ["surface", "section", "url", "layout", "query"]],
+  ["errors.list", ["limit"]],
+  ["errors.clear", []],
   ["graph.open", ["layout", "query"]],
   ["whiteboard.open", ["url", "board"]],
 ]);
@@ -655,6 +659,13 @@ export async function handleAgentApp(
       if (!res.ok) throw new Error(res.detail);
       return res;
     }
+    case "errors.list": {
+      const rawLimit = input.limit;
+      const limit = typeof rawLimit === "number" && Number.isFinite(rawLimit) ? rawLimit : 20;
+      return listAppErrorsViaOperator(limit);
+    }
+    case "errors.clear":
+      return clearAppErrorsViaOperator();
     case "graph.open": {
       const layout = optionalString(input.layout, "layout", 32);
       const query = optionalString(input.query, "query", 256);

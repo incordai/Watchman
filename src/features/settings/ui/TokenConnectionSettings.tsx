@@ -5,6 +5,8 @@
 
 import { PrivateText, SecretInput } from "../../../shared/ui/PrivateText";
 import { SecondaryButton } from "../../../shared/ui/SecondaryButton";
+import { OfflineBadge } from "../../../shared/ui/OfflineBadge";
+import { isOfflineError, useReportInlineError } from "../../notifications/model/networkStatus";
 import { Row } from "./settingsControls";
 import type { useTokenConnection } from "./useTokenConnection";
 
@@ -99,11 +101,13 @@ export function ConnectButton({
 }
 
 export function ConnectionError({ error }: { error: string | null }) {
-  return error ? (
-    <p className="border-b border-content/5 px-4 pb-3 text-[12px] text-red-400/90 last:border-b-0">
-      {error}
-    </p>
-  ) : null;
+  useReportInlineError("settings:connection", "Connection failed", error);
+  if (!error || !isOfflineError(error)) return null;
+  return (
+    <div className="border-b border-content/5 px-4 pb-3 last:border-b-0">
+      <OfflineBadge compact />
+    </div>
+  );
 }
 
 /** A source reached at a URL with a token: GitLab and ADO. */

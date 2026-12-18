@@ -5,7 +5,9 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { PrivateText, SecretInput } from "../../../shared/ui/PrivateText";
+import { OfflineBadge } from "../../../shared/ui/OfflineBadge";
 import { clearError, reasonText, reportError } from "../../notifications/model/errorNotices";
+import { isOfflineError, reportOfflineOnce } from "../../notifications/model/networkStatus";
 import { ApiCompanyIcon } from "../../sessions/ui/HarnessIcon";
 import { refreshApiSources } from "../../settings/model/apiSources";
 import { Segmented, Select, Toggle } from "../../settings/ui/settingsControls";
@@ -151,6 +153,18 @@ export function ApiKeyPoolCard() {
     () => pool?.providers.find((p) => p.id === provider) ?? null,
     [pool, provider],
   );
+
+  // When any API key or provider catalog reports an internet/network outage,
+  // fire the ONE shared offline popup instead of printing error lines on every row.
+  useEffect(() => {
+    if (!pool) return;
+    const offlineKeyErr = pool.keys.find((k) => k.last_error && isOfflineError(k.last_error))?.last_error;
+    const offlineCatErr = pool.providers.find(
+      (p) => (p.has_free_key || p.has_paid_key) && p.catalog_error && isOfflineError(p.catalog_error),
+    )?.catalog_error;
+    const firstOffline = offlineKeyErr || offlineCatErr;
+    if (firstOffline) reportOfflineOnce(firstOffline);
+  }, [pool]);
 
   // When switching to a provider without a free tier (e.g. OpenAI / Anthropic), default tier to "paid"
   const onProviderChange = (next: ApiPoolProviderId) => {
@@ -513,9 +527,22 @@ export function ApiKeyPoolCard() {
                         <span className="text-amber-400">Limit reached</span>
                       )}
                       {entry.last_error ? (
-                        <span className="truncate text-content/45" title={entry.last_error}>
-                          — {entry.last_error}
-                        </span>
+                        isOfflineError(entry.last_error) ? (
+                          <OfflineBadge compact />
+                        ) : (
+                          <button
+                            type="button"
+                            className="rounded-sm bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-medium text-amber-400 hover:bg-amber-500/25"
+                            onClick={() =>
+                              reportError(`${ERROR_KEY}:key:${entry.id}`, `${entry.label || "API key"} error`, {
+                                say: "This key hit an error on its last request.",
+                                details: entry.last_error ?? "",
+                              })
+                            }
+                          >
+                            Error
+                          </button>
+                        )
                       ) : null}
                     </div>
                   </div>
@@ -666,12 +693,22 @@ export function ApiKeyPoolCard() {
                             Live from API · {prov.models.length} models
                           </span>
                         ) : hasKey && prov.catalog_error ? (
-                          <span
-                            className="rounded-sm bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-medium text-amber-400"
-                            title={prov.catalog_error}
-                          >
-                            Live fetch failed ({prov.catalog_error}) · Reference list
-                          </span>
+                          isOfflineError(prov.catalog_error) ? (
+                            <OfflineBadge compact label="No net · Reference list" />
+                          ) : (
+                            <button
+                              type="button"
+                              className="rounded-sm bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-medium text-amber-400 hover:bg-amber-500/25"
+                              onClick={() =>
+                                reportError(`${ERROR_KEY}:catalog:${prov.id}`, `Couldn't refresh ${prov.name} models`, {
+                                  say: "Showing the built-in reference list instead.",
+                                  details: prov.catalog_error ?? "",
+                                })
+                              }
+                            >
+                              Reference list
+                            </button>
+                          )
                         ) : (
                           <span className="rounded-sm border border-content/15 px-1.5 py-0.5 text-[10px] text-content/55">
                             Reference list · add key to fetch live

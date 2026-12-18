@@ -121,6 +121,7 @@ const rows = () => [...host.querySelectorAll("[data-row]")].map((row) => row.get
 /** Every row the VRoid character's settings show: no clip per pose, no Advanced. */
 const VROID_ROWS = ["Voice avatar", "Size", "Your files", "Character", "More characters", "Sounds with animations"];
 
+const vroidDefault: AvatarPreferences = { ...DEFAULT_AVATAR, kind: "vroid" };
 const vroid: AvatarPreferences = { ...DEFAULT_AVATAR, kind: "vroid", folders: ["/mine"], character: "/mine/ann.vrm" };
 
 describe("Settings › Voice › Voice mode", () => {
@@ -129,8 +130,13 @@ describe("Settings › Voice › Voice mode", () => {
     expect(rows()).toEqual(["Voice avatar", "Size"]);
   });
 
-  it("with nothing saved, the built-in character is the one chosen", async () => {
+  it("with nothing saved, the living 3D blob is chosen by default; choosing VRoid selects built-in Kira", async () => {
     await show(DEFAULT_AVATAR);
+    expect(rows()).toEqual(["Voice avatar", "Size"]);
+    expect(host.querySelector('[data-row="Voice avatar"] button')!.getAttribute("aria-label")).toBe(
+      "Voice avatar: 3D Expressive Uma (Blob ↔ Human)",
+    );
+    await show(vroidDefault);
     expect(rows()).toEqual(VROID_ROWS);
     expect(host.querySelector('[data-row="Voice avatar"] button')!.getAttribute("aria-label")).toBe("Voice avatar: VRoid character");
     expect(host.querySelector('[data-row="Character"] button')!.getAttribute("aria-label")).toBe("Character: Kira (built in)");
@@ -154,7 +160,7 @@ describe("Settings › Voice › Voice mode", () => {
   });
 
   it("has Sounds with animations on by default, and the switch turns them off", async () => {
-    await show(DEFAULT_AVATAR);
+    await show(vroidDefault);
     const sounds = () => host.querySelector<HTMLButtonElement>('[data-row="Sounds with animations"] [role="switch"]')!;
     expect(sounds().getAttribute("aria-checked")).toBe("true");
     await act(async () => sounds().click());
@@ -163,7 +169,7 @@ describe("Settings › Voice › Voice mode", () => {
   });
 
   it("offers the seven characters to download, each with its author and licence, and hana with its credit", async () => {
-    await show(DEFAULT_AVATAR);
+    await show(vroidDefault);
     const offered = [...host.querySelectorAll("[data-character]")];
     expect(offered.map((li) => li.getAttribute("data-character"))).toEqual(["anubis", "aoi", "hana", "himari", "mei", "sora-red", "yui"]);
     const hana = host.querySelector('[data-character="hana"]')!;
@@ -176,7 +182,7 @@ describe("Settings › Voice › Voice mode", () => {
   });
 
   it("a download that doesn't match is reported, and nothing is chosen", async () => {
-    await show(DEFAULT_AVATAR);
+    await show(vroidDefault);
     const button = host.querySelector<HTMLButtonElement>('[data-character="aoi"] > button')!;
     expect(button.textContent).toBe("Download · 14.9 MB");
     await act(async () => button.click());
@@ -194,7 +200,7 @@ describe("Settings › Voice › Voice mode", () => {
       rust.installed.add(id);
       return Promise.resolve(`/data/voice-characters/${id}.vrm`);
     };
-    await show(DEFAULT_AVATAR);
+    await show(vroidDefault);
     await act(async () => host.querySelector<HTMLButtonElement>('[data-character="hana"] > button')!.click());
     await act(async () => await new Promise((resolve) => setTimeout(resolve, 0)));
     expect(rust.notices).toEqual([]);

@@ -107,6 +107,7 @@ export const avatarSnapshot = (): string => readRaw() ?? "";
 
 export function saveAvatarPreferences(next: AvatarPreferences) {
   try {
+    localStorage.setItem(MIGRATED_3D_BLOB_KEY, "1");
     localStorage.setItem(KEY, JSON.stringify(next));
   } catch {
     // Storage unavailable: the choice lasts for this run only.

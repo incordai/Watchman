@@ -76,7 +76,7 @@ describe("the chat box microphone", () => {
 
     expect(started).toHaveBeenCalledTimes(1);
     expect(reported).not.toHaveBeenCalledWith("voice:unavailable", expect.anything(), expect.anything());
-    expect(mic().getAttribute("aria-label")).toBe("Dictate (say “send” or “go” to send)");
+    expect(mic().getAttribute("aria-label")).toBe("Dictate (action words, /btw & auto-send — silent, no TTS)");
   });
 
   it("leaves focus in the chat box when a voice button is pressed, so Space can't end hands-free", async () => {

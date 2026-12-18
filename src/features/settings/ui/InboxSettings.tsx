@@ -6,6 +6,8 @@
 import { useCallback, useContext, useEffect, useRef, useState } from "react";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { SecondaryButton } from "../../../shared/ui/SecondaryButton";
+import { OfflineBadge } from "../../../shared/ui/OfflineBadge";
+import { isOfflineError, useReportInlineError } from "../../notifications/model/networkStatus";
 import { InboxProviderMark } from "../../inbox/ui/InboxProviderMark";
 import { ProjectNotificationSettings } from "../../notifications/ui/ProjectNotificationSettings";
 import type { RecentProject } from "../../projects/model/recents";
@@ -204,10 +206,13 @@ function GithubSettings() {
         ? "Sign in required"
         : "Not installed";
 
+  useReportInlineError("inbox:github-status", "GitHub connection issue", error);
+  const offline = Boolean(error && isOfflineError(error));
+
   return (
     <>
       <Row label="Connection" description={description}>
-        <span className="text-[12px] text-content/50">{label}</span>
+        {offline ? <OfflineBadge compact /> : <span className="text-[12px] text-content/50">{label}</span>}
         {!checking && !status?.installed ? (
           <SecondaryButton
             onClick={() => {
@@ -221,11 +226,6 @@ function GithubSettings() {
           {checking ? "Checking" : "Check again"}
         </SecondaryButton>
       </Row>
-      {error ? (
-        <p className="border-b border-content/5 px-4 pb-3 text-[12px] text-red-400/90 last:border-b-0">
-          {error}
-        </p>
-      ) : null}
     </>
   );
 }

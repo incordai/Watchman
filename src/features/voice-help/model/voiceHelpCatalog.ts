@@ -81,6 +81,7 @@ const PAGE_LABELS: Record<string, string> = {
   "settings/dna": "Settings: DNA",
   "settings/appearance": "Settings: Appearance",
   "settings/keybindings": "Settings: Keybindings",
+  "settings/gestures": "Settings: Gestures",
   "settings/phones": "Settings: Phones & Devices",
   "settings/permissions": "Settings: Permissions",
   "settings/agents": "Settings: Agents",

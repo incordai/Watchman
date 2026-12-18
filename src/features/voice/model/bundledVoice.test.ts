@@ -51,9 +51,10 @@ describe("the bundled voice", () => {
   // pack's sitting and listening loops play by name too, not only the gesture table's clips.
   // SPEC CHANGED 2026-11-19 by the owner: Kira is the built-in character (Rin a gallery download), his
   // new pack has 50 clips, and the props are held, no furniture: the laptop and the phone.
-  it("with no saved preferences, voice mode shows the bundled Kira and plays exactly the 50 bundled clips", async () => {
+  it("with no saved preferences, defaults to the 3D blob; when VRoid is selected, shows bundled Kira and all bundled clips", async () => {
     const bundled = await findBundledVoice(resolve, list);
-    const sources = voiceSources(parseAvatarPreferences(null), bundled);
+    expect(voiceSources(parseAvatarPreferences(null), bundled)).toBeNull();
+    const sources = voiceSources(parseAvatarPreferences(JSON.stringify({ kind: "vroid" })), bundled);
     expect(sources).not.toBeNull();
     expect(sources!.character).toBe(join(RESOURCES, "voice", "kira.vrm"));
     expect(statSync(sources!.character).size).toBeGreaterThan(1_000_000);
