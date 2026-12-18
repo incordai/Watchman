@@ -4,15 +4,35 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
 import { useCallback, useEffect, useState } from "react";
-import { Calendar, Check, Link2, Play, RefreshCw, Shield, Trash2 } from "../../../shared/ui/icons";
+import { watchman as watchmanConfig } from "../../../../src-tauri/memory-engine.json";
+import {
+  Calendar,
+  Check,
+  ChevronRight,
+  ExternalLink,
+  Github,
+  Globe,
+  Link2,
+  Linkedin,
+  Mail,
+  Play,
+  RefreshCw,
+  Shield,
+  Sparkles,
+  Trash2,
+  X,
+  XLogo,
+} from "../../../shared/ui/icons";
 import {
   draftOutreachProspect,
+  enrichOutreachProspect,
   fetchOutreachDnaSnapshot,
   suppressOutreachTarget,
   triggerCentralHeartbeat,
   updateOutreachConfig,
   type OutreachAttachment,
   type OutreachDnaSnapshot,
+  type OutreachProspectItem,
 } from "../../chat/model/inagentClient";
 
 function fmtTime(unix?: number | null): string {
@@ -26,6 +46,40 @@ function fmtTime(unix?: number | null): string {
     });
   } catch {
     return String(unix);
+  }
+}
+
+const X_PROFILE_ORIGIN = (() => {
+  try {
+    return new URL(watchmanConfig.links.x).origin;
+  } catch {
+    return "";
+  }
+})();
+
+function xProfileUrl(handle: string): string {
+  const clean = handle.replace(/^@/, "").trim();
+  return clean && X_PROFILE_ORIGIN ? `${X_PROFILE_ORIGIN}/${encodeURIComponent(clean)}` : "";
+}
+
+function shortUrlPath(raw: string): string {
+  try {
+    const u = new URL(raw);
+    const path = u.pathname.replace(/^\/+|\/+$/g, "");
+    return path || u.host.replace(/^www\./i, "");
+  } catch {
+    return raw.replace(/^https?:\/\/(www\.)?/i, "");
+  }
+}
+
+function shortUrlDisplay(raw: string): string {
+  try {
+    const u = new URL(raw);
+    const host = u.host.replace(/^www\./i, "");
+    const path = u.pathname.replace(/\/+$/g, "");
+    return path && path !== "/" ? `${host}${path}` : host;
+  } catch {
+    return raw.replace(/^https?:\/\/(www\.)?/i, "");
   }
 }
 
@@ -71,6 +125,21 @@ export function AgentOutreachDnaPanel() {
   const [attachKind, setAttachKind] = useState<"video" | "post_link" | "doc">("video");
   const [attachLabel, setAttachLabel] = useState("Watchman Demo");
   const [attachUrl, setAttachUrl] = useState("");
+  const [selectedLeadId, setSelectedLeadId] = useState<string | null>(null);
+  const [enrichSiteInput, setEnrichSiteInput] = useState("");
+  const [enrichingLeadId, setEnrichingLeadId] = useState<string | null>(null);
+
+  const selectedLead: OutreachProspectItem | null =
+    snap?.prospects.find((p) => p.id === selectedLeadId) ?? null;
+
+  useEffect(() => {
+    if (!selectedLeadId) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setSelectedLeadId(null);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [selectedLeadId]);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -152,6 +221,21 @@ export function AgentOutreachDnaPanel() {
       return;
     }
     setNotice("Created approval draft — review it in Inbox › Email › Drafts or Daily Chat.");
+    await load();
+  };
+
+  const handleEnrichLead = async (leadId: string, customWebsite?: string) => {
+    setEnrichingLeadId(leadId);
+    setError(null);
+    setNotice(null);
+    const res = await enrichOutreachProspect(leadId, customWebsite?.trim() || undefined);
+    setEnrichingLeadId(null);
+    if (!res.ok) {
+      setError(res.error);
+      return;
+    }
+    setEnrichSiteInput("");
+    setNotice("Lead enriched with latest email, company, and social profile details.");
     await load();
   };
 
@@ -347,83 +431,497 @@ export function AgentOutreachDnaPanel() {
           </p>
         ) : (
           <div className="space-y-2">
-            {snap.prospects.slice(0, 40).map((lead) => (
-              <div
-                key={lead.id}
-                className="flex flex-col gap-1.5 rounded-lg border border-content/10 bg-surface/50 p-2.5"
-              >
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <span className="text-[12.5px] font-medium text-content">{lead.name}</span>
-                    {lead.role || lead.company ? (
-                      <span className="text-[11px] text-content/55">
-                        {[lead.role, lead.company].filter(Boolean).join(" · ")}
+            {snap.prospects.slice(0, 50).map((lead) => {
+              const isSelected = selectedLeadId === lead.id;
+              const xHandle = lead.x_handle?.replace(/^@/, "").trim() || "";
+              const companyLabel = [lead.role, lead.company || lead.company_domain]
+                .filter(Boolean)
+                .join(" · ");
+              const fitTitle =
+                "Fit score (0–100): base 35 + AI coding/devtools keywords (+12 each) + founder/CTO role (+15) + verified email (+12) + X/LinkedIn (+6 each)";
+              return (
+                <div
+                  key={lead.id}
+                  data-outreach-lead-card={lead.id}
+                  onClick={() => {
+                    setSelectedLeadId(lead.id);
+                    setEnrichSiteInput(lead.website_url ?? "");
+                  }}
+                  role="button"
+                  tabIndex={0}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" || e.key === " ") {
+                      e.preventDefault();
+                      setSelectedLeadId(lead.id);
+                      setEnrichSiteInput(lead.website_url ?? "");
+                    }
+                  }}
+                  className={`flex cursor-pointer flex-col gap-1.5 rounded-lg border p-2.5 transition-colors ${
+                    isSelected
+                      ? "border-accent/60 bg-accent/10"
+                      : "border-content/10 bg-surface/50 hover:border-content/25 hover:bg-content/[0.04]"
+                  }`}
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                      <span className="text-[12.5px] font-semibold text-content">{lead.name}</span>
+                      {companyLabel ? (
+                        <span className="truncate text-[11px] text-content/60">{companyLabel}</span>
+                      ) : null}
+                      <span className={`rounded border px-1.5 py-0.5 text-[10px] font-medium ${statusPillClass(lead.status)}`}>
+                        {lead.status}
                       </span>
-                    ) : null}
-                    <span className={`rounded border px-1.5 py-0.5 text-[10px] font-medium ${statusPillClass(lead.status)}`}>
-                      {lead.status}
-                    </span>
-                    <span className="rounded bg-content/8 px-1.5 py-0.5 text-[10px] text-content/65">
-                      fit {lead.fit_score}/100 · {lead.preferred_channel}
-                    </span>
-                  </div>
-                  <div className="flex items-center gap-1.5">
-                    {lead.status !== "suppressed" ? (
-                      <button
-                        type="button"
-                        onClick={() => void handleDraftLead(lead.id)}
-                        className="rounded border border-accent/35 bg-accent/15 px-2 py-0.5 text-[11px] font-medium text-accent hover:bg-accent/25"
+                      <span
+                        title={fitTitle}
+                        className="rounded bg-content/8 px-1.5 py-0.5 text-[10px] text-content/70"
                       >
-                        Draft
-                      </button>
-                    ) : null}
-                    {lead.email || lead.x_handle || lead.linkedin_url ? (
-                      <button
-                        type="button"
-                        title="Opt out / suppress lead permanently"
-                        onClick={() =>
-                          void handleSuppress(
-                            lead.email || lead.x_handle || lead.linkedin_url || lead.name,
-                          )
-                        }
-                        className="rounded p-1 text-content/45 hover:bg-rose-500/15 hover:text-rose-300"
+                        fit {lead.fit_score}/100 · {lead.preferred_channel}
+                      </span>
+                    </div>
+                    <div
+                      className="flex shrink-0 items-center gap-1"
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      {lead.status !== "suppressed" ? (
+                        <button
+                          type="button"
+                          title="Draft personalized outreach"
+                          onClick={() => void handleDraftLead(lead.id)}
+                          className="rounded border border-accent/35 bg-accent/15 px-2 py-0.5 text-[11px] font-medium text-accent hover:bg-accent/25"
+                        >
+                          Draft
+                        </button>
+                      ) : null}
+                      {lead.email || lead.x_handle || lead.linkedin_url ? (
+                        <button
+                          type="button"
+                          title="Opt out / suppress lead permanently"
+                          aria-label="Opt out / suppress lead permanently"
+                          onClick={() =>
+                            void handleSuppress(
+                              lead.email || lead.x_handle || lead.linkedin_url || lead.name,
+                            )
+                          }
+                          className="rounded p-1 text-content/45 hover:bg-rose-500/15 hover:text-rose-300"
+                        >
+                          <Trash2 className="size-3.5" />
+                        </button>
+                      ) : null}
+                      <ChevronRight className="size-3.5 text-content/40" />
+                    </div>
+                  </div>
+
+                  {/* Always-visible Contact Accounts Row: Email, LinkedIn, X, GitHub, Website */}
+                  <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                    <span
+                      className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 ${
+                        lead.email
+                          ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-300"
+                          : "border-content/10 bg-content/[0.03] text-content/45"
+                      }`}
+                    >
+                      <Mail className="size-3 shrink-0" />
+                      <span>{lead.email || "No email yet"}</span>
+                    </span>
+                    {lead.linkedin_url ? (
+                      <a
+                        href={lead.linkedin_url}
+                        target="_blank"
+                        rel="noreferrer"
+                        onClick={(e) => e.stopPropagation()}
+                        title={lead.linkedin_url}
+                        className="inline-flex items-center gap-1 rounded border border-sky-500/30 bg-sky-500/10 px-1.5 py-0.5 text-sky-300 hover:bg-sky-500/20"
                       >
-                        <Trash2 className="size-3.5" />
-                      </button>
+                        <Linkedin className="size-3 shrink-0" />
+                        <span className="max-w-[140px] truncate">
+                          {shortUrlPath(lead.linkedin_url)}
+                        </span>
+                      </a>
+                    ) : null}
+                    {xHandle ? (
+                      <a
+                        href={xProfileUrl(xHandle)}
+                        target="_blank"
+                        rel="noreferrer"
+                        onClick={(e) => e.stopPropagation()}
+                        title={`X: @${xHandle}`}
+                        className="inline-flex items-center gap-1 rounded border border-content/15 bg-content/5 px-1.5 py-0.5 text-content/80 hover:bg-content/10"
+                      >
+                        <XLogo className="size-3 shrink-0" />
+                        <span>@{xHandle}</span>
+                      </a>
+                    ) : null}
+                    {lead.github_url ? (
+                      <a
+                        href={lead.github_url}
+                        target="_blank"
+                        rel="noreferrer"
+                        onClick={(e) => e.stopPropagation()}
+                        title={lead.github_url}
+                        className="inline-flex items-center gap-1 rounded border border-content/15 bg-content/5 px-1.5 py-0.5 text-content/75 hover:bg-content/10"
+                      >
+                        <Github className="size-3 shrink-0" />
+                        <span className="max-w-[120px] truncate">
+                          {shortUrlPath(lead.github_url)}
+                        </span>
+                      </a>
+                    ) : null}
+                    {lead.website_url ? (
+                      <a
+                        href={lead.website_url}
+                        target="_blank"
+                        rel="noreferrer"
+                        onClick={(e) => e.stopPropagation()}
+                        title={lead.website_url}
+                        className="inline-flex items-center gap-1 rounded border border-content/10 bg-content/[0.03] px-1.5 py-0.5 text-content/60 hover:bg-content/10 hover:text-content"
+                      >
+                        <Globe className="size-3 shrink-0" />
+                        <span className="max-w-[150px] truncate">
+                          {shortUrlDisplay(lead.website_url)}
+                        </span>
+                      </a>
                     ) : null}
                   </div>
-                </div>
-                <div className="flex flex-wrap items-center gap-3 text-[11px] text-content/55">
-                  {lead.email ? <span>Email: {lead.email}</span> : null}
-                  {lead.x_handle ? <span>X: @{lead.x_handle.replace(/^@/, "")}</span> : null}
-                  <span>Touches: {lead.touch_count ?? 0}</span>
-                  <span>Last sent: {fmtTime(lead.sent_at_unix)}</span>
-                  {lead.next_eligible_at_unix ? (
-                    <span>Cooldown until: {fmtTime(lead.next_eligible_at_unix)}</span>
+
+                  <div className="flex flex-wrap items-center gap-3 text-[10.5px] text-content/50">
+                    <span>Source: {lead.source}</span>
+                    <span>
+                      Touches: {lead.touch_count ?? 0}/{snap.config.max_touches ?? 3}
+                    </span>
+                    <span>Last sent: {fmtTime(lead.sent_at_unix)}</span>
+                    {lead.next_eligible_at_unix ? (
+                      <span>Cooldown until: {fmtTime(lead.next_eligible_at_unix)}</span>
+                    ) : null}
+                    <span className="ml-auto text-accent/80">Click to inspect →</span>
+                  </div>
+
+                  {lead.last_reply_text ? (
+                    <div className="rounded-md border border-emerald-500/25 bg-emerald-500/5 px-2.5 py-1.5 text-[11.5px] text-content/85">
+                      <span className="font-medium text-emerald-300">Reply received: </span>
+                      {lead.last_reply_text}
+                    </div>
+                  ) : null}
+                  {lead.proposed_slots && lead.proposed_slots.length > 0 ? (
+                    <div className="flex flex-wrap items-center gap-1 text-[10.5px] text-violet-300">
+                      <Calendar className="size-3" />
+                      <span>Proposed slots:</span>
+                      {lead.proposed_slots.map((slot) => (
+                        <span key={slot} className="rounded bg-violet-500/15 px-1.5 py-0.5">
+                          {slot}
+                        </span>
+                      ))}
+                    </div>
                   ) : null}
                 </div>
-                {lead.last_reply_text ? (
-                  <div className="rounded-md border border-emerald-500/25 bg-emerald-500/5 px-2.5 py-1.5 text-[11.5px] text-content/85">
-                    <span className="font-medium text-emerald-300">Reply received: </span>
-                    {lead.last_reply_text}
+              );
+            })}
+          </div>
+        )}
+      </div>
+
+      {/* Slide-Open Lead Record Inspector Drawer */}
+      {selectedLead ? (
+        <div
+          data-outreach-lead-drawer
+          className="fixed inset-0 z-50 flex justify-end bg-black/45 backdrop-blur-[1px]"
+          onClick={() => setSelectedLeadId(null)}
+        >
+          <aside
+            aria-label={`Lead details for ${selectedLead.name}`}
+            onClick={(e) => e.stopPropagation()}
+            className="flex h-full w-full max-w-[460px] flex-col border-l border-stroke bg-surface shadow-2xl"
+          >
+            <div className="flex items-start justify-between gap-2 border-b border-stroke px-4 py-3">
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <h4 className="truncate text-[14px] font-semibold text-content">
+                    {selectedLead.name}
+                  </h4>
+                  <span className={`rounded border px-1.5 py-0.5 text-[10px] font-medium ${statusPillClass(selectedLead.status)}`}>
+                    {selectedLead.status}
+                  </span>
+                </div>
+                <p className="mt-0.5 truncate text-[11.5px] text-content/60">
+                  {[selectedLead.role, selectedLead.company, selectedLead.company_domain]
+                    .filter(Boolean)
+                    .join(" · ") || "Lead record"}
+                </p>
+              </div>
+              <button
+                type="button"
+                title="Close lead inspector"
+                aria-label="Close lead inspector"
+                onClick={() => setSelectedLeadId(null)}
+                className="grid size-7 shrink-0 place-items-center rounded-md text-content/55 hover:bg-content/10 hover:text-content"
+              >
+                <X className="size-4" />
+              </button>
+            </div>
+
+            <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-4 py-3.5 text-[12px]">
+              {/* Contact & Accounts */}
+              <section className="space-y-1.5">
+                <h5 className="text-[11px] font-semibold uppercase tracking-wide text-content/50">
+                  Contact &amp; Accounts
+                </h5>
+                <div className="divide-y divide-content/8 rounded-lg border border-content/10 bg-content/[0.02]">
+                  <div className="flex items-center justify-between gap-2 px-3 py-2">
+                    <span className="inline-flex items-center gap-1.5 text-content/60">
+                      <Mail className="size-3.5" /> Email
+                    </span>
+                    <span className="truncate font-medium text-content">
+                      {selectedLead.email || "Not found yet"}
+                      {selectedLead.email_confidence ? (
+                        <span className="ml-1.5 rounded bg-emerald-500/15 px-1 py-0.5 text-[10px] text-emerald-300">
+                          {selectedLead.email_confidence}
+                        </span>
+                      ) : null}
+                    </span>
                   </div>
-                ) : null}
-                {lead.proposed_slots && lead.proposed_slots.length > 0 ? (
-                  <div className="flex flex-wrap items-center gap-1 text-[10.5px] text-violet-300">
-                    <Calendar className="size-3" />
-                    <span>Proposed slots:</span>
-                    {lead.proposed_slots.map((slot) => (
-                      <span key={slot} className="rounded bg-violet-500/15 px-1.5 py-0.5">
+                  <div className="flex items-center justify-between gap-2 px-3 py-2">
+                    <span className="inline-flex items-center gap-1.5 text-content/60">
+                      <Linkedin className="size-3.5" /> LinkedIn
+                    </span>
+                    {selectedLead.linkedin_url ? (
+                      <a
+                        href={selectedLead.linkedin_url}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex max-w-[260px] items-center gap-1 truncate text-sky-300 hover:underline"
+                      >
+                        <span className="truncate">{selectedLead.linkedin_url}</span>
+                        <ExternalLink className="size-3 shrink-0" />
+                      </a>
+                    ) : (
+                      <span className="text-content/40">—</span>
+                    )}
+                  </div>
+                  <div className="flex items-center justify-between gap-2 px-3 py-2">
+                    <span className="inline-flex items-center gap-1.5 text-content/60">
+                      <XLogo className="size-3.5" /> X / Twitter
+                    </span>
+                    {selectedLead.x_handle ? (
+                      <a
+                        href={xProfileUrl(selectedLead.x_handle)}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex items-center gap-1 text-content hover:underline"
+                      >
+                        <span>@{selectedLead.x_handle.replace(/^@/, "")}</span>
+                        <ExternalLink className="size-3 shrink-0" />
+                      </a>
+                    ) : (
+                      <span className="text-content/40">—</span>
+                    )}
+                  </div>
+                  <div className="flex items-center justify-between gap-2 px-3 py-2">
+                    <span className="inline-flex items-center gap-1.5 text-content/60">
+                      <Github className="size-3.5" /> GitHub
+                    </span>
+                    {selectedLead.github_url ? (
+                      <a
+                        href={selectedLead.github_url}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex max-w-[260px] items-center gap-1 truncate text-content hover:underline"
+                      >
+                        <span className="truncate">{selectedLead.github_url}</span>
+                        <ExternalLink className="size-3 shrink-0" />
+                      </a>
+                    ) : (
+                      <span className="text-content/40">—</span>
+                    )}
+                  </div>
+                  <div className="flex items-center justify-between gap-2 px-3 py-2">
+                    <span className="inline-flex items-center gap-1.5 text-content/60">
+                      <Globe className="size-3.5" /> Website
+                    </span>
+                    {selectedLead.website_url ? (
+                      <a
+                        href={selectedLead.website_url}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex max-w-[260px] items-center gap-1 truncate text-content/85 hover:underline"
+                      >
+                        <span className="truncate">{selectedLead.website_url}</span>
+                        <ExternalLink className="size-3 shrink-0" />
+                      </a>
+                    ) : (
+                      <span className="text-content/40">—</span>
+                    )}
+                  </div>
+                </div>
+              </section>
+
+              {/* Signal & Fit Score */}
+              <section className="space-y-1.5">
+                <h5 className="text-[11px] font-semibold uppercase tracking-wide text-content/50">
+                  Match Signal &amp; Fit Score
+                </h5>
+                <div className="space-y-1.5 rounded-lg border border-content/10 bg-content/[0.02] p-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-medium text-content">
+                      Fit Score: {selectedLead.fit_score}/100
+                    </span>
+                    <span className="text-[11px] text-content/55">
+                      Channel: {selectedLead.preferred_channel} · Source: {selectedLead.source}
+                    </span>
+                  </div>
+                  <p className="text-[11.5px] leading-relaxed text-content/75">
+                    {selectedLead.signal_reason || "No match signal recorded."}
+                  </p>
+                </div>
+              </section>
+
+              {/* Anti-Spam & Touch History */}
+              <section className="space-y-1.5">
+                <h5 className="text-[11px] font-semibold uppercase tracking-wide text-content/50">
+                  Anti-Spam &amp; Touch Ledger
+                </h5>
+                <div className="grid grid-cols-2 gap-2 rounded-lg border border-content/10 bg-content/[0.02] p-3 text-[11.5px]">
+                  <div>
+                    <div className="text-content/50">Touches sent</div>
+                    <div className="font-medium text-content">
+                      {selectedLead.touch_count ?? 0} / {snap?.config.max_touches ?? 3}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-content/50">DNA Synced</div>
+                    <div className="font-medium text-content">
+                      {selectedLead.dna_synced ? "Yes" : "Pending reply"}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-content/50">Discovered</div>
+                    <div className="text-content/85">{fmtTime(selectedLead.created_at_unix)}</div>
+                  </div>
+                  <div>
+                    <div className="text-content/50">Last sent</div>
+                    <div className="text-content/85">{fmtTime(selectedLead.sent_at_unix)}</div>
+                  </div>
+                  <div>
+                    <div className="text-content/50">Cooldown until</div>
+                    <div className="text-content/85">
+                      {fmtTime(selectedLead.next_eligible_at_unix)}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-content/50">Lead timezone</div>
+                    <div className="text-content/85">{selectedLead.timezone || "Not detected"}</div>
+                  </div>
+                </div>
+              </section>
+
+              {/* Enrich Company Website / Email */}
+              <section className="space-y-1.5">
+                <h5 className="text-[11px] font-semibold uppercase tracking-wide text-content/50">
+                  Enrich Email &amp; Socials via Inbrowse
+                </h5>
+                <div className="flex items-center gap-1.5">
+                  <input
+                    type="url"
+                    value={enrichSiteInput}
+                    onChange={(e) => setEnrichSiteInput(e.target.value)}
+                    placeholder="Company website URL (optional)"
+                    className="min-w-0 flex-1 rounded-md border border-stroke bg-surface px-2.5 py-1.5 text-[11.5px] text-content"
+                  />
+                  <button
+                    type="button"
+                    disabled={enrichingLeadId === selectedLead.id}
+                    onClick={() => void handleEnrichLead(selectedLead.id, enrichSiteInput)}
+                    className="inline-flex shrink-0 items-center gap-1 rounded-md border border-content/15 bg-content/5 px-2.5 py-1.5 text-[11.5px] font-medium text-content hover:bg-content/10 disabled:opacity-45"
+                  >
+                    <Sparkles className="size-3.5 text-accent" />
+                    <span>{enrichingLeadId === selectedLead.id ? "Enriching…" : "Enrich"}</span>
+                  </button>
+                </div>
+              </section>
+
+              {/* Draft Preview */}
+              {selectedLead.draft_subject || selectedLead.draft_body ? (
+                <section className="space-y-1.5">
+                  <h5 className="text-[11px] font-semibold uppercase tracking-wide text-content/50">
+                    Prepared Draft
+                  </h5>
+                  <div className="space-y-1 rounded-lg border border-content/10 bg-content/[0.02] p-3">
+                    {selectedLead.draft_subject ? (
+                      <div className="font-medium text-content">{selectedLead.draft_subject}</div>
+                    ) : null}
+                    {selectedLead.draft_body ? (
+                      <pre className="whitespace-pre-wrap break-words font-sans text-[11.5px] leading-relaxed text-content/80">
+                        {selectedLead.draft_body}
+                      </pre>
+                    ) : null}
+                  </div>
+                </section>
+              ) : null}
+
+              {/* Reply & Meeting Slots */}
+              {selectedLead.last_reply_text ? (
+                <section className="space-y-1.5">
+                  <h5 className="text-[11px] font-semibold uppercase tracking-wide text-emerald-300/80">
+                    Reply Received ({selectedLead.last_reply_channel || "email"} ·{" "}
+                    {fmtTime(selectedLead.last_reply_at_unix)})
+                  </h5>
+                  <pre className="whitespace-pre-wrap break-words rounded-lg border border-emerald-500/25 bg-emerald-500/5 p-3 font-sans text-[11.5px] text-content/85">
+                    {selectedLead.last_reply_text}
+                  </pre>
+                </section>
+              ) : null}
+
+              {selectedLead.proposed_slots && selectedLead.proposed_slots.length > 0 ? (
+                <section className="space-y-1.5">
+                  <h5 className="text-[11px] font-semibold uppercase tracking-wide text-violet-300/80">
+                    Proposed Meeting Slots
+                  </h5>
+                  <div className="flex flex-wrap gap-1.5">
+                    {selectedLead.proposed_slots.map((slot) => (
+                      <span
+                        key={slot}
+                        className="rounded-md border border-violet-500/30 bg-violet-500/15 px-2 py-1 text-[11px] text-violet-200"
+                      >
                         {slot}
                       </span>
                     ))}
                   </div>
-                ) : null}
-              </div>
-            ))}
-          </div>
-        )}
-      </div>
+                </section>
+              ) : null}
+            </div>
+
+            <div className="flex items-center justify-between gap-2 border-t border-stroke px-4 py-2.5">
+              {selectedLead.status !== "suppressed" ? (
+                <button
+                  type="button"
+                  onClick={() => void handleDraftLead(selectedLead.id)}
+                  className="inline-flex items-center gap-1.5 rounded-md bg-accent px-3 py-1.5 text-[12px] font-medium text-white hover:opacity-90"
+                >
+                  <Mail className="size-3.5" />
+                  <span>Draft Outreach</span>
+                </button>
+              ) : (
+                <span className="text-[11.5px] text-rose-300">Permanently suppressed</span>
+              )}
+              {selectedLead.email || selectedLead.x_handle || selectedLead.linkedin_url ? (
+                <button
+                  type="button"
+                  onClick={() =>
+                    void handleSuppress(
+                      selectedLead.email ||
+                        selectedLead.x_handle ||
+                        selectedLead.linkedin_url ||
+                        selectedLead.name,
+                    )
+                  }
+                  className="inline-flex items-center gap-1 rounded-md border border-rose-500/30 px-2.5 py-1.5 text-[11.5px] text-rose-300 hover:bg-rose-500/15"
+                >
+                  <Trash2 className="size-3.5" />
+                  <span>Opt Out</span>
+                </button>
+              ) : null}
+            </div>
+          </aside>
+        </div>
+      ) : null}
     </div>
   );
 }
