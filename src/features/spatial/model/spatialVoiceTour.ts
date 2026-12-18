@@ -271,7 +271,8 @@ async function presentTourStep(index: number): Promise<void> {
 
   defaultStopSpeech();
   tourDeps.playStepChime?.();
-  openSpatialSubmenu(null);
+  // Open the briefed app's sub-menu cleanly beside its icon rail so the user sees its options live!
+  openSpatialSubmenu(tile.id);
   emitTour({
     active: true,
     tileId: tile.id,

@@ -230,6 +230,9 @@ function SpatialGestureHudActive({
     }
     setMinimizedCornerIds((prev) => prev.filter((id) => id !== activeSubmenuTileId));
     setOpenCornerIds((prev) => {
+      // During Guided Voice Briefing ("Brief me"), show ONLY the currently briefed app's sub-menu
+      // cleanly beside its rail so cards don't pile up across the screen.
+      if (tourActive) return [activeSubmenuTileId];
       if (prev.includes(activeSubmenuTileId)) return prev;
       return [...prev.slice(-3), activeSubmenuTileId];
     });
@@ -242,7 +245,9 @@ function SpatialGestureHudActive({
     sessionRef.current.reset();
     headDetectorRef.current.reset();
     setDwellProgress(0);
-    if (lastAnnouncedSubmenuRef.current !== activeSubmenuTileId) {
+    // During "Brief me" tour, spatialVoiceTour.ts speaks the rich live briefing (emails/BTC/projects),
+    // so skip duplicate generic submenu speech here!
+    if (!tourActive && lastAnnouncedSubmenuRef.current !== activeSubmenuTileId) {
       lastAnnouncedSubmenuRef.current = activeSubmenuTileId;
       const tile = getAllSpatialTiles(latestRef.current.prefs).find((t) => t.id === activeSubmenuTileId);
       if (tile) {
@@ -256,7 +261,7 @@ function SpatialGestureHudActive({
         }
       }
     }
-  }, [activeSubmenuTileId]);
+  }, [activeSubmenuTileId, tourActive]);
 
   // Live cursor + dwell state (rendered at tracking cadence)
   const [cursor, setCursor] = useState<{ x: number; y: number } | null>(null);
@@ -1348,11 +1353,19 @@ function SpatialGestureHudActive({
       };
     }
     if (tourActive && tourTileId) {
-      const onLeft = leftTiles.some((t) => t.id === tourTileId);
+      const leftIdx = leftTiles.findIndex((t) => t.id === tourTileId);
+      const rightIdx = leftIdx >= 0 ? -1 : rightTiles.findIndex((t) => t.id === tourTileId);
+      const onLeft = leftIdx >= 0;
+      const railIdx = onLeft ? leftIdx : Math.max(0, rightIdx);
+      const railLen = Math.max(1, onLeft ? leftTiles.length : rightTiles.length);
+      // Position the blob cleanly BESIDE the icon rail (inner center side: 39% for left rail,
+      // 61% for right rail) and vertically aligned with the icon being briefed — NEVER behind the icons!
+      const frac = railLen > 1 ? railIdx / (railLen - 1) : 0.5;
+      const topPct = Math.round(28 + frac * 44);
       return {
-        left: onLeft ? "26%" : "74%",
-        top: "52%",
-        size: 152,
+        left: onLeft ? "39%" : "61%",
+        top: `${topPct}%`,
+        size: 148,
         morph: 1.0,
         emotion: "warm",
       };
@@ -1374,7 +1387,7 @@ function SpatialGestureHudActive({
       morph: 1.0,
       emotion: "calm",
     };
-  }, [blobEntered, closeCycleIndex, cursor, hoveredId, leftTiles, openCornerTiles.length, pinching, tourActive, tourTileId, zoomingTile]);
+  }, [blobEntered, closeCycleIndex, cursor, hoveredId, leftTiles, openCornerTiles.length, pinching, rightTiles, tourActive, tourTileId, zoomingTile]);
 
   const umaLookAt = useMemo(() => {
     if (!cursor) return null;
