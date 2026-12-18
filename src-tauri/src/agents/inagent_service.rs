@@ -586,6 +586,9 @@ fn timeout_for_path(path: &str) -> Duration {
         || path.starts_with("/v1/personal/research/")
         || path.starts_with("/v1/personal/scheduler/trigger")
         || path.starts_with("/v1/personal/collect/run")
+        || path.starts_with("/v1/personal/social/")
+        || path.starts_with("/v1/personal/outreach/")
+        || path.starts_with("/v1/personal/email/")
     {
         INAGENT_LONG_HTTP_TIMEOUT
     } else {

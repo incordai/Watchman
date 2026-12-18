@@ -1426,7 +1426,7 @@ export async function fetchSocialGrowthSnapshot(
 export async function refreshSocialGrowthSnapshot(
   signal?: AbortSignal,
 ): Promise<InagentResult<{ cards_created: number; social_growth: SocialGrowthSnapshot }>> {
-  const res = await inagentHttp("POST", "/v1/personal/social/growth/refresh", {}, signal);
+  const res = await inagentHttp("POST", "/v1/personal/social/growth/refresh", {}, signal, 60_000);
   if (!res.ok) return res;
   const obj = asRecord(res.data);
   return {
