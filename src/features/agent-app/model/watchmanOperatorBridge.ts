@@ -44,6 +44,7 @@ import {
   type AgentModel,
 } from "../../sessions/model/models";
 import { HARNESS_TITLE, type HarnessId } from "../../sessions/model/session";
+import { apiSourcesSnapshot } from "../../settings/model/apiSources";
 import type { SettingsSectionId } from "../../settings/model/settings";
 
 export const WATCHMAN_SELECT_NOTE_EVENT = "watchman:select-note";
@@ -691,26 +692,82 @@ export function hasPendingChatModelAccountChoice(nowMs = Date.now()): boolean {
   return true;
 }
 
+/** Complete Watchman agent range — ALL 14 harnesses (zero agents omitted!). */
+const ALL_OPERATOR_HARNESSES: readonly HarnessId[] = [
+  "codex",
+  "claude",
+  "antigravity",
+  "grok",
+  "incode",
+  "cursor",
+  "opencode",
+  "copilot",
+  "hermes",
+  "pi",
+  "omp",
+  "fx",
+  "local",
+  "api",
+];
+
 const HARNESS_VOICE_ALIASES: ReadonlyArray<{ harness: HarnessId; pattern: RegExp }> = [
   {
     harness: "codex",
     pattern:
-      /\b(?:codex|coddex|codexx|codix|codax|kodex|codecs|code[\s-]?x|open\s*ai|chat\s*gpt|chat\s*chpt|chpt|gpt(?:-[a-z0-9.]+)?|sol|astra|tera|luna)\b/i,
+      /\b(?:codex|coddex|codexx|codix|codax|kodex|codecs|code[\s-]?x|open\s*ai|chat\s*gpt|chat\s*chpt|chpt|gpt(?:-[a-z0-9.]+)?|o3|o4|sol|astra|tera|luna)\b/i,
   },
   {
     harness: "claude",
-    pattern: /\b(?:claude|claud|clod|clode|claudie|anthropic|sonnet|opus|haiku)\b/i,
+    pattern: /\b(?:claude|claud|clod|clode|claudie|anthropic|sonnet|sonet|opus|opas|haiku|hyku)\b/i,
   },
   {
     harness: "antigravity",
     pattern: /\b(?:antigravity|anti[\s-]?gravity|agy|gemini|jiminy|neon|hydrogen|carbon)\b/i,
   },
-  { harness: "copilot", pattern: /\b(?:copilot|co[\s-]?pilot|github\s+copilot)\b/i },
-  { harness: "local", pattern: /\b(?:local|incord\s+mini|mini\s*lm|offline\s+model)\b/i },
-  { harness: "incode", pattern: /\b(?:incode|in[\s-]?code)\b/i },
-  { harness: "grok", pattern: /\b(?:grok|xai)\b/i },
-  { harness: "cursor", pattern: /\bcursor\b/i },
-  { harness: "opencode", pattern: /\b(?:opencode|open\s+code)\b/i },
+  {
+    harness: "grok",
+    pattern: /\b(?:grok|gork|grokk|grock|groq|x\.?ai)\b/i,
+  },
+  {
+    harness: "incode",
+    pattern: /\b(?:incode|in[\s-]?code|manthan|openrouter|open\s+router|z\.?ai|deepseek|deep\s+seek|qwen|kimi|glm|minimax)\b/i,
+  },
+  {
+    harness: "cursor",
+    pattern: /\b(?:cursor|curser|cursar)\b/i,
+  },
+  {
+    harness: "opencode",
+    pattern: /\b(?:opencode|open[\s-]?code)\b/i,
+  },
+  {
+    harness: "copilot",
+    pattern: /\b(?:copilot|co[\s-]?pilot|github\s+copilot)\b/i,
+  },
+  {
+    harness: "hermes",
+    pattern: /\b(?:hermes|hermez)\b/i,
+  },
+  {
+    harness: "pi",
+    pattern: /\b(?:pi\s+agent|pi\s+model|pi\s+cli|^pi$)\b/i,
+  },
+  {
+    harness: "omp",
+    pattern: /\bomp\b/i,
+  },
+  {
+    harness: "fx",
+    pattern: /\b(?:fx\s+agent|fx\s+model|fx\s+cli|^fx$)\b/i,
+  },
+  {
+    harness: "local",
+    pattern: /\b(?:local|incord\s+mini|mini\s*lm|offline\s+model|ollama)\b/i,
+  },
+  {
+    harness: "api",
+    pattern: /\b(?:custom\s+api|api\s+model)\b/i,
+  },
 ];
 
 function resolveChatModelTarget(rawQuery: string): {
@@ -729,12 +786,12 @@ function resolveChatModelTarget(rawQuery: string): {
     }
   }
 
-  const searchHarnesses: HarnessId[] = matchedHarness
+  const searchHarnesses: readonly HarnessId[] = matchedHarness
     ? [matchedHarness]
-    : ["codex", "claude", "antigravity", "copilot", "local"];
+    : ALL_OPERATOR_HARNESSES;
 
   const tokens = clean
-    .replace(/\b(?:model|cli|provider|chat|switch|change|to|the|use)\b/gi, " ")
+    .replace(/\b(?:model|moder|modal|modle|cli|provider|chat|switch|change|set|to|the|use|agent|engine|ai)\b/gi, " ")
     .replace(/[^a-z0-9.\s-]+/g, " ")
     .split(/\s+/)
     .filter((t) => t.length >= 2);
@@ -756,6 +813,25 @@ function resolveChatModelTarget(rawQuery: string): {
       if (specificHit) {
         matchedHarness = h;
         break;
+      }
+    }
+  }
+
+  // Also dynamically search ALL configured API sources (Z.ai, OpenRouter, Manthan, Anthropic API, etc.)
+  // so ANY model the user configured in Settings works automatically without hardcoding!
+  if (!specificHit && tokens.length > 0) {
+    for (const src of apiSourcesSnapshot()) {
+      const srcHay = `${src.key} ${src.title}`.toLowerCase();
+      const apiHit = src.models.find((m) => {
+        const hay = `${srcHay} ${m.value} ${m.label} ${m.group ?? ""}`.toLowerCase();
+        return tokens.every((tok) => hay.includes(tok));
+      });
+      if (apiHit) {
+        return {
+          harness: "incode",
+          model: `incode:${apiHit.value}`,
+          modelName: apiHit.label,
+        };
       }
     }
   }

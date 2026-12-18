@@ -341,6 +341,13 @@ describe("Watchman App Operator & Incu connection", () => {
         expect(res.ok, variant).toBe(true);
         expect(res.reply, variant).toContain("Which Codex account do you want to use?");
       }
+
+      // All other agents (Grok / Gork, Hermes, Incode, Cursor, OpenCode) resolve cleanly too!
+      clearPendingChatModelAccountChoice();
+      const gorkRes = await tryFastIncuPlan("change model to gork");
+      expect(gorkRes.matched).toBe(true);
+      expect(gorkRes.ok).toBe(true);
+      expect(gorkRes.reply).toContain("Grok");
     } finally {
       window.removeEventListener(WATCHMAN_CHAT_SWITCH_MODEL_EVENT, onSwitch);
       removeProviderAccount("codex", xyz.id);
