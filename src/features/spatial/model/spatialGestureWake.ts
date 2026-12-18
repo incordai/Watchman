@@ -11,8 +11,9 @@
  * Air Menu is closed.
  *
  * STRICT 1 GESTURE = 1 TASK (zero overloading, zero guessing):
- *   - 🖐️ Open_Palm (all 5 fingers clearly open, held 600 ms) → ONLY opens Air Menu
- *   - ✊ Closed_Fist (held 700 ms while full Watchman app is visible) → ONLY minimizes app to bar
+ *   - 🪷 Open_Palm / Open Lotus (all 5 fingers clearly open, held 600 ms) → ONLY opens Air Menu
+ *   - 👎 Thumb_Down (held 950 ms while full Watchman app is visible) → ONLY minimizes app to bar
+ *     (NEVER Closed_Fist, which falsely triggers when resting a hand on desk/chin!)
  *
  * ANTI-LOOP RESET:
  *   - After any trigger or after Air Menu closes, your hand MUST leave the frame
@@ -41,8 +42,8 @@ import {
 
 const WAKE_IDLE_INTERVAL_MS = 380; // ~2.6 FPS ultra-low-CPU idle standby
 const WAKE_ACTIVE_INTERVAL_MS = 160; // ~6.2 FPS responsive cadence ONLY while a hand is present
-const OPEN_PALM_HOLD_MS = 600; // Deliberate 0.6s Open Palm -> open Air Menu
-const MINIMIZE_FIST_HOLD_MS = 700; // Deliberate 0.7s Closed Fist -> minimize full app to bar
+const OPEN_PALM_HOLD_MS = 600; // Deliberate 0.6s Open Lotus / Palm -> open Air Menu
+const MINIMIZE_THUMB_DOWN_HOLD_MS = 950; // Deliberate 0.95s Thumb Down -> minimize full app to bar
 const ACTION_COOLDOWN_MS = 4_000; // Prevent immediate re-trigger right after close/minimize
 const HAND_CLEAR_RESET_MS = 1_200; // Hand must lower/leave frame for 1.2s after close before re-waking
 const MAX_MISSED_FRAMES = 1;
@@ -144,11 +145,13 @@ export function mountSpatialGestureWake(): () => void {
       }
 
       appLog("spatial.gesture_wake_ready");
+      const isMiniBarWindow =
+        typeof window !== "undefined" && window.location.pathname.toLowerCase().includes("minibar");
       let lastTs = 0;
       let palmHeldSince = 0;
       let palmMisses = 0;
-      let fistHeldSince = 0;
-      let fistMisses = 0;
+      let thumbDownHeldSince = 0;
+      let thumbDownMisses = 0;
       let noHandSince = 0;
       let loggedError = false;
 
@@ -181,10 +184,10 @@ export function mountSpatialGestureWake(): () => void {
               if (!requireHandClearUntilReady && now - lastActionAt >= ACTION_COOLDOWN_MS) {
                 const g = classifyHandGesture(lm, false);
                 if (g === "Open_Palm") {
-                  // STRICT 1-GESTURE-1-TASK: ONLY deliberate Open_Palm opens the Air Menu!
+                  // STRICT 1-GESTURE-1-TASK: ONLY deliberate Open Lotus / Open Palm opens the Air Menu!
                   palmMisses = 0;
-                  fistHeldSince = 0;
-                  fistMisses = 0;
+                  thumbDownHeldSince = 0;
+                  thumbDownMisses = 0;
                   if (palmHeldSince === 0) {
                     palmHeldSince = now;
                   } else if (now - palmHeldSince >= OPEN_PALM_HOLD_MS) {
@@ -196,32 +199,33 @@ export function mountSpatialGestureWake(): () => void {
                     openSpatialHud(null);
                     return;
                   }
-                } else if (g === "Closed_Fist" && !document.hidden && !isWebClient()) {
-                  // STRICT 1-GESTURE-1-TASK: ONLY deliberate Closed_Fist minimizes full Watchman app to bar!
-                  fistMisses = 0;
+                } else if (g === "Thumb_Down" && !isMiniBarWindow && !document.hidden && !isWebClient()) {
+                  // STRICT 1-GESTURE-1-TASK: ONLY deliberate 👎 Thumb Down (held 950 ms) minimizes
+                  // full Watchman to bar — NEVER Closed_Fist, which falsely triggers when resting a hand!
+                  thumbDownMisses = 0;
                   palmHeldSince = 0;
                   palmMisses = 0;
-                  if (fistHeldSince === 0) {
-                    fistHeldSince = now;
-                  } else if (now - fistHeldSince >= MINIMIZE_FIST_HOLD_MS) {
-                    fistHeldSince = 0;
+                  if (thumbDownHeldSince === 0) {
+                    thumbDownHeldSince = now;
+                  } else if (now - thumbDownHeldSince >= MINIMIZE_THUMB_DOWN_HOLD_MS) {
+                    thumbDownHeldSince = 0;
                     lastActionAt = now;
                     requireHandClearUntilReady = true;
-                    appLog("spatial.gesture_minimize_app", "gesture=Closed_Fist");
+                    appLog("spatial.gesture_minimize_app", "gesture=Thumb_Down");
                     void goToBar().catch(() => undefined);
                   }
                 } else {
                   palmMisses += 1;
                   if (palmMisses > MAX_MISSED_FRAMES) palmHeldSince = 0;
-                  fistMisses += 1;
-                  if (fistMisses > MAX_MISSED_FRAMES) fistHeldSince = 0;
+                  thumbDownMisses += 1;
+                  if (thumbDownMisses > MAX_MISSED_FRAMES) thumbDownHeldSince = 0;
                 }
               }
             } else {
               palmHeldSince = 0;
               palmMisses = 0;
-              fistHeldSince = 0;
-              fistMisses = 0;
+              thumbDownHeldSince = 0;
+              thumbDownMisses = 0;
               if (requireHandClearUntilReady) {
                 if (noHandSince === 0) noHandSince = now;
                 else if (now - noHandSince >= HAND_CLEAR_RESET_MS) {

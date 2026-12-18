@@ -145,6 +145,14 @@ export function VoiceAvatar({
   const { looking } = useBundledVoiceLookup();
   // A sound playing stops when the character goes.
   useEffect(() => (sounds && standing ? () => stopClipSound() : undefined), [sounds, standing]);
+  // When the 3D Expressive Blob stands in main VoiceMode (`sounds === true`), play the exact
+  // same opening greeting ("Hi / Welcome back, <name>...") that VRoid plays on walk-in!
+  useEffect(() => {
+    if (!sounds || standing) return;
+    if (looking && vroidSupported() && prefs.kind === "vroid") return;
+    void playClipSound("walk_in_from_right");
+    return () => stopClipSound();
+  }, [sounds, standing, looking, prefs.kind]);
   // Nothing to draw yet, but the shipped character is still being looked for.
   if (!vroid && looking && vroidSupported() && prefs.kind === "vroid") return <CharacterLoading />;
   if (!vroid || !standing) return <>{blob}</>;

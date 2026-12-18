@@ -15,22 +15,32 @@
  *   exact same `inmem` STT pipeline as the main app, even when the main window is minimized!
  */
 
+import { invoke } from "@tauri-apps/api/core";
+import { emit } from "@tauri-apps/api/event";
+import { isWebClient } from "../../../platform/web/mode";
 import { appLog } from "../../../shared/appLog";
 import { openMicrophone, type Capture } from "../../voice/model/dictation";
 import { isInvalidAmbientUtterance } from "../../voice/model/haruVoiceFilter";
 import { denoiseVoicePcm } from "../../voice/model/sonoraAudio";
-import { isSpeaking, saidRecently, stopSpeaking, wordsBeingSaid } from "../../voice/model/speech";
+import { isSpeaking, saidRecently, speak, stopSpeaking, wordsBeingSaid } from "../../voice/model/speech";
 import { isVoiceEcho } from "../../voice/model/voiceEcho";
 import { languageCode, transcribePhrase } from "../../voice/model/voiceEngine";
-import { dictationLanguage } from "../../voice/model/voicePreferences";
+import { dictationLanguage, loadVoicePreferences } from "../../voice/model/voicePreferences";
 import { isNonSpeech, PhraseSegmenter, toPcm16 } from "../../voice/model/voiceSegmenter";
+import { loadWakeIdentity, matchWakeWord } from "../../voice/model/wakeWord";
 import {
+  closeSpatialHud,
   setSpatialHudBanner,
   tryHandleSpatialHudVoice,
+  WATCHMAN_WAKE_VOICE_MODE_EVENT,
 } from "./spatialHudCatalog";
 import { stopSpatialVoiceTour, tryHandleSpatialTourVoice } from "./spatialVoiceTour";
 
 const HUD_VOICE_KEEP_WORDS: readonly string[] = [
+  "hey uma",
+  "uma",
+  "open watchman",
+  "show watchman",
   "stop",
   "stop talking",
   "yes",
@@ -113,7 +123,21 @@ const HUD_VOICE_KEEP_WORDS: readonly string[] = [
 ];
 
 const HUD_VOICE_PROMPT =
-  "Air Menu commands: stop, go back, back, close app, close, gesture off, close gesture, stop gesture, turn off gestures, voice only, gesture on, turn on gestures, yes, no, pass, next, brief me, projects, open projects, chat, open chat, notepad, notes, pages, whiteboard, memory graph, X, open X, Twitter, Instagram, TikTok, YouTube, Spotify, GitHub, Gmail, email, Apple TV, Google Drive, search, draft, post, option A, option B, option C, close menu, minimize, four corners.";
+  "Hey Uma, Uma, open Watchman, stop, go back, back, close app, close, gesture off, close gesture, voice only, gesture on, yes, no, pass, next, brief me, projects, open projects, chat, open chat, notepad, notes, whiteboard, memory graph, X, open X, Instagram, TikTok, YouTube, Spotify, GitHub, Gmail, email, Apple TV, option A, option B, option C, close menu, minimize, four corners.";
+
+const OPEN_WATCHMAN_RE =
+  /^(?:(?:hey|hi|ok|okay)\s+(?:uma|ooma|omar|oman)\s*,?\s*)?(?:open|show|bring\s+back|back\s+to|return\s+to|focus|restore)\s+(?:watchman|the\s+app|main\s+app|full\s+app)\s*[.!?]*$/i;
+
+function speakHudReply(line: string): void {
+  const prefs = loadVoicePreferences();
+  void speak(line, {
+    source: prefs.voiceSource,
+    engineVoice: prefs.engineVoice,
+    voiceName: prefs.speechVoice || undefined,
+    lang: prefs.language || undefined,
+    what: "spatial-wake-reply",
+  });
+}
 
 export interface SpatialHudVoiceMicDeps {
   openMic?: typeof openMicrophone;
@@ -200,17 +224,57 @@ export function startSpatialHudVoiceMic(deps: SpatialHudVoiceMicDeps = {}): () =
         stopSpeech();
       }
 
-      const tourRes = await handleTour(text);
+      // "Open Watchman" / "Show Watchman" / "Back to Watchman" -> close Air Menu & bring the ONE Voice Agent back into the app!
+      if (OPEN_WATCHMAN_RE.test(text)) {
+        stopSpatialVoiceTour(false);
+        appLog("spatial.hud_voice_handled", "kind=open_watchman");
+        if (!isWebClient()) {
+          void invoke("spatial_hud_focus_main").catch(() => closeSpatialHud());
+        } else {
+          closeSpatialHud();
+        }
+        return;
+      }
+
+      // "Hey Uma" spoken while Air Menu is open: ALWAYS respond or route the spoken follow-up!
+      const wakeId = loadWakeIdentity();
+      const wakeMatch = matchWakeWord(text, {
+        name: wakeId.name,
+        pronunciations: wakeId.pronunciations,
+        mode: "standby",
+      });
+      const effectiveText = wakeMatch ? wakeMatch.remainder.trim() : text;
+      if (wakeMatch && !effectiveText) {
+        appLog("spatial.hud_voice_handled", `kind=wake_ack phrase=${JSON.stringify(wakeMatch.matchedPhrase)}`);
+        setSpatialHudBanner("Yes, I'm here — say an app name, brief me, or open Watchman");
+        speakHudReply("Yes, I'm here. Say an app name, brief me, or open Watchman.");
+        return;
+      }
+
+      const tourRes = await handleTour(effectiveText);
       if (tourRes.handled) {
         appLog("spatial.hud_voice_handled", `kind=tour summary=${tourRes.summary ?? "ok"}`);
         return;
       }
-      const hudRes = await handleHud(text);
+      const hudRes = await handleHud(effectiveText);
       if (hudRes.handled) {
         // Switching to a direct HUD command ("go back", "close app", "open X", "stop") interrupts any running tour cleanly
         stopSpatialVoiceTour(false);
         appLog("spatial.hud_voice_handled", `kind=hud summary=${hudRes.summary ?? "ok"}`);
         if (hudRes.summary) setSpatialHudBanner(hudRes.summary);
+        return;
+      }
+
+      // "Hey Uma, <general question/task>" while Air Menu is open -> hand straight to Watchman's ONE Voice Agent in app!
+      if (wakeMatch && effectiveText) {
+        stopSpatialVoiceTour(false);
+        appLog("spatial.hud_voice_handled", `kind=wake_handoff rem=${JSON.stringify(effectiveText.slice(0, 60))}`);
+        if (!isWebClient()) {
+          void emit(WATCHMAN_WAKE_VOICE_MODE_EVENT, { remainder: effectiveText }).catch(() => undefined);
+          void invoke("spatial_hud_focus_main").catch(() => closeSpatialHud());
+        } else {
+          closeSpatialHud();
+        }
       }
     } finally {
       inFlight = Math.max(0, inFlight - 1);
