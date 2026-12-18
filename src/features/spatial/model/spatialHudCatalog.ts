@@ -1521,7 +1521,7 @@ const CYCLE_NO_RE =
   /^(?:no|nope|nah|next|skip|other|other\s+one|next\s+one|switch|not\s+this)\s*[.!?]*$/i;
 
 const EXIT_SUBMENU_PASS_RE =
-  /^(?:pass|past|path|pause|back|go\s+back|exit|leave|main\s+menu|root\s+menu|previous)\s*[.!?]*$/i;
+  /^(?:pass|pass\s+it|paas|pars|bus|bass|past|path|pause|back|go\s+back|exit|leave|main\s+menu|root\s+menu|previous)\s*[.!?]*$/i;
 
 const CANCEL_MODE_RE =
   /^(?:cancel|stop\s+closing|never\s*mind|keep\s+open)\s*[.!?]*$/i;

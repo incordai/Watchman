@@ -156,7 +156,7 @@ export interface SpatialHudVoiceMicDeps {
  * (because Uma's own prompt literally mentions words like "yes", "no", "next", "pass", "exit"!).
  */
 const BARGE_IN_CONTROL_RE =
-  /^(?:(?:hey|hi|ok|okay)\s+(?:uma|ooma)\s*,?\s*)?(?:stop|stop\s+talking|stop\s+speaking|quiet|be\s+quiet|silence|shut\s+up|hold\s+on|back|go\s+back|return|previous|next|pass|past|path|pause|skip|yes|yeah|yep|no|nope|close|close\s+app|close\s+menu|cancel|minimize|minimize\s+app|close\s+gesture|close\s+gestures|stop\s+gesture|gesture\s+off|voice\s+only|turn\s+off\s+gestures?)\s*[.!?]*$/i;
+  /^(?:(?:hey|hi|ok|okay)\s+(?:uma|ooma)\s*,?\s*)?(?:stop|stop\s+talking|stop\s+speaking|quiet|be\s+quiet|silence|shut\s+up|hold\s+on|back|go\s+back|return|previous|next|pass|pass\s+it|paas|pars|bus|bass|past|path|pause|exit|skip|yes|yeah|yep|no|nope|close|close\s+app|close\s+menu|cancel|minimize|minimize\s+app|close\s+gesture|close\s+gestures|stop\s+gesture|gesture\s+off|voice\s+only|turn\s+off\s+gestures?)\s*[.!?]*$/i;
 
 /**
  * Starts a self-contained microphone listener for the visible `spatial-hud` window.
