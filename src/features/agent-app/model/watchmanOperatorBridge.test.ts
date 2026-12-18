@@ -326,6 +326,21 @@ describe("Watchman App Operator & Incu connection", () => {
       });
       expect(direct.ok).toBe(true);
       expect(selectedProviderAccountId("codex", undefined)).toBe("default");
+
+      // STT phonetic/typo variants ("coddex", "chat chpt", "chatgpt", "gpt", "change moder to codex") all match!
+      for (const variant of [
+        "change moder to codex",
+        "switch model to coddex",
+        "change to chat chpt",
+        "switch to chatgpt",
+        "use gpt",
+      ]) {
+        clearPendingChatModelAccountChoice();
+        const res = await tryFastIncuPlan(variant);
+        expect(res.matched, variant).toBe(true);
+        expect(res.ok, variant).toBe(true);
+        expect(res.reply, variant).toContain("Which Codex account do you want to use?");
+      }
     } finally {
       window.removeEventListener(WATCHMAN_CHAT_SWITCH_MODEL_EVENT, onSwitch);
       removeProviderAccount("codex", xyz.id);

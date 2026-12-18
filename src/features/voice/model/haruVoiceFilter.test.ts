@@ -282,4 +282,36 @@ describe("haruVoiceFilter", () => {
     expect(addressed.allow).toBe(true);
     expect(addressed.reason).toBe("direct_address");
   });
+
+  it("never blocks Watchman Operator, Computer Use, or Personal Tool commands (incl. STT variants like coddex/chat chpt/gpt)", async () => {
+    const haru = vi.fn(async (): Promise<HaruClassification | null> => ({
+      addressedToAi: false,
+      reason: "side_conversation",
+    }));
+    const recent = ["tell me a story about dolphins"];
+    const toolPhrases = [
+      "change model to codex",
+      "change moder to codex",
+      "switch model to coddex",
+      "change to chat chpt",
+      "switch to chatgpt",
+      "use gpt",
+      "open whiteboard",
+      "open settings",
+      "check my calendar",
+      "what's the weather today",
+      "check my unread emails",
+      "check coding status",
+    ];
+    for (const phrase of toolPhrases) {
+      const res = await evaluateVoiceInputForAutoSend(phrase, {
+        enabled: true,
+        recentTurns: recent,
+        classifyWithHaru: haru,
+      });
+      expect(res.allow, phrase).toBe(true);
+      expect(res.source, phrase).toBe("fast_allow");
+    }
+    expect(haru).not.toHaveBeenCalled();
+  });
 });

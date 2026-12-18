@@ -692,11 +692,25 @@ export function hasPendingChatModelAccountChoice(nowMs = Date.now()): boolean {
 }
 
 const HARNESS_VOICE_ALIASES: ReadonlyArray<{ harness: HarnessId; pattern: RegExp }> = [
-  { harness: "codex", pattern: /\b(?:codex|openai|gpt|sol|astra|tera|luna)\b/i },
-  { harness: "claude", pattern: /\b(?:claude|anthropic|sonnet|opus|haiku)\b/i },
-  { harness: "antigravity", pattern: /\b(?:antigravity|anti\s*gravity|agy|gemini|neon|hydrogen|carbon)\b/i },
-  { harness: "copilot", pattern: /\b(?:copilot|github\s+copilot)\b/i },
-  { harness: "local", pattern: /\b(?:local|incord\s+mini|offline\s+model)\b/i },
+  {
+    harness: "codex",
+    pattern:
+      /\b(?:codex|coddex|codexx|codix|codax|kodex|codecs|code[\s-]?x|open\s*ai|chat\s*gpt|chat\s*chpt|chpt|gpt(?:-[a-z0-9.]+)?|sol|astra|tera|luna)\b/i,
+  },
+  {
+    harness: "claude",
+    pattern: /\b(?:claude|claud|clod|clode|claudie|anthropic|sonnet|opus|haiku)\b/i,
+  },
+  {
+    harness: "antigravity",
+    pattern: /\b(?:antigravity|anti[\s-]?gravity|agy|gemini|jiminy|neon|hydrogen|carbon)\b/i,
+  },
+  { harness: "copilot", pattern: /\b(?:copilot|co[\s-]?pilot|github\s+copilot)\b/i },
+  { harness: "local", pattern: /\b(?:local|incord\s+mini|mini\s*lm|offline\s+model)\b/i },
+  { harness: "incode", pattern: /\b(?:incode|in[\s-]?code)\b/i },
+  { harness: "grok", pattern: /\b(?:grok|xai)\b/i },
+  { harness: "cursor", pattern: /\bcursor\b/i },
+  { harness: "opencode", pattern: /\b(?:opencode|open\s+code)\b/i },
 ];
 
 function resolveChatModelTarget(rawQuery: string): {
@@ -973,7 +987,13 @@ export function resolvePendingChatModelAccountChoice(
 }
 
 const SWITCH_MODEL_VOICE_RE =
-  /^(?:(?:hey|hi|ok|okay)\s+(?:uma|ooma|watchman)\s*,?\s*)?(?:can\s+you\s+|please\s+)?(?:change|switch|set|use|move)\s+(?:the\s+|my\s+)?(?:(?:chat\s+)?model\s+(?:to\s+)?|to\s+(?:the\s+)?)(.+?)(?:\s+(?:with|using|on|from)\s+(.+?)\s*(?:account)?)?[.!?]*$/i;
+  /^(?:(?:hey|hi|ok|okay)\s+(?:uma|ooma|watchman)\s*,?\s*)?(?:can\s+you\s+|could\s+you\s+|please\s+)?(?:change|switch|set|use|move|select|pick|swap)\s+(?:the\s+|my\s+)?(?:(?:chat\s+)?(?:models?|moders?|modals?|modles?|providers?|engines?|agents?|ai)\s+(?:to\s+)?|chat\s+to\s+(?:the\s+)?|to\s+(?:the\s+)?)?(.+?)(?:\s+(?:with|using|on|from)\s+(.+?)\s*(?:account)?)?[.!?]*$/i;
+
+const OPERATOR_SURFACE_NAV_RE =
+  /^(?:(?:hey|hi|ok|okay)\s+(?:uma|ooma|watchman)\s*,?\s*)?(?:can\s+you\s+|could\s+you\s+|please\s+)?(?:open|show|go\s+to|switch\s+to|bring\s+up|launch|toggle)\s+(?:the\s+|my\s+|watchman\s+)?(?:chat|sessions?|station|workspace|projects?|notes?|pages?|memory(?:\s+graph)?|graph|whiteboard|team|network|live|inbox|search|automations?|design|settings?|browser|terminal|command\s+palette)\b/i;
+
+const OPERATOR_ACCOUNT_LIST_RE =
+  /\b(?:list|show|check|which|what)\s+(?:my\s+|available\s+)?(?:models?|providers?|accounts?|sessions?|worktrees?|folders?|notes?|pages?|revisions?)\b/i;
 
 export function parseChatModelSwitchVoiceCommand(
   utterance: string,
@@ -994,5 +1014,19 @@ export function isChatModelSwitchVoicePhrase(utterance: string): boolean {
   if (hasPendingChatModelAccountChoice() && pendingChatModelSwitch) {
     return matchAccountFromList(pendingChatModelSwitch.accounts, utterance) !== null;
   }
+  return false;
+}
+
+/**
+ * True when a spoken or typed command invokes ANY Watchman Operator capability
+ * (chat model/account switching, Watchman surface navigation, listing models/accounts/sessions/notes/worktrees).
+ * Shared directly with Haru (`haruVoiceFilter.ts`) so Operator tool commands are NEVER blocked!
+ */
+export function isWatchmanOperatorVoiceCommand(utterance: string): boolean {
+  const clean = utterance.trim();
+  if (!clean) return false;
+  if (isChatModelSwitchVoicePhrase(clean)) return true;
+  if (OPERATOR_SURFACE_NAV_RE.test(clean)) return true;
+  if (OPERATOR_ACCOUNT_LIST_RE.test(clean)) return true;
   return false;
 }

@@ -29,7 +29,9 @@ import {
   pickTextHarness,
   titleFallbackTarget,
 } from "../../../integrations/harness/core/textHarness";
+import { isWatchmanOperatorVoiceCommand } from "../../agent-app/model/watchmanOperatorBridge";
 import { isComputerUseRequest } from "../../chat/model/incuClient";
+import { detectPersonalToolNeeds, isDocumentDraftRequest } from "../../chat/model/personalTools";
 import {
   isGestureToggleVoicePhrase,
   isSpatialHudOpen,
@@ -323,7 +325,7 @@ const SHORT_IN_CONTEXT_REPLY_RE =
   /^\s*(?:yes|yeah|yep|yup|no|nope|nah|ok|okay|sure|fine|good|great|thanks|thank you|go ahead|do it|fix it|run it|push it|ship it|build it|test it|try again|continue|proceed|looks good|sounds good|all good|that one|the first one|the second one|both|neither|correct|exactly|right|option\s+[a-d]|open\s+[a-d]|play\s+[a-d])[.!?,]*\s*$/i;
 
 const CLEAR_AI_WORK_RE =
-  /\b(?:fix|build|compile|deploy|commit|push|pull|merge|refactor|debug|test|vitest|cargo|pytest|docker|ssh|vps|github|git|branch|pr|api|endpoint|server|database|sql|bug|error|crash|stack\s*trace|file|folder|code|function|component|css|html|rust|python|typescript|react|tauri|watchman|inmem|incu|haru|sonora|rustpotter|harbor|benchmark|summarize|explain|analyze|search|draft|write|generate|create|orchestrator|session|whiteboard|memory\s+graph|inveda|codex|claude|gemini|opus|sonnet)\b/i;
+  /\b(?:fix|build|compile|deploy|commit|push|pull|merge|refactor|debug|test|vitest|cargo|pytest|docker|ssh|vps|github|git|branch|pr|api|endpoint|server|database|sql|bug|error|crash|stack\s*trace|file|folder|code|function|component|css|html|rust|python|typescript|react|tauri|watchman|inmem|incu|haru|sonora|rustpotter|harbor|benchmark|summarize|explain|analyze|search|draft|write|generate|create|orchestrator|session|whiteboard|memory\s+graph|inveda|codex|coddex|kodex|codecs|chatgpt|chat\s*gpt|chpt|gpt|openai|claude|claud|gemini|antigravity|agy|copilot|grok|incode|opus|sonnet|haiku|sol|astra|tera|luna|neon|hydrogen|carbon|operator|worktree|automation|model|account)\b/i;
 
 const EXPLICIT_AI_REQUEST_RE =
   /^\s*(?:(?:also|then|now|next|please)\s+)?(?:(?:can|could|would|will)\s+you\s+(?:please\s+)?(?:tell|show|explain|help|give|find|search|check|open|close|play|watch|list|compare|translate|calculate|define|write|summarize|draft|fix|build|run|make|create|read|look\s+up|send|schedule|remind)|(?:what|who|when|why|how|which)(?:'s|’s)?\s+(?:is|are|was|were|do|does|did|can|could|should|would|up|new|happening|going|the|my|our|your|this|that|update|updates|status|news|weather|time|date|price)\b|(?:what's|what’s|whats|who's|how's|where's|when's)\b|(?:any\s+updates?|give\s+me\s+(?:an?\s+)?update|status\s+update|latest\s+update)\b|(?:tell|show|give|help)\s+me\b|(?:explain|summarize|compare|translate|calculate|define|list|check|find|search|look\s+up|remind\s+me|schedule|weather|news|price\s+of|stock\s+of|option\s+[a-d]|open\s+[a-d]|play\s+[a-d])\b)/i;
@@ -438,9 +440,9 @@ async function defaultClassifyWithHaru(
       : "(none yet)";
 
   const system = [
-    "You strictly filter hands-free microphone input for a desktop AI assistant so phone calls and room chatter NEVER disturb the AI.",
-    "Set addressed_to_ai=true ONLY if NEW_VOICE_INPUT clearly continues RECENT_USER_COMMANDS OR is an unmistakable direct question, coding instruction, or desktop command spoken TO an AI assistant.",
-    "If NEW_VOICE_INPUT has NO match with RECENT_USER_COMMANDS and sounds like a phone call, talking to another person, personal errands, casual human chat, Hindi/Hinglish side talk, or background speech, you MUST set addressed_to_ai=false.",
+    "You strictly filter hands-free microphone input for Watchman (a desktop AI assistant with Computer Use, Watchman Operator, model/account switching, coding sessions, notes/pages, whiteboard, memory graph, browser, email, calendar, weather, and live research tools).",
+    "Set addressed_to_ai=true if NEW_VOICE_INPUT continues RECENT_USER_COMMANDS OR is a direct question, coding instruction, tool call, model/account switch (e.g. Codex/GPT/ChatGPT/Claude/Gemini/Antigravity), app/browser/desktop action, or personal-tool query (weather/email/calendar/news/notes/projects).",
+    "Set addressed_to_ai=false ONLY when NEW_VOICE_INPUT has NO match with RECENT_USER_COMMANDS and clearly sounds like a phone call, talking to another person in the room, personal errands, or background TV/human chatter.",
     "When in doubt on off-topic human conversation, prefer addressed_to_ai=false (the user can always click Send anyway).",
     'Reply ONLY with JSON: {"addressed_to_ai":true|false,"reason":"on_topic"|"new_ai_request"|"phone_call"|"side_conversation"}',
   ].join(" ");
@@ -565,11 +567,35 @@ export async function evaluateVoiceInputForAutoSend(
     return { allow: true, reason: "voice_command", source: "fast_allow" };
   }
 
+  // Stage 1B: Watchman Operator + Computer Use + Live Personal Tools ALWAYS fast-allow in 0 ms!
+  // Haru shares Watchman's real tool registries directly so switching models ("change model to codex",
+  // "switch to chatgpt"), opening apps/pages, checking weather/calendar/email/github/coding/research,
+  // or drafting documents are NEVER blocked as irrelevant side conversation!
+  if (isComputerUseRequest(clean) || isWatchmanOperatorVoiceCommand(clean)) {
+    return { allow: true, reason: "computer_use", source: "fast_allow" };
+  }
+
+  const toolNeeds = detectPersonalToolNeeds(clean);
+  const hasActiveToolRequest =
+    toolNeeds.weather ||
+    toolNeeds.calendar ||
+    toolNeeds.email ||
+    toolNeeds.whatsapp ||
+    toolNeeds.github ||
+    toolNeeds.social ||
+    toolNeeds.connectors ||
+    toolNeeds.feed ||
+    toolNeeds.research ||
+    toolNeeds.interests ||
+    toolNeeds.mediaSharing ||
+    toolNeeds.coding ||
+    isDocumentDraftRequest(clean);
+
   // Stage 0C: Gaze / Phone-Call Presence Guard (only active when camera FaceLandmarker already has a fresh reading).
   // If user is clearly turned away from the screen (talking on mobile / to someone beside them) and did NOT
-  // explicitly address Uma or issue a voice command, hold safely in the composer instead of disturbing the AI!
+  // explicitly address Uma or issue a voice/tool command, hold safely in the composer instead of disturbing the AI!
   const gaze = options?.gazePresence !== undefined ? options.gazePresence : getUserGazePresence();
-  if (gaze && gaze.facePresent && !gaze.lookingAtScreen) {
+  if (gaze && gaze.facePresent && !gaze.lookingAtScreen && !hasActiveToolRequest) {
     appLog("voice.haru_held", `source=gaze_guard yaw=${gaze.yawAbs.toFixed(2)} chars=${clean.length}`);
     return {
       allow: false,
@@ -577,10 +603,6 @@ export async function evaluateVoiceInputForAutoSend(
       source: "gaze_guard",
       label: "Held — looked away from screen (not sent)",
     };
-  }
-
-  if (isComputerUseRequest(clean)) {
-    return { allow: true, reason: "computer_use", source: "fast_allow" };
   }
 
   const recentTurns = options?.recentTurns
@@ -596,6 +618,10 @@ export async function evaluateVoiceInputForAutoSend(
   const hasSideCue = matchesAny(clean, SIDE_CONVERSATION_PATTERNS);
   const hasAiWorkCue = CLEAR_AI_WORK_RE.test(clean);
   const hasExplicitAiRequest = EXPLICIT_AI_REQUEST_RE.test(clean);
+
+  if (hasActiveToolRequest && !hasPhoneCue && !hasSideCue) {
+    return { allow: true, reason: "new_ai_request", source: "fast_allow" };
+  }
 
   // Stage 2: 0 ms fast-hold for unmistakable phone calls or room side-conversations
   // when completely unrelated to the last 3-4 commands and carrying no AI/work keywords.
