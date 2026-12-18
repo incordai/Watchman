@@ -114,6 +114,10 @@ import {
   stripDnaCuriosityForComputerUse,
 } from "../model/haruQueuePrewarm";
 import { isComputerUseRequest } from "../model/incuClient";
+import {
+  WATCHMAN_CHAT_SWITCH_MODEL_EVENT,
+  type WatchmanChatSwitchModelEventDetail,
+} from "../../agent-app/model/watchmanOperatorBridge";
 import { DocsBox } from "./DocsBox";
 import { NewsBox } from "./NewsBox";
 import { RadarChartBox } from "./RadarChartBox";
@@ -734,6 +738,23 @@ function useChatPageController(params: {
     if (!isChatHarness(next)) return;
     access.reportStorage(access.commit((s) => ({ ...s, harness: next, model: nextModel })));
   };
+
+  // Listen to Watchman Operator / Voice model switch events ("change to codex model" -> account -> live switch!)
+  useEffect(() => {
+    const onOperatorSwitch = (event: Event) => {
+      const detail = (event as CustomEvent<WatchmanChatSwitchModelEventDetail>).detail;
+      if (!detail?.harness || !isChatHarness(detail.harness)) return;
+      access.reportStorage(
+        access.commit((s) => ({
+          ...s,
+          harness: detail.harness as ChatHarness,
+          model: detail.model || preferredModelId(detail.harness),
+        })),
+      );
+    };
+    window.addEventListener(WATCHMAN_CHAT_SWITCH_MODEL_EVENT, onOperatorSwitch);
+    return () => window.removeEventListener(WATCHMAN_CHAT_SWITCH_MODEL_EVENT, onOperatorSwitch);
+  }, [access]);
 
   // Never stay stuck on `local` (Incord Mini) when the engine reports it unavailable
   // (e.g. systems with <10 GB RAM where Incord Mini is never downloaded or offered).

@@ -3,16 +3,29 @@
 //
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
+// @vitest-environment happy-dom
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  WATCHMAN_CHAT_SWITCH_MODEL_EVENT,
   WATCHMAN_OPERATOR_ACTIONS,
+  clearPendingChatModelAccountChoice,
   normalizeWatchmanSurface,
   registerWatchmanOperatorUI,
+  type WatchmanChatSwitchModelEventDetail,
   type WatchmanOperatorSessionEntry,
   type WatchmanOperatorUI,
 } from "./watchmanOperatorBridge";
 import { handleAgentApp, type AgentAppHost } from "./agentApp";
-import { callIncuTool, tryFastIncuPlan } from "../../chat/model/incuClient";
+import {
+  callIncuTool,
+  tryFastIncuPlan,
+} from "../../chat/model/incuClient";
+import {
+  newProviderAccount,
+  removeProviderAccount,
+  saveProviderAccount,
+  selectedProviderAccountId,
+} from "../../providers/model/providerAccounts";
 import {
   clearAllPendingDisambiguations,
   resolveOptionDisambiguationReply,
@@ -274,5 +287,49 @@ describe("Watchman App Operator & Incu connection", () => {
     expect(extractDocumentTitleFromPromptOrBody("draft a document about Q1 launch plan", "# Q1 Launch Plan\n\nSummary")).toBe(
       "Q1 Launch Plan",
     );
+  });
+
+  it("Watchman Operator chat.switch_model asks which account when multiple accounts exist, then switches model & account on reply", async () => {
+    clearPendingChatModelAccountChoice();
+    const xyz = newProviderAccount("codex", "XYZ Work");
+    saveProviderAccount(xyz);
+    const events: WatchmanChatSwitchModelEventDetail[] = [];
+    const onSwitch = (ev: Event) => {
+      events.push((ev as CustomEvent<WatchmanChatSwitchModelEventDetail>).detail);
+    };
+    window.addEventListener(WATCHMAN_CHAT_SWITCH_MODEL_EVENT, onSwitch);
+    try {
+      // Turn 1 (Voice / Chat): "change to codex model" -> detects 2 Codex accounts -> asks user which account!
+      const ask = await tryFastIncuPlan("change to codex model");
+      expect(ask.matched).toBe(true);
+      expect(ask.ok).toBe(true);
+      expect(ask.reply).toContain("Which Codex account do you want to use?");
+      expect(ask.reply).toContain("Option A: Default account");
+      expect(ask.reply).toContain("Option B: XYZ Work");
+      expect(events).toHaveLength(0);
+
+      // Turn 2 (Voice / Chat): user replies "xyz account" -> immediately switches account & emits live chat model switch!
+      const done = await tryFastIncuPlan("xyz account");
+      expect(done.matched).toBe(true);
+      expect(done.ok).toBe(true);
+      expect(done.reply).toContain("Switched chat to Codex");
+      expect(done.reply).toContain("XYZ Work");
+      expect(selectedProviderAccountId("codex", undefined)).toBe(xyz.id);
+      expect(events).toHaveLength(1);
+      expect(events[0]!.harness).toBe("codex");
+      expect(events[0]!.accountId).toBe(xyz.id);
+
+      // Operator tool call directly (`watchman_switch_chat_model` with explicit account) works in 1 shot!
+      const direct = await callIncuTool("watchman_switch_chat_model", {
+        provider: "codex",
+        account: "Default account",
+      });
+      expect(direct.ok).toBe(true);
+      expect(selectedProviderAccountId("codex", undefined)).toBe("default");
+    } finally {
+      window.removeEventListener(WATCHMAN_CHAT_SWITCH_MODEL_EVENT, onSwitch);
+      removeProviderAccount("codex", xyz.id);
+      clearPendingChatModelAccountChoice();
+    }
   });
 });

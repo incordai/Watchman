@@ -22,11 +22,16 @@ import {
   createExplainerPageViaOperator,
   findAndOpenWatchmanSession,
   getWatchmanOperatorUI,
+  isChatModelSwitchVoicePhrase,
+  listChatProviderAccountsViaOperator,
   navigateWatchmanSurface,
   normalizeWatchmanSurface,
   openNoteInWatchmanUI,
+  parseChatModelSwitchVoiceCommand,
+  resolvePendingChatModelAccountChoice,
   restoreNoteRevisionViaOperator,
   surgicalEditNoteViaOperator,
+  switchChatModelViaOperator,
   verifyWatchmanSurfaceTransition,
 } from "../../agent-app/model/watchmanOperatorBridge";
 import { listNoteRevisions } from "../../notes/model/noteRevisions";
@@ -854,6 +859,8 @@ const WATCHMAN_OPERATOR_APP_TOOLS = new Set([
   "watchman_open_graph",
   "watchman_open_whiteboard",
   "watchman_open_settings",
+  "watchman_switch_chat_model",
+  "watchman_list_chat_accounts",
 ]);
 
 function resolveWatchmanAppOpenTarget(rawName: unknown): { surface: string; section?: string } | null {
@@ -904,6 +911,8 @@ async function runWatchmanAppOperatorTool(
       else if (tool === "watchman_surgical_edit") action = "notes.surgical_edit";
       else if (tool === "watchman_open_graph") action = "graph.open";
       else if (tool === "watchman_open_whiteboard") action = "whiteboard.open";
+      else if (tool === "watchman_switch_chat_model") action = "chat.switch_model";
+      else if (tool === "watchman_list_chat_accounts") action = "chat.list_accounts";
       else if (tool === "watchman_open_settings") {
         action = "app.navigate";
         input = { surface: "settings", section: args.section };
@@ -970,6 +979,20 @@ async function runWatchmanAppOperatorTool(
           url: typeof input.url === "string" ? input.url : undefined,
         });
         return makeOk(res);
+      }
+      case "chat.list_accounts": {
+        const provider = String(input.provider ?? input.harness ?? input.model ?? "").trim();
+        if (!provider) return makeErr("chat.list_accounts requires provider (e.g. codex, claude, antigravity)");
+        const res = listChatProviderAccountsViaOperator(provider);
+        return res.ok ? makeOk(res) : makeErr(res.detail);
+      }
+      case "chat.switch_model": {
+        const res = switchChatModelViaOperator({
+          provider: typeof input.provider === "string" ? input.provider : typeof input.harness === "string" ? input.harness : undefined,
+          model: typeof input.model === "string" ? input.model : typeof input.target === "string" ? input.target : undefined,
+          account: typeof input.account === "string" ? input.account : typeof input.account_name === "string" ? input.account_name : undefined,
+        });
+        return res.ok ? makeOk(res) : makeErr(res.detail);
       }
       case "sessions.list": {
         const ui = getWatchmanOperatorUI();
@@ -2166,6 +2189,7 @@ const COMPUTER_USE_INTENT_RE =
 export function isComputerUseRequest(raw: string): boolean {
   const norm = normalizeAccentText(raw).trim();
   if (!norm || norm.length > 260) return false;
+  if (isChatModelSwitchVoicePhrase(norm)) return true;
   if (parseWindowGeometryCommand(norm)) return true;
   if (matchInstantCommand(norm)) return true;
   if (
@@ -2344,6 +2368,32 @@ export async function tryFastIncuPlan(raw: string): Promise<FastIncuResult> {
     await stopIncuComputerUse().catch(() => false);
     resetIncuSession();
     return { matched: true, ok: true, reply: "Stopped computer use.", toolsUsed: ["incu.stop"] };
+  }
+
+  // 1a-0. Watchman Operator Chat Model & Account Switcher (Voice + Chat):
+  //   - Turn 1: "change to codex model" -> asks which Codex account (Option A / B / C) if 2+ accounts exist
+  //   - Turn 2: "xyz account" / "Option B" -> switches the chat input box model & account immediately!
+  const pendingModelChoice = resolvePendingChatModelAccountChoice(norm);
+  if (pendingModelChoice) {
+    return {
+      matched: true,
+      ok: pendingModelChoice.ok,
+      reply: pendingModelChoice.detail,
+      toolsUsed: ["watchman.operator.chat.switch_model"],
+    };
+  }
+  const modelSwitchCmd = parseChatModelSwitchVoiceCommand(norm);
+  if (modelSwitchCmd) {
+    const res = switchChatModelViaOperator({
+      model: modelSwitchCmd.target,
+      account: modelSwitchCmd.account,
+    });
+    return {
+      matched: true,
+      ok: res.ok,
+      reply: res.detail,
+      toolsUsed: ["watchman.operator.chat.switch_model"],
+    };
   }
 
   // 1a. Watchman App Operator instant voice/chat commands ("open Watchman settings", "open Memory Graph", "open Watchman notes", "open Hang Live", "open Whiteboard")

@@ -31,11 +31,32 @@ import {
 } from "../../notes/model/surgicalDocEdit";
 import { openInBrowserTab } from "../../browser/model/browserTabs";
 import { requestMemoryPage } from "../../memory/ui/MemoryView";
+import {
+  providerAccounts,
+  selectProviderAccount,
+  supportsProviderAccounts,
+  type ProviderAccount,
+} from "../../providers/model/providerAccounts";
+import {
+  findModel,
+  modelsFor,
+  preferredModelId,
+  type AgentModel,
+} from "../../sessions/model/models";
+import { HARNESS_TITLE, type HarnessId } from "../../sessions/model/session";
 import type { SettingsSectionId } from "../../settings/model/settings";
 
 export const WATCHMAN_SELECT_NOTE_EVENT = "watchman:select-note";
 export const WATCHMAN_OPEN_LIVE_EVENT = "watchman:open-live";
+export const WATCHMAN_CHAT_SWITCH_MODEL_EVENT = "watchman:chat-switch-model";
 export const INCU_OPERATOR_SESSION_ID = "__incu_operator__";
+
+export interface WatchmanChatSwitchModelEventDetail {
+  harness: HarnessId;
+  model: string;
+  accountId?: string;
+  accountLabel?: string;
+}
 
 export type WatchmanSurface =
   | "chat"
@@ -106,6 +127,8 @@ export interface WatchmanOperatorUI {
 
 export const WATCHMAN_OPERATOR_ACTIONS = [
   "models.list",
+  "chat.switch_model",
+  "chat.list_accounts",
   "sessions.list",
   "sessions.read",
   "sessions.send",
@@ -636,4 +659,340 @@ export async function restoreNoteRevisionViaOperator(params: {
     window.dispatchEvent(new Event(NOTES_CHANGED_EVENT));
   }
   return { ok: true, note: saved, restoredRevisionId: rev.id };
+}
+
+/* -------------------------------------------------------------------------- */
+/*  Watchman Operator: Chat Input Box Model & Account Switcher (Voice + Chat) */
+/* -------------------------------------------------------------------------- */
+
+const PENDING_SWITCH_TTL_MS = 120_000;
+const OPTION_LETTERS = ["A", "B", "C", "D", "E", "F", "G", "H"] as const;
+
+interface PendingChatModelSwitch {
+  harness: HarnessId;
+  model: string;
+  modelName: string;
+  accounts: ProviderAccount[];
+  createdAtMs: number;
+}
+
+let pendingChatModelSwitch: PendingChatModelSwitch | null = null;
+
+export function clearPendingChatModelAccountChoice(): void {
+  pendingChatModelSwitch = null;
+}
+
+export function hasPendingChatModelAccountChoice(nowMs = Date.now()): boolean {
+  if (!pendingChatModelSwitch) return false;
+  if (nowMs - pendingChatModelSwitch.createdAtMs > PENDING_SWITCH_TTL_MS) {
+    pendingChatModelSwitch = null;
+    return false;
+  }
+  return true;
+}
+
+const HARNESS_VOICE_ALIASES: ReadonlyArray<{ harness: HarnessId; pattern: RegExp }> = [
+  { harness: "codex", pattern: /\b(?:codex|openai|gpt|sol|astra|tera|luna)\b/i },
+  { harness: "claude", pattern: /\b(?:claude|anthropic|sonnet|opus|haiku)\b/i },
+  { harness: "antigravity", pattern: /\b(?:antigravity|anti\s*gravity|agy|gemini|neon|hydrogen|carbon)\b/i },
+  { harness: "copilot", pattern: /\b(?:copilot|github\s+copilot)\b/i },
+  { harness: "local", pattern: /\b(?:local|incord\s+mini|offline\s+model)\b/i },
+];
+
+function resolveChatModelTarget(rawQuery: string): {
+  harness: HarnessId;
+  model: string;
+  modelName: string;
+} | null {
+  const clean = rawQuery.trim().toLowerCase();
+  if (!clean) return null;
+
+  let matchedHarness: HarnessId | null = null;
+  for (const entry of HARNESS_VOICE_ALIASES) {
+    if (entry.pattern.test(clean)) {
+      matchedHarness = entry.harness;
+      break;
+    }
+  }
+
+  const searchHarnesses: HarnessId[] = matchedHarness
+    ? [matchedHarness]
+    : ["codex", "claude", "antigravity", "copilot", "local"];
+
+  const tokens = clean
+    .replace(/\b(?:model|cli|provider|chat|switch|change|to|the|use)\b/gi, " ")
+    .replace(/[^a-z0-9.\s-]+/g, " ")
+    .split(/\s+/)
+    .filter((t) => t.length >= 2);
+
+  let specificHit: AgentModel | null = null;
+  for (const h of searchHarnesses) {
+    const list = modelsFor(h);
+    if (tokens.length > 0) {
+      specificHit =
+        list.find((m) => {
+          const hay = `${m.id} ${m.name} ${m.nativeId ?? ""}`.toLowerCase();
+          return tokens.every((tok) => hay.includes(tok));
+        }) ??
+        list.find((m) => {
+          const hay = `${m.id} ${m.name} ${m.nativeId ?? ""}`.toLowerCase();
+          return tokens.some((tok) => tok !== h && hay.includes(tok));
+        }) ??
+        null;
+      if (specificHit) {
+        matchedHarness = h;
+        break;
+      }
+    }
+  }
+
+  if (!matchedHarness) return null;
+  const chosenModelId = specificHit?.id || preferredModelId(matchedHarness) || modelsFor(matchedHarness)[0]?.id || "";
+  const chosenMeta = specificHit ?? (chosenModelId ? findModel(chosenModelId) : undefined);
+  const modelName = chosenMeta?.name ?? (chosenModelId || HARNESS_TITLE[matchedHarness] || matchedHarness);
+  return {
+    harness: matchedHarness,
+    model: chosenModelId,
+    modelName,
+  };
+}
+
+function matchAccountFromList(accounts: readonly ProviderAccount[], rawQuery: string): ProviderAccount | null {
+  const q = rawQuery
+    .trim()
+    .toLowerCase()
+    .replace(/^(?:use|pick|choose|select|switch\s+to|with|on|from)\s+/i, "")
+    .replace(/\s+account[.!?]*$/i, "")
+    .replace(/[.!?]+$/g, "")
+    .trim();
+  if (!q) return null;
+
+  const optMatch = /^(?:option\s+)?([a-h]|[1-8])$/i.exec(q);
+  if (optMatch?.[1]) {
+    const tok = optMatch[1].toLowerCase();
+    const idx = tok >= "1" && tok <= "8" ? Number(tok) - 1 : tok.charCodeAt(0) - "a".charCodeAt(0);
+    if (idx >= 0 && idx < accounts.length) return accounts[idx]!;
+  }
+
+  if (q === "default" || q === "default account" || q === "main" || q === "primary") {
+    return accounts.find((a) => a.isDefault) ?? accounts[0] ?? null;
+  }
+
+  return (
+    accounts.find((a) => a.label.toLowerCase() === q || a.id.toLowerCase() === q) ??
+    accounts.find((a) => a.label.toLowerCase().includes(q) || q.includes(a.label.toLowerCase())) ??
+    null
+  );
+}
+
+function applyChatModelSwitch(
+  harness: HarnessId,
+  model: string,
+  account?: ProviderAccount | null,
+): void {
+  if (account && supportsProviderAccounts(harness)) {
+    selectProviderAccount(harness, undefined, account.id);
+  }
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(
+      new CustomEvent<WatchmanChatSwitchModelEventDetail>(WATCHMAN_CHAT_SWITCH_MODEL_EVENT, {
+        detail: {
+          harness,
+          model,
+          accountId: account?.id,
+          accountLabel: account?.label,
+        },
+      }),
+    );
+  }
+}
+
+export interface SwitchChatModelOperatorResult {
+  ok: boolean;
+  needsAccountChoice?: boolean;
+  harness?: HarnessId;
+  model?: string;
+  modelName?: string;
+  accountId?: string;
+  accountLabel?: string;
+  accounts?: Array<{ option: string; id: string; label: string; isDefault?: boolean }>;
+  detail: string;
+}
+
+export function listChatProviderAccountsViaOperator(providerQuery: string): {
+  ok: boolean;
+  harness?: HarnessId;
+  accounts: Array<{ option: string; id: string; label: string; isDefault?: boolean }>;
+  detail: string;
+} {
+  const resolved = resolveChatModelTarget(providerQuery);
+  if (!resolved) {
+    return {
+      ok: false,
+      accounts: [],
+      detail: `Could not recognize provider "${providerQuery}". Try Codex, Claude, Antigravity (Gemini), Copilot, or Local.`,
+    };
+  }
+  const list = supportsProviderAccounts(resolved.harness) ? providerAccounts(resolved.harness) : [];
+  const formatted = list.map((a, idx) => ({
+    option: OPTION_LETTERS[idx] ?? String(idx + 1),
+    id: a.id,
+    label: a.label,
+    isDefault: a.isDefault,
+  }));
+  const title = HARNESS_TITLE[resolved.harness] ?? resolved.harness;
+  return {
+    ok: true,
+    harness: resolved.harness,
+    accounts: formatted,
+    detail:
+      formatted.length > 0
+        ? `${title} accounts: ${formatted.map((a) => `Option ${a.option}: ${a.label}`).join(", ")}.`
+        : `${title} does not use separate account profiles.`,
+  };
+}
+
+export function switchChatModelViaOperator(params: {
+  provider?: string;
+  model?: string;
+  account?: string;
+}): SwitchChatModelOperatorResult {
+  const query = [params.provider, params.model].filter(Boolean).join(" ").trim();
+  const resolved = resolveChatModelTarget(query);
+  if (!resolved) {
+    return {
+      ok: false,
+      detail: `Could not recognize model or provider "${query}". Try Codex, Claude, Gemini / Antigravity, Copilot, or Local.`,
+    };
+  }
+
+  const title = HARNESS_TITLE[resolved.harness] ?? resolved.harness;
+  const accounts = supportsProviderAccounts(resolved.harness) ? providerAccounts(resolved.harness) : [];
+  const accountQuery = params.account?.trim() ?? "";
+
+  if (accounts.length > 1 && !accountQuery) {
+    pendingChatModelSwitch = {
+      harness: resolved.harness,
+      model: resolved.model,
+      modelName: resolved.modelName,
+      accounts,
+      createdAtMs: Date.now(),
+    };
+    const formatted = accounts.map((a, idx) => ({
+      option: OPTION_LETTERS[idx] ?? String(idx + 1),
+      id: a.id,
+      label: a.label,
+      isDefault: a.isDefault,
+    }));
+    const listText = formatted.map((a) => `Option ${a.option}: ${a.label}`).join(", ");
+    return {
+      ok: true,
+      needsAccountChoice: true,
+      harness: resolved.harness,
+      model: resolved.model,
+      modelName: resolved.modelName,
+      accounts: formatted,
+      detail: `Which ${title} account do you want to use? ${listText}. Say the account name or Option A/B.`,
+    };
+  }
+
+  let chosenAccount: ProviderAccount | null = null;
+  if (accounts.length > 0) {
+    if (accountQuery) {
+      chosenAccount = matchAccountFromList(accounts, accountQuery);
+      if (!chosenAccount) {
+        pendingChatModelSwitch = {
+          harness: resolved.harness,
+          model: resolved.model,
+          modelName: resolved.modelName,
+          accounts,
+          createdAtMs: Date.now(),
+        };
+        const formatted = accounts.map((a, idx) => ({
+          option: OPTION_LETTERS[idx] ?? String(idx + 1),
+          id: a.id,
+          label: a.label,
+          isDefault: a.isDefault,
+        }));
+        const listText = formatted.map((a) => `Option ${a.option}: ${a.label}`).join(", ");
+        return {
+          ok: false,
+          needsAccountChoice: true,
+          harness: resolved.harness,
+          model: resolved.model,
+          modelName: resolved.modelName,
+          accounts: formatted,
+          detail: `I couldn't find a ${title} account named "${accountQuery}". Available accounts: ${listText}.`,
+        };
+      }
+    } else {
+      chosenAccount = accounts[0]!;
+    }
+  }
+
+  pendingChatModelSwitch = null;
+  applyChatModelSwitch(resolved.harness, resolved.model, chosenAccount);
+  return {
+    ok: true,
+    needsAccountChoice: false,
+    harness: resolved.harness,
+    model: resolved.model,
+    modelName: resolved.modelName,
+    accountId: chosenAccount?.id,
+    accountLabel: chosenAccount?.label,
+    detail: chosenAccount
+      ? `Switched chat to ${title} (${resolved.modelName}) using ${chosenAccount.label}.`
+      : `Switched chat to ${title} (${resolved.modelName}).`,
+  };
+}
+
+export function resolvePendingChatModelAccountChoice(
+  utterance: string,
+): SwitchChatModelOperatorResult | null {
+  if (!hasPendingChatModelAccountChoice() || !pendingChatModelSwitch) return null;
+  const pending = pendingChatModelSwitch;
+  if (/^(?:cancel|never\s*mind|stop)[.!?]*$/i.test(utterance.trim())) {
+    pendingChatModelSwitch = null;
+    return { ok: true, detail: "Cancelled model switch." };
+  }
+  const matched = matchAccountFromList(pending.accounts, utterance);
+  if (!matched) return null;
+  pendingChatModelSwitch = null;
+  applyChatModelSwitch(pending.harness, pending.model, matched);
+  const title = HARNESS_TITLE[pending.harness] ?? pending.harness;
+  return {
+    ok: true,
+    needsAccountChoice: false,
+    harness: pending.harness,
+    model: pending.model,
+    modelName: pending.modelName,
+    accountId: matched.id,
+    accountLabel: matched.label,
+    detail: `Switched chat to ${title} (${pending.modelName}) using ${matched.label}.`,
+  };
+}
+
+const SWITCH_MODEL_VOICE_RE =
+  /^(?:(?:hey|hi|ok|okay)\s+(?:uma|ooma|watchman)\s*,?\s*)?(?:can\s+you\s+|please\s+)?(?:change|switch|set|use|move)\s+(?:the\s+|my\s+)?(?:(?:chat\s+)?model\s+(?:to\s+)?|to\s+(?:the\s+)?)(.+?)(?:\s+(?:with|using|on|from)\s+(.+?)\s*(?:account)?)?[.!?]*$/i;
+
+export function parseChatModelSwitchVoiceCommand(
+  utterance: string,
+): { target: string; account?: string } | null {
+  const m = SWITCH_MODEL_VOICE_RE.exec(utterance.trim());
+  if (!m?.[1]) return null;
+  const rawTarget = m[1].trim();
+  const rawAccount = m[2]?.trim();
+  if (!resolveChatModelTarget(rawTarget)) return null;
+  return {
+    target: rawTarget,
+    ...(rawAccount ? { account: rawAccount } : {}),
+  };
+}
+
+export function isChatModelSwitchVoicePhrase(utterance: string): boolean {
+  if (parseChatModelSwitchVoiceCommand(utterance) !== null) return true;
+  if (hasPendingChatModelAccountChoice() && pendingChatModelSwitch) {
+    return matchAccountFromList(pendingChatModelSwitch.accounts, utterance) !== null;
+  }
+  return false;
 }
