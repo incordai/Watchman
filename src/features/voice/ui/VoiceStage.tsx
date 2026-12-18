@@ -29,6 +29,10 @@ export function VoiceStage({
   status,
   muted,
   speaking,
+  userSpeaking = false,
+  asking = false,
+  startled = false,
+  longIdle = false,
   dancing = false,
   level,
   colours,
@@ -54,6 +58,14 @@ export function VoiceStage({
   status: string;
   muted: boolean;
   speaking: boolean;
+  /** True while the user is actively speaking or dictating. */
+  userSpeaking?: boolean;
+  /** True when Uma is asking the user a question or awaiting confirmation. */
+  asking?: boolean;
+  /** True on sudden interrupt / error / surprise wake. */
+  startled?: boolean;
+  /** True when idle for a long time or asleep. */
+  longIdle?: boolean;
   /** Dance entertainment mode: character dances with bundled music. */
   dancing?: boolean;
   /** The reply's voice level, 0..1, read every frame: the character's mouth. */
@@ -114,6 +126,10 @@ export function VoiceStage({
                     state={state}
                     speaking={speaking}
                     muted={muted}
+                    userSpeaking={userSpeaking}
+                    asking={asking}
+                    startled={startled}
+                    longIdle={longIdle}
                     level={level}
                     compact={size.blob < 120}
                     width={size.blob}

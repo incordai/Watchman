@@ -34,6 +34,7 @@ import {
   spokenClipAllowed,
 } from "../model/workGestures";
 import { activeVoiceSurface } from "../model/voiceSurface";
+import { BLOB_CURIOUS_HOLD_MS, isAskingQuestionText } from "./blob/ExpressiveBlobAvatar";
 
 /**
  * A mouse press on a voice button leaves focus where it was (the chat box), as
@@ -153,6 +154,7 @@ function useVoiceSpeechAndGestures(busy: boolean) {
   const [speaking, setSpeaking] = useState(isSpeaking);
   const [preparing, setPreparing] = useState(false);
   const [interrupted, setInterrupted] = useState(false);
+  const [asking, setAsking] = useState(false);
   useEffect(() => subscribeSpeaking(setSpeaking), []);
   useEffect(() => subscribePreparing(setPreparing), []);
 
@@ -161,11 +163,21 @@ function useVoiceSpeechAndGestures(busy: boolean) {
   const speechStateRef = useRef({ speaking, busy, preparing });
   speechStateRef.current = { speaking, busy, preparing };
   const pendingPauseClip = useRef<string | null>(null);
+  const askingTimerRef = useRef<number | null>(null);
 
   useEffect(() => saidLine.shown(said?.id), [said?.id, saidLine]);
   useEffect(
     () =>
       subscribeSpokenReply((text, clip) => {
+        if (askingTimerRef.current !== null) {
+          window.clearTimeout(askingTimerRef.current);
+          askingTimerRef.current = null;
+        }
+        if (isAskingQuestionText(text)) {
+          setAsking(true);
+        } else {
+          setAsking(false);
+        }
         const codeMode = activeVoiceSurface()?.startsWith("station") ?? false;
         if (spokenClipAllowed(clip, speechStateRef.current.busy, codeMode)) {
           saidLine.push(text, clip);
@@ -173,6 +185,29 @@ function useVoiceSpeechAndGestures(busy: boolean) {
       }),
     [saidLine],
   );
+  // Once Uma finishes speaking a question, hold Curious while awaiting the user's answer
+  // (or clear immediately when a new busy turn starts).
+  useEffect(() => {
+    if (busy) {
+      setAsking(false);
+      if (askingTimerRef.current !== null) {
+        window.clearTimeout(askingTimerRef.current);
+        askingTimerRef.current = null;
+      }
+      return;
+    }
+    if (!asking || speaking) return;
+    askingTimerRef.current = window.setTimeout(() => {
+      askingTimerRef.current = null;
+      setAsking(false);
+    }, BLOB_CURIOUS_HOLD_MS);
+    return () => {
+      if (askingTimerRef.current !== null) {
+        window.clearTimeout(askingTimerRef.current);
+        askingTimerRef.current = null;
+      }
+    };
+  }, [asking, speaking, busy]);
   useEffect(() => {
     const gestureFor = createWorkGestures();
     return subscribeWorkMoments((moment) => {
@@ -204,7 +239,7 @@ function useVoiceSpeechAndGestures(busy: boolean) {
     return () => window.clearTimeout(timer);
   }, [interrupted]);
 
-  return { speaking, preparing, interrupted, setInterrupted, said, saidLine };
+  return { speaking, preparing, interrupted, setInterrupted, asking, said, saidLine };
 }
 
 function useBlobSwellAndWalk(
@@ -469,19 +504,35 @@ export function VoiceMode(props: VoiceModeProps) {
     dancing = false, asleep = false, onSleep, onWake,
   } = props;
   const [minimised, setMinimised] = useState(false);
-  const { speaking, preparing, interrupted, setInterrupted, said, saidLine } = useVoiceSpeechAndGestures(busy);
+  const { speaking, preparing, interrupted, setInterrupted, asking, said, saidLine } = useVoiceSpeechAndGestures(busy);
   const { swell, figureSize, live, gone } = useBlobSwellAndWalk(speaking, muted, micLevel, asleep, saidLine);
   useVoiceCompanion(busy, speaking, preparing, asleep, onSleep);
 
   const view = voiceModeView({ muted, stopped, chat, dancing, dictation, busy, preparing, speaking, interrupted, error });
+  const blobAsking = asking || agentWaitsOnOwner();
+  const blobUserSpeaking = dictation === "transcribing";
+  const blobStartled = interrupted || Boolean(error);
+  const blobLevel = () => (live.current.speaking ? speechLevel() : live.current.muted ? 0 : live.current.micLevel());
   const interrupt = () => {
     if (!isSpeaking()) return;
     stopSpeaking();
     setInterrupted(true);
   };
   useVoiceOnBar(
-    { state: view.state, status: view.status, muted, stopped, asleep: gone, speaking, said },
-    () => (live.current.speaking ? speechLevel() : live.current.muted ? 0 : live.current.micLevel()),
+    {
+      state: view.state,
+      status: view.status,
+      muted,
+      stopped,
+      asleep: gone,
+      speaking,
+      userSpeaking: blobUserSpeaking,
+      asking: blobAsking,
+      startled: blobStartled,
+      longIdle: asleep,
+      said,
+    },
+    blobLevel,
     { "toggle-mic": onToggleMic, end: onEnd, interrupt },
   );
   const phone = isPhoneMode();
@@ -550,8 +601,12 @@ export function VoiceMode(props: VoiceModeProps) {
               status={view.status}
               muted={muted}
               speaking={speaking}
+              userSpeaking={blobUserSpeaking}
+              asking={blobAsking}
+              startled={blobStartled}
+              longIdle={asleep}
               dancing={dancing}
-              level={speechLevel}
+              level={blobLevel}
               colours={voiceColours(view.state, muted)}
               swell={swell}
               onFigureClick={interrupt}

@@ -35,6 +35,16 @@ export interface ExpressiveBlobAvatarProps {
   speaking?: boolean;
   /** True while the mic is muted / silent idle. */
   muted?: boolean;
+  /** True while the user is actively speaking or transcribing speech. */
+  userSpeaking?: boolean;
+  /** True when Uma is asking the user a question / waiting for confirmation or choice. */
+  asking?: boolean;
+  /** True when processing/thinking has exceeded expected time (triggers Angry). */
+  slow?: boolean;
+  /** True when idle for a long time or asleep (triggers Deflated). */
+  longIdle?: boolean;
+  /** True on sudden interrupt / error / surprise wake (triggers Startled). */
+  startled?: boolean;
   /** Live 0..1 audio amplitude getter (sampled every frame for voice reactivity). */
   level?: () => number;
   /** Optional explicit emotion override (overrides automatic WorkState mapping). */
@@ -51,6 +61,31 @@ export interface ExpressiveBlobAvatarProps {
   className?: string;
 }
 
+/** Processing longer than this without replying makes the blob impatient/angry. */
+export const BLOB_SLOW_WORK_MS = 10_000;
+/** Staying completely idle for this long makes the blob deflated. */
+export const BLOB_LONG_IDLE_MS = 90_000;
+/** Normal idle alternates gently between Warm and Calm on this cadence. */
+export const BLOB_IDLE_WARM_CYCLE_MS = 18_000;
+/** How long Uma stays Curious after asking a question while awaiting the user's answer. */
+export const BLOB_CURIOUS_HOLD_MS = 12_000;
+/** Brief startled jolt duration when woken abruptly from deflated or on loud spike. */
+export const BLOB_STARTLED_JOLT_MS = 900;
+/** Mic energy threshold to treat live audio as the user actively speaking. */
+export const BLOB_USER_VOICE_THRESHOLD = 0.055;
+/** Smooth tail keeping Listening active briefly between spoken words. */
+export const BLOB_USER_VOICE_HOLD_MS = 900;
+
+/** True when a spoken prompt or reply is asking the user a question or choice. */
+export function isAskingQuestionText(text: string | null | undefined): boolean {
+  const clean = (text ?? "").trim();
+  if (!clean) return false;
+  if (clean.includes("?")) return true;
+  return /\b(?:should\s+i|do\s+you\s+want|would\s+you\s+like|which\s+(?:one|account|option|model)|option\s+a\b|say\s+yes\s+or\s+no|send\s+that,?\s+or\s+clear\s+it)\b/i.test(
+    clean,
+  );
+}
+
 function clamp(x: number, a: number, b: number): number {
   return Math.max(a, Math.min(b, x));
 }
@@ -60,51 +95,59 @@ function smoothstepJS(e0: number, e1: number, x: number): number {
   return t * t * (3 - 2 * t);
 }
 
-/** Maps Watchman's voice/work state into an expressive emotion + Half-Human(0)↔Blob(1) morph. */
-export function resolveExpressiveMood(opts: {
+export interface ExpressiveMoodInputs {
   state: WorkState;
   speaking: boolean;
   muted: boolean;
+  userSpeaking?: boolean;
+  asking?: boolean;
+  slow?: boolean;
+  longIdle?: boolean;
+  startled?: boolean;
+  idleWarm?: boolean;
   emotion?: ExpressiveEmotionId;
   morph?: number;
-}): { emotionId: ExpressiveEmotionId; morphTarget: number } {
-  let emotionId: ExpressiveEmotionId = "calm";
-  let morphTarget = 0.0;
+}
 
-  if (opts.speaking) {
+/**
+ * Maps Watchman's live conversation/work state into ALL 8 built-in sculpted emotions:
+ *   - Calm & Warm  → idle (breathing gently between Warm and Calm; Warm while speaking normally)
+ *   - Listening    → when the user is speaking / dictating
+ *   - Curious      → when Uma asks a question or waits for user confirmation/choice
+ *   - Startled     → sudden interrupt, error/blocked, or abrupt wake from deflated
+ *   - Delighted    → when Uma starts looking up / processing info (thinking/writing/running/done)
+ *   - Angry        → when processing is slow / taking longer than expected
+ *   - Deflated     → when idle for a long time (or asleep)
+ *
+ * Defaults to `morphTarget = 0.0` (expressive Half-Human face with eyes, brows, tilt, spikes,
+ * and deflated chin sag) so all 8 built-in emotions are clearly visible unless the caller passes
+ * an explicit `morph` override (such as Air Menu's floating orb).
+ */
+export function resolveExpressiveMood(
+  opts: ExpressiveMoodInputs,
+): { emotionId: ExpressiveEmotionId; morphTarget: number } {
+  let emotionId: ExpressiveEmotionId = opts.idleWarm ? "warm" : "calm";
+  const morphTarget = 0.0;
+
+  const isWorking =
+    opts.state === "thinking" || opts.state === "writing" || opts.state === "running";
+
+  if (opts.startled || opts.state === "blocked") {
+    emotionId = "startled";
+  } else if (opts.slow && isWorking && !opts.speaking) {
+    emotionId = "angry";
+  } else if (opts.userSpeaking && !opts.muted && !opts.speaking) {
+    emotionId = "listening";
+  } else if (opts.asking) {
+    emotionId = "curious";
+  } else if (opts.speaking) {
     emotionId = opts.state === "done" ? "delighted" : "warm";
-    morphTarget = 1.0;
-  } else if (opts.muted) {
-    emotionId = "calm";
-    morphTarget = 0.0;
+  } else if (isWorking || opts.state === "done") {
+    emotionId = "delighted";
+  } else if (opts.longIdle) {
+    emotionId = "deflated";
   } else {
-    switch (opts.state) {
-      case "idle":
-        // Idle & silent → calm Half-Human resting until activated
-        emotionId = "calm";
-        morphTarget = 0.0;
-        break;
-      case "thinking":
-        emotionId = "curious";
-        morphTarget = 1.0;
-        break;
-      case "writing":
-        emotionId = "curious";
-        morphTarget = 1.0;
-        break;
-      case "running":
-        emotionId = "listening";
-        morphTarget = 1.0;
-        break;
-      case "blocked":
-        emotionId = "startled";
-        morphTarget = 1.0;
-        break;
-      case "done":
-        emotionId = "delighted";
-        morphTarget = 1.0;
-        break;
-    }
+    emotionId = opts.idleWarm ? "warm" : "calm";
   }
 
   return {
@@ -121,6 +164,11 @@ export function ExpressiveBlobAvatar({
   state = "idle",
   speaking = false,
   muted = false,
+  userSpeaking = false,
+  asking = false,
+  slow = false,
+  longIdle = false,
+  startled = false,
   level,
   emotion,
   morph,
@@ -136,15 +184,31 @@ export function ExpressiveBlobAvatar({
     state,
     speaking,
     muted,
+    userSpeaking,
+    asking,
+    slow,
+    longIdle,
+    startled,
     level,
     emotion,
     morph,
     lookAt,
     jolt: 0,
-    prevEmotion: emotion ?? "calm",
+    prevEmotion: emotion ?? ("calm" as ExpressiveEmotionId),
   });
 
-  const resolved = resolveExpressiveMood({ state, speaking, muted, emotion, morph });
+  const resolved = resolveExpressiveMood({
+    state,
+    speaking,
+    muted,
+    userSpeaking,
+    asking,
+    slow,
+    longIdle,
+    startled,
+    emotion,
+    morph,
+  });
   if (resolved.emotionId === "startled" && liveRef.current.prevEmotion !== "startled") {
     liveRef.current.jolt = 1.0;
   }
@@ -152,6 +216,11 @@ export function ExpressiveBlobAvatar({
   liveRef.current.state = state;
   liveRef.current.speaking = speaking;
   liveRef.current.muted = muted;
+  liveRef.current.userSpeaking = userSpeaking;
+  liveRef.current.asking = asking;
+  liveRef.current.slow = slow;
+  liveRef.current.longIdle = longIdle;
+  liveRef.current.startled = startled;
   liveRef.current.level = level;
   liveRef.current.emotion = emotion;
   liveRef.current.morph = morph;
@@ -370,6 +439,12 @@ export function ExpressiveBlobAvatar({
     let orbSpinAngle = 0;
     let smoothAudio = 0;
     let rafId = 0;
+    let workStartedAt = 0;
+    let lastActivityAt = performance.now();
+    let userVoiceHoldUntil = 0;
+    let startledUntil = 0;
+    let lastRenderedEmotion: ExpressiveEmotionId = initMood.emotionId;
+    if (container) container.dataset.emotion = lastRenderedEmotion;
 
     const animate = () => {
       rafId = requestAnimationFrame(animate);
@@ -377,12 +452,61 @@ export function ExpressiveBlobAvatar({
 
       const dt = Math.min(clock.getDelta(), 0.05);
       const elapsed = clock.elapsedTime;
+      const nowMs = performance.now();
       const cur = liveRef.current;
-      const mood = resolveExpressiveMood(cur);
-      const preset = findPreset(mood.emotionId);
 
       const rawAudio = cur.level ? clamp(cur.level(), 0, 1) : 0;
       smoothAudio = damp(smoothAudio, rawAudio, 12, dt);
+
+      const isWorking =
+        cur.state === "thinking" || cur.state === "writing" || cur.state === "running";
+      if (isWorking && !cur.speaking) {
+        if (workStartedAt === 0) workStartedAt = nowMs;
+      } else {
+        workStartedAt = 0;
+      }
+      const autoSlow = workStartedAt > 0 && nowMs - workStartedAt >= BLOB_SLOW_WORK_MS;
+
+      const hearingUser = !cur.speaking && !cur.muted && rawAudio >= BLOB_USER_VOICE_THRESHOLD;
+      if (hearingUser) {
+        // Sudden voice waking a deflated blob triggers a brief startled jolt first!
+        if (lastRenderedEmotion === "deflated" && rawAudio >= 0.12) {
+          startledUntil = nowMs + BLOB_STARTLED_JOLT_MS;
+        }
+        userVoiceHoldUntil = nowMs + BLOB_USER_VOICE_HOLD_MS;
+      }
+      const activeUserSpeaking = cur.userSpeaking || nowMs < userVoiceHoldUntil;
+
+      if (cur.speaking || activeUserSpeaking || isWorking || cur.asking || cur.startled || cur.state === "blocked") {
+        lastActivityAt = nowMs;
+      }
+      const idleElapsedMs = Math.max(0, nowMs - lastActivityAt);
+      const autoLongIdle = cur.longIdle || idleElapsedMs >= BLOB_LONG_IDLE_MS;
+      const idleWarm =
+        !autoLongIdle && Math.floor(idleElapsedMs / BLOB_IDLE_WARM_CYCLE_MS) % 2 === 0;
+      const activeStartled = cur.startled || nowMs < startledUntil;
+
+      const mood = resolveExpressiveMood({
+        state: cur.state,
+        speaking: cur.speaking,
+        muted: cur.muted,
+        userSpeaking: activeUserSpeaking,
+        asking: cur.asking,
+        slow: cur.slow || autoSlow,
+        longIdle: autoLongIdle,
+        startled: activeStartled,
+        idleWarm,
+        emotion: cur.emotion,
+        morph: cur.morph,
+      });
+      if (mood.emotionId === "startled" && lastRenderedEmotion !== "startled") {
+        cur.jolt = 1.0;
+      }
+      if (mood.emotionId !== lastRenderedEmotion) {
+        lastRenderedEmotion = mood.emotionId;
+        if (container) container.dataset.emotion = lastRenderedEmotion;
+      }
+      const preset = findPreset(mood.emotionId);
 
       headUniforms.uTime.value = elapsed;
       headUniforms.uFlowTime.value += dt * (0.78 + smoothAudio * 1.15);
@@ -448,9 +572,11 @@ export function ExpressiveBlobAvatar({
       const py = cur.lookAt ? clamp(cur.lookAt.y, -1, 1) : pointer.y;
 
       const hRot = headUniforms.uHeadRot.value;
-      hRot.x = damp(hRot.x, -py * 0.26 + preset.headPitch - cur.jolt * 0.14, 6.0, dt);
+      const angryTremor = preset.id === "angry" ? Math.sin(elapsed * 22) * 0.018 : 0;
+      const deflatedSway = preset.id === "deflated" ? Math.sin(elapsed * 0.75) * 0.025 : 0;
+      hRot.x = damp(hRot.x, -py * 0.26 + preset.headPitch - cur.jolt * 0.14 + deflatedSway, 6.0, dt);
       hRot.y = damp(hRot.y, px * 0.44 + Math.sin(elapsed * 0.65) * 0.025, 6.0, dt);
-      hRot.z = damp(hRot.z, preset.headTilt - px * 0.05, 5.5, dt);
+      hRot.z = damp(hRot.z, preset.headTilt - px * 0.05 + angryTremor, 5.5, dt);
 
       orbSpinAngle += dt * (morph > 0.4 ? 1.15 + smoothAudio * 0.8 : 0.25);
       const oRot = headUniforms.uOrbRot.value;
@@ -498,12 +624,12 @@ export function ExpressiveBlobAvatar({
       let lookX = px * 0.085;
       let lookY = py * 0.065;
 
-      if (preset.eyeAnim === "warm" || cur.speaking) {
+      if (preset.eyeAnim === "warm" || (cur.speaking && preset.eyeAnim !== "curious" && preset.eyeAnim !== "delighted")) {
         const cozy = 0.5 + 0.5 * Math.sin(elapsed * 2.4);
         lSmile += cozy * 0.1 + smoothAudio * 0.14;
         rSmile += cozy * 0.1 + smoothAudio * 0.14;
       } else if (preset.eyeAnim === "listening") {
-        const attentive = Math.sin(elapsed * 2.2) * 0.008;
+        const attentive = Math.sin(elapsed * 2.2) * 0.008 + smoothAudio * 0.022;
         lRy += attentive;
         rRy += attentive;
         lookX += Math.sin(elapsed * 0.9) * 0.02;
@@ -512,6 +638,27 @@ export function ExpressiveBlobAvatar({
         lRy += quiz * 0.012;
         rRy -= quiz * 0.008;
         rYOff += Math.sin(elapsed * 1.6) * 0.01;
+      } else if (preset.eyeAnim === "startled") {
+        const shiver = Math.sin(elapsed * 26) * 0.008;
+        lRx += shiver;
+        rRx += shiver;
+        lRy += 0.012 + Math.abs(shiver);
+        rRy += 0.012 + Math.abs(shiver);
+        lookX += Math.sin(elapsed * 11) * 0.025;
+        lookY += 0.018;
+      } else if (preset.eyeAnim === "angry") {
+        const glare = 0.5 + 0.5 * Math.sin(elapsed * 6.5);
+        lBrow += glare * 0.1;
+        rBrow += glare * 0.1;
+        lTilt += glare * 0.05;
+        rTilt -= glare * 0.05;
+      } else if (preset.eyeAnim === "deflated") {
+        const sigh = 0.5 + 0.5 * Math.sin(elapsed * 0.9);
+        lRy -= sigh * 0.018;
+        rRy -= sigh * 0.018;
+        lBrow += sigh * 0.06;
+        rBrow += sigh * 0.06;
+        lookY -= 0.038;
       } else if (preset.eyeAnim === "delighted") {
         const joy = 0.5 + 0.5 * Math.sin(elapsed * 3.4);
         lSmile += joy * 0.12;

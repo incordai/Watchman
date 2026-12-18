@@ -48,6 +48,14 @@ export type BarVoice = {
   asleep?: boolean;
   /** A reply is being spoken: a tap on the blob interrupts it. */
   speaking: boolean;
+  /** True while the user is speaking / transcribing. */
+  userSpeaking?: boolean;
+  /** True when Uma is asking a question or awaiting confirmation. */
+  asking?: boolean;
+  /** True on interrupt / error / surprise wake. */
+  startled?: boolean;
+  /** True when idle for a long time. */
+  longIdle?: boolean;
   /** The reply last spoken, by id: the character on the bar gestures by its words too (voice/model/gestures.ts). */
   said?: Said | null;
 };

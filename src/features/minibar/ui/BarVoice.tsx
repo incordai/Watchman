@@ -170,6 +170,10 @@ export function BarVoiceBlob({ voice }: { voice: BarVoiceState }) {
         status={voice.status}
         muted={voice.muted}
         speaking={voice.speaking}
+        userSpeaking={voice.userSpeaking}
+        asking={voice.asking}
+        startled={voice.startled}
+        longIdle={voice.longIdle}
         level={() => level.current}
         colours={colours}
         swell={swell}
