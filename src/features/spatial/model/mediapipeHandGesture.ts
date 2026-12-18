@@ -417,13 +417,21 @@ export const SPATIAL_GESTURE_GUIDE: readonly SpatialGestureGuideItem[] = [
     voiceEquivalent: "“Open items” / “Show menu”",
   },
   {
+    id: "Two_Fingers",
+    emoji: "✌️",
+    label: "Peace Sign / Two Fingers (Smart Close)",
+    standbyAction: "—",
+    menuAction:
+      "Hold ~0.85 s (away from icons): 0 apps open → close Air Menu · 1 app → close it · 2+ apps → blink windows so Head Shake No / Nod Yes picks which to close (never collides with pointing or pinching!)",
+    voiceEquivalent: "“Close” / “Close app” / “Close <app>” / “Close menu”",
+  },
+  {
     id: "Closed_Fist",
     emoji: "✊",
-    label: "Closed Lotus (Closed Hand)",
+    label: "Closed Fist (Minimize Full App)",
     standbyAction: "Hold ~0.7 s while full Watchman app is open to minimize onto the floating bar",
-    menuAction:
-      "0 apps open → close Air Menu · 1 app open → close that app · 2+ apps open → blink windows so Head Shake No / Nod Yes picks which to close",
-    voiceEquivalent: "“Close” / “Close app” / “Close <app>” / “Close menu”",
+    menuAction: "Does nothing inside Air Menu (so reaching or pointing toward the camera can NEVER accidentally close the menu)",
+    voiceEquivalent: "“Minimize Watchman” / “Go to bar”",
   },
   {
     id: "Pointing",
@@ -626,7 +634,14 @@ export function classifyHandGesture(
     return "Pointing";
   }
   if (indexUp && middleUp && !ringUp && !pinkyUp) {
-    return "Two_Fingers";
+    // Require BOTH index & middle fingertips to stand clearly ABOVE their PIP knuckles in a V/peace sign
+    // (geometrically impossible when reaching, pointing 1 finger, or pinching!)
+    const indexStanding = lm[8]!.y < lm[6]!.y - 0.015;
+    const middleStanding = lm[12]!.y < lm[10]!.y - 0.015;
+    if (indexStanding && middleStanding) {
+      return "Two_Fingers";
+    }
+    return "Pointing";
   }
   if (indexUp && middleUp && ringUp && !pinkyUp) {
     return "Three_Fingers";

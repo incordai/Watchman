@@ -366,9 +366,8 @@ function SpatialGestureHudActive({
     customizeOpen,
   };
 
-  // Deliberate 1.05 s hold for Closed_Fist / Thumb_Down inside Air Menu so reaching/pinching
-  // never accidentally fires smart_close!
-  const sessionRef = useRef(new SpatialHandSession(650, 1800, 1_050));
+  // Deliberate 850 ms hold for Peace Sign (✌️ Close) / Thumb Down (👎 Minimize) inside Air Menu
+  const sessionRef = useRef(new SpatialHandSession(850, 2_000, 550));
   const headDetectorRef = useRef(new HeadNodShakeDetector());
   const lastActionTriggeredAtRef = useRef(0);
   const lastHoverOrPinchAtRef = useRef(0);
@@ -820,17 +819,21 @@ function SpatialGestureHudActive({
       if (performance.now() - lastActionTriggeredAtRef.current < 1_800) {
         return;
       }
-      // Never fire Closed_Fist right after hovering, pointing at, or pinching an icon!
-      if (gesture === "Closed_Fist" && performance.now() - lastHoverOrPinchAtRef.current < 1_400) {
+      // Never fire Close / Minimize right after hovering, pointing at, or pinching an icon!
+      if (
+        (gesture === "Two_Fingers" || gesture === "Thumb_Down") &&
+        performance.now() - lastHoverOrPinchAtRef.current < 1_400
+      ) {
         return;
       }
-      // STRICT 1 GESTURE = 1 TASK inside Air Menu (never auto-launch sub-menu items from stray finger poses!):
-      //   - ✊ Closed_Fist  -> Smart Stacked Close (0 apps -> close menu, 1 app -> close app, 2+ -> blinking close cycle)
-      //   - 👎 Thumb_Down   -> Minimize Last Opened App (or minimize Watchman to bar when 0 apps open)
-      //   - 🤏 Pinch        -> Select hovered icon/button directly
-      //   - ↕️ / ↔️ Head    -> Confirm Yes / Cycle No on blinking sub-menu or close-target (after prompt grace)
-      //   - 🖐️ Open_Palm    -> Does NOTHING here (only wakes Air Menu from standby)
-      if (gesture === "Closed_Fist") {
+      // STRICT 1 GESTURE = 1 TASK inside Air Menu (zero geometric collision with pointing or pinching!):
+      //   - ✌️ Two_Fingers (Peace Sign, held 0.85 s) -> Smart Stacked Close (0 apps -> close menu, 1 -> close app, 2+ -> blink cycle)
+      //   - 👎 Thumb_Down  (held 0.85 s)             -> Minimize Last Opened App
+      //   - ☝️ Index Point (hold steady on icon)     -> Open Sub-Menu beside icon rail
+      //   - 🤏 Pinch & Drag to Center                -> Launch App Main Page directly
+      //   - ↕️ / ↔️ Head Nod / Shake                  -> Confirm Yes / Cycle No
+      //   - ✊ Closed_Fist / 🪷 Open_Palm             -> Do NOTHING inside Air Menu!
+      if (gesture === "Two_Fingers") {
         handleSmartClose();
       } else if (gesture === "Thumb_Down") {
         handleMinimizeLastApp();
