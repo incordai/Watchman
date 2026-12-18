@@ -309,6 +309,9 @@ export function ComposerTopBar(p: ComposerTopBarProps) {
         />
       )}
       <div className="ml-auto flex shrink-0 items-center gap-1.5">
+        {/* Docked inline Voice Mode controls (Mic / Minimise / Close): sits right beside Help Blob
+            in Chat, and cleanly BEFORE Cold/Hot (CacheMeter) & Compact (ContextMeter) in Station! */}
+        <div data-composer-voice-controls="" className="flex shrink-0 items-center empty:hidden" />
         {p.hideTopBar ? null : (
           <>
             {p.cache ? <CacheMeter cache={p.cache} /> : null}

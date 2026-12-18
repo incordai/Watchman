@@ -98,17 +98,27 @@ export function anchorAbove(box: { top: number; right: number }, window: { width
 /** How often the chat box's place is read again, ms: a sidebar or a split moves it without resizing it. */
 const ANCHOR_MS = 250;
 
-/** `anchorAbove` the chat box around `inside`, kept current; null with no box laid out. */
-function useAnchor(inside: RefObject<Element | null> | undefined, watching: boolean): Anchor | null {
+/** `anchorAbove` the chat box around `inside`, plus optional inline `[data-composer-voice-controls]` slot. */
+function useAnchor(
+  inside: RefObject<Element | null> | undefined,
+  watching: boolean,
+): { anchor: Anchor | null; controlsSlot: HTMLElement | null } {
   const [anchor, setAnchor] = useState<Anchor | null>(null);
+  const [controlsSlot, setControlsSlot] = useState<HTMLElement | null>(null);
   useEffect(() => {
-    if (!watching || !inside) return;
+    if (!watching || !inside) {
+      setControlsSlot(null);
+      return;
+    }
     const read = () => {
-      const box = inside.current?.closest("[data-composer-box]")?.getBoundingClientRect();
+      const boxEl = inside.current?.closest("[data-composer-box]") ?? null;
+      const box = boxEl?.getBoundingClientRect();
       const next = box && box.width > 0 ? anchorAbove(box, { width: window.innerWidth, height: window.innerHeight }) : null;
       setAnchor((prev) =>
         prev && next && prev.right === next.right && prev.bottom === next.bottom && prev.room === next.room ? prev : next,
       );
+      const slot = boxEl?.querySelector<HTMLElement>("[data-composer-voice-controls]") ?? null;
+      setControlsSlot((prev) => (prev === slot ? prev : slot));
     };
     read();
     const timer = window.setInterval(read, ANCHOR_MS);
@@ -118,7 +128,7 @@ function useAnchor(inside: RefObject<Element | null> | undefined, watching: bool
       window.removeEventListener("resize", read);
     };
   }, [watching, inside]);
-  return anchor;
+  return { anchor, controlsSlot };
 }
 
 /**
@@ -318,6 +328,7 @@ function VoiceModeControls({
   stopped,
   asleep,
   minimised,
+  compact = false,
   onToggleMic,
   onWake,
   onSetMinimised,
@@ -327,6 +338,7 @@ function VoiceModeControls({
   stopped: boolean;
   asleep: boolean;
   minimised: boolean;
+  compact?: boolean;
   onToggleMic: () => void;
   onWake?: () => void;
   onSetMinimised: (next: boolean) => void;
@@ -337,7 +349,14 @@ function VoiceModeControls({
     : stopped
       ? "Stopped: listening, nothing is written. Turn the microphone off"
       : "Mute the microphone";
-  const iconButton = "btn btn-ghost btn-sm btn-icon";
+  const iconButton = compact
+    ? "grid size-5.5 place-items-center rounded-full text-content/70 transition-colors hover:bg-content/10 hover:text-content"
+    : "btn btn-ghost btn-sm btn-icon";
+  const micBtnClass = compact
+    ? `btn ${muted ? "" : "btn-primary"} relative size-5.5 rounded-full p-0`
+    : `btn ${muted ? "" : "btn-primary"} relative size-8 rounded-full p-0`;
+  const micIconClass = compact ? "size-3" : "size-4";
+  const actIconClass = compact ? "size-3" : "size-4";
   return (
     <>
       <button
@@ -347,27 +366,27 @@ function VoiceModeControls({
         title={micLabel}
         aria-pressed={!muted}
         data-mic-state={micState(muted, stopped)}
-        className={`btn ${muted ? "" : "btn-primary"} relative size-8 rounded-full p-0`}
+        className={micBtnClass}
       >
-        {muted ? <MicOff className="size-4" strokeWidth={2} /> : <Mic className="size-4" strokeWidth={2} />}
+        {muted ? <MicOff className={micIconClass} strokeWidth={2} /> : <Mic className={micIconClass} strokeWidth={2} />}
         {stopped && !muted ? <MicStoppedMark /> : null}
       </button>
       {asleep && onWake ? (
         <button type="button" onClick={onWake} aria-label="Bring the character back" title="Bring the character back" className={iconButton}>
-          <Maximize2 className="size-3.5" />
+          <Maximize2 className={compact ? "size-3" : "size-3.5"} />
         </button>
       ) : null}
       {minimised ? (
         <button type="button" onClick={() => onSetMinimised(false)} aria-label="Open the voice panel" title="Open" className={iconButton}>
-          <Maximize2 className="size-3.5" />
+          <Maximize2 className={compact ? "size-3" : "size-3.5"} />
         </button>
       ) : (
         <button type="button" onClick={() => onSetMinimised(true)} aria-label="Minimise the voice panel" title="Minimise" className={iconButton}>
-          <Minus className="size-4" />
+          <Minus className={actIconClass} />
         </button>
       )}
       <button type="button" onClick={onEnd} aria-label="End voice mode" title="End voice mode" className={iconButton}>
-        <X className="size-4" />
+        <X className={actIconClass} />
       </button>
     </>
   );
@@ -466,64 +485,98 @@ export function VoiceMode(props: VoiceModeProps) {
     { "toggle-mic": onToggleMic, end: onEnd, interrupt },
   );
   const phone = isPhoneMode();
-  const anchor = useAnchor(anchorRef, shown && !phone);
+  const { anchor, controlsSlot } = useAnchor(anchorRef, shown && !phone);
   if (!shown) return null;
-  const room = anchor ? anchor.room : windowRoom(window.innerHeight);
+  const standsOnBox = !phone && anchor !== null;
+  // When docked inline inside ComposerTopBar's `[data-composer-voice-controls]` slot (Chat & Station),
+  // remove the floating bar beneath the figure so the half-man / 3D blob sits FLUSH right on the
+  // composer box's top edge (zero gap!) and controls live cleanly inside the text input bar.
+  const dockedInComposer = standsOnBox && controlsSlot !== null;
+  const room = anchor ? (dockedInComposer ? anchor.room + BAR_PX + ANCHOR_GAP : anchor.room) : windowRoom(window.innerHeight);
   const size = minimised ? PILL_STAGE : phone ? PHONE_STAGE : panelStage(figureSize.scale, room);
   const figureFits = (minimised || phone || stageFits(PANEL_STAGE, room)) && !gone;
-  const standsOnBox = !phone && anchor !== null;
   const placementClass = voiceModePlacementClass(phone, minimised, standsOnBox);
+  const dockedBottom = anchor ? Math.max(0, anchor.bottom - ANCHOR_GAP) : 0;
 
-  return createPortal(
-    <div
-      role="region"
-      aria-label="Voice mode"
-      onMouseDown={keepFocus}
-      style={{ zIndex: LAYER.popover, ...(standsOnBox && anchor ? { right: anchor.right, bottom: anchor.bottom } : {}) }}
-      data-stands-on-box={standsOnBox ? "" : undefined}
-      className={`fixed isolate flex flex-col items-center text-content ${placementClass}`}
-    >
-      <VoiceStage
-        size={size}
-        state={view.state}
-        status={view.status}
-        muted={muted}
-        speaking={speaking}
-        dancing={dancing}
-        level={speechLevel}
-        colours={voiceColours(view.state, muted)}
-        swell={swell}
-        onFigureClick={interrupt}
-        said={said}
-        side={phone ? "center" : "right"}
-        sounds
-        figure={figureFits}
-        bar={
-          <VoiceModeControls
+  const controls = (
+    <VoiceModeControls
+      muted={muted}
+      stopped={stopped}
+      asleep={asleep}
+      minimised={minimised}
+      compact={dockedInComposer}
+      onToggleMic={onToggleMic}
+      onWake={onWake}
+      onSetMinimised={setMinimised}
+      onEnd={onEnd}
+    />
+  );
+
+  return (
+    <>
+      {dockedInComposer && controlsSlot
+        ? createPortal(
+            <div
+              role="toolbar"
+              aria-label="Voice mode"
+              data-voice-bar=""
+              data-voice-bar-docked=""
+              onMouseDown={keepFocus}
+              className="flex h-7 items-center gap-0.5 rounded-full border border-content/12 bg-content/[0.04] px-1 text-content"
+            >
+              {controls}
+            </div>,
+            controlsSlot,
+          )
+        : null}
+      {createPortal(
+        <div
+          role="region"
+          aria-label="Voice mode"
+          onMouseDown={keepFocus}
+          style={{
+            zIndex: LAYER.popover,
+            ...(standsOnBox && anchor
+              ? { right: anchor.right, bottom: dockedInComposer ? dockedBottom : anchor.bottom }
+              : {}),
+          }}
+          data-stands-on-box={standsOnBox ? "" : undefined}
+          className={`fixed isolate flex flex-col items-center text-content ${dockedInComposer ? "pointer-events-none" : ""} ${placementClass}`}
+        >
+          <div className={dockedInComposer ? "pointer-events-auto" : undefined}>
+            <VoiceStage
+              size={size}
+              state={view.state}
+              status={view.status}
+              muted={muted}
+              speaking={speaking}
+              dancing={dancing}
+              level={speechLevel}
+              colours={voiceColours(view.state, muted)}
+              swell={swell}
+              onFigureClick={interrupt}
+              said={said}
+              side={phone ? "center" : "right"}
+              sounds
+              figure={figureFits}
+              bar={dockedInComposer ? null : controls}
+            />
+          </div>
+          <span role="status" className="sr-only">
+            {view.status}
+          </span>
+          <VoiceModeNotice
+            error={error}
             muted={muted}
             stopped={stopped}
-            asleep={asleep}
+            dancing={dancing}
+            chat={chat}
             minimised={minimised}
-            onToggleMic={onToggleMic}
-            onWake={onWake}
-            onSetMinimised={setMinimised}
-            onEnd={onEnd}
           />
-        }
-      />
-      <span role="status" className="sr-only">
-        {view.status}
-      </span>
-      <VoiceModeNotice
-        error={error}
-        muted={muted}
-        stopped={stopped}
-        dancing={dancing}
-        chat={chat}
-        minimised={minimised}
-      />
-      <VoiceDivertOverlay />
-    </div>,
-    document.body,
+          <VoiceDivertOverlay />
+        </div>,
+        document.body,
+      )}
+    </>
   );
 }

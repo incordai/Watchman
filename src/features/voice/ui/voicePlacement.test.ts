@@ -141,4 +141,35 @@ describe("voice mode on its chat box", () => {
     expect(panel.querySelector("[data-voice-stage] > [role='button']")).toBeNull();
     expect(panel.querySelector("[data-voice-bar]")).not.toBeNull();
   });
+
+  it("docks voice controls inline into [data-composer-voice-controls] and sits the figure flush on the input box", async () => {
+    const box = document.createElement("div");
+    box.setAttribute("data-composer-box", "");
+    box.getBoundingClientRect = () => ({ ...BOX, x: BOX.left, y: BOX.top, width: 800, height: 120, toJSON: () => ({}) });
+    const slot = document.createElement("div");
+    slot.setAttribute("data-composer-voice-controls", "");
+    const button = document.createElement("span");
+    box.append(slot, button);
+    document.body.append(box);
+    await act(async () =>
+      root.render(
+        createElement(VoiceMode, {
+          anchor: { current: button },
+          dictation: "idle",
+          muted: false,
+          busy: false,
+          error: null,
+          micLevel: () => 0,
+          onToggleMic: () => undefined,
+          onEnd: () => undefined,
+        }),
+      ),
+    );
+    const panel = document.querySelector<HTMLElement>('[role="region"][aria-label="Voice mode"]')!;
+    // Controls docked inline inside the composer top bar slot (not floating above the box!)
+    expect(slot.querySelector("[data-voice-bar][data-voice-bar-docked]")).not.toBeNull();
+    expect(panel.querySelector("[data-voice-bar]")).toBeNull();
+    // Half-man / 3D blob sits flush right on the composer box's top edge (zero gap!)
+    expect(panel.style.bottom).toBe(`${WINDOW.height - BOX.top}px`);
+  });
 });
