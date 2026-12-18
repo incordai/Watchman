@@ -4,6 +4,7 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
 import { useEffect, useRef, useSyncExternalStore, type MutableRefObject } from "react";
+import { triggerCentralHeartbeat } from "../../features/chat/model/inagentClient";
 import { fetchDecidedCards } from "../../features/memory/model/ownerConsole";
 import { orchestrator } from "../../features/orchestration/model/orchestrator";
 import { pendingApprovalForSession } from "../../features/notifications/model/approvalToast";
@@ -163,6 +164,9 @@ export function useHeartbeat(input: HeartbeatInput): void {
           liveBeatFacts(minutes, openedAt.current, cards, sessions()),
         );
         await carryOut(actions, sessions, (...args) => inputRef.current.onSubmit(...args));
+        // Piggyback the centralized Inagent personal/email/outreach/DNA/social scheduler tick onto
+        // this single Watchman heartbeat (Settings › Agents) instead of running duplicate timers.
+        void triggerCentralHeartbeat().catch(() => undefined);
       } finally {
         running = false;
       }

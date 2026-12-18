@@ -2064,11 +2064,42 @@ export async function fetchOutreachDnaSnapshot(
   return { ok: true, status: res.status, source: "inagent", data: res.data as OutreachDnaSnapshot };
 }
 
-/** `POST /v1/personal/outreach/heartbeat` — poll Resend/email replies, update DNA, and auto-draft meeting slots + booking links. */
-export async function triggerOutreachHeartbeat(
+export interface CentralHeartbeatSchedulerStatus {
+  enabled?: boolean;
+  interval_secs?: number;
+  run_count?: number;
+  last_run_unix?: number | null;
+  last_observed_count?: number;
+  last_trend_count?: number;
+  last_dna_forwarded?: boolean;
+  last_important_emails?: number;
+  last_promo_skipped?: number;
+  last_contacts_synced?: number;
+  last_drafts_created?: number;
+  last_outreach_replies?: number;
+  last_outreach_meeting_drafts?: number;
+  last_outreach_added?: number;
+  last_warnings?: string[];
+}
+
+/**
+ * `POST /v1/personal/scheduler/trigger` — the single centralized Inagent heartbeat tick
+ * (Inbox triage, DNA sync, Outreach reply check + timezone meeting drafts, scheduled social post flush,
+ * and Reply-Quality Judge). Driven automatically by Watchman's centralized `useHeartbeat` timer.
+ */
+export async function triggerCentralHeartbeat(
   signal?: AbortSignal,
-): Promise<InagentResult<Record<string, unknown>>> {
-  const res = await inagentHttp("POST", "/v1/personal/outreach/heartbeat", {}, signal);
+): Promise<InagentResult<{ ok?: boolean; scheduler?: CentralHeartbeatSchedulerStatus }>> {
+  const res = await inagentHttp("POST", "/v1/personal/scheduler/trigger", undefined, signal);
   if (!res.ok) return res;
-  return { ok: true, status: res.status, source: "inagent", data: asRecord(res.data) };
+  const raw = asRecord(res.data);
+  return {
+    ok: true,
+    status: res.status,
+    source: "inagent",
+    data: {
+      ok: Boolean(raw.ok ?? true),
+      scheduler: raw.scheduler as CentralHeartbeatSchedulerStatus | undefined,
+    },
+  };
 }

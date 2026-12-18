@@ -9,7 +9,7 @@ import {
   draftOutreachProspect,
   fetchOutreachDnaSnapshot,
   suppressOutreachTarget,
-  triggerOutreachHeartbeat,
+  triggerCentralHeartbeat,
   updateOutreachConfig,
   type OutreachAttachment,
   type OutreachDnaSnapshot,
@@ -104,16 +104,18 @@ export function AgentOutreachDnaPanel() {
     setRunningHeartbeat(true);
     setError(null);
     setNotice(null);
-    const res = await triggerOutreachHeartbeat();
+    const res = await triggerCentralHeartbeat();
     setRunningHeartbeat(false);
     if (!res.ok) {
       setError(res.error);
       return;
     }
-    const replies = Number(res.data.replies_detected ?? 0);
-    const meetings = Number(res.data.meetings_drafted ?? 0);
+    const sched = res.data.scheduler;
+    const replies = Number(sched?.last_outreach_replies ?? 0);
+    const meetings = Number(sched?.last_outreach_meeting_drafts ?? 0);
+    const emails = Number(sched?.last_important_emails ?? 0);
     setNotice(
-      `Heartbeat complete: ${replies} replies detected · ${meetings} meeting drafts prepared in your timezone.`,
+      `Central heartbeat complete: ${replies} outreach replies · ${meetings} meeting drafts · ${emails} important emails synced.`,
     );
     await load();
   };
