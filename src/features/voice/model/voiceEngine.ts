@@ -17,6 +17,20 @@ const PCM_SAMPLE_RATE = 16_000;
 export const MAX_KEEP_WORDS = 160;
 /** Longest keep word the engine takes, in characters (engine `stt.rs` `MAX_KEEP_WORD_CHARS`). */
 export const MAX_KEEP_WORD_CHARS = 40;
+/** Longest STT prompt the engine accepts (`stt.rs` `MAX_PROMPT_CHARS = 600`); keep a safety margin. */
+export const MAX_PROMPT_CHARS = 580;
+
+/**
+ * Clamp and sanitize an STT prompt so it never triggers an HTTP 400 from Inmem's
+ * `MAX_PROMPT_CHARS = 600` guard (strips control chars and trims cleanly at a separator).
+ */
+export function enginePrompt(prompt: string): string {
+  const plain = prompt.replace(/[\u0000-\u001f\u007f-\u009f]+/g, " ").trim();
+  if (plain.length <= MAX_PROMPT_CHARS) return plain;
+  const slice = plain.slice(0, MAX_PROMPT_CHARS);
+  const cut = Math.max(slice.lastIndexOf(","), slice.lastIndexOf(" "));
+  return (cut > MAX_PROMPT_CHARS * 0.6 ? slice.slice(0, cut) : slice).trim();
+}
 
 /**
  * The keep words the engine accepts, in the order given: trimmed and lowercased, once each, none
@@ -174,12 +188,13 @@ export async function transcribePhrase(
   keepWords: readonly string[] = [],
 ): Promise<string> {
   const wav = pcmToWav(pcm);
+  const safePrompt = enginePrompt(prompt);
   if (isDirectVoiceActive()) {
-    const direct = await directMobileTranscribe(wav, language, prompt);
+    const direct = await directMobileTranscribe(wav, language, safePrompt);
     if (direct !== null) return direct;
   }
   if (isVoiceDiverting()) await waitUntilVoiceRouteReady();
-  const response = await fetchEngine(ENGINE_API.voice.transcribe(language, prompt, cwd, engineKeepWords(keepWords)), {
+  const response = await fetchEngine(ENGINE_API.voice.transcribe(language, safePrompt, cwd, engineKeepWords(keepWords)), {
     method: "POST",
     headers: { "content-type": "audio/wav" },
     body: wav,

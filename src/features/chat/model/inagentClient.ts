@@ -1602,3 +1602,237 @@ export async function fetchConnectedAppsSummary(
   }
   return badges;
 }
+
+// ─── Email Access Audit, Inbrowse Full Surface & Multi-Channel Outreach ─────
+
+export interface EmailAccessCheckResult {
+  can_read: boolean;
+  can_draft: boolean;
+  can_send: boolean;
+  active_send_route?: string | null;
+  account?: string | null;
+  read_routes: string[];
+  send_routes: string[];
+  next_step?: string | null;
+}
+
+export interface InbrowseCapabilitiesResult {
+  running: boolean;
+  origin: string;
+  tools: string[];
+  supports_stealth_fetch: boolean;
+  supports_social_search: boolean;
+  supports_document_extract: boolean;
+  supports_ocr: boolean;
+  supports_media_extract: boolean;
+  supports_cookies: boolean;
+  error?: string | null;
+}
+
+export interface InbrowsePageResult {
+  url: string;
+  title: string;
+  description: string;
+  content: string;
+  links: string[];
+  via_inbrowse: boolean;
+  captcha_detected: boolean;
+}
+
+export interface DorkSearchHitItem {
+  url: string;
+  title: string;
+  snippet: string;
+  kind: string;
+  inferred_name?: string | null;
+  inferred_role?: string | null;
+  inferred_company?: string | null;
+  engine: string;
+}
+
+export interface DorkSearchResult {
+  query: string;
+  engine_used: string;
+  via_inbrowse: boolean;
+  captcha_blocked: boolean;
+  hits: DorkSearchHitItem[];
+  warnings: string[];
+}
+
+export interface CompanySiteScrapeResult {
+  domain: string;
+  root_url: string;
+  org_name?: string | null;
+  via_inbrowse: boolean;
+  pages_crawled: string[];
+  emails: { email: string; confidence: string; pattern?: string | null; source_url?: string | null }[];
+  detected_pattern?: string | null;
+  has_mx_record?: boolean | null;
+  mx_provider?: string | null;
+  linkedin_urls: string[];
+  x_handles: string[];
+  github_urls: string[];
+  people_names: string[];
+  warnings: string[];
+}
+
+/** `GET /v1/personal/email/access` — explicit read/draft/send capability check for Email agent. */
+export async function fetchEmailAccessCheck(
+  signal?: AbortSignal,
+): Promise<InagentResult<EmailAccessCheckResult>> {
+  const res = await inagentHttp("GET", "/v1/personal/email/access", undefined, signal);
+  if (!res.ok) return res;
+  const obj = asRecord(res.data);
+  return { ok: true, status: res.status, source: "inagent", data: obj.email as EmailAccessCheckResult };
+}
+
+/** `GET /v1/personal/inbrowse/capabilities` — list all live Inbrowse (:9187) tools & readiness. */
+export async function fetchInbrowseCapabilities(
+  signal?: AbortSignal,
+): Promise<InagentResult<InbrowseCapabilitiesResult>> {
+  const res = await inagentHttp("GET", "/v1/personal/inbrowse/capabilities", undefined, signal);
+  if (!res.ok) return res;
+  const obj = asRecord(res.data);
+  return { ok: true, status: res.status, source: "inagent", data: obj.inbrowse as InbrowseCapabilitiesResult };
+}
+
+/** `POST /v1/personal/inbrowse/fetch` — stealth JS-rendered fetch + Markdown/links extraction. */
+export async function inbrowseFetchPage(
+  url: string,
+  maxChars = 12_000,
+  signal?: AbortSignal,
+): Promise<InagentResult<InbrowsePageResult>> {
+  const res = await inagentHttp("POST", "/v1/personal/inbrowse/fetch", { url, max_chars: maxChars }, signal);
+  if (!res.ok) return res;
+  const obj = asRecord(res.data);
+  return { ok: true, status: res.status, source: "inagent", data: obj.page as InbrowsePageResult };
+}
+
+/** `POST /v1/personal/inbrowse/extract` — extract PDF/document, media, OCR image, or DOM via Inbrowse. */
+export async function inbrowseExtractResource(
+  kind: string,
+  target: string,
+  signal?: AbortSignal,
+): Promise<InagentResult<unknown>> {
+  const res = await inagentHttp("POST", "/v1/personal/inbrowse/extract", { kind, target }, signal);
+  if (!res.ok) return res;
+  const obj = asRecord(res.data);
+  return { ok: true, status: res.status, source: "inagent", data: obj.data };
+}
+
+/** `POST /v1/personal/inbrowse/dork` — headless web-dork search (e.g. `site:linkedin.com/in/ "CTO" "AI infrastructure"`). */
+export async function inbrowseDorkSearch(
+  query: string,
+  limit = 15,
+  signal?: AbortSignal,
+): Promise<InagentResult<DorkSearchResult>> {
+  const res = await inagentHttp("POST", "/v1/personal/inbrowse/dork", { query, limit }, signal);
+  if (!res.ok) return res;
+  const obj = asRecord(res.data);
+  return { ok: true, status: res.status, source: "inagent", data: obj.search as DorkSearchResult };
+}
+
+/** `POST /v1/personal/inbrowse/scrape-emails` — scrape company website via Inbrowse for emails, MX & social links. */
+export async function inbrowseScrapeCompanyEmails(
+  url: string,
+  personName?: string,
+  signal?: AbortSignal,
+): Promise<InagentResult<CompanySiteScrapeResult>> {
+  const res = await inagentHttp(
+    "POST",
+    "/v1/personal/inbrowse/scrape-emails",
+    { url, ...(personName ? { person_name: personName } : {}) },
+    signal,
+  );
+  if (!res.ok) return res;
+  const obj = asRecord(res.data);
+  return { ok: true, status: res.status, source: "inagent", data: obj.scrape as CompanySiteScrapeResult };
+}
+
+/** `POST /v1/personal/inbrowse/tool` — direct pass-through to any Inbrowse REST tool (`social_search`, `browser_evaluate`, etc.). */
+export async function inbrowseCallTool(
+  tool: string,
+  args: Record<string, unknown> = {},
+  signal?: AbortSignal,
+): Promise<InagentResult<unknown>> {
+  const res = await inagentHttp("POST", "/v1/personal/inbrowse/tool", { tool, args }, signal);
+  if (!res.ok) return res;
+  const obj = asRecord(res.data);
+  return { ok: true, status: res.status, source: "inagent", data: obj.result };
+}
+
+/** `GET /v1/personal/outreach/status` — multi-channel outreach pipeline status, daily caps & leads. */
+export async function fetchOutreachStatus(signal?: AbortSignal): Promise<InagentResult<Record<string, unknown>>> {
+  const res = await inagentHttp("GET", "/v1/personal/outreach/status", undefined, signal);
+  if (!res.ok) return res;
+  const obj = asRecord(res.data);
+  return { ok: true, status: res.status, source: "inagent", data: asRecord(obj.outreach) };
+}
+
+/** `POST /v1/personal/outreach/config` — update outreach campaign settings (auto_send, linkedin_auto_send, queries, daily caps). */
+export async function updateOutreachConfig(
+  patch: Record<string, unknown>,
+  signal?: AbortSignal,
+): Promise<InagentResult<Record<string, unknown>>> {
+  const res = await inagentHttp("POST", "/v1/personal/outreach/config", patch, signal);
+  if (!res.ok) return res;
+  return { ok: true, status: res.status, source: "inagent", data: asRecord(asRecord(res.data).config) };
+}
+
+/** `POST /v1/personal/outreach/prospect` — discover developers/CTOs/companies across LinkedIn dorks, X GraphQL & GitHub/HN/Reddit. */
+export async function runOutreachProspect(
+  req: {
+    sources?: string[];
+    queries?: string[];
+    limit_per_query?: number;
+    auto_enrich?: boolean;
+    auto_draft?: boolean;
+  },
+  signal?: AbortSignal,
+): Promise<InagentResult<Record<string, unknown>>> {
+  const res = await inagentHttp("POST", "/v1/personal/outreach/prospect", req, signal);
+  if (!res.ok) return res;
+  return { ok: true, status: res.status, source: "inagent", data: asRecord(asRecord(res.data).result) };
+}
+
+/** `POST /v1/personal/outreach/enrich` — enrich one prospect by scraping their company website via Inbrowse. */
+export async function enrichOutreachProspect(
+  prospectId: string,
+  websiteUrl?: string,
+  signal?: AbortSignal,
+): Promise<InagentResult<Record<string, unknown>>> {
+  const res = await inagentHttp(
+    "POST",
+    "/v1/personal/outreach/enrich",
+    { prospect_id: prospectId, ...(websiteUrl ? { website_url: websiteUrl } : {}) },
+    signal,
+  );
+  if (!res.ok) return res;
+  return { ok: true, status: res.status, source: "inagent", data: asRecord(res.data) };
+}
+
+/** `POST /v1/personal/outreach/draft` — draft personalized Pro-credits invite (Approval Card by default, 30s Undo when auto_send enabled). */
+export async function draftOutreachProspect(
+  req: {
+    prospect_id: string;
+    channel?: string;
+    subject?: string;
+    body?: string;
+    send_now?: boolean;
+  },
+  signal?: AbortSignal,
+): Promise<InagentResult<Record<string, unknown>>> {
+  const res = await inagentHttp("POST", "/v1/personal/outreach/draft", req, signal);
+  if (!res.ok) return res;
+  return { ok: true, status: res.status, source: "inagent", data: asRecord(res.data) };
+}
+
+/** `POST /v1/personal/outreach/suppress` — opt out an email, handle, LinkedIn URL, or domain permanently. */
+export async function suppressOutreachTarget(
+  value: string,
+  signal?: AbortSignal,
+): Promise<InagentResult<Record<string, unknown>>> {
+  const res = await inagentHttp("POST", "/v1/personal/outreach/suppress", { value }, signal);
+  if (!res.ok) return res;
+  return { ok: true, status: res.status, source: "inagent", data: asRecord(res.data) };
+}

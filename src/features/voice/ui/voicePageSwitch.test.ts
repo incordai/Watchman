@@ -25,7 +25,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
  *      restores cleanly when returning to Chat or Station.
  */
 
-const dictationEvents = vi.hoisted(() => [] as Array<{ scope: string; action: "start" | "stop" | "abort" }>);
+const dictationEvents = vi.hoisted(
+  () => [] as Array<{ scope: string; action: "start" | "stop" | "abort" | "commandsOnly"; on?: boolean }>,
+);
+const dictationInstances = vi.hoisted(
+  () => [] as Array<{ scope: () => string; emitText: (text: string) => void }>,
+);
 const speechCalls = vi.hoisted(() => ({
   spoken: [] as Array<{ text: string; onSuspend?: (remaining: string) => void }>,
   prepared: [] as Array<{ text: string; lane?: string; buffer: AudioBuffer }>,
@@ -50,19 +55,31 @@ vi.mock("../../../platform/tauri/serving", () => ({
 vi.mock("../model/dictation", () => ({
   Dictation: class {
     private readonly cwdFn: () => string;
-    constructor(_c: unknown, _l?: unknown, _s?: unknown, _o?: unknown, cwdFn?: () => string) {
+    private readonly onTextFn: (text: string) => void;
+    listening = false;
+    constructor(events: { onText: (text: string) => void }, _l?: unknown, _s?: unknown, _o?: unknown, cwdFn?: () => string) {
+      this.onTextFn = events.onText;
       this.cwdFn = cwdFn ?? (() => "");
+      dictationInstances.push({
+        scope: () => this.cwdFn() || "chat",
+        emitText: (t) => this.onTextFn(t),
+      });
     }
     start() {
+      this.listening = true;
       dictationEvents.push({ scope: this.cwdFn() || "chat", action: "start" });
     }
     stop() {
+      this.listening = false;
       dictationEvents.push({ scope: this.cwdFn() || "chat", action: "stop" });
     }
     abort() {
+      this.listening = false;
       dictationEvents.push({ scope: this.cwdFn() || "chat", action: "abort" });
     }
-    setCommandsOnly() {}
+    setCommandsOnly(on: boolean) {
+      dictationEvents.push({ scope: this.cwdFn() || "chat", action: "commandsOnly", on });
+    }
   },
   spokenSend: (text: string) => ({ text, send: false }),
 }));
@@ -264,26 +281,30 @@ describe("hands-free auto-follow between Chat and Station, and quiet on other pa
     expect(dictationEvents.some((e) => e.scope === "chat" && e.action === "start")).toBe(true);
   });
 
-  it("stops speaking, hides the character, and pauses mic on any other page, then resumes on return", async () => {
+  it("stops speaking, hides the character, switches mic to silent action-only mode on other pages, and resumes full dictation on return", async () => {
     await mountChatAndStation("chat", "s1");
     await act(async () => wavesFor("chat").click());
     await settle();
     expect(document.querySelector('[role="region"][aria-label="Voice mode"]')).not.toBeNull();
 
-    // Navigate to Settings / Design ("other"): stops audio, hides figure, pauses mic.
+    // Navigate to Settings / Memory ("other"): stops audio, hides figure, keeps mic in silent
+    // action/command-only mode so operator commands ("go back to chat", "open settings") still work
+    // while non-action speech is dropped and never written to Chat.
     dictationEvents.length = 0;
     const suspendsBefore = speechCalls.suspendCount;
     await mountChatAndStation("other", "s1");
     expect(speechCalls.suspendCount).toBeGreaterThan(suspendsBefore);
     expect(document.querySelector('[role="region"][aria-label="Voice mode"]')).toBeNull();
-    expect(dictationEvents.some((e) => e.scope === "chat" && e.action === "stop")).toBe(true);
+    expect(dictationEvents.some((e) => e.scope === "chat" && e.action === "commandsOnly" && e.on === true)).toBe(true);
+    expect(dictationEvents.some((e) => e.scope === "chat" && e.action === "stop")).toBe(false);
 
-    // Return to Station directly from Settings: hands-free activates on Station.
+    // Return to Station directly from Settings: hands-free activates on Station in full dictation mode.
     dictationEvents.length = 0;
     await mountChatAndStation("station", "s1");
     expect(isVoiceModeOpen()).toBe(true);
     expect(voiceModeSessionId()).toBe("s1");
     expect(document.querySelector('[role="region"][aria-label="Voice mode"]')).not.toBeNull();
+    expect(dictationEvents.some((e) => e.scope === "station:s1" && e.action === "commandsOnly" && e.on === false)).toBe(true);
     expect(dictationEvents.some((e) => e.scope === "station:s1" && e.action === "start")).toBe(true);
   });
 });

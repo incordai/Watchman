@@ -346,9 +346,11 @@ export function MiniBar() {
       "close gesture",
       "gesture off",
       "turn on gestures",
+      "air menu",
+      "open air menu",
     ];
     const MINIBAR_PROMPT =
-      "Hey Uma, open items, open menu, brief me, open Watchman, close gesture, turn on gestures.";
+      "Hey Uma, open air menu, air menu, open items, open menu, brief me, open Watchman, close gesture, turn on gestures.";
 
     const handlePhrase = async (samples: Float32Array, isShort: boolean) => {
       if (cancelled || inFlight >= 1) return;
@@ -364,7 +366,10 @@ export function MiniBar() {
           MINIBAR_PROMPT,
           "",
           MINIBAR_KEEP_WORDS,
-        ).catch(() => "");
+        ).catch((err) => {
+          appLog("minibar.voice_stt_err", String(err).slice(0, 140));
+          return "";
+        });
         if (cancelled) return;
         const text = rawText.trim();
         if (!text || isNonSpeech(text) || isInvalidAmbientUtterance(text)) return;

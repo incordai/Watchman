@@ -18,6 +18,7 @@ import {
 import { MAX_KEEP_WORDS, VoiceError, engineKeepWords } from "./voiceEngine";
 import { VOICE_COMMANDS, commandKeepWords } from "./voiceCommands";
 import { wakeWordKeepWords } from "./wakeWord";
+import { SPATIAL_WAKE_KEEP_WORDS } from "../../spatial/model/spatialHudCatalog";
 import { MAX_PERSONAL_PHRASES } from "./personalPhrases";
 import { markWebClient, resetWebMode } from "../../../platform/web/mode";
 
@@ -266,9 +267,10 @@ describe("dictation", () => {
       await flush();
       const keep = transcribe.mock.calls[0][4];
       expect(keep, `hands-free ${commandWords}`).toEqual(expect.arrayContaining(["go", "send"]));
-      // Hands-free also runs voice commands & wake phrases from what it hears: their phrases are kept too.
-      if (commandWords) expect(keep).toEqual([...SEND_WORDS, ...commandKeepWords(), ...wakeWordKeepWords()]);
-      else expect(keep).toEqual(SEND_WORDS);
+      // Hands-free also runs Spatial Air-Menu triggers, voice commands & wake phrases: keep them too.
+      if (commandWords) {
+        expect(keep).toEqual([...SEND_WORDS, ...SPATIAL_WAKE_KEEP_WORDS, ...commandKeepWords(), ...wakeWordKeepWords()]);
+      } else expect(keep).toEqual(SEND_WORDS);
       expect(events.onText, `hands-free ${commandWords}`).toHaveBeenCalledWith("Go.");
       dictation.abort();
     }
@@ -579,5 +581,52 @@ describe("dictation", () => {
   it("takes a lone 'Sand.' — the engine's hearing of 'send' said alone — as send", () => {
     expect(spokenSend("Sand.")).toEqual({ text: "", send: true });
     expect(spokenSend("put it in the sand")).toEqual({ text: "put it in the sand", send: false });
+  });
+
+  it("stops stale async captures if start/stop/start overlap before getUserMedia resolves", async () => {
+    const resolvers: Array<(cap: { stop: () => void }) => void> = [];
+    const callbacks: Array<(samples: Float32Array) => void> = [];
+    const stop1 = vi.fn();
+    const stop2 = vi.fn();
+    const levels: number[] = [];
+
+    const dictation = new Dictation(
+      {
+        onText: () => {},
+        onState: () => {},
+        onError: () => {},
+        onLevel: (lvl) => levels.push(lvl),
+      },
+      () => "en",
+      (onSamples) => {
+        callbacks.push(onSamples);
+        return new Promise((resolve) => {
+          resolvers.push(resolve);
+        });
+      },
+      async () => "",
+    );
+
+    dictation.start();
+    dictation.stop();
+    dictation.start();
+
+    expect(resolvers).toHaveLength(2);
+    resolvers[0]!({ stop: stop1 });
+    resolvers[1]!({ stop: stop2 });
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(stop1).toHaveBeenCalledTimes(1);
+    expect(stop2).not.toHaveBeenCalled();
+
+    // Stale callback #1 must be ignored; only active callback #2 feeds samples.
+    callbacks[0]!(new Float32Array([0.5, 0.5]));
+    expect(levels).toHaveLength(0);
+    callbacks[1]!(new Float32Array([0.5, 0.5]));
+    expect(levels).toHaveLength(1);
+
+    dictation.stop();
+    expect(stop2).toHaveBeenCalledTimes(1);
   });
 });

@@ -14,11 +14,13 @@ import { isFillerOnly } from "./voiceEcho";
 import { isWebClient } from "../../../platform/web/mode";
 import { appLog } from "../../../shared/appLog";
 import { isComputerUseRequest } from "../../chat/model/incuClient";
+import { isWatchmanOperatorVoiceCommand } from "../../agent-app/model/watchmanOperatorBridge";
 import {
   isGestureToggleVoicePhrase,
   isMinimizeAppVoicePhrase,
   isSpatialHudOpen,
   isSpatialHudOpenVoicePhrase,
+  SPATIAL_WAKE_KEEP_WORDS,
 } from "../../spatial/model/spatialHudCatalog";
 import { isSpatialTourStartPhrase } from "../../spatial/model/spatialVoiceTour";
 
@@ -252,6 +254,8 @@ export class Dictation {
   private live = false;
   private failed = false;
   private capture: Capture | null = null;
+  /** Monotonic token guarding async `open()` so overlapping `start()/stop()/start()` can NEVER leak two simultaneous microphones into one segmenter. */
+  private openGen = 0;
   private segmenter = new PhraseSegmenter();
   /** Phrases are transcribed one after another, and typed in the order spoken. */
   private queue: Promise<void> = Promise.resolve();
@@ -300,13 +304,24 @@ export class Dictation {
           }
         : {}),
     });
+    const gen = ++this.openGen;
     this.events.onState("listening");
-    this.open((samples) => this.samples(samples)).then(
+    this.open((samples) => {
+      if (gen !== this.openGen || !this.live) return;
+      this.samples(samples);
+    }).then(
       (capture) => {
-        if (this.live) this.capture = capture;
-        else capture.stop(); // stopped while the microphone was opening
+        if (this.live && gen === this.openGen) {
+          this.capture?.stop();
+          this.capture = capture;
+        } else {
+          capture.stop(); // stopped or superseded while the microphone was opening
+        }
       },
-      (reason: unknown) => this.fail(microphoneError(reason)),
+      (reason: unknown) => {
+        if (gen !== this.openGen) return;
+        this.fail(microphoneError(reason));
+      },
     );
   }
 
@@ -342,6 +357,7 @@ export class Dictation {
 
   /** Stops listening; the phrase in progress is still transcribed. */
   stop(): void {
+    this.openGen += 1;
     if (!this.live) return;
     this.live = false;
     this.capture?.stop();
@@ -410,13 +426,24 @@ export class Dictation {
           }
         }
         const wakeId = loadWakeIdentity();
-        const keep = [...commandKeepWords(loadPersonalPhrases()), ...wakeWordKeepWords(wakeId)];
+        const keep = [
+          ...commandKeepWords(loadPersonalPhrases()),
+          ...SPATIAL_WAKE_KEEP_WORDS,
+          ...wakeWordKeepWords(wakeId),
+        ];
         const prompt = `${COMMAND_PROMPT} ${wakeWordPromptHint(wakeId)}`;
         const text = (await this.transcribe(cleaned.pcm, this.language(), prompt, this.cwd(), keep)).trim();
         if (this.failed || era !== this.era) return;
         this.events.onHeard?.(text, ms);
         const isWake = Boolean(matchWakeWord(text, { name: wakeId.name, pronunciations: wakeId.pronunciations, mode: "sleep" }));
-        if (matchVoiceCommand(text, loadPersonalPhrases()) || isWake) this.events.onText(text);
+        const isAction =
+          isSpatialHudOpenVoicePhrase(text) ||
+          isMinimizeAppVoicePhrase(text) ||
+          isGestureToggleVoicePhrase(text) ||
+          isSpatialTourStartPhrase(text) ||
+          isWatchmanOperatorVoiceCommand(text) ||
+          isComputerUseRequest(text);
+        if (matchVoiceCommand(text, loadPersonalPhrases()) || isWake || isAction) this.events.onText(text);
         else if (!this.events.onHeard) logCommandMiss(text, ms, phrase.speechMs);
       } catch (reason) {
         this.fail(reason instanceof VoiceError ? reason.message : `Voice failed: ${String(reason)}`);
@@ -472,9 +499,13 @@ export class Dictation {
           isGestureToggleVoicePhrase(text) ||
           isSpatialTourStartPhrase(text) ||
           isSpatialHudOpen();
+        const isDirectAction =
+          isSpatialCommand ||
+          isComputerUseRequest(text) ||
+          isWatchmanOperatorVoiceCommand(text);
         if (
           (this.events.commandWords?.() && (matchVoiceCommand(text, loadPersonalPhrases()) || isWake)) ||
-          isSpatialCommand
+          isDirectAction
         ) {
           if (!this.failed && era === this.era) this.events.onText(text);
           return;
@@ -502,7 +533,10 @@ export class Dictation {
             matchVoiceCommand(text) === null &&
             !isComputerUseRequest(text)
           ) {
-            appLog("voice.noise_dropped", `speech=${phrase.speechMs} chars=${text.length} lone=true`);
+            appLog(
+              "voice.noise_dropped",
+              `speech=${phrase.speechMs} chars=${text.length} lone=true heard=${JSON.stringify(text.slice(0, 60))}`,
+            );
             text = "";
           }
         } else if (!isNonSpeech(text)) {
@@ -513,7 +547,12 @@ export class Dictation {
         // Only filler words ("yeah", "ha", "hmm") is a noise in the room the model put a
         // word to (the owner, 2026-11-11): dropped, and the drop logged with its length.
         const noise = isFillerOnly(text);
-        if (noise) appLog("voice.noise_dropped", `speech=${phrase.speechMs} chars=${text.length}`);
+        if (noise) {
+          appLog(
+            "voice.noise_dropped",
+            `speech=${phrase.speechMs} chars=${text.length} heard=${JSON.stringify(text.slice(0, 60))}`,
+          );
+        }
         const kept = !noise && !isNonSpeech(text) && (!phrase.short || isSendWord(text));
         if (!this.failed && era === this.era && kept) this.events.onText(text);
       } catch (reason) {
@@ -557,7 +596,12 @@ export class Dictation {
    */
   private keepWords(): readonly string[] {
     return this.events.commandWords?.()
-      ? [...SEND_WORDS, ...commandKeepWords(loadPersonalPhrases()), ...wakeWordKeepWords(loadWakeIdentity())]
+      ? [
+          ...SEND_WORDS,
+          ...SPATIAL_WAKE_KEEP_WORDS,
+          ...commandKeepWords(loadPersonalPhrases()),
+          ...wakeWordKeepWords(loadWakeIdentity()),
+        ]
       : SEND_WORDS;
   }
 

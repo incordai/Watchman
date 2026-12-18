@@ -7,9 +7,11 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   MAX_KEEP_WORD_CHARS,
   MAX_KEEP_WORDS,
+  MAX_PROMPT_CHARS,
   NO_VOICE,
   VoiceError,
   engineKeepWords,
+  enginePrompt,
   fetchVoiceStatus,
   languageCode,
   parseVoiceStatus,
@@ -153,5 +155,13 @@ describe("voice engine client", () => {
     expect(languageCode("en-GB")).toBe("en");
     expect(languageCode("hi_IN")).toBe("hi");
     expect(languageCode("")).toBe("en");
+  });
+
+  it("clamps overly long STT prompts below the engine's 600-char hard limit", () => {
+    const huge = Array.from({ length: 120 }, (_, i) => `item${i}`).join(", ");
+    expect(huge.length).toBeGreaterThan(600);
+    const clamped = enginePrompt(huge);
+    expect(clamped.length).toBeLessThanOrEqual(MAX_PROMPT_CHARS);
+    expect(clamped.length).toBeGreaterThan(300);
   });
 });

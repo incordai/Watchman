@@ -123,8 +123,8 @@ const HUD_VOICE_KEEP_WORDS: readonly string[] = [
   "open",
 ];
 
-const HUD_VOICE_PROMPT =
-  "Hey Uma, Uma, open Watchman, stop, go back, back, close app, close, gesture off, close gesture, voice only, gesture on, yes, no, pass, next, brief me, projects, open projects, chat, open chat, notepad, notemap, notes, pages, memory, memory graph, insights, topics, tool records, whiteboard, inbox, automations, design, search, team, hang live, settings, voice settings, gestures settings, user DNA, Watchman browser, Codex, Claude, Gemini, Antigravity, Grok, X, open X, Instagram, TikTok, YouTube, Spotify, GitHub, Gmail, email, Apple TV, option A, option B, option C, close menu, minimize, four corners.";
+export const HUD_VOICE_PROMPT =
+  "Hey Uma, open Watchman, open air menu, stop, go back, back, close app, close, gesture off, voice only, gesture on, yes, no, pass, next, brief me, projects, chat, notes, notepad, memory, whiteboard, inbox, settings, browser, Codex, Claude, Gemini, Grok, X, Instagram, TikTok, YouTube, Spotify, GitHub, Gmail, Apple TV, option A, option B, option C, close menu, minimize.";
 
 const OPEN_WATCHMAN_RE =
   /^(?:(?:hey|hi|ok|okay)\s+(?:uma|ooma|omar|oman)\s*,?\s*)?(?:open|show|bring\s+back|back\s+to|return\s+to|focus|restore)\s+(?:watchman|the\s+app|main\s+app|full\s+app)\s*[.!?]*$/i;
@@ -159,7 +159,7 @@ export interface SpatialHudVoiceMicDeps {
  * to self-confirm and auto-open Projects!
  */
 const BARGE_IN_CONTROL_RE =
-  /^(?:(?:hey|hi|ok|okay)\s+(?:uma|ooma)\s*,?\s*)?(?:stop|stop\s+talking|stop\s+speaking|quiet|be\s+quiet|silence|shut\s+up|hold\s+on|back|go\s+back|return|previous|next|pass|pass\s+it|paas|pars|bus|bass|past|path|pause|exit|skip|close|close\s+app|close\s+menu|cancel|minimize|minimize\s+app|close\s+gesture|close\s+gestures|stop\s+gesture|gesture\s+off|voice\s+only|turn\s+off\s+gestures?)\s*[.!?]*$/i;
+  /^(?:(?:hey|hi|ok|okay)\s+(?:uma|ooma|omar)\s*,?\s*)?(?:stop|stop\s+talking|stop\s+speaking|quiet|be\s+quiet|silence|shut\s+up|hold\s+on|back|go\s+back|return|previous|next|pass|pass\s+it|paas|pars|bus|bass|past|path|pause|exit|skip|close|close\s+app|close\s+menu|cancel|minimize|minimize\s+app|close\s+gesture|close\s+gestures|stop\s+gesture|gesture\s+off|voice\s+only|turn\s+off\s+gestures?|brief\s+me|open\s+(?:air\s+menu|items|menu|projects|chat|notes|notepad|pages|memory|whiteboard|inbox|settings|browser|x|twitter|instagram|tiktok|youtube|spotify|github|gmail|email|apple\s+tv|drive))\s*[.!?]*$/i;
 
 /**
  * Starts a self-contained microphone listener for the visible `spatial-hud` window.
@@ -232,7 +232,10 @@ export function startSpatialHudVoiceMic(deps: SpatialHudVoiceMicDeps = {}): () =
         HUD_VOICE_PROMPT,
         "",
         HUD_VOICE_KEEP_WORDS,
-      ).catch(() => "");
+      ).catch((err) => {
+        appLog("spatial.hud_voice_stt_err", String(err).slice(0, 140));
+        return "";
+      });
       if (stopped) return;
       const text = rawText.trim();
       if (!text || isNonSpeech(text) || isInvalidAmbientUtterance(text)) return;
@@ -242,11 +245,18 @@ export function startSpatialHudVoiceMic(deps: SpatialHudVoiceMicDeps = {}): () =
         appLog("spatial.hud_voice_echo_dropped", `chars=${text.length}`);
         return;
       }
-      // CRITICAL: While Uma is actively speaking an explanation or sub-menu prompt, ONLY explicit
-      // barge-in stop/skip/navigation commands ("stop", "next", "pass", "exit", "back", "close",
-      // "minimize", "open watchman") or explicit "Hey Uma" can cut her off — ambient room noise,
-      // TV audio, or speaker bleed transcribed as "Yeah."/"Yes." MUST NEVER interrupt or self-click!
-      if ((capturedWhileSpeaking || anyVoiceSpeaking()) && !isBargeControl && !OPEN_WATCHMAN_RE.test(text)) {
+      // While Uma is actively speaking an explanation or sub-menu prompt, block short 1-2 word
+      // ambient/speaker-bleed fragments ("Yes.", "Yeah.", "Okay.", "No.") unless they are explicit
+      // barge-in control commands (`stop`, `next`, `pass`, `back`, `open X`, `brief me`) or
+      // addressed with "Hey Uma" — while allowing genuine non-echo >=3-word user questions to
+      // interrupt immediately!
+      const wordsInText = text.split(/\s+/).filter(Boolean).length;
+      if (
+        (capturedWhileSpeaking || anyVoiceSpeaking()) &&
+        !isBargeControl &&
+        !OPEN_WATCHMAN_RE.test(text) &&
+        wordsInText < 3
+      ) {
         const wakeIdEarly = loadWakeIdentity();
         const addressedEarly = matchWakeWord(text, {
           name: wakeIdEarly.name,

@@ -49,7 +49,7 @@ import {
 } from "../../live/model/umaLiveVoiceBridge";
 import { WALK_OFF_MS } from "../model/gestures";
 import { answerApprovalByVoice, setChatMode, setWakeCanBeHeard, subscribeWorkDone } from "../model/turnSpeech";
-import { extractBtwVoicePrefix, isOwnEcho, normalisePhrase, personalApprovalEcho, voiceCommandGuide, type VoiceCommand } from "../model/voiceCommands";
+import { extractBtwVoicePrefix, isOwnEcho, matchVoiceCommand, normalisePhrase, personalApprovalEcho, voiceCommandGuide, type VoiceCommand } from "../model/voiceCommands";
 import { loadPersonalPhrases } from "../model/personalPhrases";
 import { VoiceRouter } from "../model/voiceRouter";
 import { MicStoppedMark } from "./MicStoppedMark";
@@ -94,7 +94,8 @@ import {
   onDuplexInterrupt,
   recordTurnSpokenSnippet,
 } from "../model/duplexTurnFence";
-import { isComputerUseRequest } from "../../chat/model/incuClient";
+import { isComputerUseRequest, tryFastIncuPlan } from "../../chat/model/incuClient";
+import { isWatchmanOperatorVoiceCommand } from "../../agent-app/model/watchmanOperatorBridge";
 import {
   applyGestureToggleVoice,
   closeSpatialHud,
@@ -539,6 +540,22 @@ function handleDictationText(text: string, deps: DictationFlowDeps, opts?: { fro
       // If Air-HUD is open but the user spoke a normal non-menu phrase, fall through to router.
       deps.routerRef.current?.heard(text);
     })();
+    return;
+  }
+  // On non-conversation pages (Memory, Settings, Notes, Graph, Projects, Inbox, Browser, etc.):
+  // ONLY action/navigation/operator/voice commands are honored — silently (no TTS explanation,
+  // zero text recorded into the hidden Chat/Station composer). Everything else is dropped!
+  if (activeVoiceSurface() === OTHER_VOICE_SCOPE && !opts?.fromAirHud) {
+    if (isWatchmanOperatorVoiceCommand(text) || isComputerUseRequest(text)) {
+      appLog("voice.other_page_action", `chars=${text.length}`);
+      void tryFastIncuPlan(text).catch(() => undefined);
+      return;
+    }
+    if (matchVoiceCommand(text, loadPersonalPhrases())) {
+      deps.routerRef.current?.heard(text);
+      return;
+    }
+    appLog("voice.other_page_dropped", `chars=${text.length}`);
     return;
   }
   const recent = deps.voiceTalking.current || Date.now() - deps.voiceDoneAt.current < ECHO_AFTER_MS;
@@ -1468,6 +1485,7 @@ function adoptVoicePanelSession(
     setOwnerTalking(false);
     opts.dictationRef.current?.stop();
   } else {
+    opts.dictationRef.current?.setCommandsOnly(Boolean(opts.routerRef.current?.stopped));
     startHandsFree();
   }
   speechQueue.pump();
@@ -1501,8 +1519,22 @@ function pauseVoicePanelForOtherPage(opts: VoiceModeControllerOpts) {
   opts.hold.pausedForSpeech.current = false;
   opts.hold.cancelSend();
   setOwnerTalking(false);
-  opts.dictationRef.current?.stop();
   opts.micLevel.current = 0;
+  // On non-conversation pages (Memory, Settings, Notes, Projects, Inbox, etc.), explanations stay
+  // completely silent and free-form dictation is disabled, BUT keep Dictation in strict action/command-only
+  // mode (`setCommandsOnly(true)`) so navigation & operator commands ("go back to chat", "open settings",
+  // "open items", "minimize") work from EVERY page while all non-action speech is dropped!
+  const canListenActions =
+    !handsFreeFollow.muted &&
+    opts.autoRef.current &&
+    !isSpatialHudOpen() &&
+    !(typeof document !== "undefined" && document.hidden);
+  if (canListenActions) {
+    opts.dictationRef.current?.setCommandsOnly(true);
+    opts.dictationRef.current?.start();
+  } else {
+    opts.dictationRef.current?.stop();
+  }
 }
 
 function closeVoicePanelSession(
@@ -1688,7 +1720,12 @@ function useVoiceModeController(
       pauseForOtherPage: () => pauseVoicePanelForOtherPage(latestOpts.current),
       resumeOnPage: (muted) => {
         setVoiceModeOpen(true, latestOpts.current.sessionId);
-        if (!muted) startHandsFree();
+        if (!muted) {
+          latestOpts.current.dictationRef.current?.setCommandsOnly(
+            Boolean(latestOpts.current.routerRef.current?.stopped || latestOpts.current.flowDeps.asleepRef.current),
+          );
+          startHandsFree();
+        }
         speechQueue.pump();
       },
     };
@@ -1749,11 +1786,18 @@ function useVoiceModeController(
       if (!latestOpts.current.voiceModeRef.current || !latestOpts.current.autoRef.current) return;
       const shouldYield = isSpatialHudOpen() || (typeof document !== "undefined" && document.hidden);
       if (shouldYield) {
-        appLog("voice", `yielding main mic (${reason})`);
-        latestOpts.current.hold.cancelSend();
-        latestOpts.current.dictationRef.current?.stop();
-      } else if (activeVoiceSurface() !== OTHER_VOICE_SCOPE && !latestOpts.current.listening) {
-        appLog("voice", `resuming main mic (${reason})`);
+        if (latestOpts.current.dictationRef.current?.listening) {
+          appLog("voice", `yielding main mic (${reason})`);
+          latestOpts.current.hold.cancelSend();
+          latestOpts.current.dictationRef.current?.stop();
+        }
+      } else if (!latestOpts.current.dictationRef.current?.listening) {
+        const onOtherPage = activeVoiceSurface() === OTHER_VOICE_SCOPE;
+        latestOpts.current.dictationRef.current?.setCommandsOnly(
+          onOtherPage ||
+            Boolean(latestOpts.current.routerRef.current?.stopped || latestOpts.current.flowDeps.asleepRef.current),
+        );
+        appLog("voice", `resuming main mic (${reason}${onOtherPage ? ":actions-only" : ""})`);
         latestOpts.current.dictationRef.current?.start();
       }
     };

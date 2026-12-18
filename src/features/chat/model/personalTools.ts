@@ -35,13 +35,26 @@ import {
   tierForRelation,
 } from "../../dna/model/relationshipCatalog";
 import {
+  draftOutreachProspect,
   draftSocialAction,
+  enrichOutreachProspect,
+  fetchEmailAccessCheck,
+  fetchInbrowseCapabilities,
   fetchLiveConnectorsContext,
   fetchLiveSystemContext,
+  fetchOutreachStatus,
   fetchResearchTemplate,
   fetchSystemCalendarEvents,
   inagentHttp,
+  inbrowseCallTool,
+  inbrowseDorkSearch,
+  inbrowseExtractResource,
+  inbrowseFetchPage,
+  inbrowseScrapeCompanyEmails,
+  runOutreachProspect,
+  suppressOutreachTarget,
   triggerWatchCollect,
+  updateOutreachConfig,
   type ActivityCard,
   type LiveConnectorsContext,
   type LiveSystemContext,
@@ -125,6 +138,14 @@ export interface WatchmanLiveToolCall {
     | "computer_routine_match"
     | "agent_memory_list"
     | "app_errors"
+    | "email_access_check"
+    | "inbrowse_capabilities"
+    | "inbrowse_fetch"
+    | "inbrowse_extract"
+    | "inbrowse_dork_search"
+    | "inbrowse_scrape_emails"
+    | "inbrowse_tool"
+    | "outreach_status"
     | "get_joke"
     | "query_ai_kb";
   args: Record<string, unknown>;
@@ -167,6 +188,14 @@ export const WATCHMAN_LIVE_TOOL_RULES = [
   '{"tool":"computer_routine_match","phrase":"open chrome and search"}',
   '{"tool":"agent_memory_list"}',
   '{"tool":"app_errors","limit":15}',
+  '{"tool":"email_access_check"}',
+  '{"tool":"inbrowse_capabilities"}',
+  '{"tool":"inbrowse_fetch","url":"https://example.com"}',
+  '{"tool":"inbrowse_extract","kind":"document","target":"https://example.com/report.pdf"}',
+  '{"tool":"inbrowse_dork_search","query":"site:linkedin.com/in/ \\"CTO\\" \\"AI infrastructure\\"","limit":15}',
+  '{"tool":"inbrowse_scrape_emails","url":"https://acme.ai","person_name":"Jane Doe"}',
+  '{"tool":"inbrowse_tool","tool_name":"social_search","args":{"source":"github","query":"claude code OR codex","days":14,"limit":15}}',
+  '{"tool":"outreach_status"}',
   '{"tool":"get_joke"}',
   '{"tool":"query_ai_kb","query":"procrastination habit psychology","topic":"daily_psychology"}',
   "```",
@@ -180,6 +209,11 @@ export const WATCHMAN_LIVE_TOOL_RULES = [
   '    - Switch Chat AI model & provider account live (Codex/GPT, Claude, Antigravity/Gemini, Copilot, Grok, API sources, Local): `{"tool":"watchman_operator","args":{"action":"chat.switch_model","input":{"model":"codex","account":"<optional account name>"}}}` · List provider accounts: `{"tool":"watchman_operator","args":{"action":"chat.list_accounts","input":{"provider":"codex"}}}`',
   '    - Switch ANY Watchman tab, sub-page, project, or Settings section directly: `{"tool":"watchman_operator","args":{"action":"app.navigate","input":{"surface":"memory"}}}` — supported surfaces: `chat`, `sessions`/`station`/`workspace`/`projects` (optional `query`: project name like `"watchman"`), `notes`/`pages`/`notepad`/`notemap`, `memory` (Overview), `insights` (Memory Insights), `graph` (Memory Graph), `topics` (Memory Topics), `tool-records` (Memory Tool Records), `whiteboard`, `team`/`network`, `live` (Hang Live), `inbox`, `search`, `automations`, `design`, `browser` (Watchman Browser), `terminal`, `command-palette`, and `settings` (optional `section`: `general`, `profile`, `dna`, `appearance`, `keybindings`, `phones`, `permissions`, `agents`, `chat`, `design`, `research`, `voice`, `gestures`, `local-models`, `providers`, `skills`, `plugins`, `guards`, `rules`, `account`, `services`, `project-sites`, `project-secrets`, `connectors`, `companies`, `team`, `inbox`, `worktrees`, `archive`).',
   '    - Inspect Watchman UI state, recent app/provider errors, or open coding sessions: `{"tool":"watchman_operator","args":{"action":"app.state","input":{}}}` · `{"tool":"watchman_operator","args":{"action":"errors.list","input":{"limit":15}}}` · `{"tool":"watchman_operator","args":{"action":"errors.clear","input":{}}}` · `{"tool":"watchman_operator","args":{"action":"sessions.list","input":{"project":"<name>"}}}` · `{"tool":"watchman_operator","args":{"action":"sessions.open","input":{"project":"<name>","which":"latest"}}}`.',
+  '  • INBROWSE HEADLESS SCRAPER & MULTI-CHANNEL OUTREACH (LinkedIn dorks, X.com GraphQL + DM, Email, Company Website Email Scraper, Background AI-Coding Developer Prospecting):',
+  '    - Discover developers/CTOs/VCs/companies & optionally enrich/draft Pro-credit invites: `{"tool":"outreach_prospect","args":{"sources":["linkedin","x","github"],"queries":["site:linkedin.com/in/ \\"CTO\\" \\"AI infrastructure\\""],"limit_per_query":10,"auto_enrich":true,"auto_draft":true}}`',
+  '    - Scrape a lead\'s company website via Inbrowse for verified emails, MX & social handles: `{"tool":"outreach_enrich","args":{"prospect_id":"<lead-id>","website_url":"https://company.com"}}`',
+  '    - Draft & queue a personalized invite (draft-first 1-click Approval Card by default; LinkedIn defaults to assisted-submit in signed-in Watchman tab; optional `send_now:true` uses 30s Undo + daily caps): `{"tool":"outreach_draft","args":{"prospect_id":"<lead-id>","channel":"email"}}` (channels: `email`, `x_dm`, `linkedin_dm`, `linkedin_dm_auto`).',
+  '    - Configure background AI-coding developer prospecting, queries, offer/Pro-credits message, daily caps, or auto-send toggles: `{"tool":"outreach_config","args":{"background_prospecting_enabled":true,"auto_send":false,"linkedin_auto_send":false,"daily_cap_email":20,"daily_cap_x_dm":15,"daily_cap_linkedin_dm":10}}` · Opt out/suppress contact or domain permanently: `{"tool":"outreach_suppress","args":{"value":"person@company.com"}}`.',
   '  • WATCHMAN DOCUMENTS & PAGES (MANDATORY when user asks to draft/write/create a document, page, explainer, proposal, report, spec, brief, or memo): ALWAYS save AND open it in Watchman Pages by emitting ONE ```watchman block with `{"tool":"watchman_operator","args":{"action":"notes.create_explainer","input":{"title":"<Document Title>","body":"<Full structured markdown document>"}}}` — NEVER leave a drafted document ONLY as plain chat text! When editing ONE part/section of an existing doc, ALWAYS use `{"tool":"watchman_operator","args":{"action":"notes.surgical_edit","input":{"id":"<noteId>","instruction":"<exact change>"}}}` so untouched sections are preserved. Open existing note: `notes.open`, revisions: `notes.revisions` / `notes.restore_revision`.',
   "  • MULTI-ACCENT VOICE TOLERANCE (India, China, UK, US, Vietnam): Users frequently speak via voice STT with regional phonetic spellings (e.g. codeex/coddex=codex, mistek/galat=mistake, lestion=lesson, andu/ribert/closs=undo/revert/close, vatsapp=whatsapp, veder/weda=weather, calender/shedule=calendar/schedule, crome/bruser=chrome/browser, pant/scach=paint/sketch, sech=search, foda=folder). ALWAYS interpret the intended action naturally and execute the matching tool.",
   "- NEVER say 'I cannot change/flip/switch the AI model from my side', 'I cannot switch tabs/pages in Watchman', 'no application window is in focus so I cannot click the tab', 'I cannot open Chrome/apps', 'I cannot organize folders', 'I cannot copy/paste', 'I cannot check live weather', 'I cannot read/write Watchman Notes', or 'I cannot start coding sessions' — you have Watchman Operator + Incu Computer Use ON by default; emit the exact ```watchman``` action block directly!",
@@ -228,7 +262,12 @@ export interface WatchmanActionCall {
     | "computer_stop"
     | "record_mistake"
     | "record_lesson"
-    | "record_todo";
+    | "record_todo"
+    | "outreach_prospect"
+    | "outreach_enrich"
+    | "outreach_draft"
+    | "outreach_config"
+    | "outreach_suppress";
   args: Record<string, unknown>;
 }
 
@@ -1451,6 +1490,14 @@ const ALLOWED_LIVE_TOOLS = new Set<WatchmanLiveToolCall["tool"]>([
   "computer_routine_match",
   "agent_memory_list",
   "app_errors",
+  "email_access_check",
+  "inbrowse_capabilities",
+  "inbrowse_fetch",
+  "inbrowse_extract",
+  "inbrowse_dork_search",
+  "inbrowse_scrape_emails",
+  "inbrowse_tool",
+  "outreach_status",
   "get_joke",
   "query_ai_kb",
 ]);
@@ -1761,6 +1808,76 @@ export async function runWatchmanLiveToolCalls(
             `Watchman Common Error Log (${snap.count} recent, ${snap.activeCount} active${snap.offline ? ", OFFLINE" : ""}):\n${lines.join("\n")}`,
           );
         }
+      } else if (call.tool === "email_access_check") {
+        const res = await fetchEmailAccessCheck(opts.signal);
+        if (!res.ok) throw new Error(res.error);
+        const e = res.data;
+        blocks.push(
+          `Email Agent Access Check:\n- Account: ${e.account ?? "(none)"}\n- Can read: ${e.can_read} (${e.read_routes.join(", ") || "none"})\n- Can draft: ${e.can_draft}\n- Can send: ${e.can_send} (active route: ${e.active_send_route ?? "none"}; routes: ${e.send_routes.join(", ") || "none"})${e.next_step ? `\n- Next step: ${e.next_step}` : ""}`,
+        );
+      } else if (call.tool === "inbrowse_capabilities") {
+        const res = await fetchInbrowseCapabilities(opts.signal);
+        if (!res.ok) throw new Error(res.error);
+        const c = res.data;
+        blocks.push(
+          `Inbrowse Headless Browser (${c.origin}): running=${c.running}, stealth_fetch=${c.supports_stealth_fetch}, social_search=${c.supports_social_search}, document_extract=${c.supports_document_extract}, ocr=${c.supports_ocr}, media=${c.supports_media_extract}, cookies=${c.supports_cookies}\nTools (${c.tools.length}): ${c.tools.join(", ")}${c.error ? `\nError: ${c.error}` : ""}`,
+        );
+      } else if (call.tool === "inbrowse_fetch") {
+        const url = String(call.args.url ?? "").trim();
+        if (!url) throw new Error("inbrowse_fetch requires url");
+        const maxChars = typeof call.args.max_chars === "number" ? call.args.max_chars : 8000;
+        const res = await inbrowseFetchPage(url, maxChars, opts.signal);
+        if (!res.ok) throw new Error(res.error);
+        const p = res.data;
+        blocks.push(
+          `Inbrowse Page (${p.url}${p.via_inbrowse ? ", stealth V8" : ", HTTP fallback"}${p.captcha_detected ? ", CAPTCHA DETECTED" : ""}):\nTitle: ${p.title}\nLinks (${p.links.length}): ${p.links.slice(0, 15).join(", ")}\nContent:\n${p.content.slice(0, 4500)}`,
+        );
+      } else if (call.tool === "inbrowse_extract") {
+        const kind = String(call.args.kind ?? "document").trim();
+        const target = String(call.args.target ?? call.args.url ?? "").trim();
+        if (!target) throw new Error("inbrowse_extract requires target");
+        const res = await inbrowseExtractResource(kind, target, opts.signal);
+        if (!res.ok) throw new Error(res.error);
+        blocks.push(`Inbrowse Extract (${kind} · ${target}):\n${JSON.stringify(res.data).slice(0, 4500)}`);
+      } else if (call.tool === "inbrowse_dork_search") {
+        const query = String(call.args.query ?? "").trim();
+        if (!query) throw new Error("inbrowse_dork_search requires query");
+        const limit = typeof call.args.limit === "number" ? call.args.limit : 15;
+        const res = await inbrowseDorkSearch(query, limit, opts.signal);
+        if (!res.ok) throw new Error(res.error);
+        const s = res.data;
+        const lines = s.hits.map(
+          (h, i) =>
+            `${i + 1}. [${h.kind}] ${h.inferred_name ?? h.title}${h.inferred_role ? ` — ${h.inferred_role}` : ""}${h.inferred_company ? ` @ ${h.inferred_company}` : ""} | ${h.url}`,
+        );
+        blocks.push(
+          `Inbrowse Dork Search ("${s.query}", engine=${s.engine_used}, via_inbrowse=${s.via_inbrowse}${s.captcha_blocked ? ", CAPTCHA BLOCKED" : ""}):\n${lines.length ? lines.join("\n") : "No hits."}${s.warnings.length ? `\nWarnings: ${s.warnings.join(" | ")}` : ""}`,
+        );
+      } else if (call.tool === "inbrowse_scrape_emails") {
+        const url = String(call.args.url ?? call.args.domain ?? "").trim();
+        if (!url) throw new Error("inbrowse_scrape_emails requires url or domain");
+        const personName = typeof call.args.person_name === "string" ? call.args.person_name : undefined;
+        const res = await inbrowseScrapeCompanyEmails(url, personName, opts.signal);
+        if (!res.ok) throw new Error(res.error);
+        const sc = res.data;
+        const emailLines = sc.emails.map((e) => `${e.email} [${e.confidence}${e.pattern ? `, ${e.pattern}` : ""}]`);
+        blocks.push(
+          `Company Website Scrape (${sc.domain}, org=${sc.org_name ?? "unknown"}, via_inbrowse=${sc.via_inbrowse}, MX=${sc.has_mx_record ?? "unknown"}${sc.mx_provider ? `/${sc.mx_provider}` : ""}, pattern=${sc.detected_pattern ?? "none"}):\n- Emails: ${emailLines.join(", ") || "none"}\n- LinkedIn: ${sc.linkedin_urls.join(", ") || "none"}\n- X handles: ${sc.x_handles.map((h) => `@${h}`).join(", ") || "none"}\n- GitHub: ${sc.github_urls.join(", ") || "none"}\n- Pages crawled: ${sc.pages_crawled.join(", ")}`,
+        );
+      } else if (call.tool === "inbrowse_tool") {
+        const toolName = String(call.args.tool_name ?? call.args.name ?? "").trim();
+        if (!toolName) throw new Error("inbrowse_tool requires tool_name");
+        const toolArgs =
+          call.args.args && typeof call.args.args === "object"
+            ? (call.args.args as Record<string, unknown>)
+            : {};
+        const res = await inbrowseCallTool(toolName, toolArgs, opts.signal);
+        if (!res.ok) throw new Error(res.error);
+        blocks.push(`Inbrowse Tool (${toolName}):\n${JSON.stringify(res.data).slice(0, 4500)}`);
+      } else if (call.tool === "outreach_status") {
+        const res = await fetchOutreachStatus(opts.signal);
+        if (!res.ok) throw new Error(res.error);
+        blocks.push(`Multi-Channel Outreach Status:\n${JSON.stringify(res.data).slice(0, 4500)}`);
       } else if (call.tool === "agent_memory_list") {
         const summary = await listUmaAgentMemory(opts.signal);
         blocks.push(summary);
@@ -1854,6 +1971,11 @@ const ALLOWED_ACTIONS = new Set<WatchmanActionCall["tool"]>([
   "record_mistake",
   "record_lesson",
   "record_todo",
+  "outreach_prospect",
+  "outreach_enrich",
+  "outreach_draft",
+  "outreach_config",
+  "outreach_suppress",
 ]);
 
 function parseActionObj(raw: unknown): WatchmanActionCall | null {
@@ -2462,6 +2584,55 @@ export async function runWatchmanActionCalls(
           },
           opts.signal,
         );
+      } else if (call.tool === "outreach_prospect") {
+        const res = await runOutreachProspect(
+          {
+            sources: Array.isArray(call.args.sources) ? call.args.sources.map(String) : undefined,
+            queries: Array.isArray(call.args.queries) ? call.args.queries.map(String) : undefined,
+            limit_per_query:
+              typeof call.args.limit_per_query === "number" ? call.args.limit_per_query : undefined,
+            auto_enrich: call.args.auto_enrich === true,
+            auto_draft: call.args.auto_draft === true,
+          },
+          opts.signal,
+        );
+        if (!res.ok) throw new Error(res.error);
+        details.push(
+          `Outreach prospect run complete: ${String(res.data.added_count ?? 0)} new leads (${String(res.data.total_hits ?? 0)} hits).`,
+        );
+      } else if (call.tool === "outreach_enrich") {
+        const id = String(call.args.prospect_id ?? call.args.id ?? "").trim();
+        if (!id) throw new Error("outreach_enrich requires prospect_id");
+        const websiteUrl =
+          typeof call.args.website_url === "string" ? call.args.website_url : undefined;
+        const res = await enrichOutreachProspect(id, websiteUrl, opts.signal);
+        if (!res.ok) throw new Error(res.error);
+        details.push(`Enriched prospect ${id} via Inbrowse company website scrape.`);
+      } else if (call.tool === "outreach_draft") {
+        const id = String(call.args.prospect_id ?? call.args.id ?? "").trim();
+        if (!id) throw new Error("outreach_draft requires prospect_id");
+        const res = await draftOutreachProspect(
+          {
+            prospect_id: id,
+            channel: typeof call.args.channel === "string" ? call.args.channel : undefined,
+            subject: typeof call.args.subject === "string" ? call.args.subject : undefined,
+            body: typeof call.args.body === "string" ? call.args.body : undefined,
+            send_now: call.args.send_now === true,
+          },
+          opts.signal,
+        );
+        if (!res.ok) throw new Error(res.error);
+        details.push(`Outreach invite (${String(res.data.mode ?? "drafted")}) ready for ${id}.`);
+      } else if (call.tool === "outreach_config") {
+        const res = await updateOutreachConfig(call.args, opts.signal);
+        if (!res.ok) throw new Error(res.error);
+        details.push("Updated outreach campaign settings.");
+      } else if (call.tool === "outreach_suppress") {
+        const value = String(call.args.value ?? call.args.target ?? "").trim();
+        if (!value) throw new Error("outreach_suppress requires value");
+        const res = await suppressOutreachTarget(value, opts.signal);
+        if (!res.ok) throw new Error(res.error);
+        details.push(`Suppressed "${value}" from all future outreach.`);
       }
       executed.push(label);
     } catch (reason) {
