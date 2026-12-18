@@ -107,6 +107,7 @@ import {
   SPATIAL_HUD_VOICE_EVENT,
   subscribeSpatialHudUiState,
   tryHandleSpatialHudVoice,
+  WATCHMAN_MINIBAR_VOICE_TEXT_EVENT,
   WATCHMAN_WAKE_VOICE_MODE_EVENT,
 } from "../../spatial/model/spatialHudCatalog";
 import { goToBar } from "../../minibar/model/minibar";
@@ -1302,6 +1303,7 @@ type VoiceModeControllerOpts = {
   dictationRef: MutableRefObject<Dictation | null>;
   micLevel: MutableRefObject<number>;
   hold: ReturnType<typeof useVoiceSendHold>;
+  flowDeps: DictationFlowDeps;
   setAuto: (next: boolean) => void;
   setVoiceMode: (next: boolean) => void;
   setVoiceError: (message: string | null) => void;
@@ -1622,28 +1624,63 @@ function useVoiceModeController(
     }
   }, [participantMeta.voiceScope, opts.sessionId]);
 
-  // Strict single-microphone handoff with desktop Air Menu (`spatial-hud`):
-  // When Air Menu opens, yield Main's active Dictation mic (keeping VoiceMode & blob state ON!).
-  // The instant Air Menu closes, automatically resume Main's Dictation so the ONE Voice Agent
-  // keeps listening seamlessly on MiniBar or back inside the app!
+  // Strict single-microphone visible-window handoff across Main App <-> MiniBar <-> Air Menu:
+  // On macOS WKWebView, a hidden window's AudioContext suspends; so ONLY the currently visible
+  // window owns the microphone at any instant:
+  //   - Air Menu open -> `spatial-hud` owns the mic
+  //   - Main window hidden on MiniBar -> `MiniBar` owns the mic and forwards voice turns here
+  //   - Main window visible & Air Menu closed -> Main's `Dictation` owns the mic!
   useEffect(() => {
     if (isWebClient() || isRunningInSpatialHudWindow()) return;
+    const syncMainDictationMic = (reason: string) => {
+      if (voicePanelOwner !== panelOwner.current) return;
+      if (!latestOpts.current.voiceModeRef.current || !latestOpts.current.autoRef.current) return;
+      const shouldYield = isSpatialHudOpen() || (typeof document !== "undefined" && document.hidden);
+      if (shouldYield) {
+        appLog("voice", `yielding main mic (${reason})`);
+        latestOpts.current.hold.cancelSend();
+        latestOpts.current.dictationRef.current?.stop();
+      } else if (activeVoiceSurface() !== OTHER_VOICE_SCOPE && !latestOpts.current.listening) {
+        appLog("voice", `resuming main mic (${reason})`);
+        latestOpts.current.dictationRef.current?.start();
+      }
+    };
     let wasHudOpen = isSpatialHudOpen();
-    return subscribeSpatialHudUiState(() => {
+    const unsubHud = subscribeSpatialHudUiState(() => {
       const nowOpen = isSpatialHudOpen();
       if (nowOpen === wasHudOpen) return;
       wasHudOpen = nowOpen;
-      if (voicePanelOwner !== panelOwner.current) return;
-      if (!latestOpts.current.voiceModeRef.current || !latestOpts.current.autoRef.current) return;
-      if (nowOpen) {
-        appLog("voice", "yielding main mic while Air Menu is open");
-        latestOpts.current.hold.cancelSend();
-        latestOpts.current.dictationRef.current?.stop();
-      } else if (activeVoiceSurface() !== OTHER_VOICE_SCOPE) {
-        appLog("voice", "resuming main mic after Air Menu closed");
-        latestOpts.current.dictationRef.current?.start();
-      }
+      syncMainDictationMic(nowOpen ? "air-menu-open" : "air-menu-closed");
     });
+    const onVisibility = () => {
+      syncMainDictationMic(document.hidden ? "window-hidden" : "window-visible");
+    };
+    const onFocus = () => {
+      if (!document.hidden) syncMainDictationMic("window-focus");
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    window.addEventListener("focus", onFocus);
+
+    let live = true;
+    let unlistenMiniBarText: (() => void) | null = null;
+    void listen<{ text?: string }>(WATCHMAN_MINIBAR_VOICE_TEXT_EVENT, ({ payload }) => {
+      if (!live || voicePanelOwner !== panelOwner.current) return;
+      const spoken = payload?.text?.trim();
+      if (!spoken) return;
+      appLog("voice.minibar_forward", `chars=${spoken.length}`);
+      handleDictationText(spoken, latestOpts.current.flowDeps);
+    }).then(
+      (fn) => (live ? (unlistenMiniBarText = fn) : fn()),
+      () => undefined,
+    );
+
+    return () => {
+      live = false;
+      unsubHud();
+      unlistenMiniBarText?.();
+      document.removeEventListener("visibilitychange", onVisibility);
+      window.removeEventListener("focus", onFocus);
+    };
   }, []);
 
   return { clearStopped, wakeCharacter, sayGoodbye, toggleMic, toggleAuto, openVoiceMode, endVoiceMode };
@@ -1715,7 +1752,7 @@ function useVoicePipeline({
       releaseTakeover();
     };
   }, []);
-  return { autoRef, micLevel, routerRef, dictationRef, commandRef, hold, dictatedDraftRef };
+  return { autoRef, micLevel, routerRef, dictationRef, commandRef, hold, flowDeps, dictatedDraftRef };
 }
 
 export function VoiceButton(props: VoiceButtonProps) {

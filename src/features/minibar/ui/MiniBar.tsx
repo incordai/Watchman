@@ -25,6 +25,7 @@ import {
   SPATIAL_HUD_VOICE_EVENT,
   subscribeSpatialHudPrefs,
   syncSpatialHudClosedFromOverlay,
+  WATCHMAN_MINIBAR_VOICE_TEXT_EVENT,
   WATCHMAN_WAKE_VOICE_MODE_EVENT,
   type SpatialHudControlState,
   type SpatialHudMiniBarControlAction,
@@ -32,8 +33,12 @@ import {
 import { mountSpatialGestureWake } from "../../spatial/model/spatialGestureWake";
 import { isSpatialTourStartPhrase } from "../../spatial/model/spatialVoiceTour";
 import { loadWakeIdentity, WakeWordListener } from "../../voice/model/wakeWord";
+import { openMicrophone, type Capture } from "../../voice/model/dictation";
+import { denoiseVoicePcm } from "../../voice/model/sonoraAudio";
+import { isInvalidAmbientUtterance } from "../../voice/model/haruVoiceFilter";
+import { isNonSpeech, PhraseSegmenter, toPcm16 } from "../../voice/model/voiceSegmenter";
 import { dictationLanguage, loadVoicePreferences } from "../../voice/model/voicePreferences";
-import { languageCode } from "../../voice/model/voiceEngine";
+import { languageCode, transcribePhrase } from "../../voice/model/voiceEngine";
 import { appLog } from "../../../shared/appLog";
 import {
   loadMinibarButton,
@@ -253,10 +258,16 @@ export function MiniBar() {
       window.removeEventListener("storage", onStorage);
     };
   }, []);
-  // While Watchman is minimized on this visible MiniBar with Voice Mode OFF and Air Menu closed,
-  // macOS WebKit suspends the hidden main window's standby listener. Run standby WakeWordListener
-  // here ONLY when `!voice && !airHudOpen` so we NEVER compete with the active ONE Voice Agent!
+  // On macOS WKWebView, a hidden main window's AudioContext suspends; so whenever MiniBar is visible
+  // and Air Menu is closed (`!airHudOpen`), MiniBar is the single visible microphone owner:
+  //   - Voice Mode OFF (`!voiceActive`): runs lightweight standby WakeWordListener ("Hey Uma", "Open items", "Brief me")
+  //   - Voice Mode ON  (`voiceActive` && !muted): listens directly for "Open items", "Brief me", "Open Watchman",
+  //     gesture toggles, AND forwards normal speech straight into Watchman's ONE active Voice Agent!
   const voiceActive = voice !== null;
+  const voiceMuted = Boolean(voice?.muted);
+  const voiceSpeakingRef = useRef(false);
+  voiceSpeakingRef.current = Boolean(voice?.speaking);
+
   useEffect(() => {
     if (airHudOpen || voiceActive) return;
     const voicePrefs = loadVoicePreferences();
@@ -305,6 +316,122 @@ export function MiniBar() {
       listener.stop();
     };
   }, [airHudOpen, voiceActive]);
+
+  useEffect(() => {
+    if (airHudOpen || !voiceActive || voiceMuted) return;
+    if (typeof navigator === "undefined" || !navigator.mediaDevices?.getUserMedia) return;
+
+    let cancelled = false;
+    let capture: Capture | null = null;
+    let inFlight = 0;
+    const segmenter = new PhraseSegmenter({
+      minLevel: 0.004,
+      aboveFloor: 2.1,
+      voicing: 0.36,
+      minVoicedMs: 100,
+      minCommandMs: 70,
+      preRollMs: 420,
+      silenceMs: 380,
+      maxMs: 8_000,
+    });
+    const OPEN_WATCHMAN_RE =
+      /^(?:(?:hey|hi|ok|okay)\s+(?:uma|ooma|omar|oman)\s*,?\s*)?(?:open|show|restore|bring\s+back)\s+(?:watchman|the\s+app|main\s+app)\s*[.!?]*$/i;
+    const MINIBAR_KEEP_WORDS = [
+      "open items",
+      "open menu",
+      "show menu",
+      "brief me",
+      "open watchman",
+      "show watchman",
+      "hey uma",
+      "uma",
+      "close gesture",
+      "gesture off",
+      "turn on gestures",
+    ];
+    const MINIBAR_PROMPT =
+      "Hey Uma, open items, open menu, brief me, open Watchman, close gesture, turn on gestures.";
+
+    const handlePhrase = async (samples: Float32Array) => {
+      if (cancelled || inFlight >= 1) return;
+      if (voiceSpeakingRef.current) return;
+      inFlight += 1;
+      try {
+        const rawPcm = toPcm16(samples);
+        const cleaned = await denoiseVoicePcm(rawPcm).catch(() => ({ pcm: rawPcm, denoised: false }));
+        if (cancelled) return;
+        const rawText = await transcribePhrase(
+          cleaned.pcm,
+          languageCode(dictationLanguage()),
+          MINIBAR_PROMPT,
+          "",
+          MINIBAR_KEEP_WORDS,
+        ).catch(() => "");
+        if (cancelled) return;
+        const text = rawText.trim();
+        if (!text || isNonSpeech(text) || isInvalidAmbientUtterance(text)) return;
+        appLog("minibar.voice_heard", `text=${JSON.stringify(text.slice(0, 80))}`);
+        if (isGestureToggleVoicePhrase(text)) {
+          const mode = matchGestureToggleVoicePhrase(text);
+          if (mode) applyGestureToggleVoice(mode);
+          return;
+        }
+        if (OPEN_WATCHMAN_RE.test(text)) {
+          void restoreFromBar().catch(() => undefined);
+          return;
+        }
+        if (isSpatialTourStartPhrase(text) || isSpatialHudOpenVoicePhrase(text)) {
+          openSpatialHud(null);
+          if (isSpatialTourStartPhrase(text)) {
+            window.setTimeout(() => {
+              void emit(SPATIAL_HUD_VOICE_EVENT, { startTour: true }).catch(() => undefined);
+            }, 650);
+          } else {
+            const followUp = extractPostOpenSpatialCommands(text);
+            if (followUp) {
+              window.setTimeout(() => {
+                void emit(SPATIAL_HUD_VOICE_EVENT, { text: followUp }).catch(() => undefined);
+              }, 700);
+            }
+          }
+          return;
+        }
+        // Forward normal conversation/commands directly into Watchman's ONE active Voice Agent!
+        void emit(WATCHMAN_MINIBAR_VOICE_TEXT_EVENT, { text }).catch(() => undefined);
+      } finally {
+        inFlight = Math.max(0, inFlight - 1);
+      }
+    };
+
+    const timer = window.setTimeout(() => {
+      void openMicrophone((samples) => {
+        if (cancelled) return;
+        for (const phrase of segmenter.push(samples)) {
+          void handlePhrase(phrase.samples);
+        }
+      })
+        .then((cap) => {
+          if (cancelled) {
+            cap.stop();
+            return;
+          }
+          capture = cap;
+          appLog("minibar.voice_ready");
+        })
+        .catch(() => undefined);
+    }, 350);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+      try {
+        capture?.stop();
+      } catch {
+        // ignore teardown errors
+      }
+      capture = null;
+    };
+  }, [airHudOpen, voiceActive, voiceMuted]);
 
   // Keep the standby hand-raise camera alive while Watchman is minimized on the MiniBar!
   // On macOS, hiding the Main window suspends its camera stream, so the visible MiniBar takes

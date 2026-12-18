@@ -97,6 +97,7 @@ export interface SpatialTile {
 
 export const WATCHMAN_SPATIAL_CHAT_PROMPT_EVENT = "watchman:spatial-chat-prompt";
 export const WATCHMAN_WAKE_VOICE_MODE_EVENT = "watchman:wake-voice-mode";
+export const WATCHMAN_MINIBAR_VOICE_TEXT_EVENT = "watchman:minibar-voice-text";
 export const SPATIAL_HUD_WORKSPACE_ACTION_EVENT = "spatial-hud:workspace-action";
 export const SPATIAL_HUD_VOICE_EVENT = "spatial-hud:voice";
 export const SPATIAL_HUD_OPEN_STATE_EVENT = "spatial-hud:open-state";
