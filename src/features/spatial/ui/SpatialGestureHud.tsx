@@ -96,13 +96,13 @@ function speakSpatialPrompt(text: string): void {
   });
 }
 
-const ARC_OFFSETS_LEFT = [28, 10, 0, 0, 10, 28];
-const ARC_OFFSETS_RIGHT = [-28, -10, 0, 0, -10, -28];
+const ARC_OFFSETS_LEFT = [24, 9, 0, 0, 9, 24];
+const ARC_OFFSETS_RIGHT = [-24, -9, 0, 0, -9, -24];
 const OPTION_LETTERS = ["A", "B", "C", "D", "E", "F", "G", "H"] as const;
-const LEFT_BESIDE_SINGLE = "left-[96px] top-1/2 -translate-y-1/2 max-h-[72%]";
-const LEFT_BESIDE_SLOTS = ["left-[96px] top-5 max-h-[44%]", "left-[96px] bottom-5 max-h-[44%]"] as const;
-const RIGHT_BESIDE_SINGLE = "right-[96px] top-1/2 -translate-y-1/2 max-h-[72%]";
-const RIGHT_BESIDE_SLOTS = ["right-[96px] top-5 max-h-[44%]", "right-[96px] bottom-5 max-h-[44%]"] as const;
+const LEFT_BESIDE_SINGLE = "left-[102px] top-1/2 -translate-y-1/2 max-h-[72%]";
+const LEFT_BESIDE_SLOTS = ["left-[102px] top-5 max-h-[44%]", "left-[102px] bottom-5 max-h-[44%]"] as const;
+const RIGHT_BESIDE_SINGLE = "right-[102px] top-1/2 -translate-y-1/2 max-h-[72%]";
+const RIGHT_BESIDE_SLOTS = ["right-[102px] top-5 max-h-[44%]", "right-[102px] bottom-5 max-h-[44%]"] as const;
 const DEFAULT_DASHBOARD_IDS = ["projects", "gmail", "x", "spotify"] as const;
 
 function prefsSnapshot(): string {
@@ -1407,16 +1407,8 @@ function SpatialGestureHudActive({
               }}
               className="absolute -translate-x-1/2 -translate-y-1/2"
             >
-              <div className="liquid-glass edge-light flex size-[70px] items-center justify-center overflow-hidden rounded-[22px] bg-white/25 text-white shadow-[0_22px_50px_rgba(0,0,0,0.6)] ring-2 ring-white/80 backdrop-blur-2xl">
-                <span
-                  aria-hidden
-                  style={{ background: dragVisual.tile.bg }}
-                  className="pointer-events-none absolute inset-1.5 rounded-[16px] opacity-40 blur-[6px]"
-                />
-                <span
-                  style={{ color: dragVisual.tile.bg === "#FFFFFF" ? dragVisual.tile.fg : "#FFFFFF" }}
-                  className="relative z-10 scale-110 drop-shadow-[0_2px_6px_rgba(0,0,0,0.45)]"
-                >
+              <div className="liquid-glass edge-light flex size-[76px] items-center justify-center overflow-hidden rounded-[22px] text-content ring-2 ring-white/75">
+                <span className="relative z-10 scale-110">
                   <SpatialTileGlyph tile={dragVisual.tile} />
                 </span>
               </div>
@@ -1427,17 +1419,8 @@ function SpatialGestureHudActive({
         {/* Orbit Signature Center Zoom Morph Overlay (Frame 13 -> 15) */}
         {zoomingTile ? (
           <div className="pointer-events-none absolute inset-0 z-30 flex items-center justify-center bg-black/15 backdrop-blur-[2px] transition-opacity">
-            <div className="liquid-glass edge-light relative flex size-36 scale-110 items-center justify-center overflow-hidden rounded-[34px] text-white shadow-[0_24px_80px_rgba(0,0,0,0.65)] ring-1 ring-white/40 backdrop-blur-2xl transition-transform duration-200">
-              <span
-                aria-hidden
-                style={{ background: zoomingTile.bg }}
-                className="pointer-events-none absolute inset-2.5 rounded-[24px] opacity-30 blur-md"
-              />
-              <span
-                aria-hidden
-                className="pointer-events-none absolute inset-x-3 top-1.5 h-4 rounded-full bg-gradient-to-b from-white/45 to-transparent"
-              />
-              <div className="relative z-10 scale-[2] drop-shadow-[0_4px_12px_rgba(0,0,0,0.4)]">
+            <div className="liquid-glass edge-light relative flex size-36 scale-110 items-center justify-center overflow-hidden rounded-[34px] text-content ring-1 ring-white/40 transition-transform duration-200">
+              <div className="relative z-10 scale-[2]">
                 <SpatialTileGlyph tile={zoomingTile} />
               </div>
             </div>
@@ -1495,11 +1478,8 @@ function SpatialGestureHudActive({
                   />
                   <div className="mb-2.5 flex items-center justify-between gap-2">
                     <div className="flex min-w-0 items-center gap-2">
-                      <span
-                        style={{ background: tile.bg, color: tile.fg }}
-                        className="flex size-7 shrink-0 items-center justify-center rounded-lg shadow-sm"
-                      >
-                        <span className="scale-[0.65]">
+                      <span className="liquid-glass edge-light flex size-8 shrink-0 items-center justify-center rounded-lg text-content">
+                        <span className="scale-[0.62]">
                           <SpatialTileGlyph tile={tile} />
                         </span>
                       </span>
@@ -1701,14 +1681,14 @@ function SpatialGestureHudActive({
 
         {/* Left & Right Curved Icon Rails (always on top z-30 — sub-menus open cleanly BESIDE them, never on top!) */}
         <>
-            {/* Left Curved Icon Rail: strictly 58px icon width (hover label is absolute & pointer-events-none so it NEVER inflates rail width or overlaps sub-menus!) */}
+            {/* Left Curved Icon Rail: pure Liquid Glass matching MiniBar (zero direct colors), 10% larger (64px) & 10% closer to center (left-[25%]) */}
             <div
               className={`absolute top-1/2 z-30 flex -translate-y-1/2 flex-col transition-all duration-300 ${
                 zoomingTile
-                  ? "left-[15%] gap-3.5 opacity-20"
+                  ? "left-[25%] gap-3.5 opacity-20"
                   : hasDockedWindows
                     ? "left-5 gap-2.5 opacity-100"
-                    : "left-[15%] gap-3.5 opacity-100"
+                    : "left-[25%] gap-3.5 opacity-100"
               }`}
             >
               {leftTiles.map((tile, idx) => {
@@ -1727,38 +1707,26 @@ function SpatialGestureHudActive({
                     style={{
                       transform: `translateX(${offsetX}px) scale(${isFlash ? 1.16 : isTourFocus ? 1.12 : isHover ? 1.1 : 1})`,
                     }}
-                    className="group relative flex size-[58px] items-center justify-center transition-transform duration-200 focus:outline-none"
+                    className="group relative flex size-[64px] items-center justify-center transition-transform duration-200 focus:outline-none"
                   >
                     <div
-                      className={`liquid-glass edge-light relative flex size-[58px] shrink-0 items-center justify-center overflow-hidden rounded-[18px] bg-white/[0.14] text-white shadow-[0_14px_34px_rgba(0,0,0,0.42),inset_0_1px_1px_rgba(255,255,255,0.55)] ring-1 backdrop-blur-2xl transition-all duration-200 ${
+                      className={`liquid-glass edge-light relative flex size-[64px] shrink-0 items-center justify-center overflow-hidden rounded-[20px] text-content transition-all duration-200 ${
                         isFlash
-                          ? "ring-2 ring-emerald-400 shadow-[0_0_28px_rgba(52,211,153,0.75)]"
+                          ? "ring-2 ring-white/90"
                           : isTourFocus
-                            ? "ring-2 ring-cyan-300 shadow-[0_0_32px_rgba(34,211,238,0.85)]"
+                            ? "ring-2 ring-white/85"
                             : isDocked
-                              ? "ring-2 ring-indigo-300/90"
+                              ? "ring-2 ring-white/65"
                               : isHover
-                                ? "ring-2 ring-white/90 shadow-[0_0_28px_rgba(255,255,255,0.55)]"
-                                : "ring-white/30"
+                                ? "ring-2 ring-white/80"
+                                : ""
                       }`}
                     >
-                      <span
-                        aria-hidden
-                        style={{ background: tile.bg }}
-                        className="pointer-events-none absolute inset-1.5 rounded-[14px] opacity-35 blur-[6px]"
-                      />
-                      <span
-                        aria-hidden
-                        className="pointer-events-none absolute inset-x-2 top-1 h-3 rounded-full bg-gradient-to-b from-white/50 to-transparent"
-                      />
-                      <span
-                        style={{ color: tile.bg === "#FFFFFF" ? tile.fg : "#FFFFFF" }}
-                        className="relative z-10 drop-shadow-[0_2px_6px_rgba(0,0,0,0.4)]"
-                      >
+                      <span className="relative z-10">
                         <SpatialTileGlyph tile={tile} />
                       </span>
                       {tile.subActions?.length || tile.dynamicSubmenu ? (
-                        <span className="absolute bottom-1 right-1 z-10 flex size-4 items-center justify-center rounded-full bg-white/25 text-[9px] font-bold text-white backdrop-blur-md ring-1 ring-white/40">
+                        <span className="absolute bottom-1 right-1 z-10 flex size-4 items-center justify-center rounded-full bg-content/15 text-[9px] font-bold text-content/85">
                           +
                         </span>
                       ) : null}
@@ -1769,7 +1737,7 @@ function SpatialGestureHudActive({
                           isHover || isTourFocus ? "opacity-100" : "opacity-0 group-hover:opacity-100"
                         }`}
                       >
-                        <span className="liquid-glass edge-light block whitespace-nowrap rounded-xl px-2.5 py-1 text-[12px] font-medium text-white backdrop-blur-xl">
+                        <span className="liquid-glass edge-light block whitespace-nowrap rounded-xl px-2.5 py-1 text-[12px] font-medium text-content">
                           {tile.label}
                         </span>
                       </div>
@@ -1779,14 +1747,14 @@ function SpatialGestureHudActive({
               })}
             </div>
 
-            {/* Right Curved Icon Rail: strictly 58px icon width, always safely inset inside screen */}
+            {/* Right Curved Icon Rail: pure Liquid Glass matching MiniBar (zero direct colors), 10% larger (64px) & 10% closer to center (right-[25%]) */}
             <div
               className={`absolute top-1/2 z-30 flex -translate-y-1/2 flex-col items-end transition-all duration-300 ${
                 zoomingTile
-                  ? "right-[15%] gap-3.5 opacity-20"
+                  ? "right-[25%] gap-3.5 opacity-20"
                   : hasDockedWindows
                     ? "right-5 gap-2.5 opacity-100"
-                    : "right-[15%] gap-3.5 opacity-100"
+                    : "right-[25%] gap-3.5 opacity-100"
               }`}
             >
               {rightTiles.map((tile, idx) => {
@@ -1805,38 +1773,26 @@ function SpatialGestureHudActive({
                     style={{
                       transform: `translateX(${offsetX}px) scale(${isFlash ? 1.16 : isTourFocus ? 1.12 : isHover ? 1.1 : 1})`,
                     }}
-                    className="group relative flex size-[58px] items-center justify-center transition-transform duration-200 focus:outline-none"
+                    className="group relative flex size-[64px] items-center justify-center transition-transform duration-200 focus:outline-none"
                   >
                     <div
-                      className={`liquid-glass edge-light relative flex size-[58px] shrink-0 items-center justify-center overflow-hidden rounded-[18px] bg-white/[0.14] text-white shadow-[0_14px_34px_rgba(0,0,0,0.42),inset_0_1px_1px_rgba(255,255,255,0.55)] ring-1 backdrop-blur-2xl transition-all duration-200 ${
+                      className={`liquid-glass edge-light relative flex size-[64px] shrink-0 items-center justify-center overflow-hidden rounded-[20px] text-content transition-all duration-200 ${
                         isFlash
-                          ? "ring-2 ring-emerald-400 shadow-[0_0_28px_rgba(52,211,153,0.75)]"
+                          ? "ring-2 ring-white/90"
                           : isTourFocus
-                            ? "ring-2 ring-cyan-300 shadow-[0_0_32px_rgba(34,211,238,0.85)]"
+                            ? "ring-2 ring-white/85"
                             : isDocked
-                              ? "ring-2 ring-indigo-300/90"
+                              ? "ring-2 ring-white/65"
                               : isHover
-                                ? "ring-2 ring-white/90 shadow-[0_0_28px_rgba(255,255,255,0.55)]"
-                                : "ring-white/30"
+                                ? "ring-2 ring-white/80"
+                                : ""
                       }`}
                     >
-                      <span
-                        aria-hidden
-                        style={{ background: tile.bg }}
-                        className="pointer-events-none absolute inset-1.5 rounded-[14px] opacity-35 blur-[6px]"
-                      />
-                      <span
-                        aria-hidden
-                        className="pointer-events-none absolute inset-x-2 top-1 h-3 rounded-full bg-gradient-to-b from-white/50 to-transparent"
-                      />
-                      <span
-                        style={{ color: tile.bg === "#FFFFFF" ? tile.fg : "#FFFFFF" }}
-                        className="relative z-10 drop-shadow-[0_2px_6px_rgba(0,0,0,0.4)]"
-                      >
+                      <span className="relative z-10">
                         <SpatialTileGlyph tile={tile} />
                       </span>
                       {tile.subActions?.length || tile.dynamicSubmenu ? (
-                        <span className="absolute bottom-1 left-1 z-10 flex size-4 items-center justify-center rounded-full bg-white/25 text-[9px] font-bold text-white backdrop-blur-md ring-1 ring-white/40">
+                        <span className="absolute bottom-1 left-1 z-10 flex size-4 items-center justify-center rounded-full bg-content/15 text-[9px] font-bold text-content/85">
                           +
                         </span>
                       ) : null}
@@ -1847,7 +1803,7 @@ function SpatialGestureHudActive({
                           isHover || isTourFocus ? "opacity-100" : "opacity-0 group-hover:opacity-100"
                         }`}
                       >
-                        <span className="liquid-glass edge-light block whitespace-nowrap rounded-xl px-2.5 py-1 text-[12px] font-medium text-white backdrop-blur-xl">
+                        <span className="liquid-glass edge-light block whitespace-nowrap rounded-xl px-2.5 py-1 text-[12px] font-medium text-content">
                           {tile.label}
                         </span>
                       </div>

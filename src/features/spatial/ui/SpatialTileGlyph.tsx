@@ -5,9 +5,9 @@
 
 import type { SpatialTile } from "../model/spatialHudCatalog";
 
-/** Crisp inline SVG app/surface marks rendered inside glossy Spatial Air-HUD squircles. */
+/** Crisp monochrome inline SVG app/surface marks rendered inside pure Liquid Glass Air-HUD squircles. */
 export function SpatialTileGlyph({ tile }: { tile: SpatialTile }) {
-  const cls = "size-8";
+  const cls = "size-9";
   switch (tile.glyph) {
     case "projects":
       return (
@@ -41,21 +41,8 @@ export function SpatialTileGlyph({ tile }: { tile: SpatialTile }) {
       );
     case "tiktok":
       return (
-        <svg viewBox="0 0 24 24" className={cls} fill="none">
-          <path
-            d="M15.6 3.5c.4 2.1 1.8 3.6 3.9 4v3a7.1 7.1 0 0 1-3.9-1.2v6.1a5.4 5.4 0 1 1-4.7-5.35v3.1a2.35 2.35 0 1 0 1.65 2.25V3.5h3.05Z"
-            fill="#25F4EE"
-            transform="translate(-0.9 -0.6)"
-          />
-          <path
-            d="M15.6 3.5c.4 2.1 1.8 3.6 3.9 4v3a7.1 7.1 0 0 1-3.9-1.2v6.1a5.4 5.4 0 1 1-4.7-5.35v3.1a2.35 2.35 0 1 0 1.65 2.25V3.5h3.05Z"
-            fill="#FE2C55"
-            transform="translate(0.9 0.6)"
-          />
-          <path
-            d="M15.6 3.5c.4 2.1 1.8 3.6 3.9 4v3a7.1 7.1 0 0 1-3.9-1.2v6.1a5.4 5.4 0 1 1-4.7-5.35v3.1a2.35 2.35 0 1 0 1.65 2.25V3.5h3.05Z"
-            fill="#FFFFFF"
-          />
+        <svg viewBox="0 0 24 24" className={cls} fill="currentColor">
+          <path d="M15.6 3.5c.4 2.1 1.8 3.6 3.9 4v3a7.1 7.1 0 0 1-3.9-1.2v6.1a5.4 5.4 0 1 1-4.7-5.35v3.1a2.35 2.35 0 1 0 1.65 2.25V3.5h3.05Z" />
         </svg>
       );
     case "chatgpt":
@@ -90,12 +77,9 @@ export function SpatialTileGlyph({ tile }: { tile: SpatialTile }) {
       );
     case "gmail":
       return (
-        <svg viewBox="0 0 24 24" className={cls}>
-          <path fill="#4285F4" d="M3 7.5V18a1.5 1.5 0 0 0 1.5 1.5H7V11.2L3 7.5Z" />
-          <path fill="#34A853" d="M21 7.5V18a1.5 1.5 0 0 1-1.5 1.5H17V11.2L21 7.5Z" />
-          <path fill="#FBBC05" d="M17 11.2V6.3l3.1-2.3A1.5 1.5 0 0 1 21 5.2v2.3l-4 3.7Z" />
-          <path fill="#EA4335" d="M7 11.2 12 15l5-3.8V6.3L12 10 7 6.3v4.9Z" />
-          <path fill="#C5221F" d="M3 7.5V5.2A1.5 1.5 0 0 1 3.9 4L7 6.3v4.9L3 7.5Z" />
+        <svg viewBox="0 0 24 24" className={cls} fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+          <rect x="3" y="5" width="18" height="14" rx="2.2" />
+          <path d="M3.5 6.5 12 13l8.5-6.5" />
         </svg>
       );
     case "appletv":
@@ -108,10 +92,9 @@ export function SpatialTileGlyph({ tile }: { tile: SpatialTile }) {
       );
     case "drive":
       return (
-        <svg viewBox="0 0 24 24" className={cls}>
-          <path fill="#0066DA" d="M7.7 15.5 4.8 20.5h11.3l2.9-5H7.7Z" />
-          <path fill="#00AC47" d="M8.9 3.5 2 15.5l2.8 5 6.9-12-2.8-5Z" />
-          <path fill="#FFBA00" d="M15.1 3.5H8.9l6.9 12h6.2l-6.9-12Z" />
+        <svg viewBox="0 0 24 24" className={cls} fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+          <path d="M8.9 3.5h6.2l6.9 12-2.9 5H4.8L2 15.5l6.9-12Z" />
+          <path d="M8.9 3.5 15.8 15.5H2M15.1 3.5 8.2 15.5l2.9 5" />
         </svg>
       );
     case "notes":
