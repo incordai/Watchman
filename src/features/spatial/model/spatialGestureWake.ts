@@ -10,10 +10,10 @@
  * well below `inmem`'s 40% CPU threshold!) when Hand Gestures are enabled and the
  * Air Menu is closed.
  *
- * STRICT 1 GESTURE = 1 TASK (zero overloading, zero guessing):
- *   - 🪷 Open_Palm / Open Lotus (all 5 fingers clearly open, held 600 ms) → ONLY opens Air Menu
- *   - 👎 Thumb_Down (held 950 ms while full Watchman app is visible) → ONLY minimizes app to bar
- *     (NEVER Closed_Fist, which falsely triggers when resting a hand on desk/chin!)
+ * STRICT 1 GESTURE = 1 TASK (zero overloading, zero accidental app hijacks):
+ *   - 🪷 Open_Palm / Open Lotus (held 600 ms while minimized on MiniBar) → ONLY opens Air Menu over desktop
+ *     (NEVER fires while full Watchman app is open so talking/typing with your hands never minimizes Watchman!)
+ *   - 👎 Thumb_Down (held 1100 ms while full Watchman app is open) → ONLY minimizes app to bar
  *
  * ANTI-LOOP RESET:
  *   - After any trigger or after Air Menu closes, your hand MUST leave the frame
@@ -42,8 +42,8 @@ import {
 
 const WAKE_IDLE_INTERVAL_MS = 380; // ~2.6 FPS ultra-low-CPU idle standby
 const WAKE_ACTIVE_INTERVAL_MS = 160; // ~6.2 FPS responsive cadence ONLY while a hand is present
-const OPEN_PALM_HOLD_MS = 600; // Deliberate 0.6s Open Lotus / Palm -> open Air Menu
-const MINIMIZE_THUMB_DOWN_HOLD_MS = 950; // Deliberate 0.95s Thumb Down -> minimize full app to bar
+const OPEN_PALM_HOLD_MINIBAR_MS = 600; // Deliberate 0.6s Open Lotus / Palm on MiniBar -> open Air Menu
+const MINIMIZE_THUMB_DOWN_HOLD_MS = 1_100; // Deliberate 1.1s Thumb Down -> minimize full app to bar
 const ACTION_COOLDOWN_MS = 4_000; // Prevent immediate re-trigger right after close/minimize
 const HAND_CLEAR_RESET_MS = 1_200; // Hand must lower/leave frame for 1.2s after close before re-waking
 const MAX_MISSED_FRAMES = 1;
@@ -183,14 +183,16 @@ export function mountSpatialGestureWake(): () => void {
               // Wait until user has lowered their hand & cooldown elapsed after any prior action/close
               if (!requireHandClearUntilReady && now - lastActionAt >= ACTION_COOLDOWN_MS) {
                 const g = classifyHandGesture(lm, false);
-                if (g === "Open_Palm") {
-                  // STRICT 1-GESTURE-1-TASK: ONLY deliberate Open Lotus / Open Palm opens the Air Menu!
+                if (g === "Open_Palm" && isMiniBarWindow) {
+                  // STRICT 1-GESTURE-1-TASK: Open Lotus / Open Palm opens the transparent desktop Air Menu
+                  // ONLY when Watchman is minimized on MiniBar (so gesturing while talking inside the open
+                  // Watchman app NEVER hijacks or minimizes your workspace!). Voice "open items" still works anywhere.
                   palmMisses = 0;
                   thumbDownHeldSince = 0;
                   thumbDownMisses = 0;
                   if (palmHeldSince === 0) {
                     palmHeldSince = now;
-                  } else if (now - palmHeldSince >= OPEN_PALM_HOLD_MS) {
+                  } else if (now - palmHeldSince >= OPEN_PALM_HOLD_MINIBAR_MS) {
                     palmHeldSince = 0;
                     lastActionAt = now;
                     requireHandClearUntilReady = true;

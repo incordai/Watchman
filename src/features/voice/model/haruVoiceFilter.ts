@@ -22,6 +22,9 @@
 
 import { ENGINE_API } from "../../../config/engineApi";
 import { fetchEngine } from "../../memory/model/memoryEngine";
+import { isHarnessAvailable } from "../../../integrations/harness/core/availability";
+import { runHarnessTextPrompt } from "../../../integrations/harness/core/registry";
+import { pickBackgroundText, pickTextHarness, titleFallbackTarget } from "../../../integrations/harness/core/textHarness";
 import { isComputerUseRequest } from "../../chat/model/incuClient";
 import {
   isGestureToggleVoicePhrase,
@@ -440,27 +443,66 @@ async function defaultClassifyWithHaru(
 
   const user = `RECENT_USER_COMMANDS:\n${historyLines}\n\nNEW_VOICE_INPUT:\n${draft}`;
 
+  // 1. Optional local Incord Mini — ONLY call when actually available on this computer (never waste
+  //    timeout seconds probing a 10 GB local model on an 8 GB Mac!).
+  if (isHarnessAvailable("local")) {
+    try {
+      const response = await fetchEngine(ENGINE_API.llm.chatCompletions, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          messages: [
+            { role: "system", content: system },
+            { role: "user", content: user },
+          ],
+          max_tokens: 48,
+          stream: false,
+        }),
+        timeoutMs: HARU_TIMEOUT_MS,
+      });
+      if (response.ok) {
+        const data = (await response.json()) as {
+          choices?: Array<{ message?: { content?: string } }>;
+          text?: string;
+        };
+        const content = data?.choices?.[0]?.message?.content ?? data?.text ?? "";
+        const parsed = parseHaruJson(content);
+        if (parsed) return parsed;
+      }
+    } catch {
+      // Fall through to any available background provider model below.
+    }
+  }
+
+  // 2. Any available background model / provider account (Settings › Background model or active CLI's
+  //    cheapest fast model: Antigravity / Codex / Claude / Incode — Mini LM is strictly optional!).
   try {
-    const response = await fetchEngine(ENGINE_API.llm.chatCompletions, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        messages: [
-          { role: "system", content: system },
-          { role: "user", content: user },
-        ],
-        max_tokens: 48,
-        stream: false,
-      }),
-      timeoutMs: HARU_TIMEOUT_MS,
-    });
-    if (!response.ok) return null;
-    const data = (await response.json()) as {
-      choices?: Array<{ message?: { content?: string } }>;
-      text?: string;
-    };
-    const content = data?.choices?.[0]?.message?.content ?? data?.text ?? "";
-    return parseHaruJson(content);
+    const bg = pickBackgroundText();
+    const fallbackHarness = bg ? null : pickTextHarness();
+    const target = bg ?? (fallbackHarness ? titleFallbackTarget(fallbackHarness) : null);
+    if (!target) return null;
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 3_500);
+    try {
+      const reply = await runHarnessTextPrompt({
+        harness: target.harness,
+        cwd: "",
+        prompt: `${system}\n\n${user}`,
+        model: target.model,
+        modelSettings: target.modelSettings,
+        signal: ctrl.signal,
+      });
+      const parsed = parseHaruJson(reply);
+      if (parsed) {
+        appLog(
+          "voice.haru_bg",
+          `harness=${target.harness} model=${target.model ?? "quick"} allow=${parsed.addressedToAi} reason=${parsed.reason}`,
+        );
+      }
+      return parsed;
+    } finally {
+      clearTimeout(timer);
+    }
   } catch {
     return null;
   }
