@@ -4,7 +4,7 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
 import { useCallback, useEffect, useState } from "react";
-import { Calendar, Check, Inbox, Link2, LoaderCircle, Mail, PenLine, Plus, RefreshCw, Send, Trash2, X } from "../../../shared/ui/icons";
+import { Calendar, Check, Inbox, Link2, LoaderCircle, Mail, PenLine, Plus, Send, Trash2, X } from "../../../shared/ui/icons";
 import { PrivateText } from "../../../shared/ui/PrivateText";
 import {
   createEmailDraft,
@@ -71,8 +71,6 @@ export function EmailFolderTabs({
   accounts,
   selectedAccount,
   onSelectAccount,
-  onRefresh,
-  refreshing,
   onOpenCompose,
 }: {
   folder: EmailMailboxFolder;
@@ -83,8 +81,6 @@ export function EmailFolderTabs({
   accounts: { provider: string; address: string; can_send: boolean }[];
   selectedAccount: string | null;
   onSelectAccount: (acc: string | null) => void;
-  onRefresh: () => void;
-  refreshing: boolean;
   onOpenCompose: () => void;
 }) {
   const tabs: {
@@ -93,105 +89,78 @@ export function EmailFolderTabs({
     count: number;
     Icon: typeof Inbox;
   }[] = [
-    { id: "incoming", label: "Incoming emails", count: incomingCount, Icon: Inbox },
+    { id: "incoming", label: "Incoming", count: incomingCount, Icon: Inbox },
     { id: "drafts", label: "Drafts", count: draftsCount, Icon: PenLine },
-    { id: "sent", label: "Sent emails", count: sentCount, Icon: Send },
+    { id: "sent", label: "Sent", count: sentCount, Icon: Send },
   ];
 
   return (
-    <div data-email-mailbox-bar className="flex min-w-0 flex-col gap-1 border-b border-stroke/60 px-2 py-1.5 overflow-hidden">
-      <div className="flex min-w-0 items-center justify-between gap-1">
-        <div role="tablist" aria-label="Email folders" className="flex min-w-0 items-center gap-0.5">
-          {tabs.map(({ id, label, count, Icon }) => {
-            const active = folder === id;
-            const tooltip = count > 0 ? `${label} (${count})` : label;
-            return (
-              <button
-                key={id}
-                type="button"
-                role="tab"
-                aria-selected={active}
-                aria-label={tooltip}
-                title={tooltip}
-                data-email-folder-tab={id}
-                onClick={() => onChange(id)}
-                className={`relative inline-flex h-6 shrink-0 items-center justify-center gap-1 rounded-md px-1.5 transition-colors ${
-                  active
-                    ? "bg-selection text-content"
-                    : "text-content/55 hover:bg-content/8 hover:text-content"
-                }`}
-              >
-                <Icon className="size-3.5 shrink-0" strokeWidth={1.75} />
-                {count > 0 ? (
-                  <span className="rounded-full bg-content/12 px-1 text-[9.5px] leading-tight tabular-nums text-content/80">
-                    {count}
-                  </span>
-                ) : null}
-              </button>
-            );
-          })}
-        </div>
-        <div className="flex shrink-0 items-center gap-0.5">
-          <button
-            type="button"
-            title="Compose or draft email"
-            aria-label="Compose or draft email"
-            data-email-compose-btn
-            onClick={onOpenCompose}
-            className="grid size-6 shrink-0 place-items-center rounded-md border border-accent/35 bg-accent/15 text-accent transition-colors hover:bg-accent/25"
-          >
-            <Plus className="size-3.5" strokeWidth={2} />
-          </button>
-          <button
-            type="button"
-            title="Refresh mailbox"
-            aria-label="Refresh mailbox"
-            onClick={onRefresh}
-            disabled={refreshing}
-            className="grid size-6 shrink-0 place-items-center rounded-md text-content/55 transition-colors hover:bg-content/8 hover:text-content disabled:opacity-40"
-          >
-            <RefreshCw className={`size-3.5 ${refreshing ? "animate-spin" : ""}`} strokeWidth={1.75} />
-          </button>
-        </div>
+    <div
+      data-email-mailbox-bar
+      className="flex min-w-0 items-center justify-between gap-1 overflow-hidden border-b border-stroke/60 px-2 py-1"
+    >
+      <div role="tablist" aria-label="Email folders" className="flex min-w-0 items-center gap-0.5">
+        {tabs.map(({ id, label, count, Icon }) => {
+          const active = folder === id;
+          const tooltip = count > 0 ? `${label} (${count})` : label;
+          return (
+            <button
+              key={id}
+              type="button"
+              role="tab"
+              aria-selected={active}
+              aria-label={tooltip}
+              title={tooltip}
+              data-email-folder-tab={id}
+              onClick={() => onChange(id)}
+              className={`relative inline-flex h-6 shrink-0 items-center justify-center gap-1 rounded-md px-1.5 transition-colors ${
+                active
+                  ? "bg-selection text-content"
+                  : "text-content/55 hover:bg-content/8 hover:text-content"
+              }`}
+            >
+              <Icon className="size-3.5 shrink-0" strokeWidth={1.75} />
+              {count > 0 ? (
+                <span className="rounded-full bg-content/12 px-1 text-[9.5px] leading-tight tabular-nums text-content/80">
+                  {count}
+                </span>
+              ) : null}
+            </button>
+          );
+        })}
       </div>
-      {accounts.length > 0 ? (
-        <div className="flex min-w-0 flex-wrap items-center gap-1">
-          <button
-            type="button"
-            title="All connected email accounts"
-            aria-label="All connected email accounts"
-            onClick={() => onSelectAccount(null)}
-            className={`grid size-5 shrink-0 place-items-center rounded transition-colors ${
-              selectedAccount === null
-                ? "bg-content/15 text-content"
-                : "text-content/50 hover:bg-content/8 hover:text-content"
-            }`}
+      <div className="flex shrink-0 items-center gap-1">
+        {accounts.length > 1 ? (
+          <select
+            aria-label="Filter by email account"
+            title="Filter by connected email account"
+            value={selectedAccount ?? ""}
+            onChange={(e) => onSelectAccount(e.target.value || null)}
+            className="h-6 max-w-[84px] rounded-md border border-content/10 bg-content/[0.03] px-1 text-[10px] font-medium text-content/75 outline-none hover:bg-content/8"
           >
-            <Mail className="size-3" strokeWidth={1.75} />
-          </button>
-          {accounts.map((acc) => {
-            const filterKey = `${acc.provider}:${acc.address}`;
-            const active = selectedAccount === filterKey;
-            const accTitle = `${acc.provider.toUpperCase()} · ${acc.address}`;
-            return (
-              <button
-                key={filterKey}
-                type="button"
-                title={accTitle}
-                aria-label={accTitle}
-                onClick={() => onSelectAccount(active ? null : filterKey)}
-                className={`inline-flex max-w-[96px] shrink-0 items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] font-medium uppercase transition-colors ${
-                  active
-                    ? "border-accent/50 bg-accent/15 text-content"
-                    : "border-content/10 bg-content/[0.03] text-content/65 hover:bg-content/8"
-                }`}
-              >
-                <span className="truncate">{acc.provider}</span>
-              </button>
-            );
-          })}
-        </div>
-      ) : null}
+            <option value="">All</option>
+            {accounts.map((acc) => {
+              const filterKey = `${acc.provider}:${acc.address}`;
+              const label = acc.provider.charAt(0).toUpperCase() + acc.provider.slice(1);
+              return (
+                <option key={filterKey} value={filterKey} title={`${label} · ${acc.address}`}>
+                  {label}
+                </option>
+              );
+            })}
+          </select>
+        ) : null}
+        <button
+          type="button"
+          title="Compose or draft email"
+          aria-label="Compose or draft email"
+          data-email-compose-btn
+          onClick={onOpenCompose}
+          className="grid size-6 shrink-0 place-items-center rounded-md border border-accent/35 bg-accent/15 text-accent transition-colors hover:bg-accent/25"
+        >
+          <Plus className="size-3.5" strokeWidth={2} />
+        </button>
+      </div>
     </div>
   );
 }

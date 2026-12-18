@@ -969,10 +969,13 @@ export function InboxView({
           <button
             type="button"
             aria-label="Refresh"
-            onClick={() => setRefresh((value) => value + 1)}
+            onClick={() => {
+              setRefresh((value) => value + 1);
+              if (source === "email") void emailMailbox.refresh();
+            }}
             className="grid size-6 shrink-0 place-items-center rounded-md text-content/45 hover:bg-content/10 hover:text-content"
           >
-            {loading || revalidating ? (
+            {loading || revalidating || (source === "email" && emailMailbox.loading) ? (
               <LoaderCircle
                 className="size-3.5 animate-spin"
                 strokeWidth={1.75}
@@ -1002,11 +1005,6 @@ export function InboxView({
           accounts={emailMailbox.mailbox?.access?.accounts ?? []}
           selectedAccount={emailAccountFilter}
           onSelectAccount={setEmailAccountFilter}
-          onRefresh={() => {
-            setRefresh((v) => v + 1);
-            void emailMailbox.refresh();
-          }}
-          refreshing={loading || emailMailbox.loading}
           onOpenCompose={() => {
             setSelectedUnifiedEmail(null);
             setEmailComposeInit({ to: "", subject: "", body: "" });
