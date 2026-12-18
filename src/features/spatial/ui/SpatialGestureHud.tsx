@@ -366,9 +366,12 @@ function SpatialGestureHudActive({
     customizeOpen,
   };
 
-  const sessionRef = useRef(new SpatialHandSession(650, 1800, 550));
+  // Deliberate 1.05 s hold for Closed_Fist / Thumb_Down inside Air Menu so reaching/pinching
+  // never accidentally fires smart_close!
+  const sessionRef = useRef(new SpatialHandSession(650, 1800, 1_050));
   const headDetectorRef = useRef(new HeadNodShakeDetector());
   const lastActionTriggeredAtRef = useRef(0);
+  const lastHoverOrPinchAtRef = useRef(0);
   const submenuConfirmReadyAtRef = useRef(0);
   const lastTargetTriggerRef = useRef<{ id: string; at: number }>({ id: "", at: 0 });
   const pinchDragRef = useRef<{
@@ -817,6 +820,10 @@ function SpatialGestureHudActive({
       if (performance.now() - lastActionTriggeredAtRef.current < 1_800) {
         return;
       }
+      // Never fire Closed_Fist right after hovering, pointing at, or pinching an icon!
+      if (gesture === "Closed_Fist" && performance.now() - lastHoverOrPinchAtRef.current < 1_400) {
+        return;
+      }
       // STRICT 1 GESTURE = 1 TASK inside Air Menu (never auto-launch sub-menu items from stray finger poses!):
       //   - ✊ Closed_Fist  -> Smart Stacked Close (0 apps -> close menu, 1 app -> close app, 2+ -> blinking close cycle)
       //   - 👎 Thumb_Down   -> Minimize Last Opened App (or minimize Watchman to bar when 0 apps open)
@@ -1067,6 +1074,9 @@ function SpatialGestureHudActive({
         }
 
         setHoveredId(hitId);
+        if (hitId || obs.pinching) {
+          lastHoverOrPinchAtRef.current = now;
+        }
 
         // 2-Finger Pinch-and-Drag to Center: grab any root app icon with a pinch, drag it
         // into the center drop zone around Uma, and release to open the app's main page directly!

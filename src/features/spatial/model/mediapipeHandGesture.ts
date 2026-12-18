@@ -539,12 +539,24 @@ export function isClosedFistPose(lm: readonly NormalizedLandmark[]): boolean {
   if (indexUp || middleUp || ringUp || pinkyUp) return false;
 
   const wrist = lm[0]!;
-  const indexTip = lm[8]!;
-  const indexPip = lm[6]!;
-  const indexMcp = lm[5]!;
-  const cosIndex = jointStraightness(indexMcp, indexPip, indexTip);
-  const curledCloseToPalm = dist2D(wrist, indexTip) <= dist2D(wrist, indexPip) * 1.12;
-  return curledCloseToPalm || cosIndex < 0.55;
+  // Every one of the 4 fingers must genuinely be tucked tightly into a clenched fist —
+  // prevents a relaxed/reaching hand or pinch-prep hand from ever accidentally closing the Air Menu!
+  const fingers: ReadonlyArray<[number, number, number]> = [
+    [8, 6, 5],
+    [12, 10, 9],
+    [16, 14, 13],
+    [20, 18, 17],
+  ];
+  let tightCount = 0;
+  for (const [tipIdx, pipIdx, mcpIdx] of fingers) {
+    const tip = lm[tipIdx]!;
+    const pip = lm[pipIdx]!;
+    const mcp = lm[mcpIdx]!;
+    const cosF = jointStraightness(mcp, pip, tip);
+    const tipNearPalm = dist2D(wrist, tip) <= dist2D(wrist, pip) * 1.05;
+    if (tipNearPalm || cosF < 0.25) tightCount++;
+  }
+  return tightCount === 4;
 }
 
 /**

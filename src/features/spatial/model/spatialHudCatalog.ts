@@ -788,12 +788,25 @@ if (typeof window !== "undefined") {
   window.addEventListener("storage", (event) => {
     if (event.key === PREFS_KEY) {
       for (const l of prefListeners) l();
+    } else if (event.key === SPATIAL_HUD_OPEN_STORAGE_KEY && event.newValue === "0") {
+      syncSpatialHudClosedFromOverlay();
     }
   });
   if (hasTauriDesktopRuntime()) {
     void listen(SPATIAL_HUD_PREFS_EVENT, () => {
       for (const l of prefListeners) l();
     }).catch(() => undefined);
+    // Keep every window's (Main + MiniBar) local `hudState.open` 100% in sync when the
+    // standalone `spatial-hud` overlay closes, so MiniBar's standby camera & voice listener
+    // ALWAYS resume cleanly and NEVER get stuck thinking Air Menu is still open!
+    if (!isRunningInSpatialHudWindow()) {
+      void listen("spatial-hud:closed", () => {
+        syncSpatialHudClosedFromOverlay();
+      }).catch(() => undefined);
+      void listen<boolean>(SPATIAL_HUD_OPEN_STATE_EVENT, ({ payload }) => {
+        if (!payload) syncSpatialHudClosedFromOverlay();
+      }).catch(() => undefined);
+    }
   }
 }
 

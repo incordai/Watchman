@@ -24,6 +24,7 @@ import {
   SPATIAL_HUD_OPEN_STORAGE_KEY,
   SPATIAL_HUD_VOICE_EVENT,
   subscribeSpatialHudPrefs,
+  syncSpatialHudClosedFromOverlay,
   type SpatialHudControlState,
   type SpatialHudMiniBarControlAction,
 } from "../../spatial/model/spatialHudCatalog";
@@ -213,13 +214,17 @@ export function MiniBar() {
     let unlistenClosed: (() => void) | null = null;
     let unlistenCtrlState: (() => void) | null = null;
     void listen<boolean>(SPATIAL_HUD_OPEN_STATE_EVENT, ({ payload }) => {
-      if (live) setAirHudOpen(Boolean(payload));
+      if (!live) return;
+      const isOpen = Boolean(payload);
+      if (!isOpen) syncSpatialHudClosedFromOverlay();
+      setAirHudOpen(isOpen);
     }).then(
       (fn) => (live ? (unlistenOpen = fn) : fn()),
       () => undefined,
     );
     void listen("spatial-hud:closed", () => {
       if (live) {
+        syncSpatialHudClosedFromOverlay();
         setAirHudOpen(false);
         setAirHudState({ paused: false, customizeOpen: false });
       }
