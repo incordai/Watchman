@@ -2,32 +2,41 @@
 # Tests:
 #   1. Process tree & GPU-only Inmem health (search=gpu, rerank=gpu, fallback=null)
 #   2. Real Antigravity PreToolUse & PostToolUse hooks ("Path", "Content", "Replacement", "Edits")
-#      - Rule 4 secret file block (.env), Rule 4/5 secret content block, #[allow] suppression block
+#      - Rule 4 secret file block (.env), #[allow] suppression block, new-project docs gate
 #      - PostToolUse Touched recording -> Auditor candidate eligibility (static_audit + AI auditor)
-#   3. Real Intelligent HTTP Auto-Serve Memory (0 MCP): deploy topic fact/mistake auto-pushed on prompt
-#   4. Real New-Project (0 memory search, docs gate) vs Old-Project flow
+#   3. Real Intelligent HTTP Auto-Serve Memory (0 MCP): deploy topic docs/code/facts without MCP
+#   4. Real New-Project (0 sessions/facts, docs gate) vs Old-Project flow
 #   5. Real Proxy Level 3 config + Auditor settings on Watchman-RUST
 #   6. Real Insi Windows verbatim \\?\ git clone (no "hostname contains invalid characters")
 #   7. Real watchman-cli app --help (TOOL_ACTIONS) & UTF-8 BOM --input - parsing
 #   8. Full 77-endpoint live API verification (scripts/verify_live_apis.ps1)
 
+param(
+    [string]$RepoRoot = ''
+)
+
 $ErrorActionPreference = 'Stop'
 
-$distDir = 'D:\Projects\Watchman-RUST\dist\Watchman-RUST'
+# Derive repo root from $PSScriptRoot so isolated worktrees/checkouts verify their own binaries and scripts.
+if ([string]::IsNullOrWhiteSpace($RepoRoot)) {
+    $RepoRoot = Split-Path -Parent $PSScriptRoot
+}
+$distDir = Join-Path $RepoRoot 'dist\Watchman-RUST'
 $inmemExe = Join-Path $distDir 'inmem.exe'
 $insiExe = Join-Path $distDir 'insi.exe'
 $cliExe = Join-Path $distDir 'watchman-cli.exe'
 $baseUrl = 'http://127.0.0.1:9180'
-# Load local owner bearer token and app key headers for authenticated /v1/owner and /v1/memory routes.
+
+# Load local owner bearer token and app key headers safely (tolerates 0-byte files under PS 5.1).
 $tokPath = Join-Path $env:USERPROFILE '.incord\owner.token'
 $appKeyPath = Join-Path $env:USERPROFILE '.incord\owner_app.key'
 $hdr = @{}
 if (Test-Path $tokPath) {
-    $tokVal = (Get-Content $tokPath -Raw).Trim()
+    $tokVal = ([string](Get-Content $tokPath -Raw)).Trim()
     if ($tokVal) { $hdr['Authorization'] = "Bearer $tokVal" }
 }
 if (Test-Path $appKeyPath) {
-    $appVal = (Get-Content $appKeyPath -Raw).Trim()
+    $appVal = ([string](Get-Content $appKeyPath -Raw)).Trim()
     if ($appVal) { $hdr['x-incord-owner-key'] = $appVal }
 }
 
@@ -45,15 +54,16 @@ function Assert-Check {
     )
     if ($Ok) {
         $script:passed++
-        Write-Host ("PASS  {0,-56} {1}" -f $Name, $Detail) -ForegroundColor Green
+        Write-Host ("PASS  {0,-58} {1}" -f $Name, $Detail) -ForegroundColor Green
     } else {
         $script:failed++
         $script:failures.Add("$Name — $Detail")
-        Write-Host ("FAIL  {0,-56} {1}" -f $Name, $Detail) -ForegroundColor Red
+        Write-Host ("FAIL  {0,-58} {1}" -f $Name, $Detail) -ForegroundColor Red
     }
 }
 
-# Invokes the real inmem CLI hook binary with UTF-8 (no-BOM) JSON redirected to stdin and captures exit code and output.
+# Invokes the real inmem CLI hook binary with UTF-8 (no-BOM) JSON redirected to stdin, enforces
+# a hard 15s timeout with process-tree cleanup, and reads output strictly as UTF-8.
 # Topic: verification
 function Invoke-InmemHook {
     param(
@@ -61,10 +71,19 @@ function Invoke-InmemHook {
         [hashtable]$Payload,
         [string]$WorkingDir
     )
+    if (-not (Test-Path $inmemExe)) {
+        return [pscustomobject]@{
+            ExitCode = -1
+            TimedOut = $false
+            Stdout   = ''
+            Stderr   = "Missing inmem binary: $inmemExe"
+        }
+    }
     $json = $Payload | ConvertTo-Json -Depth 12 -Compress
     $inFile = Join-Path $env:TEMP ("wm-hook-in-" + [guid]::NewGuid().ToString('N') + ".json")
     $outFile = Join-Path $env:TEMP ("wm-hook-out-" + [guid]::NewGuid().ToString('N') + ".txt")
     $errFile = Join-Path $env:TEMP ("wm-hook-err-" + [guid]::NewGuid().ToString('N') + ".txt")
+    $p = $null
     try {
         $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
         [System.IO.File]::WriteAllText($inFile, $json, $utf8NoBom)
@@ -76,17 +95,75 @@ function Invoke-InmemHook {
         $psi.UseShellExecute = $false
         $psi.CreateNoWindow = $true
         $p = [System.Diagnostics.Process]::Start($psi)
-        $p.WaitForExit(15000) | Out-Null
-        $stdout = if (Test-Path $outFile) { Get-Content $outFile -Raw } else { '' }
-        $stderr = if (Test-Path $errFile) { Get-Content $errFile -Raw } else { '' }
+        $exited = $p.WaitForExit(15000)
+        if (-not $exited) {
+            try { & taskkill /T /F /PID $p.Id 2>&1 | Out-Null } catch {}
+            try { $p.WaitForExit(3000) | Out-Null } catch {}
+            return [pscustomobject]@{
+                ExitCode = -1
+                TimedOut = $true
+                Stdout   = ''
+                Stderr   = "Hook timed out after 15000ms: $argStr"
+            }
+        }
+        $stdout = if (Test-Path $outFile) { [System.IO.File]::ReadAllText($outFile, [System.Text.Encoding]::UTF8) } else { '' }
+        $stderr = if (Test-Path $errFile) { [System.IO.File]::ReadAllText($errFile, [System.Text.Encoding]::UTF8) } else { '' }
         return [pscustomobject]@{
             ExitCode = $p.ExitCode
-            Stdout   = if ($null -eq $stdout) { '' } else { $stdout }
-            Stderr   = if ($null -eq $stderr) { '' } else { $stderr }
+            TimedOut = $false
+            Stdout   = $stdout
+            Stderr   = $stderr
         }
     } finally {
+        if ($null -ne $p) { $p.Dispose() }
         Remove-Item -Force -ErrorAction SilentlyContinue $inFile, $outFile, $errFile
     }
+}
+
+# Runs a native executable with stderr safely merged under ErrorActionPreference=Continue
+# while restoring the caller's ErrorActionPreference in finally and checking binary presence.
+# Topic: verification
+function Invoke-NativeCaptured {
+    param(
+        [string]$ExePath,
+        [string[]]$ExeArgs
+    )
+    if (-not (Test-Path $ExePath)) {
+        return [pscustomobject]@{
+            ExitCode = -1
+            Output   = "Missing binary: $ExePath"
+        }
+    }
+    $prevEap = $ErrorActionPreference
+    try {
+        $ErrorActionPreference = 'Continue'
+        $global:LASTEXITCODE = 0
+        $out = & $ExePath @ExeArgs 2>&1 | Out-String
+        $code = if ($null -eq $LASTEXITCODE) { -1 } else { [int]$LASTEXITCODE }
+        return [pscustomobject]@{
+            ExitCode = $code
+            Output   = $out
+        }
+    } finally {
+        $ErrorActionPreference = $prevEap
+    }
+}
+
+# Verifies a PreToolUse hook explicitly denied the tool call for the expected guard reason
+# (never passes on a permissive `"allow"` decision, timeout, or missing binary error).
+# Topic: verification
+function Test-PreToolDeniedForReason {
+    param(
+        [pscustomobject]$HookResult,
+        [string]$ReasonRegex
+    )
+    if ($null -eq $HookResult -or $HookResult.TimedOut) {
+        return $false
+    }
+    $combined = ($HookResult.Stdout + "`n" + $HookResult.Stderr)
+    $hasAllow = ($combined -match '"decision"\s*:\s*"allow"' -or $combined -match '"permissionDecision"\s*:\s*"allow"')
+    $hasDeny = ($combined -match '"decision"\s*:\s*"deny"' -or $combined -match '"permissionDecision"\s*:\s*"deny"' -or $combined -match 'BLOCKED')
+    return ((-not $hasAllow) -and $hasDeny -and ($combined -match $ReasonRegex))
 }
 
 $stamp = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
@@ -100,13 +177,20 @@ $oldProjId = $null
 try {
     New-Item -ItemType Directory -Force -Path $newProj, $oldProj, $insiRepo | Out-Null
 
-    Write-Host "`n=== 1. Companion Process Tree & GPU-Only Inmem Health ===" -ForegroundColor Cyan
-    $wmProc = Get-Process -Name watchman -ErrorAction SilentlyContinue | Select-Object -First 1
-    Assert-Check 'watchman.exe running' ($null -ne $wmProc) $(if ($wmProc) { "PID=$($wmProc.Id)" } else { 'not running' })
+    Write-Host "`n=== 0. Deployed Release Binaries Presence ===" -ForegroundColor Cyan
+    Assert-Check 'inmem.exe exists in dist/Watchman-RUST' (Test-Path $inmemExe) $inmemExe
+    Assert-Check 'insi.exe exists in dist/Watchman-RUST' (Test-Path $insiExe) $insiExe
+    Assert-Check 'watchman-cli.exe exists in dist/Watchman-RUST' (Test-Path $cliExe) $cliExe
 
-    $inmemCim = Get-CimInstance Win32_Process -Filter "Name='inmem.exe'" -ErrorAction SilentlyContinue | Select-Object -First 1
-    $inmemParentOk = ($null -ne $wmProc -and $null -ne $inmemCim -and $inmemCim.ParentProcessId -eq $wmProc.Id)
-    Assert-Check 'inmem.exe running inside Watchman process tree' $inmemParentOk $(if ($inmemCim) { "PID=$($inmemCim.ProcessId) PPID=$($inmemCim.ParentProcessId)" } else { 'not running' })
+    Write-Host "`n=== 1. Companion Process Tree & GPU-Only Inmem Health ===" -ForegroundColor Cyan
+    # Collect all running watchman PIDs so short-lived CLI `inmem hook` processes cannot mask the child daemon.
+    $wmPids = @(Get-Process -Name watchman -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Id)
+    Assert-Check 'watchman.exe running' ($wmPids.Count -gt 0) $(if ($wmPids.Count -gt 0) { "PIDs=$($wmPids -join ',')" } else { 'not running' })
+
+    $inmemChild = Get-CimInstance Win32_Process -Filter "Name='inmem.exe'" -ErrorAction SilentlyContinue |
+        Where-Object { $wmPids -contains $_.ParentProcessId } |
+        Select-Object -First 1
+    Assert-Check 'inmem.exe daemon running inside Watchman process tree' ($null -ne $inmemChild) $(if ($inmemChild) { "PID=$($inmemChild.ProcessId) PPID=$($inmemChild.ParentProcessId)" } else { 'no child inmem.exe under watchman.exe' })
 
     # Read GPU accelerator state from the `models` array (`name=search|rerank`, `backend=gpu`).
     $health = Invoke-RestMethod "$baseUrl/v1/memory/health" -Headers $hdr -TimeoutSec 5
@@ -123,15 +207,18 @@ try {
         -Body (@{ folder = $newProj; name = "e2e-new-$stamp"; new_project = $true } | ConvertTo-Json -Compress)
     $newProjId = if ($regNew.project.id) { $regNew.project.id } else { $regNew.id }
     $newStatus = Invoke-RestMethod "$baseUrl/v1/memory/project/status?cwd=$([uri]::EscapeDataString($newProj))" -Headers $hdr
-    # Verify brand-new project starts with zero sessions/facts and skips the orient gate.
+    # Verify non-null fields explicitly so missing/renamed API properties cannot null-coerce to 0/$false.
+    $newStatusOk = ($null -ne $newStatus.sessions_count -and $newStatus.sessions_count -eq 0 `
+        -and $null -ne $newStatus.project_facts -and $newStatus.project_facts -eq 0 `
+        -and $null -ne $newStatus.orient_needed -and $newStatus.orient_needed -eq $false)
     Assert-Check 'Brand-new project has 0 sessions/facts and skips orient gate' `
-        (([int]$newStatus.sessions_count -eq 0) -and ([int]$newStatus.project_facts -eq 0) -and (-not [bool]$newStatus.orient_needed)) `
-        "sessions=$($newStatus.sessions_count) facts=$($newStatus.project_facts) orient_needed=$($newStatus.orient_needed)"
+        $newStatusOk "sessions=$($newStatus.sessions_count) facts=$($newStatus.project_facts) orient_needed=$($newStatus.orient_needed)"
 
-    # Real Antigravity write_file with capitalized "Path" on brand-new empty project -> must be blocked by new_project docs gate!
+    # Real Antigravity write_file with capitalized "Path" on brand-new empty project -> must be explicitly denied by docs/new_project gate!
     $newWriteEv = @{
         hook_event_name = 'PreToolUse'
         conversationId  = "e2e-new-$stamp"
+        cwd             = $newProj
         workspacePaths  = @($newProj)
         toolCall        = @{
             name = 'write_file'
@@ -142,8 +229,9 @@ try {
         }
     }
     $newGateRes = Invoke-InmemHook -HookArgs @('hook', 'pre-tool', '--agy') -Payload $newWriteEv -WorkingDir $newProj
-    $newGateBlocked = ($newGateRes.ExitCode -ne 0) -or ($newGateRes.Stdout -match 'deny|BLOCKED|docs|PRD|NEW')
-    Assert-Check 'New-project docs gate blocks Antigravity write_file ("Path")' $newGateBlocked "exit=$($newGateRes.ExitCode)"
+    Assert-Check 'New-project docs gate explicitly denies Antigravity write_file' `
+        (Test-PreToolDeniedForReason -HookResult $newGateRes -ReasonRegex 'docs|PRD|new.project|layout|comment') `
+        "exit=$($newGateRes.ExitCode) timedOut=$($newGateRes.TimedOut)"
 
     # Create real existing ("old") git project with docs + source file
     git -C $oldProj init -q
@@ -159,18 +247,18 @@ try {
     $regOld = Invoke-RestMethod -Method Post -Uri "$baseUrl/v1/memory/registry/projects" -Headers $hdr -ContentType 'application/json' `
         -Body (@{ folder = $oldProj; name = "e2e-old-$stamp" } | ConvertTo-Json -Compress)
     $oldProjId = if ($regOld.project.id) { $regOld.project.id } else { $regOld.id }
-    Assert-Check 'Existing project registered cleanly' ($null -ne $oldProjId) "id=$oldProjId"
+    Assert-Check 'Existing project registered cleanly' (-not [string]::IsNullOrWhiteSpace($oldProjId)) "id=$oldProjId"
 
     Write-Host "`n=== 3. Real Antigravity Guards & PostToolUse Touched -> Auditor ===" -ForegroundColor Cyan
     $oldSid = "e2e-old-sess-$stamp"
-    # Orient session cleanly first
     Invoke-RestMethod -Method Post -Uri "$baseUrl/v1/memory/session/entry" -Headers $hdr -ContentType 'application/json' `
         -Body (@{ session_id = $oldSid; workspace = ($oldProj -replace '\\', '/'); category = 'state'; line = 'E2E guard and auditor test'; topic = 'deploy' } | ConvertTo-Json -Compress) | Out-Null
 
-    # 3a. Rule 4: Antigravity edit_file targeting .env (capital "Path") MUST hard-block
+    # 3a. Rule 4: Antigravity write_file targeting .env (capital "Path") MUST hard-deny with Rule 4 / .env reason
     $envEv = @{
         hook_event_name = 'PreToolUse'
         conversationId  = $oldSid
+        cwd             = $oldProj
         workspacePaths  = @($oldProj)
         toolCall        = @{
             name = 'write_file'
@@ -181,13 +269,15 @@ try {
         }
     }
     $envRes = Invoke-InmemHook -HookArgs @('hook', 'pre-tool', '--agy') -Payload $envEv -WorkingDir $oldProj
-    Assert-Check 'Rule 4 blocks Antigravity write_file to .env ("Path")' `
-        ($envRes.Stdout -match 'Rule 4|deny|BLOCKED' -or $envRes.ExitCode -ne 0) "exit=$($envRes.ExitCode)"
+    Assert-Check 'Rule 4 explicitly denies Antigravity write_file to .env' `
+        (Test-PreToolDeniedForReason -HookResult $envRes -ReasonRegex 'Rule 4|secret|credential|\.env') `
+        "exit=$($envRes.ExitCode) timedOut=$($envRes.TimedOut)"
 
-    # 3b. Suppression guard: Antigravity edit_file adding #[allow(dead_code)] ("Path"+"Replacement") MUST hard-block
+    # 3b. Suppression guard: Antigravity edit_file adding #[allow(dead_code)] ("Path"+"Replacement") MUST hard-deny
     $supEv = @{
         hook_event_name = 'PreToolUse'
         conversationId  = $oldSid
+        cwd             = $oldProj
         workspacePaths  = @($oldProj)
         toolCall        = @{
             name = 'edit_file'
@@ -199,13 +289,15 @@ try {
         }
     }
     $supRes = Invoke-InmemHook -HookArgs @('hook', 'pre-tool', '--agy') -Payload $supEv -WorkingDir $oldProj
-    Assert-Check 'Suppression guard blocks Antigravity #[allow] ("Replacement")' `
-        ($supRes.Stdout -match 'suppression|allow|deny|BLOCKED' -or $supRes.ExitCode -ne 0) "exit=$($supRes.ExitCode)"
+    Assert-Check 'Suppression guard explicitly denies Antigravity #[allow]' `
+        (Test-PreToolDeniedForReason -HookResult $supRes -ReasonRegex 'suppression|warning|#\[allow') `
+        "exit=$($supRes.ExitCode) timedOut=$($supRes.TimedOut)"
 
     # 3c. PostToolUse: Antigravity edit_file ("Path") MUST record Category::Touched for Auditor!
     $postEv = @{
         hook_event_name = 'PostToolUse'
         conversationId  = $oldSid
+        cwd             = $oldProj
         workspacePaths  = @($oldProj)
         toolCall        = @{
             name = 'edit_file'
@@ -221,10 +313,11 @@ try {
     $sessList = Invoke-RestMethod "$baseUrl/v1/memory/sessions?cwd=$([uri]::EscapeDataString($oldProj))&limit=5" -Headers $hdr
     $touchedEntries = @($sessList.sessions | ForEach-Object { $_.entries } | Where-Object { $_.category -eq 'Touched' })
     Assert-Check 'PostToolUse records Category::Touched for Antigravity ("Path")' `
-        ($postRes.ExitCode -eq 0 -and $touchedEntries.Count -ge 1) "touched_count=$($touchedEntries.Count)"
+        ((-not $postRes.TimedOut) -and $postRes.ExitCode -eq 0 -and $touchedEntries.Count -ge 1) `
+        "touched_count=$($touchedEntries.Count)"
 
     Write-Host "`n=== 4. Real Intelligent HTTP Auto-Serve Memory (0 MCP) ===" -ForegroundColor Cyan
-    # Seed a real deploy fact & convention in oldProj memory using the exact lesson_write schema.
+    # Seed two distinct deploy facts in oldProj memory using the exact lesson_write schema.
     Invoke-RestMethod -Method Post -Uri "$baseUrl/v1/memory/lesson_write" -Headers $hdr -ContentType 'application/json' -Body (@{
         kind   = 'fact'
         cwd    = $oldProj
@@ -240,30 +333,33 @@ try {
         topic  = 'deploy'
         record = @{
             topic = 'deploy'
-            text  = 'Never run deploy-prod.sh before verifying cargo test passes.'
+            text  = 'Never ship before verifying cargo test passes.'
         }
     } | ConvertTo-Json -Depth 6 -Compress) | Out-Null
-    # Verify the seeded deploy facts persist in project memory items AND HTTP user-prompt hook auto-serves real deploy docs/code without MCP.
+
+    # Verify BOTH distinct seeded facts persisted in project memory items.
     $projFacts = Invoke-RestMethod "$baseUrl/v1/memory/items?project=$([uri]::EscapeDataString($oldProjId))&kind=fact" -Headers $hdr
     $factsJson = $projFacts | ConvertTo-Json -Depth 6 -Compress
-    Assert-Check 'Seeded deploy facts persisted in project memory over HTTP' `
-        ($factsJson -match 'deploy-prod\.sh') "len=$($factsJson.Length)"
+    Assert-Check 'Both seeded deploy facts persisted in project memory over HTTP' `
+        (($factsJson -match 'prod-box-99') -and ($factsJson -match 'cargo test')) "len=$($factsJson.Length)"
 
+    # Verify HTTP user-prompt hook auto-serves specific deploy docs/code on this repo without MCP (never generic header match).
     $promptEv = @{
         hook_event_name = 'PreInvocation'
         conversationId  = "e2e-autoserve-$stamp"
         invocationNum   = 2
-        cwd             = 'D:\Projects\Watchman-RUST'
-        workspacePaths  = @('D:\Projects\Watchman-RUST')
+        cwd             = $RepoRoot
+        workspacePaths  = @($RepoRoot)
         lastUserInput   = 'how do we build and deploy watchman-rust release binary'
     }
-    $autoRes = Invoke-InmemHook -HookArgs @('hook', 'user-prompt', '--agy') -Payload $promptEv -WorkingDir 'D:\Projects\Watchman-RUST'
-    $autoMatched = ($autoRes.Stdout -match 'deploy-release\.ps1|release process|Known about this request')
-    Assert-Check 'HTTP hook auto-serves deploy topic docs/code/skills without MCP' `
-        ($autoRes.ExitCode -eq 0 -and $autoMatched) "stdout_len=$($autoRes.Stdout.Length)"
+    $autoRes = Invoke-InmemHook -HookArgs @('hook', 'user-prompt', '--agy') -Payload $promptEv -WorkingDir $RepoRoot
+    $autoMatched = ($autoRes.Stdout -match 'deploy-release\.ps1|release process|package-windows\.ps1')
+    Assert-Check 'HTTP hook auto-serves specific deploy docs/code without MCP' `
+        ((-not $autoRes.TimedOut) -and $autoRes.ExitCode -eq 0 -and $autoMatched) `
+        "stdout_len=$($autoRes.Stdout.Length)"
 
     Write-Host "`n=== 5. Real Proxy Level 3 & Auditor Settings on Watchman-RUST ===" -ForegroundColor Cyan
-    $wmProj = [uri]::EscapeDataString('D:\Projects\Watchman-RUST')
+    $wmProj = [uri]::EscapeDataString($RepoRoot)
     $auditCfg = Invoke-RestMethod "$baseUrl/v1/memory/settings/audit?cwd=$wmProj" -Headers $hdr
     Assert-Check 'Watchman-RUST Auditor enabled on gemini-4-carbon' `
         ([bool]$auditCfg.settings.enabled -and $auditCfg.resolved.model -eq 'gemini-4-carbon') `
@@ -285,44 +381,57 @@ try {
     Set-Content -Path (Join-Path $insiRepo '.insi\config.toml') -Value "test_cmd = `"cmd /c echo ok`"`n"
     git -C $insiRepo add -A
     git -C $insiRepo commit -q -m 'init'
-    $prevEap = $ErrorActionPreference
-    $ErrorActionPreference = 'Continue'
-    $insiOut = & $insiExe doctor --repo $insiRepo --work (Join-Path $tmpRoot 'insi-work') 2>&1 | Out-String
-    $insiExit = $LASTEXITCODE
+    $docRun = Invoke-NativeCaptured -ExePath $insiExe -ExeArgs @('doctor', '--repo', $insiRepo, '--work', (Join-Path $tmpRoot 'insi-work'))
     Assert-Check 'insi.exe doctor runs cleanly on Windows repo' `
-        ($insiExit -eq 0 -and $insiOut -notmatch 'hostname contains invalid characters') "exit=$insiExit"
-    $hbOut = & $insiExe heartbeat --repo $insiRepo --once --offline 2>&1 | Out-String
-    $hbExit = $LASTEXITCODE
-    $ErrorActionPreference = $prevEap
+        ($docRun.ExitCode -eq 0 -and $docRun.Output -match 'Insi:' -and $docRun.Output -notmatch 'hostname contains invalid characters') `
+        "exit=$($docRun.ExitCode)"
+    $hbRun = Invoke-NativeCaptured -ExePath $insiExe -ExeArgs @('heartbeat', '--repo', $insiRepo, '--once', '--offline')
     Assert-Check 'insi.exe heartbeat/git-clone has zero \\?\ hostname errors' `
-        ($hbOut -notmatch 'hostname contains invalid characters') "exit=$hbExit"
+        ($hbRun.Output -notmatch 'Missing binary|hostname contains invalid characters') "exit=$($hbRun.ExitCode)"
 
     Write-Host "`n=== 7. Real watchman-cli app --help & UTF-8 BOM Stdin ===" -ForegroundColor Cyan
-    $appHelp = & $cliExe app --help 2>&1 | Out-String
+    $helpRun = Invoke-NativeCaptured -ExePath $cliExe -ExeArgs @('app', '--help')
     Assert-Check 'watchman-cli app --help lists TOOL_ACTIONS (browser.look/terminal.open)' `
-        ($LASTEXITCODE -eq 0 -and $appHelp -match 'browser\.look' -and $appHelp -match 'terminal\.open') `
-        "exit=$LASTEXITCODE"
+        ($helpRun.ExitCode -eq 0 -and $helpRun.Output -match 'browser\.look' -and $helpRun.Output -match 'terminal\.open') `
+        "exit=$($helpRun.ExitCode)"
 
-    # Send UTF-8 BOM JSON to watchman-cli app browser.tabs --input - (should fail on missing env token, NEVER on BOM JSON parse!)
-    $psiCli = New-Object System.Diagnostics.ProcessStartInfo
-    $psiCli.FileName = $cliExe
-    $psiCli.Arguments = 'app browser.tabs --input -'
-    $psiCli.RedirectStandardInput = $true
-    $psiCli.RedirectStandardOutput = $true
-    $psiCli.UseShellExecute = $false
-    $psiCli.CreateNoWindow = $true
-    $pCli = [System.Diagnostics.Process]::Start($psiCli)
-    $utf8Bom = New-Object System.Text.UTF8Encoding($true)
-    $swCli = New-Object System.IO.StreamWriter($pCli.StandardInput.BaseStream, $utf8Bom)
-    $swCli.Write('{}')
-    $swCli.Close()
-    $cliOut = $pCli.StandardOutput.ReadToEnd()
-    $pCli.WaitForExit(10000) | Out-Null
+    # Send UTF-8 BOM JSON to watchman-cli with async stdout+stderr reads and hard timeout cleanup.
+    $pCli = $null
+    $cliTimedOut = $false
+    $cliCombined = ''
+    try {
+        $psiCli = New-Object System.Diagnostics.ProcessStartInfo
+        $psiCli.FileName = $cliExe
+        $psiCli.Arguments = 'app browser.tabs --input -'
+        $psiCli.RedirectStandardInput = $true
+        $psiCli.RedirectStandardOutput = $true
+        $psiCli.RedirectStandardError = $true
+        $psiCli.UseShellExecute = $false
+        $psiCli.CreateNoWindow = $true
+        $pCli = [System.Diagnostics.Process]::Start($psiCli)
+        $outTask = $pCli.StandardOutput.ReadToEndAsync()
+        $errTask = $pCli.StandardError.ReadToEndAsync()
+        $utf8Bom = New-Object System.Text.UTF8Encoding($true)
+        $swCli = New-Object System.IO.StreamWriter($pCli.StandardInput.BaseStream, $utf8Bom)
+        $swCli.Write('{}')
+        $swCli.Close()
+        if (-not $pCli.WaitForExit(10000)) {
+            $cliTimedOut = $true
+            try { $pCli.Kill() } catch {}
+            try { $pCli.WaitForExit(2000) | Out-Null } catch {}
+        } else {
+            $cliCombined = ($outTask.GetAwaiter().GetResult() + "`n" + $errTask.GetAwaiter().GetResult()).Trim()
+        }
+    } finally {
+        if ($null -ne $pCli) { $pCli.Dispose() }
+    }
     Assert-Check 'watchman-cli strips UTF-8 BOM on --input - (no Invalid JSON)' `
-        ($cliOut -notmatch 'Invalid JSON') $cliOut.Trim()
+        ((-not $cliTimedOut) -and ($cliCombined -match 'control endpoint|token') -and ($cliCombined -notmatch 'Invalid JSON')) `
+        $cliCombined
 
     Write-Host "`n=== 8. Full 77-Endpoint Live Companion API Verification ===" -ForegroundColor Cyan
-    powershell -NoProfile -ExecutionPolicy Bypass -File 'D:\Projects\Watchman-RUST\scripts\verify_live_apis.ps1'
+    $liveApiScript = Join-Path $RepoRoot 'scripts\verify_live_apis.ps1'
+    powershell -NoProfile -ExecutionPolicy Bypass -File $liveApiScript
     Assert-Check 'scripts/verify_live_apis.ps1 (77 endpoints)' ($LASTEXITCODE -eq 0) "exit=$LASTEXITCODE"
 }
 finally {
@@ -349,4 +458,3 @@ if ($failed -gt 0) {
     foreach ($f in $failures) { Write-Host "  - $f" -ForegroundColor Red }
     exit 1
 }
-exit 0
