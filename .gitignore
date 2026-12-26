@@ -24,6 +24,7 @@ Thumbs.db
 .incord/temp/
 .incord/worktrees/
 .incord/generated/
+.insi-work/
 
 # Duplicate root-level deck MP3s (canonical copies are tracked under assets/decks/watchman-orchestrator/)
 /*.mp3
