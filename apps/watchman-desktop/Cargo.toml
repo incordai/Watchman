@@ -1,0 +1,19 @@
+[package]
+name = "watchman-desktop"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "watchman"
+path = "src/main.rs"
+
+[dependencies]
+global-hotkey = "0.6"
+image = { version = "0.25", default-features = false, features = ["png"] }
+rune = { workspace = true }
+tray-icon = "0.19"
+watchman-ui = { workspace = true }
+
+[target.'cfg(windows)'.build-dependencies]
+winresource = "0.1"
