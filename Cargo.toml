@@ -1,0 +1,59 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/watchman-theme",
+    "crates/watchman-icons",
+    "crates/watchman-kit",
+    "crates/watchman-engine",
+    "crates/watchman-term",
+    "crates/watchman-browser",
+    "crates/watchman-ui",
+    "apps/watchman-desktop",
+    "apps/watchman-cli",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+
+[workspace.dependencies]
+alacritty_terminal = "0.26"
+rune = { git = "https://github.com/anomalyco/rune", rev = "0208499177320b5c5bd228055575da8f3b40b76a", features = ["windows-system-material"] }
+rune-kit = { git = "https://github.com/anomalyco/rune", rev = "0208499177320b5c5bd228055575da8f3b40b76a", default-features = false, features = ["markdown", "mermaid", "syntax"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+ureq = { version = "3", features = ["json"] }
+
+watchman-theme = { path = "crates/watchman-theme" }
+watchman-icons = { path = "crates/watchman-icons" }
+watchman-kit = { path = "crates/watchman-kit" }
+watchman-engine = { path = "crates/watchman-engine" }
+watchman-term = { path = "crates/watchman-term" }
+watchman-browser = { path = "crates/watchman-browser" }
+watchman-ui = { path = "crates/watchman-ui" }
+
+[profile.dev]
+debug = 0
+codegen-units = 64
+
+[profile.dev.package."*"]
+opt-level = 2
+
+[profile.dev.package.syn]
+opt-level = 0
+[profile.dev.package.proc-macro2]
+opt-level = 0
+[profile.dev.package.quote]
+opt-level = 0
+[profile.dev.package.serde_derive]
+opt-level = 0
+[profile.dev.package.rune-headless]
+opt-level = 0
+[profile.dev.package.rune-wgsl]
+opt-level = 0
+
+[profile.release-quick]
+inherits = "release"
+lto = false
+codegen-units = 16

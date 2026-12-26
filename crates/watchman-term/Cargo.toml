@@ -1,0 +1,11 @@
+[package]
+name = "watchman-term"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+alacritty_terminal = { workspace = true }
+rune = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }

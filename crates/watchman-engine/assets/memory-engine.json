@@ -1,0 +1,578 @@
+{
+  "$comment": "The Incord memory engine Watchman ships and supervises. Every value the install, start, stop and staging steps use lives here, and every model and MCP source a new install downloads or connects; the code holds none of its own (src-tauri/src/memory_engine/config.rs reads it at run time, scripts/stage-engine.mjs at build time, the window imports the sources, and the engine reads what Watchman writes to setup_file before running it). A model with no whole hash and size is not fetched. An installed Watchman also reads memory-engine.json in its app config folder and lays it over this file, key by key. Placeholders: {home} the user's home folder; {incord_home} INCORD_HOME, else the value below; {agent_config_dir} CLAUDE_CONFIG_DIR, else the value below; {user} the OS account; {address} the address below; {log_file} the engine's own log below (it writes it itself, from MEMORY_LOG_PATH); {stop_wait_secs} timeouts.stop_wait_secs. console_log takes what the engine prints, which is only a crash's output.",
+  "binary": "inmem",
+  "address": "127.0.0.1:9180",
+  "health_path": "/v1/memory/health",
+  "ready_paths": [
+    "/v1/memory/health",
+    "/v1/memory/skills",
+    "/v1/memory/user/profile",
+    "/v1/memory/rules",
+    "/v1/memory/catalog",
+    "/v1/memory/settings/projects",
+    "/v1/memory/registry/spaces",
+    "/v1/memory/notifications",
+    "/v1/owner/pending",
+    "/v1/owner/proxy",
+    "/v1/owner/history"
+  ],
+  "incord_home": "{home}/.incord",
+  "agent_config_dir": "{home}/.claude",
+  "log_file": "{incord_home}/inmem.log",
+  "console_log": "{incord_home}/engine-service.log",
+  "log_roll_bytes": 52428800,
+  "stamp_file": "{incord_home}/watchman-engine.json",
+  "timeouts": {
+    "probe_ms": 400,
+    "health_ms": 3000,
+    "start_secs": 300,
+    "stop_wait_secs": 25,
+    "poll_ms": 500,
+    "ready_ms": 30000,
+    "ready_overdue_secs": 120
+  },
+  "setup_file": "{incord_home}/setup-sources.json",
+  "hosts": {
+    "cloud": "https://api.incord.ai",
+    "site": "https://incord.ai",
+    "pair_page": "https://watchman.incord.ai/",
+    "trusted_origins": ["https://watchman.incord.ai", "https://live.incord.ai"],
+    "push_contact": "mailto:owner@incord.ai"
+  },
+  "services": {
+    "$comment": "The public services the engine reaches, by id, each a base address with no closing slash.",
+    "github_api": "https://api.github.com",
+    "github": "https://github.com",
+    "huggingface": "https://huggingface.co",
+    "semantic_scholar_api": "https://api.semanticscholar.org",
+    "semantic_scholar": "https://www.semanticscholar.org",
+    "openalex": "https://api.openalex.org",
+    "arxiv": "https://export.arxiv.org",
+    "crates_io": "https://crates.io",
+    "npm_registry": "https://registry.npmjs.org",
+    "npm": "https://www.npmjs.com",
+    "pypi": "https://pypi.org",
+    "perplexity": "https://api.perplexity.ai",
+    "exa": "https://api.exa.ai",
+    "google_search": "https://customsearch.googleapis.com",
+    "brave_search": "https://api.search.brave.com",
+    "tavily": "https://api.tavily.com",
+    "serpapi": "https://serpapi.com",
+    "jina_search": "https://s.jina.ai",
+    "reddit": "https://www.reddit.com",
+    "youtube": "https://www.youtube.com",
+    "hacker_news_search": "https://hn.algolia.com",
+    "hacker_news": "https://news.ycombinator.com",
+    "polymarket_api": "https://gamma-api.polymarket.com",
+    "polymarket": "https://polymarket.com",
+    "duckduckgo": "https://html.duckduckgo.com",
+    "bing": "https://www.bing.com",
+    "mail_tm": "https://api.mail.tm",
+    "resend": "https://api.resend.com",
+    "artificial_analysis": "https://artificialanalysis.ai",
+    "openrouter": "https://openrouter.ai"
+  },
+  "model_base_url": "https://incord.ai/dl/models/",
+  "models": [],
+  "speech_model": "fast",
+  "model_packs": [
+    {
+      "id": "search",
+      "label": "The memory embedder and reranker",
+      "archive": "incord-rag-q4-v3.tar.gz",
+      "sha256": "1b42cb86d9daa472cb54d602b3d1dbc665815c49007fc7d008bece42985f993a",
+      "archive_bytes": 692288802,
+      "unpacked_bytes": 771312271,
+      "files": ["rag-embed.incord-q4", "rag-rerank.incord-q4", "rag-embed.tokenizer.json", "rag-rerank.tokenizer.json"],
+      "replaces": [{ "file": "embed.incord-q8", "bytes": 321461205 }]
+    },
+    {
+      "id": "speech",
+      "label": "The speech model",
+      "archive": "incord-stt-fast-v1.tar.gz",
+      "sha256": "9f0a1312d6d1661e91ffe341b6d23e9215ccb3a699b0102a9ca9f1fa9aac6232",
+      "archive_bytes": 434027411,
+      "unpacked_bytes": 470457927,
+      "files": ["model.safetensors", "tokens.json", "am.mvn"]
+    },
+    {
+      "id": "speech-small",
+      "label": "The multilingual speech model",
+      "archive": "incord-stt-small-v1.tar.gz",
+      "sha256": "d950922c71139014bb143ecfce316c01bb2ecb292231580e8a4284e6c4497319",
+      "archive_bytes": 248714134,
+      "unpacked_bytes": 270261274,
+      "files": ["config.json", "model.incord-stt-small", "tokenizer.json"]
+    },
+    {
+      "id": "voice",
+      "label": "The voice model",
+      "archive": "incord-tts-v1.tar.gz",
+      "sha256": "09a4901c06a3f36731abe1363f775c24514b1961e0721f1bed95edba5fd8d355",
+      "archive_bytes": 332159375,
+      "unpacked_bytes": 366788382,
+      "files": ["config.json", "lexicon.json", "model.safetensors", "voices.safetensors"]
+    },
+    {
+      "id": "language",
+      "label": "The local language model",
+      "archive": "incord-mini-q4-v2.tar.gz",
+      "sha256": "d1f202b80651bd60d9e368f9d1a5592fa9c241bf1732b92e8ffa54895352bfb5",
+      "archive_bytes": 1635125861,
+      "unpacked_bytes": 1761899896,
+      "files": ["model.incord", "tokenizer.json"],
+      "replaces": [{ "file": "model.incord", "bytes": 1420131321 }]
+    },
+    {
+      "id": "text",
+      "label": "The text-recognition model",
+      "archive": "incord-ocr-v1.tar.gz",
+      "sha256": "7329fce497484b974b26eb8e809f2a58b36848417677d50b77ae12cbe0235366",
+      "archive_bytes": 27382439,
+      "unpacked_bytes": 31352054,
+      "files": [
+        "det/config.json", "det/model.safetensors", "det/preprocessor_config.json",
+        "rec/config.json", "rec/model.safetensors", "rec/preprocessor_config.json"
+      ]
+    }
+  ],
+  "mcp_sources": [
+    { "name": "trendkia", "label": "TrendKia news", "url": "https://mcp.trendkia.com", "enabled": true }
+  ],
+  "retired_mcp_sources": [
+    { "name": "trendkia", "old": "https://mcp.trendkia.com/mcp", "now": "https://mcp.trendkia.com" }
+  ],
+  "agents": [
+    { "id": "claude", "label": "Claude Code", "home": ".claude", "home_env": "CLAUDE_CONFIG_DIR" },
+    { "id": "codex", "label": "Codex", "home": ".codex", "home_env": "CODEX_HOME" },
+    { "id": "opencode", "label": "OpenCode", "home": ".config/opencode" },
+    { "id": "cursor", "label": "Cursor", "home": ".cursor" },
+    { "id": "antigravity", "label": "Antigravity", "home": ".gemini" },
+    { "id": "fx", "label": "fx", "home": ".fx", "mcp": { "file": "mcp.json", "shape": "mcp_servers_typed_http" }, "instructions": "AGENTS.md", "skills": "skills" },
+    { "id": "grok", "label": "Grok Build", "home": ".grok", "home_env": "GROK_HOME", "instructions": "AGENTS.md", "skills": "skills" },
+    { "id": "pi", "label": "Pi", "home": ".pi/agent", "mcp": { "file": "mcp.json", "shape": "mcp_servers_url" }, "instructions": "AGENTS.md" },
+    { "id": "omp", "label": "omp", "home": ".omp/agent", "mcp": { "file": "mcp.json", "shape": "mcp_servers_typed_http" }, "instructions": "AGENTS.md" },
+    { "id": "hermes", "label": "Hermes Agent", "home": ".hermes", "home_env": "HERMES_HOME", "mcp": { "file": "config.yaml", "shape": "yaml_mcp_servers" } },
+    { "id": "copilot", "label": "GitHub Copilot", "home": ".copilot", "home_env": "COPILOT_HOME", "mcp": { "file": "mcp-config.json", "shape": "mcp_servers_typed_http_all_tools" } },
+    { "id": "incode", "label": "Incord Code", "home": ".incode" }
+  ],
+  "tools": {
+    "geolite": { "url": "https://github.com/P3TERX/GeoLite.mmdb/raw/download/GeoLite2-City.mmdb" },
+    "insi": { "binary": "insi", "package": "insi" },
+    "insbx": { "binary": "insbx", "package": "incord-sandbox" },
+    "incode": { "binary": "incode", "package": "incord-code" },
+    "incu": {
+      "note": "Incu (incord-code crates/desktop), Watchman's computer-use server (screenshots, UI trees, mouse/keyboard, routines) with both loopback HTTP API (0 MCP, `incu http`) and stdio MCP (`incu serve`). Shipped beside incode and insbx.",
+      "binary": "incu",
+      "package": "incord-desktop",
+      "source": "../incord-code",
+      "source_env": "INCU_SRC",
+      "prebuilt_env": "INCU_BIN",
+      "force_env": "FORCE_INCU_BUILD",
+      "out_dir": "src-tauri/binaries",
+      "fingerprint_dirs": ["crates/desktop"],
+      "fingerprint_files": ["Cargo.toml", "Cargo.lock"],
+      "marker": { "name": "incu computer-use usage", "text": "incu - computer use for an agent" }
+    },
+    "inagent": { "binary": "inagent", "package": "inagent-template-personal" },
+    "inveda": {
+      "note": "Inveda (github.com/incordai/Inveda), live markets/crypto/SEC EDGAR/news/docs fetcher: compiled inside Inmem AND shipped standalone beside Watchman so CLI and MCP stdio callers find it immediately.",
+      "binary": "inveda",
+      "package": "inveda",
+      "source": "../inveda",
+      "source_env": "INVEDA_SRC",
+      "prebuilt_env": "INVEDA_BIN",
+      "force_env": "FORCE_INVEDA_BUILD",
+      "out_dir": "src-tauri/binaries",
+      "fingerprint_dirs": ["src", "crates"],
+      "fingerprint_files": ["Cargo.toml", "Cargo.lock"],
+      "marker": { "name": "Inveda CLI", "text": "Stateless real-time live data fetcher for AI agents" }
+    },
+    "inbrowse": {
+      "releases_url": "https://api.github.com/repos/incordai/Inbrowse/releases?per_page=100",
+      "checksums_file": "SHA256SUMS",
+      "bundled_tag": "v0.4.2",
+      "check_hours": 6,
+      "in_use_file": "inbrowse-in-use.json",
+      "assets": [
+        { "os": "linux", "arch": ["x86_64", "aarch64"], "name": "inbrowse-{arch}-{os}-stealth.tar.gz" },
+        { "os": "macos", "arch": ["x86_64", "aarch64"], "name": "inbrowse-{arch}-{os}-stealth.tar.gz" },
+        { "os": "windows", "arch": ["x86_64"], "name": "inbrowse-{arch}-{os}-stealth.zip" }
+      ]
+    }
+  },
+  "watchman": {
+    "live_origin": "https://live.incord.ai",
+    "mailpit": {
+      "http_address": "http://127.0.0.1:8025",
+      "smtp_address": "127.0.0.1:1025",
+      "domain": "agent-mail.example",
+      "release_url": "https://github.com/axllent/mailpit/releases/download",
+      "binary": "mailpit"
+    },
+    "agent_mail": {
+      "resend_test_sender": "onboarding@resend.dev"
+    },
+    "default_plugins": {
+      "marketplaces": { "claude-plugins-official": "anthropics/claude-plugins-official" },
+      "plugins": [
+        "frontend-design@claude-plugins-official",
+        "ui-theme-designer@claude-plugins-official",
+        "theme-examples@claude-plugins-official",
+        "modern-web-guidance@claude-plugins-official",
+        "feature-dev@claude-plugins-official",
+        "code-review@claude-plugins-official",
+        "pr-review-toolkit@claude-plugins-official",
+        "code-simplifier@claude-plugins-official",
+        "commit-commands@claude-plugins-official",
+        "security-guidance@claude-plugins-official",
+        "claude-security@claude-plugins-official",
+        "rust-analyzer-lsp@claude-plugins-official",
+        "pyright-lsp@claude-plugins-official",
+        "gopls-lsp@claude-plugins-official",
+        "clangd-lsp@claude-plugins-official",
+        "jdtls-lsp@claude-plugins-official",
+        "claude-md-management@claude-plugins-official",
+        "claude-code-setup@claude-plugins-official",
+        "plugin-dev@claude-plugins-official",
+        "mcp-server-dev@claude-plugins-official"
+      ]
+    },
+    "subagent_defaults": {
+      "claude": { "model": "sonnet", "effort": "high" },
+      "codex": { "model": "newest:sol", "effort": "high" },
+      "antigravity": { "model": "newest:helium|newest:hydrogen", "effort": "high" },
+      "read_only": {
+        "claude": { "model": "haiku", "effort": "high" },
+        "codex": { "model": "newest:luna", "effort": "high" },
+        "antigravity": { "model": "newest:hydrogen", "effort": "high" }
+      },
+      "text": {
+        "claude": { "model": "haiku", "effort": "low" },
+        "codex": { "model": "newest:luna", "effort": "low" },
+        "antigravity": { "model": "newest:hydrogen", "effort": "low" }
+      }
+    },
+    "orchestrator_roles": {
+      "prefer": {
+        "planner": ["claude", "codex", "antigravity", "copilot", "incode"],
+        "builder": ["claude", "codex", "antigravity", "copilot", "incode"],
+        "reader": ["claude", "codex", "antigravity", "copilot", "incode"]
+      },
+      "incode": {
+        "planner": { "model": "", "effort": "high" },
+        "builder": { "model": "", "effort": "high" },
+        "reader": { "model": "", "effort": "low" }
+      },
+      "copilot": {
+        "planner": { "model": "newest:mai-code", "effort": "high", "fallback": "auto" },
+        "builder": { "model": "newest:mai-code-flash", "effort": "high", "fallback": "auto" },
+        "reader": { "model": "newest:mai-code-flash", "effort": "low", "fallback": "auto" }
+      },
+      "claude": {
+        "planner": { "model": "opus", "effort": "high" },
+        "builder": { "model": "sonnet", "effort": "high" },
+        "reader": { "model": "haiku", "effort": "low" }
+      },
+      "codex": {
+        "planner": { "model": "newest:sol", "effort": "high" },
+        "builder": { "model": "newest:sol", "effort": "high" },
+        "reader": { "model": "newest:luna", "effort": "low" }
+      },
+      "antigravity": {
+        "planner": { "model": "newest:neon", "effort": "high" },
+        "builder": { "model": "newest:helium|newest:hydrogen", "effort": "high" },
+        "reader": { "model": "newest:hydrogen", "effort": "low" }
+      }
+    },
+    "model_tiers": {
+      "efforts": { "auditor": "max", "coder": "high", "reader": "low", "background": "min" },
+      "services": {
+        "anthropic": "anthropic", "claude": "anthropic",
+        "openai": "openai",
+        "google": "google", "gemini": "google", "vertex": "google",
+        "deepseek": "deepseek",
+        "alibaba": "alibaba", "qwen": "alibaba", "dashscope": "alibaba",
+        "xai": "xai", "x-ai": "xai", "grok": "xai",
+        "zai": "zai", "z-ai": "zai", "zhipu": "zai",
+        "moonshot": "moonshot", "kimi": "moonshot",
+        "mistral": "mistral",
+        "minimax": "minimax",
+        "meta": "meta",
+        "nvidia": "nvidia", "nim": "nvidia",
+        "amazon": "amazon", "bedrock": "amazon",
+        "cohere": "cohere",
+        "incord": "incord", "manthan": "incord",
+        "local": "local", "ollama": "local", "lmstudio": "local", "vllm": "local",
+        "openrouter": "by-model", "atlascloud": "by-model", "runware": "by-model", "fal": "by-model",
+        "together": "by-model", "fireworks": "by-model", "groq": "by-model", "deepinfra": "by-model",
+        "novita": "by-model", "siliconflow": "by-model", "perplexity": "by-model", "huggingface": "by-model"
+      },
+      "vendors": {
+        "anthropic": "anthropic", "openai": "openai", "google": "google", "google-vertex": "google",
+        "deepseek": "deepseek", "deepseek-ai": "deepseek",
+        "qwen": "alibaba", "alibaba": "alibaba", "dashscope": "alibaba",
+        "x-ai": "xai", "xai": "xai", "grok": "xai",
+        "z-ai": "zai", "zai": "zai", "zhipu": "zai", "zhipuai": "zai",
+        "moonshotai": "moonshot", "moonshot": "moonshot", "kimi": "moonshot",
+        "mistralai": "mistral", "mistral": "mistral",
+        "minimax": "minimax",
+        "meta-llama": "meta", "meta": "meta", "llama": "meta",
+        "nvidia": "nvidia", "nim": "nvidia",
+        "amazon": "amazon", "aws": "amazon", "bedrock": "amazon",
+        "cohere": "cohere"
+      },
+      "clis": { "claude": "anthropic", "codex": "openai", "antigravity": "google" },
+      "companies": {
+        "openai": { "auditor": "newest:astra|newest:gpt pro|newest:o3", "coder": "newest:sol|newest:gpt|newest:codex", "reader": "newest:luna|newest:gpt mini", "background": "newest:nano|newest:gpt nano|newest:gpt mini" },
+        "anthropic": { "auditor": "newest:opus", "coder": "newest:sonnet", "reader": "newest:haiku", "background": "newest:haiku" },
+        "google": { "auditor": "newest:carbon|newest:gemini pro", "coder": "newest:helium|newest:hydrogen|newest:neon|newest:gemini pro", "reader": "newest:hydrogen|newest:gemini flash", "background": "newest:hydrogen|newest:flash lite|newest:gemini flash" },
+        "deepseek": { "auditor": "newest:deepseek pro|newest:deepseek reasoner|newest:deepseek r1|newest:deepseek", "coder": "newest:deepseek flash|newest:deepseek chat|newest:deepseek v3|newest:deepseek", "reader": "newest:deepseek flash|newest:deepseek chat|newest:deepseek v3|newest:deepseek", "background": "newest:deepseek flash|newest:deepseek chat|newest:deepseek" },
+        "alibaba": { "auditor": "newest:qwen max|newest:qwen plus", "coder": "newest:qwen max|newest:qwen coder|newest:qwen plus", "reader": "newest:qwen flash|newest:qwen turbo", "background": "newest:qwen flash|newest:qwen turbo" },
+        "xai": { "auditor": "newest:grok", "coder": "newest:grok build|newest:grok code|newest:grok", "reader": "newest:grok 4 3|newest:grok mini|newest:grok", "background": "newest:grok non reasoning|newest:grok mini|newest:grok" },
+        "zai": { "auditor": "newest:glm prime|newest:glm", "coder": "newest:glm", "reader": "newest:glm flashx|newest:glm flash", "background": "newest:glm flash" },
+        "moonshot": { "auditor": "newest:kimi pro|newest:kimi", "coder": "newest:kimi code|newest:kimi", "reader": "newest:kimi k2 6|newest:kimi", "background": "newest:kimi k2 5|newest:kimi" },
+        "mistral": { "auditor": "newest:mistral large", "coder": "newest:devstral|newest:codestral|newest:mistral medium", "reader": "newest:mistral small", "background": "newest:ministral 3b|newest:mistral small" },
+        "minimax": { "auditor": "newest:minimax m3|newest:minimax", "coder": "newest:minimax m3|newest:minimax", "reader": "newest:minimax flash|newest:minimax", "background": "newest:minimax flash|newest:minimax" },
+        "meta": { "auditor": "newest:muse wonder|newest:llama 405b|newest:llama", "coder": "newest:muse spark|newest:llama 70b|newest:llama", "reader": "newest:muse glimmer|newest:llama 8b|newest:llama", "background": "newest:muse ember|newest:llama 8b|newest:llama" },
+        "nvidia": { "auditor": "newest:nemotron ultra|newest:nemotron", "coder": "newest:nemotron cascade|newest:nemotron", "reader": "newest:nemotron nano|newest:nemotron", "background": "newest:nemotron nano 4b|newest:nemotron nano" },
+        "amazon": { "auditor": "newest:nova premier|newest:nova pro", "coder": "newest:nova pro", "reader": "newest:nova lite", "background": "newest:nova micro|newest:nova lite" },
+        "cohere": { "auditor": "newest:command a", "coder": "newest:command a", "reader": "newest:command r", "background": "newest:command r" },
+        "incord": { "auditor": "smart", "coder": "smart", "reader": "fast", "background": "fast" },
+        "local": { "auditor": "newest:qwen 27b", "coder": "newest:qwen 27b", "reader": "newest:qwen 4b", "background": "newest:minicpm" }
+      }
+    },
+    "btw_defaults": {
+      "claude": { "model": "haiku", "effort": "low" },
+      "codex": { "model": "newest:luna", "effort": "low" },
+      "antigravity": { "model": "newest:hydrogen", "effort": "low" }
+    },
+    "audit_defaults": {
+      "order": ["claude", "codex", "antigravity", "incode"],
+      "models": {
+        "claude": ["opus"],
+        "codex": ["newest:astra", "newest:sol"],
+        "antigravity": ["newest:carbon", "top:neon", "newest:helium"],
+        "incode": ["opus"]
+      },
+      "proxy_models": {
+        "claude": ["sonnet"],
+        "codex": ["newest:sol", "newest:terra", "newest:luna"],
+        "copilot": ["newest:mai-code-flash"],
+        "antigravity": ["newest:neon", "newest:helium", "top:hydrogen"],
+        "incode": ["sonnet"]
+      }
+    },
+    "incode_api_models": {
+      "entries": [
+        { "name": "anthropic", "group": "Anthropic API", "format": "anthropic", "url": "https://api.anthropic.com/v1/messages", "key_env": "ANTHROPIC_API_KEY", "model": "newest:opus", "sub_model": "newest:haiku", "max_tokens": 0, "max_steps": 0, "cache_ttl": "1h", "effort_field": "output_config.effort", "spend_url": "https://api.anthropic.com/v1/organizations/analytics/cost", "spend_key_env": "ANTHROPIC_ADMIN_KEY", "spend_key_header": "x-api-key", "spend_headers": { "anthropic-version": "2023-06-01", "anthropic-beta": "analytics-usage-cost-2026-08-24" }, "spend_since": "starting_at", "spend_field": "data[].amount", "spend_unit": "cents", "aliases": { "opus": "newest:opus", "sonnet": "newest:sonnet", "haiku": "newest:haiku" }, "replaces": { "max_tokens": [32768], "max_steps": [40, 80], "model": ["claude-opus-5-5"], "sub_model": ["claude-haiku-4-5"], "aliases.opus": ["claude-opus-5-5"], "aliases.sonnet": ["claude-sonnet-5-5"], "aliases.haiku": ["claude-haiku-4-5"] } },
+        { "name": "openai", "group": "OpenAI API", "format": "openai", "url": "https://api.openai.com/v1/chat/completions", "key_env": "OPENAI_API_KEY", "model": "newest:gpt", "sub_model": "newest:mini", "max_tokens": 0, "max_steps": 0, "aliases": { "opus": "newest:astra", "sonnet": "newest:sol", "haiku": "newest:luna" }, "replaces": { "max_tokens": [32768], "max_steps": [40, 80] } },
+        { "name": "gemini", "group": "Google Gemini API", "format": "openai", "url": "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions", "key_env": "GEMINI_API_KEY", "model": "newest:pro", "sub_model": "newest:flash", "max_tokens": 0, "max_steps": 0, "aliases": { "opus": "newest:pro", "sonnet": "newest:flash", "haiku": "newest:lite" }, "replaces": { "max_tokens": [32768], "max_steps": [40, 80] } },
+        { "name": "zai", "group": "Z.ai API", "format": "anthropic", "auth": "bearer", "url": "https://api.z.ai/api/anthropic/v1/messages", "key_env": "ZAI_API_KEY", "model": "glm-5.3", "sub_model": "glm-5.3-flash", "max_tokens": 0, "max_steps": 0, "aliases": { "opus": "glm-5.3", "sonnet": "glm-5.3", "haiku": "glm-5.3-flash" }, "replaces": { "max_tokens": [32768], "max_steps": [40, 80] } },
+        { "name": "openrouter", "group": "OpenRouter API", "format": "openai", "url": "https://openrouter.ai/api/v1/chat/completions", "key_env": "OPENROUTER_API_KEY", "model": "newest:opus", "sub_model": "newest:haiku", "max_tokens": 0, "max_steps": 0, "cache_ttl": "1h", "cache_marks_for": ["anthropic/"], "session_field": "session_id", "balance_url": "https://openrouter.ai/api/v1/key", "balance_field": "data.limit_remaining", "aliases": { "opus": "newest:opus", "sonnet": "newest:sonnet", "haiku": "newest:haiku" }, "replaces": { "max_tokens": [32768], "max_steps": [40, 80], "model": ["anthropic/claude-opus-5.5"], "sub_model": ["anthropic/claude-haiku-4.5"], "aliases.opus": ["anthropic/claude-opus-5.5"], "aliases.sonnet": ["anthropic/claude-sonnet-5.5"], "aliases.haiku": ["anthropic/claude-haiku-4.5"] } },
+        { "name": "atlascloud", "group": "Atlas Cloud API", "format": "openai", "url": "https://api.atlascloud.ai/v1/chat/completions", "key_env": "ATLASCLOUD_API_KEY", "model": "newest:sonnet", "sub_model": "newest:haiku", "max_tokens": 0, "max_steps": 0, "balance_url": "https://api.atlascloud.ai/public/v1/balance", "balance_field": "value", "aliases": { "opus": "newest:opus", "sonnet": "newest:sonnet", "haiku": "newest:haiku" }, "replaces": { "max_tokens": [32768], "max_steps": [40, 80] } },
+        { "name": "fal", "group": "fal API", "format": "openai", "auth": "key", "url": "https://fal.run/openrouter/router/openai/v1/chat/completions", "key_env": "FAL_KEY", "model": "newest:sonnet", "sub_model": "newest:haiku", "max_tokens": 0, "max_steps": 0, "aliases": { "opus": "newest:opus", "sonnet": "newest:sonnet", "haiku": "newest:haiku" }, "replaces": { "max_tokens": [32768], "max_steps": [40, 80] } },
+        { "name": "runware", "group": "Runware API", "format": "openai", "url": "https://api.runware.ai/v1/chat/completions", "key_env": "RUNWARE_API_KEY", "model": "newest:sonnet", "sub_model": "newest:haiku", "max_tokens": 0, "max_steps": 0, "aliases": { "opus": "newest:opus", "sonnet": "newest:sonnet", "haiku": "newest:haiku" }, "replaces": { "max_tokens": [32768], "max_steps": [40, 80] } },
+        { "name": "incord", "group": "Manthan", "format": "openai", "url": "https://api.incord.ai/v1/llm/chat/completions", "key_env": "INCORD_KEY", "model": "smart", "sub_model": "fast", "max_tokens": 0, "max_steps": 0, "aliases": { "opus": "best", "sonnet": "smart", "haiku": "fast" }, "replaces": { "max_tokens": [32768], "max_steps": [40, 80] } }
+      ]
+    },
+    "agent_fallback": {
+      "order": ["claude", "codex", "copilot", "antigravity", "incode", "@apis"],
+      "models": {
+        "claude": ["opus", "sonnet", "haiku"],
+        "codex": ["newest:astra", "newest:sol", "newest:luna"],
+        "copilot": ["newest:mai-code", "newest:mai-code-flash", "auto"],
+        "antigravity": ["newest:carbon", "top:neon", "newest:helium", "top:hydrogen", "top:flash"]
+      }
+    },
+    "github": {
+      "client_id": "Iv23ctPiwthNs0xleqQC",
+      "app_slug": "incordai"
+    },
+    "model_prices": {
+      "codex": {
+        "source": "https://developers.openai.com/api/docs/pricing",
+        "read": "2026-11-17",
+        "input_counts_cache_reads": true,
+        "models": {
+          "gpt-6.2-astra": [{ "input": 8, "cached_input": 0.4, "cache_write": 10, "output": 40 }],
+          "gpt-6.2-sol": [{ "input": 2, "cached_input": 0.1, "cache_write": 2.5, "output": 10 }],
+          "gpt-6-astra": [{ "input": 10, "cached_input": 1, "cache_write": 12.5, "output": 50 }],
+          "gpt-6.1-sol": [{ "input": 2, "cached_input": 0.1, "cache_write": 2.5, "output": 10 }],
+          "gpt-6.1-terra": [{ "input": 1, "cached_input": 0.05, "cache_write": 1.25, "output": 5 }],
+          "gpt-6-luna": [{ "input": 0.1, "cached_input": 0.01, "cache_write": 0.125, "output": 0.5 }],
+          "gpt-6-sol": [{ "input": 2, "cached_input": 0.2, "cache_write": 2.5, "output": 10 }],
+          "gpt-5.6-sol": [{ "input": 4, "cached_input": 0.4, "cache_write": 5, "output": 20 }],
+          "gpt-5.6-terra": [{ "input": 2, "cached_input": 0.2, "cache_write": 2.5, "output": 12 }],
+          "gpt-5.6-luna": [{ "input": 0.2, "cached_input": 0.02, "cache_write": 0.25, "output": 1.2 }]
+        }
+      },
+      "antigravity": {
+        "source": "https://ai.google.dev/gemini-api/docs/pricing",
+        "read": "2026-12-05",
+        "input_counts_cache_reads": false,
+        "models": {
+          "gemini-4-neon": [{ "input": 3, "cached_input": 0.15, "output": 15 }],
+          "gemini-4-hydrogen": [{ "input": 1.5, "cached_input": 0.075, "output": 7.5 }],
+          "gemini-3.8-flash": [
+            { "until": "2026-12-31", "input": 0.75, "cached_input": 0.075, "output": 3.75 },
+            { "input": 1.5, "cached_input": 0.15, "output": 7.5 }
+          ],
+          "gemini-3.5-flash-lite": [{ "input": 0.3, "cached_input": 0.03, "output": 2.5 }],
+          "gemini-3.1-pro": [{ "input": 2, "cached_input": 0.2, "output": 12 }],
+          "claude-opus-5-5": [{ "input": 4, "cached_input": 0.2, "output": 20 }],
+          "claude-sonnet-5-5": [{ "input": 2, "cached_input": 0.1, "output": 10 }]
+        }
+      },
+      "claude": {
+        "source": "https://platform.claude.com/docs/en/about-claude/pricing",
+        "read": "2026-11-23",
+        "input_counts_cache_reads": false,
+        "models": {
+          "claude-opus-5-5": [{ "input": 4, "cached_input": 0.2, "output": 20 }],
+          "claude-sonnet-5-5": [{ "input": 2, "cached_input": 0.1, "output": 10 }],
+          "claude-haiku-5-5": [{ "input": 0.1, "output": 0.5 }]
+        }
+      }
+    },
+    "model_ratings": {
+      "bars": { "simple": 25, "standard": 50, "hard": 58 },
+      "benchmark": { "service": "artificial_analysis", "name": "Artificial Analysis Intelligence Index" },
+      "prices": { "service": "openrouter", "name": "OpenRouter's public model list" },
+      "refresh_days": 7,
+      "list_check_hours": 6,
+      "models": [
+        { "agent": "codex", "spec": "newest:astra", "model": "gpt-6.2-astra", "tier": "strong", "slug": "gpt-6-2-astra", "efforts": { "low": 45.7, "medium": 57.0, "high": 60.1, "xhigh": 61.6, "max": 62.1 }, "source": "https://artificialanalysis.ai/leaderboards/models", "date": "2026-11-23" },
+        { "agent": "codex", "spec": "newest:sol", "model": "gpt-6.2-sol", "tier": "middle", "slug": "gpt-6-2-sol", "efforts": { "low": 40.6, "medium": 52.7, "high": 54.9, "xhigh": 55.7, "max": 57.3 }, "source": "https://artificialanalysis.ai/leaderboards/models", "date": "2026-11-23" },
+        { "agent": "codex", "spec": "newest:terra", "model": "gpt-6.1-terra", "tier": "", "slug": "gpt-6-1-terra", "efforts": { "non-reasoning": 30.5, "low": 29.4, "medium": 38.2, "high": 42.4, "xhigh": 45.3, "max": 51.3 }, "source": "https://artificialanalysis.ai/leaderboards/models", "date": "2026-11-23" },
+        { "agent": "codex", "spec": "newest:luna", "model": "gpt-6-luna", "tier": "small", "slug": "gpt-6-luna", "efforts": { "non-reasoning": 9.4, "low": 9.7, "medium": 18.5, "high": 21.4, "xhigh": 23.5, "max": 27.9 }, "source": "https://artificialanalysis.ai/leaderboards/models", "date": "2026-11-23" },
+        { "agent": "antigravity", "spec": "newest:carbon", "model": "gemini-4-carbon", "tier": "strong", "slug": "gemini-4-carbon", "efforts": { "low": 46.0, "medium": 56.5, "high": 61.5 }, "source": "https://artificialanalysis.ai/leaderboards/models", "date": "2026-12-25" },
+        { "agent": "antigravity", "spec": "top:neon", "model": "gemini-4-neon", "tier": "strong", "slug": "gemini-4-neon", "efforts": { "low": 44.1, "medium": 54.9, "high": 59.6, "xhigh": 61.4 }, "source": "https://artificialanalysis.ai/leaderboards/models", "date": "2026-11-23" },
+        { "agent": "antigravity", "spec": "newest:helium", "model": "gemini-helium", "tier": "middle", "slug": "gemini-helium", "efforts": { "low": 36.0, "medium": 48.0, "high": 55.0, "xhigh": 57.5 }, "source": "https://artificialanalysis.ai/leaderboards/models", "date": "2026-12-25" },
+        { "agent": "antigravity", "spec": "top:hydrogen", "model": "gemini-4-hydrogen", "tier": "middle", "slug": "gemini-4-hydrogen", "efforts": { "low": 26.9, "medium": 41.2, "high": 50.8, "xhigh": 53.9 }, "source": "https://artificialanalysis.ai/leaderboards/models", "date": "2026-11-23" },
+        { "agent": "antigravity", "spec": "top:flash", "model": "gemini-3.8-flash", "tier": "small", "slug": "gemini-3-8-flash", "efforts": { "high": 31 }, "deprecated": true, "source": "https://artificialanalysis.ai/models/gemini-3-8-flash", "date": "2026-11-23" },
+        { "agent": "claude", "spec": "opus", "model": "claude-opus-5-5", "tier": "strong", "slug": "claude-opus-5-5", "efforts": { "low": 34.8, "medium": 48.2, "high": 51.8, "xhigh": 57.4, "max": 59.1 }, "source": "https://artificialanalysis.ai/leaderboards/models", "date": "2026-11-23" },
+        { "agent": "claude", "spec": "sonnet", "model": "claude-sonnet-5-5", "tier": "middle", "slug": "claude-sonnet-5-5", "efforts": { "low": 25.6, "medium": 30.8, "high": 41.5, "xhigh": 49.9, "max": 54.5 }, "source": "https://artificialanalysis.ai/leaderboards/models", "date": "2026-11-23" },
+        { "agent": "claude", "spec": "haiku", "model": "claude-haiku-5-5", "tier": "small", "slug": "claude-haiku-5-5", "efforts": { "low": 18.6, "medium": 24.6, "high": 29.9, "xhigh": 34.6, "max": 36.5 }, "source": "https://artificialanalysis.ai/leaderboards/models", "date": "2026-11-23" },
+        { "agent": "copilot", "spec": "newest:mai-code", "model": "mai-code-2", "tier": "strong", "slug": "mai-code-2" },
+        { "agent": "copilot", "spec": "newest:mai-code-flash", "model": "mai-code-2-flash", "tier": "middle", "slug": "mai-code-2-flash" }
+      ]
+    },
+    "title_model_default": {
+      "harness": "local",
+      "model": "local:incord-mini",
+      "label": "Incord Mini, on this machine",
+      "fallback": {
+        "claude": "haiku",
+        "codex": "newest:luna",
+        "antigravity": "newest:hydrogen"
+      }
+    },
+    "default_models": {
+      "claude": "claude:sonnet-5-5",
+      "cursor": "cursor:composer-2.5",
+      "grok": "grok:grok-4.6",
+      "pi": "pi:default",
+      "omp": "omp:default",
+      "fx": "fx:zai/glm-5.2-fast",
+      "hermes": "hermes:default",
+      "copilot": "newest:mai-code",
+      "antigravity": "newest:hydrogen",
+      "local": "local:incord-mini"
+    },
+    "default_model_fallbacks": {
+      "copilot": "copilot:auto",
+      "antigravity": "antigravity:gemini-4-hydrogen"
+    },
+    "preferred_models": {
+      "claude": ["claude-sonnet-5-5", "claude-sonnet-5", "sonnet"],
+      "cursor": ["composer-2.5", "default", "auto"],
+      "grok": ["grok-4.6"],
+      "fx": ["zai/glm-5.2-fast", "zai/glm-5.2", "zai/glm-4.7-flash", "zai/glm-4.7", "openai/gpt-5.2"]
+    },
+    "model_aliases": {
+      "claude": ["opus", "sonnet", "haiku"]
+    },
+    "research_small_model_words": ["haiku", "mini", "nano", "hydrogen", "flash", "lite", "luna"],
+    "background_quick_model_words": ["haiku", "mini", "hydrogen", "flash", "lite", "fast", "luna"],
+    "inbrowse_plugin": {
+      "id": "inbrowse@inbrowse",
+      "name": "inbrowse",
+      "resource_dir": "inbrowse-marketplace",
+      "github": "incordai/Inbrowse",
+      "marketplace": "inbrowse",
+      "reach_url": "https://github.com/{repo}",
+      "reach_secs": 6,
+      "github_secs": 90
+    },
+    "links": {
+      "website": "https://incord.ai",
+      "repo": "https://github.com/incordai/Watchman",
+      "releases": "https://github.com/incordai/Watchman/releases/latest",
+      "github": "https://github.com/incordai",
+      "x": "https://x.com/incordai",
+      "linkedin": "https://www.linkedin.com/company/incordai",
+      "youtube": "https://www.youtube.com/@incordai"
+    },
+    "harness_updates": {
+      "registry": "https://registry.npmjs.org",
+      "user_agent": "Watchman",
+      "check_timeout_secs": 10,
+      "install_timeout_secs": 300,
+      "packages": {
+        "claude": "@incord/claude-code",
+        "codex": "@incord/codex",
+        "opencode": "@incord/opencode",
+        "pi": "@incord/pi-coding-agent"
+      },
+      "install": ["npm", "install", "--global", "{package}@{version}"]
+    },
+    "browser_search": {
+      "url": "https://duckduckgo.com/?q={query}",
+      "categories": [
+        { "id": "general", "label": "General", "query": "{query}", "color": "#B4F0E6", "topics": ["People", "Politics", "Internet", "Weather"] },
+        { "id": "finance", "label": "Finance", "query": "{query} finance", "color": "#F2D27A", "topics": ["Budget", "Announcements", "Market analysis"] },
+        { "id": "business", "label": "Business", "query": "{query} business", "color": "#A9C7FF", "topics": ["Companies", "Startups", "Deals", "Leadership"] },
+        { "id": "research", "label": "Research", "query": "{query} research papers", "color": "#D3B4F5", "topics": ["Papers", "Science", "Studies", "Data"] },
+        { "id": "commerce", "label": "Commerce", "query": "{query} buy price", "color": "#F7B39A", "topics": ["Products", "Prices", "Offers", "Reviews"] }
+      ]
+    }
+  },
+  "env": {
+    "MEMORY_MODEL_DIR": "{incord_home}/models/incord-rag",
+    "MEMORY_BIND": "{address}",
+    "MEMORY_SERVICE_BIND": "0.0.0.0:9180",
+    "MEMORY_P2P_ENABLED": "1",
+    "MEMORY_P2P_SYNC_INTERVAL_SECS": "2",
+    "MEMORY_JOBS_INTERVAL_SECS": "60",
+    "MEMORY_LOCAL_USER": "{user}",
+    "MEMORY_SUPERVISED": "1",
+    "MEMORY_EMBED_THREADS": "4",
+    "MEMORY_RERANK_TOPN": "10",
+    "MEMORY_WATCHMAN_INTERVAL_SECS": "120",
+    "MEMORY_TRANSCRIPTS_DIR": "{agent_config_dir}/projects",
+    "CLAUDE_CONFIG_DIR": "{agent_config_dir}",
+    "MEMORY_LOG_PATH": "{log_file}"
+  },
+  "commands": {
+    "serve": ["serve"],
+    "install": ["install"],
+    "setup": ["setup", "--json", "--claude-default", "mod"],
+    "stop": ["stop", "--wait-secs", "{stop_wait_secs}"],
+    "unsetup": ["unsetup"]
+  },
+  "supervisor": {
+    "windows_task": "Inmem",
+    "windows_launcher": "{incord_home}/start-inmem.cmd",
+    "windows_hidden_launcher": "{incord_home}/start-inmem.vbs",
+    "windows_task_xml": "{incord_home}/inmem-task.xml",
+    "windows_repeat": "PT1M",
+    "windows_repeat_from": "2026-01-01T00:00:00",
+    "windows_restart_count": 3,
+    "macos_label": "ai.incord.inmem",
+    "macos_plist": "{home}/Library/LaunchAgents/ai.incord.inmem.plist",
+    "linux_unit": "inmem.service",
+    "linux_unit_file": "{home}/.config/systemd/user/inmem.service",
+    "linux_restart_secs": 3
+  }
+}

@@ -1,0 +1,13 @@
+[package]
+name = "watchman-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "watchman-cli"
+path = "src/main.rs"
+
+[dependencies]
+serde_json = { workspace = true }
+watchman-engine = { workspace = true }
