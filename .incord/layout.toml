@@ -1,0 +1,108 @@
+approved = true
+approved_by = "the owner"
+# Watchman-RUST engineering folder layout (enforced by inmem layout gate).
+# Render into docs/ARCHITECTURE.md with: inmem layout render --write
+# Owner approves with: inmem layout approve (never flip approved = true manually).
+
+language = "rust"
+
+allow = [
+  "Cargo.toml",
+  "Cargo.lock",
+  "README.md",
+  "ARCHITECTURE.md",
+  "MIGRATION_MANIFEST.md",
+  "PARITY_MATRIX.md",
+  "MIGRATION_GAPS.md",
+  "PARITY_TESTS.md",
+  "PERFORMANCE_REPORT.md",
+  "AUDIT_REPORT.md",
+  ".gitignore",
+  ".gitleaksignore",
+  ".trivyignore",
+  "*.mp3",
+]
+
+[[part]]
+path = "crates/watchman-theme"
+purpose = "Dark and light liquid-glass theme tokens, bundled Geist and Zen Dots fonts, typography scale, spacing dimensions, and pet sprite assets"
+max_file_lines = 2000
+
+[[part]]
+path = "crates/watchman-icons"
+purpose = "Bundled SVG vector icon sets (Lucide, Hugeicons, Material, and provider logos)"
+max_file_lines = 2000
+
+[[part]]
+path = "crates/watchman-kit"
+purpose = "Reusable glass and neumorphic Rune UI primitives plus automated workspace layout and 2000-line invariant tests"
+may_use = ["crates/watchman-theme", "crates/watchman-icons"]
+max_file_lines = 2000
+
+[[part]]
+path = "crates/watchman-term"
+purpose = "Pure-Rust ConPTY/PTY terminal emulator (alacritty_terminal) with dirty-row rune::grid rendering, smart copy/paste keymap, links, search, and history"
+may_use = ["crates/watchman-theme"]
+max_file_lines = 2000
+
+[[part]]
+path = "crates/watchman-browser"
+purpose = "Native in-app browser host abstraction, URL safety validation, device viewport presets, and screenshot capture bridge"
+may_use = ["crates/watchman-theme"]
+max_file_lines = 2000
+
+[[part]]
+path = "crates/watchman-engine"
+purpose = "Core backend engine: single-source config and engine_api registry, companion service supervisor, 5-repo bridges, orchestrator parity, Haru pipeline, secrets vault, and local/mobile RPC"
+role = "core"
+max_file_lines = 2000
+
+[[part]]
+path = "crates/watchman-ui"
+purpose = "Rune GPU desktop shell, feature pages (Workspace, Chat, Memory, Network, Design, Automations, Settings), and non-blocking reactive state controllers"
+may_use = [
+  "crates/watchman-theme",
+  "crates/watchman-icons",
+  "crates/watchman-kit",
+  "crates/watchman-term",
+  "crates/watchman-browser",
+  "crates/watchman-engine",
+]
+max_file_lines = 2000
+
+[[part]]
+path = "apps/watchman-desktop"
+purpose = "Thin native desktop window host producing watchman.exe, tray/menu bindings, single-instance lock, and desktop phase tests"
+may_use = [
+  "crates/watchman-theme",
+  "crates/watchman-icons",
+  "crates/watchman-kit",
+  "crates/watchman-term",
+  "crates/watchman-browser",
+  "crates/watchman-engine",
+  "crates/watchman-ui",
+]
+max_file_lines = 2000
+
+[[part]]
+path = "apps/watchman-cli"
+purpose = "Headless Watchman CLI binary sharing watchman-engine"
+may_use = ["crates/watchman-engine"]
+max_file_lines = 2000
+
+[[part]]
+path = "assets"
+purpose = "Runtime deck audio assets, voice-help clips, and static media shipped beside watchman.exe"
+
+[[part]]
+path = "scripts"
+purpose = "Verification, live API probing, scratchpad/docs checks, icon syncing, and cross-platform packaging scripts"
+
+[[part]]
+path = "installer"
+purpose = "Windows NSIS and desktop installer definitions"
+
+[[part]]
+path = "apps/pool-game"
+purpose = "Browser-based Classic 8-Ball pool game (HTML5 Canvas / JavaScript) with 1P vs CPU (Easy/Medium/Hard) and 2P local pass-and-play modes"
+max_file_lines = 2000

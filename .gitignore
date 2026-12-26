@@ -1,0 +1,27 @@
+# Dependencies & build artifacts
+node_modules/
+target/
+dist/
+build/
+.next/
+.nuxt/
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# Secrets & local env
+.env
+.env.*
+!.env.example
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+*.log
+
+# Ephemeral Incord scratchpad logs and worktrees (keep layout.toml, watch.toml, PROJECT.md tracked)
+.incord/temp/
+.incord/worktrees/
+.incord/generated/
+

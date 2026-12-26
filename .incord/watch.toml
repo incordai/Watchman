@@ -1,0 +1,252 @@
+# Watchman-RUST background verification checks (GLOBAL RULE 22), run automatically by
+# Inmem's watch loop (`inmem/src/guard/watch_checks.rs`). A failing check opens an audit
+# finding; the next green run resolves it automatically.
+#
+# Coverage map (every Watchman-RUST core function + scratchpad/docs + Insi security catalog):
+#   - Full workspace compile & tests
+#   - UI kit invariants, zero rounded pills, responsive rows, and strict <2,000-line ceiling
+#   - Embedded GPU terminal PTY, drag selection, smart Ctrl+C/SIGINT copy, Ctrl+V paste, links
+#   - Centralized engine_api.rs + zero-hardcode config + 5-repo service bridges (inmem/inveda/insi/inagent/incode)
+#   - Orchestrator 1:1 parity (worktree merge/cleanup, retries, model ratings, lead envelope)
+#   - Visual design question cards (GET /v1/design/palette & /v1/design/backgrounds)
+#   - UMA Chat deterministic Reply Quality Judge + Inagent telemetry (POST /v1/personal/judge/record)
+#   - Local & mobile RPC authority tiers (services.insiErrorsStatus, maintenance.insiErrorsEnsure, incode.runState)
+#   - Haru hands-free voice guard, ambient chatter hold, and echo boundary filter
+#   - Project docs (10 required docs/*.md + ## Index), .incord/{layout.toml,watch.toml,plans,handoffs,worktrees,temp}
+#   - Live 77-endpoint companion service contract probe (scripts/verify_live_apis.ps1)
+#   - Insi Watch Module (gitleaks secrets, trivy dependencies/config, strict cargo clippy)
+
+[[check]]
+name = "builds and type-checks"
+command = "cargo check -j 1 --workspace --all-targets"
+every_minutes = 30
+timeout_secs = 900
+paths = ["Cargo.toml", "Cargo.lock", "crates/**", "apps/**"]
+
+[[check]]
+name = "tests pass"
+command = "cargo test -j 1 --workspace"
+every_minutes = 60
+timeout_secs = 1800
+paths = ["Cargo.toml", "Cargo.lock", "crates/**", "apps/**"]
+
+[[check]]
+name = "docs, scratchpad, .incord layout, zero-unsafe, and 2000-line ceiling"
+command = "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/checks/scratchpad_and_docs.ps1"
+every_minutes = 30
+timeout_secs = 60
+paths = ["docs/**", "README.md", ".incord/layout.toml", ".incord/watch.toml", "scripts/checks/scratchpad_and_docs.ps1", "crates/**", "apps/**"]
+
+[[check]]
+name = "watchman-kit UI invariants, zero pills, and 2000-line gate"
+command = "cargo test -j 1 -p watchman-kit"
+every_minutes = 60
+timeout_secs = 180
+paths = ["crates/watchman-kit/**", "crates/watchman-ui/**"]
+
+[[check]]
+name = "watchman-term PTY, selection, smart Ctrl+C copy/SIGINT, and paste"
+command = "cargo test -j 1 -p watchman-term"
+every_minutes = 60
+timeout_secs = 180
+paths = ["crates/watchman-term/**", "crates/watchman-ui/src/pages/workspace/terminal.rs", "crates/watchman-ui/src/pages/workspace/terminal_overlay.rs", "crates/watchman-ui/src/state/terminal.rs"]
+
+[[check]]
+name = "engine_api zero-hardcode and dynamic versioned URL contracts"
+command = "cargo test -j 1 -p watchman-engine engine_api::tests"
+every_minutes = 60
+timeout_secs = 240
+paths = ["crates/watchman-engine/src/engine_api.rs", "crates/watchman-engine/src/memory_engine/config.rs"]
+
+[[check]]
+name = "5-repo service bridges and .incode/serve.json loopback guard"
+command = "cargo test -j 1 -p watchman-engine service_bridges::tests"
+every_minutes = 60
+timeout_secs = 240
+paths = ["crates/watchman-engine/src/agents/service_bridges.rs", "crates/watchman-engine/src/projects/secrets.rs", "crates/watchman-engine/src/providers/api_pool.rs"]
+
+[[check]]
+name = "orchestrator 1:1 parity, worktree merge/cleanup, and lead envelope"
+command = "cargo test -j 1 -p watchman-engine orch_parity::tests"
+every_minutes = 60
+timeout_secs = 240
+paths = ["crates/watchman-engine/src/agents/orch_parity.rs", "crates/watchman-engine/src/agents/orchestrator.rs", "crates/watchman-engine/src/agents/control.rs", "crates/watchman-ui/src/state/session_orch.rs", "crates/watchman-ui/src/state/orch_recovery.rs"]
+
+[[check]]
+name = "visual design question cards (palette swatches and background gallery)"
+command = "cargo test -j 1 -p watchman-engine design_visuals::tests"
+every_minutes = 120
+timeout_secs = 180
+paths = ["crates/watchman-engine/src/agents/design_visuals.rs", "crates/watchman-ui/src/pages/workspace/question_card.rs"]
+
+[[check]]
+name = "UMA chat reply quality judge and Inagent judge/record telemetry"
+command = "cargo test -j 1 -p watchman-engine reply_judge::tests"
+every_minutes = 120
+timeout_secs = 180
+paths = ["crates/watchman-engine/src/agents/reply_judge.rs", "crates/watchman-ui/src/state/haru_voice_guard.rs", "crates/watchman-ui/src/state/chat_prompt.rs"]
+
+[[check]]
+name = "local and mobile RPC owner authority and insi/incode methods"
+command = "cargo test -j 1 -p watchman-engine runtime::methods::tests"
+every_minutes = 120
+timeout_secs = 180
+paths = ["crates/watchman-engine/src/runtime/methods.rs", "crates/watchman-engine/src/runtime/ws.rs"]
+
+[[check]]
+name = "Haru hands-free voice guard, ambient chatter hold, and echo filter"
+command = "cargo test -j 1 -p watchman-ui haru_voice_guard::tests"
+every_minutes = 120
+timeout_secs = 240
+paths = ["crates/watchman-ui/src/state/haru_voice_guard.rs", "crates/watchman-ui/src/state/composer_voice.rs", "crates/watchman-engine/src/sessions/haru.rs"]
+
+[[check]]
+name = "live 77-endpoint companion API contract and isolated profile hooks"
+command = "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/verify_live_apis.ps1"
+every_minutes = 1440
+timeout_secs = 120
+paths = ["scripts/verify_live_apis.ps1", "crates/watchman-engine/src/engine_api.rs", "crates/watchman-engine/src/memory_engine/host.rs"]
+
+
+# BEGIN INSI WATCH MODULE
+# INSI CHECK CATALOG v1
+# Only this segment belongs to Insi; preserve all Inmem/agent modules outside it.
+# This is an agent-maintained Inmem watch file, not a claim every scanner is enabled.
+# Active [[check]] entries run on Inmem's scheduler. Commented entries are templates.
+# Insi enables, at the end of this module, the templates that fit this project and whose
+# program answers here (Watchman ships gitleaks and trivy); the rest stay commented.
+# The INSI ENABLED line names them: one removed from this file is never enabled again.
+# Agents: read the existing file first; preserve user checks, names, schedules and edits.
+# Select checks for the actual stack, verify prerequisites, run each command once,
+# then append/uncomment only the applicable checks. Give checks stable unique names.
+# Record incomplete/missing tooling as a gap; never use `|| true` to hide failures.
+# Use project-specific paths, roles, routes, fixtures and expected behavior.
+# Keep credentials out of this file. Use environment variables/local secret storage.
+# Do not schedule workers, fixes, installs, commits, pushes or PR publication as checks.
+# Avoid scheduling both a complete suite and its individual tests redundantly.
+# Inmem reads .incord/watch.toml; Insi does not start a second scheduler.
+
+# --- Rust correctness / concurrency ---
+# [[check]]
+# name = "insi: rust strict lint"
+# command = "cargo clippy --workspace --all-targets --locked -- -D warnings"
+# every_minutes = 1440
+# timeout_secs = 600
+# paths = ["Cargo.toml", "Cargo.lock", "src", "crates"]
+
+# --- Go / PHP / Python / JavaScript / TypeScript / Java / .NET / C/C++ ---
+# Copy the applicable command into a [[check]] using the complete examples below:
+# Go: go test -race ./...
+# PHP: vendor/bin/phpunit
+# Python: python3 -m pytest
+# JavaScript/TypeScript: npm test
+# Java: mvn test
+# .NET: dotnet test
+# C/C++: ctest --test-dir build --output-on-failure
+# Native memory: valgrind --error-exitcode=1 --leak-check=full ./build/test-program
+# Rust unsafe code: cargo +nightly miri test (requires a configured Miri toolchain)
+
+# --- Secrets: the committed history (build folders are never read); redact findings ---
+# A secret that ever reached history is leaked. Record a false positive's fingerprint in
+# .gitleaksignore (gitleaks reads it by default), never weaken the command.
+# [[check]]
+# name = "insi: security secrets"
+# command = "gitleaks git --redact --exit-code 1 ."
+# every_minutes = 1440
+# timeout_secs = 600
+# paths = []
+
+# --- Source analysis: freeze required rules outside untrusted PR control ---
+# [[check]]
+# name = "insi: security source rules"
+# command = "semgrep scan --metrics=off --error --config .insi/security-rules.yml ."
+# every_minutes = 1440
+# timeout_secs = 600
+# paths = ["src", ".insi/security-rules.yml"]
+
+# --- Rust dependencies: prepare a current advisory database before enabling ---
+# [[check]]
+# name = "insi: security rust dependencies"
+# command = "cargo audit --no-fetch"
+# every_minutes = 1440
+# timeout_secs = 300
+# paths = ["Cargo.toml", "Cargo.lock"]
+
+# --- Other ecosystems: select installed tools matching lockfiles ---
+# npm audit --audit-level=high
+# composer audit --locked
+# govulncheck ./...
+# python3 -m pip_audit
+# dotnet list package --vulnerable --include-transitive (requires an assertion wrapper;
+# listing findings alone may exit zero and must not be treated as a passing check).
+
+# --- Dependencies / container / infrastructure configuration ---
+# Secrets are left to gitleaks; lockfiles name the dependencies, so build, package and
+# agent folders are skipped.
+# [[check]]
+# name = "insi: security dependencies and configuration"
+# command = 'trivy fs --scanners vuln,misconfig --severity HIGH,CRITICAL --exit-code 1 --quiet --timeout 15m --skip-dirs "**/target" --skip-dirs "**/node_modules" --skip-dirs .incord --skip-dirs .claude .'
+# every_minutes = 1440
+# timeout_secs = 1200
+# paths = ["Dockerfile", "compose.yaml", "infra", "Cargo.lock", "package-lock.json"]
+
+# --- Application contracts: create this script for the app before enabling ---
+# [[check]]
+# name = "insi: security application boundaries"
+# command = "python3 scripts/security/check_application.py"
+# every_minutes = 1440
+# timeout_secs = 300
+# paths = ["src", "tests/security", "scripts/security/check_application.py"]
+# The script must assert real authentication/expiry/revocation, API object/method
+# ownership, CSRF/origins, SSRF direct/redirect/private-canary behavior, uploads,
+# TLS validation and business-logic replay/concurrency against disposable targets.
+# Include unsafe positive and fixed/ordinary negative controls, bounded requests,
+# private reports and cleanup. Reference fixtures are shipped in the Insi source;
+# these fixture scripts are not automatically copied into an unrelated app.
+
+# --- Runtime errors: check Insi's local error server for unresolved app/SDK errors ---
+# [[check]]
+# name = "insi: runtime errors"
+# command = "insi errors check --repo ."
+# every_minutes = 5
+# timeout_secs = 20
+# paths = []
+
+# --- Network / browser / memory extensions ---
+# Nmap: explicit lab target and ports only; open ports are observations, not exploits.
+# sqlmap/Metasploit: disposable targets only; normalize evidence and failure exits.
+# Browser: assert a real DOM/canary effect and its blocked fixed control.
+# Managed memory: compare retained allocations/listeners/goroutines after cleanup.
+# Native memory: ASan/LSan instrumented binaries with expected diagnostic + exit.
+# Java: application-specific heap/growth tests; profiler availability is not coverage.
+# Health: project HTTP/storage/disk checks must use real local configuration and
+# must fail if the target is unavailable rather than claiming a clean result.
+
+# Enabled by Insi: each fits this project and its program answered on this machine.
+[[check]]
+name = "insi: security secrets"
+command = "gitleaks git --redact --exit-code 1 ."
+every_minutes = 1440
+timeout_secs = 600
+
+[[check]]
+name = "insi: security dependencies and configuration"
+command = 'trivy fs --scanners vuln,misconfig --severity HIGH,CRITICAL --exit-code 1 --quiet --timeout 15m --skip-dirs "**/target" --skip-dirs "**/node_modules" --skip-dirs .incord --skip-dirs .claude .'
+every_minutes = 1440
+timeout_secs = 1200
+
+[[check]]
+name = "insi: rust strict lint"
+command = "cargo clippy --workspace --all-targets --locked -- -D warnings"
+every_minutes = 1440
+timeout_secs = 600
+
+# Enabled by Insi: each fits this project and its program answered on this machine.
+[[check]]
+name = "insi: runtime errors"
+command = "insi errors check --repo ."
+every_minutes = 5
+timeout_secs = 20
+
+# INSI ENABLED: insi: security secrets | insi: security dependencies and configuration | insi: rust strict lint | insi: runtime errors
+# END INSI WATCH MODULE

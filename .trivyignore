@@ -1,0 +1,4 @@
+# Owner-approved single-CVE exception (GAP-P0-06, documented in docs/SECURITY.md):
+# `rustpotter 3.0.2 -> candle-core 0.2.2 -> zip 0.6.6` (latest crates.io release of rustpotter).
+# Watchman never invokes candle-core's zip/NPZ reader; Trivy remains enforced for all other HIGH/CRITICAL CVEs.
+CVE-2026-115905
