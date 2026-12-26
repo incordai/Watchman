@@ -27,6 +27,35 @@ fn parse_port(args: &[String]) -> u16 {
     watchman_engine::discover_local_rpc_port().unwrap_or(9199)
 }
 
+/// Parses a JSON object from raw stdin/argument text, stripping any leading UTF-8 BOM.
+/// Topic: watchman cli
+fn parse_json_object_input(raw: &str) -> Result<Value, String> {
+    let raw_clean = raw.trim_start_matches('\u{feff}').trim();
+    match serde_json::from_str::<Value>(raw_clean) {
+        Ok(v) if v.is_object() => Ok(v),
+        Ok(_) => Err("Input must be a JSON object".into()),
+        Err(e) => Err(format!("Invalid JSON: {e}")),
+    }
+}
+
+/// Formats the CLI help action list for the `app` or `control` namespace.
+/// Topic: watchman cli
+fn help_line_for_namespace(namespace: &str) -> String {
+    if namespace == "app" {
+        format!(
+            "Watchman app tools — actions: {}",
+            watchman_engine::TOOL_ACTIONS.join(", ")
+        )
+    } else {
+        format!(
+            "Watchman local control — actions: {}",
+            watchman_engine::CONTROL_ACTIONS.join(", ")
+        )
+    }
+}
+
+/// Executes a `watchman-cli app` or `watchman-cli control` JSON RPC command.
+/// Topic: watchman cli
 fn run_control_command(namespace: &str, args: &[String]) -> i32 {
     let Some(action) = args.first().map(String::as_str) else {
         println!(
@@ -39,7 +68,7 @@ fn run_control_command(namespace: &str, args: &[String]) -> i32 {
         return 2;
     };
     if matches!(action, "help" | "--help" | "-h") {
-        println!("Watchman local control — actions: {}", watchman_engine::CONTROL_ACTIONS.join(", "));
+        println!("{}", help_line_for_namespace(namespace));
         return 0;
     }
     let mut input_val = json!({});
@@ -93,14 +122,10 @@ fn run_control_command(namespace: &str, args: &[String]) -> i32 {
                         }
                     }
                 };
-                match serde_json::from_str::<Value>(&raw) {
-                    Ok(v) if v.is_object() => input_val = v,
-                    Ok(_) => {
-                        println!("{}", json!({ "ok": false, "error": "Input must be a JSON object" }));
-                        return 2;
-                    }
+                match parse_json_object_input(&raw) {
+                    Ok(v) => input_val = v,
                     Err(e) => {
-                        println!("{}", json!({ "ok": false, "error": format!("Invalid JSON: {e}") }));
+                        println!("{}", json!({ "ok": false, "error": e }));
                         return 2;
                     }
                 }
@@ -470,5 +495,23 @@ fn main() {
             eprintln!("watchman-cli: unknown command `{other}`. Run `watchman-cli help`.");
             std::process::exit(2);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn app_help_lists_tool_actions_and_input_strips_utf8_bom() {
+        let app_help = help_line_for_namespace("app");
+        assert!(app_help.contains("browser.look"));
+        assert!(app_help.contains("terminal.open"));
+        assert!(app_help.contains("orchestration.propose"));
+
+        let bom_json = "\u{feff}{\"url\":\"http://localhost:5173\"}";
+        let parsed = parse_json_object_input(bom_json).expect("BOM-prefixed JSON object parses");
+        assert_eq!(parsed["url"], "http://localhost:5173");
+        assert!(parse_json_object_input("[1,2]").is_err());
     }
 }

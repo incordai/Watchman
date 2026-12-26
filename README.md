@@ -460,7 +460,7 @@ bash scripts/package-linux.sh
 
 ## Contributing and feedback
 
-Watchman is an early-stage project. We welcome reproducible bug reports, compatibility feedback and small, focused pull requests. When reporting a problem, include your OS, Watchman version, agent/provider, reproduction steps and relevant sanitized logs. Do not include API keys, private code or personal information.
+Watchman is an early-stage project. We welcome reproducible bug reports, compatibility feedback and small, focused pull requests — see [CONTRIBUTING.md](CONTRIBUTING.md), [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md), [SECURITY.md](SECURITY.md), and [CHANGELOG.md](CHANGELOG.md). When reporting a problem, include your OS, Watchman version, agent/provider, reproduction steps and relevant sanitized logs. Do not include API keys, private code or personal information.
 
 ## Privacy and control
 
@@ -498,6 +498,6 @@ Watchman stands on the work of these people and teams. Thank you, all of you.
 
 ## License
 
-Watchman is free and open source under the [Apache License 2.0](https://github.com/incordai/Watchman/blob/legacy-tauri/LICENSE), © 2026 Incord AI — free for personal, corporate, and commercial use with no Commons Clause restriction.
+Watchman is free and open source under the [Apache License 2.0](LICENSE), © 2026 Incord AI — free for personal, corporate, and commercial use with no Commons Clause restriction.
 
-The core engine that powers Watchman's memory, hybrid RAG, voice, and orchestration backend — **Inmem** (`incord-memory-service`) — is **not** covered by Watchman's Apache-2.0 license and is licensed separately by Incord AI under Business Source License 1.1 / commercial terms. Public Incord open/source-available tools include **Watchman**, **incode** (Apache-2.0), and **Insi**. Provider names and logos are trademarks of their owners — see [NOTICE](https://github.com/incordai/Watchman/blob/legacy-tauri/NOTICE).
+The core engine that powers Watchman's memory, hybrid RAG, voice, and orchestration backend — **Inmem** (`incord-memory-service`) — is **not** covered by Watchman's Apache-2.0 license and is licensed separately by Incord AI under Business Source License 1.1 / commercial terms. Public Incord open/source-available tools include **Watchman**, **incode** (Apache-2.0), and **Insi**. Provider names and logos are trademarks of their owners — see [NOTICE](NOTICE).

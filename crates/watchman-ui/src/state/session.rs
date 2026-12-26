@@ -450,6 +450,8 @@ impl WatchmanState {
         self.session_attachments.retain(|a| a.id != id);
     }
 
+    /// Dispatches the active session composer input to the configured harness or orchestrator.
+    /// Topic: session turns
     pub fn send_session_turn(&mut self) {
         if let Some(pct) = self.cloud_sync_blocking_work() {
             self.push_notice(
@@ -1064,6 +1066,7 @@ impl WatchmanState {
                             }
                         }
                         super::chat_prompt::drain_session_followup_queue(s, &sid_for_save);
+                        s.maybe_auto_compact_on_turn_end(&sid_for_save);
                         true
                     });
                 });
@@ -1389,6 +1392,7 @@ impl WatchmanState {
                             }
                         }
                         super::chat_prompt::drain_session_followup_queue(s, &sid_for_save);
+                        s.maybe_auto_compact_on_turn_end(&sid_for_save);
                         true
                     });
                 });
@@ -1526,32 +1530,7 @@ impl WatchmanState {
         }
     }
 
-    /// Minute-timer sweep matching `cacheGuard.ts` `expirySweep`: triggers auto-handoff-and-clear
-    /// or auto-compact 5 minutes before the 1-hour cache expires on large contexts (>= 50k tokens).
-    pub fn sweep_cache_guard(&mut self, now_ms: i64) {
-        let mut clears = Vec::new();
-        let mut compacts = Vec::new();
-        for (idx, sess) in self.sessions.iter().enumerate() {
-            match watchman_engine::evaluate_expiry_action(
-                sess.cache_last_used_ms,
-                now_ms,
-                sess.context_tokens,
-                sess.busy,
-                self.cache_expiry_setting,
-                sess.cache_spell_acted,
-            ) {
-                Some(watchman_engine::ExpiryActionKind::ClearWithHandoff) => clears.push(idx),
-                Some(watchman_engine::ExpiryActionKind::Compact) => compacts.push(idx),
-                None => {}
-            }
-        }
-        for idx in clears {
-            self.compact_or_clear_session(idx, true);
-        }
-        for idx in compacts {
-            self.compact_or_clear_session(idx, false);
-        }
-    }
+    // Cache guard & threshold auto-compact methods live in `session_hooks.rs` to keep file size < 2000 lines.
 
     pub fn new_chat(&mut self) {
         let id = format!("chat-{}", self.next_id);
@@ -1995,3 +1974,25 @@ pub(crate) fn persist_session_local(sess: &SessionRecord) {
 }
 
 pub(crate) use super::session_hooks::apply_harness_event;
+
+#[cfg(test)]
+mod compact_reset_tests {
+    use super::*;
+
+    #[test]
+    fn compact_or_clear_resets_cache_and_context_counters() {
+        let mut s = WatchmanState::default();
+        s.sessions.push(SessionRecord {
+            id: "s-cmp".into(),
+            cache_warm: true,
+            cache_last_used_ms: 123_456,
+            context_tokens: 120_000,
+            context_pct: 90,
+            ..SessionRecord::default()
+        });
+        s.compact_or_clear_session(0, false);
+        assert!(!s.sessions[0].cache_warm);
+        assert_eq!(s.sessions[0].context_tokens, 0);
+        assert_eq!(s.sessions[0].context_pct, 0);
+    }
+}

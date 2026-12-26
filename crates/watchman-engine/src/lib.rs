@@ -400,7 +400,7 @@ pub use memory_engine::{
     fetch_teams_list, fetch_topic_merges, fetch_topics, fetch_user_profile,
     fetch_voice_models_status, fetch_wag_status, format_research_context_markdown,
     poll_host_http_summary, post_owner_decision,
-    register_project_folder, remove_project_automations_live, remove_project_completely_live,
+    register_fresh_project_folder, register_project_folder, remove_project_automations_live, remove_project_completely_live,
     remove_registered_project, resolve_project_cwd,
     run_research_context, run_research_context_full, run_research_context_text,
     run_research_context_text_with_news, run_research_source, SseHandle, SseMessage, add_rule,
@@ -584,9 +584,11 @@ pub use projects::{
     delete_project_secret_env, delete_project_server, deliver_quick_note,
     discover_recent_project_places, env_file_scope, get_project_secret, import_project_env_files,
     inspect_project_remote, list_project_secrets, list_project_secrets_full, load_project_profile,
-    normalize_secret_env, normalize_secret_name, parse_git_remote_url, quick_git_summary,
-    save_project_profile_links, save_project_server, scan_project_env_files, scoped_secret_key,
-    secret_kind_of, set_project_secret, set_project_secret_env,
+    load_project_secret_env_for_terminal, normalize_secret_env, normalize_secret_name,
+    parse_git_remote_url, quick_git_summary, redact_project_secret_values,
+    request_project_secret_key, save_project_profile_links, save_project_server,
+    scan_project_env_files, scoped_secret_key, secret_kind_of, set_project_secret,
+    set_project_secret_env,
 };
 pub use providers::{
     API_POOL_PROVIDERS, AccountIdentity, AddApiPoolKeyRequest, ApiModelModality, ApiPoolKeyStatus,

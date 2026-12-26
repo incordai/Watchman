@@ -590,9 +590,11 @@ impl WatchmanState {
         self.navigate(Page::Workspace);
     }
 
+    /// Spawns a Watchman PTY terminal tab and injects saved project secrets from the OS vault.
+    /// Topic: terminal dock
     pub(crate) fn spawn_terminal_program(
         &mut self,
-        program: Program,
+        mut program: Program,
         agent_id: Option<String>,
         docked: bool,
         custom_label: Option<String>,
@@ -601,6 +603,19 @@ impl WatchmanState {
         let id = format!("term-{}", self.term.next_seq);
         self.term.next_seq += 1;
         let (cwd, project_name) = self.terminal_default_cwd_and_name();
+        // Inject saved project secrets from Settings › Secrets into Watchman terminal env vars
+        // (values live in OS credential vault; agents only ever see key names via `secret.list`).
+        if let Some(ref cwd_path) = cwd
+            && agent_id.as_deref() != Some("antigravity")
+        {
+            let secret_env =
+                watchman_engine::load_project_secret_env_for_terminal(&cwd_path.to_string_lossy());
+            for (k, v) in secret_env {
+                if !program.env_overrides.iter().any(|(ek, _)| ek == &k) {
+                    program.env_overrides.push((k, v));
+                }
+            }
+        }
         let display_title = clean_dock_title(
             project_name.as_deref(),
             agent_id.as_deref(),

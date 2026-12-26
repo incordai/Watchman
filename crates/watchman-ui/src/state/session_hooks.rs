@@ -253,6 +253,8 @@ fn explain_tool_step(
     }
 }
 
+/// Applies one live harness stream event to session turns, edited files, cache state, and context usage.
+/// Topic: session hooks
 pub(crate) fn apply_harness_event(
     s: &mut WatchmanState,
     session_id: &str,
@@ -280,6 +282,9 @@ pub(crate) fn apply_harness_event(
                 sess.provider_session_id = Some(cid);
             }
             HarnessStreamEvent::TextDelta(delta) => {
+                sess.cache_warm = true;
+                sess.cache_last_used_ms = watchman_engine::current_unix_ms();
+                sess.cache_spell_acted = false;
                 turn.assistant_markdown.push_str(&delta);
                 if stream_tts {
                     live_sentences =
@@ -295,6 +300,9 @@ pub(crate) fn apply_harness_event(
                 done,
                 failed,
             } => {
+                sess.cache_warm = true;
+                sess.cache_last_used_ms = watchman_engine::current_unix_ms();
+                sess.cache_spell_acted = false;
                 let akind = map_tool_kind(kind);
                 let live_explain = explain_tool_step(akind, &verb, &target, detail.as_deref(), done, failed);
                 sess.active_activity = live_explain.clone();
@@ -352,6 +360,13 @@ pub(crate) fn apply_harness_event(
                     existing.stat = None;
                 }
             }
+            HarnessStreamEvent::FileWrite { path, done, failed } => {
+                if done && !failed && !path.trim().is_empty()
+                    && !sess.edited_files.iter().any(|p| p == &path)
+                {
+                    sess.edited_files.push(path);
+                }
+            }
             HarnessStreamEvent::Subagent(sub) => {
                 sess.active_activity = format!("{} working", sub.name);
                 if let Some(existing) = turn.subagents.iter_mut().find(|x| x.id == sub.id) {
@@ -381,13 +396,25 @@ pub(crate) fn apply_harness_event(
                 output_tokens,
                 context_used,
             } => {
+                sess.cache_warm = true;
+                sess.cache_last_used_ms = watchman_engine::current_unix_ms();
+                sess.cache_spell_acted = false;
                 if let Some(ctx) = context_used {
-                    sess.context_tokens = ctx;
-                    let win = super::session_fallback::context_window_for_model(
+                    let win_u64 = super::session_fallback::context_window_for_model(
                         &sess.agent,
                         &turn.model,
-                    ) as f64;
-                    sess.context_pct = ((ctx as f64 / win) * 100.0).round().clamp(0.0, 100.0) as u8;
+                    );
+                    // Guard against cumulative multi-step billing totals leaking into single-step
+                    // context occupancy (`11M / 1M` bug): only accept plausible single-step usage.
+                    let clamped_ctx = if win_u64 > 0 && ctx > win_u64.saturating_mul(2) {
+                        sess.context_tokens.max(win_u64)
+                    } else {
+                        ctx
+                    };
+                    sess.context_tokens = clamped_ctx;
+                    let win = win_u64.max(1) as f64;
+                    sess.context_pct =
+                        ((clamped_ctx as f64 / win) * 100.0).round().clamp(0.0, 100.0) as u8;
                 }
                 turn.metrics_tooltip = format!("{input_tokens} in / {output_tokens} out · {}", turn.model);
             }
@@ -398,5 +425,114 @@ pub(crate) fn apply_harness_event(
             super::VoiceScope::Session(session_id.to_string()),
             &sentence,
         );
+    }
+}
+
+impl WatchmanState {
+    /// Automatically compacts (or clears with verified handoff) when a settled session crosses
+    /// the high context-window watermark (>= 85% and >= 50k tokens) so Lead never hits context overflow.
+    /// Topic: session cache
+    pub fn maybe_auto_compact_on_turn_end(&mut self, session_id: &str) {
+        if self.cache_expiry_setting == watchman_engine::CacheExpirySetting::Off {
+            return;
+        }
+        let Some(idx) = self.sessions.iter().position(|x| x.id == session_id) else {
+            return;
+        };
+        let should = self.sessions.get(idx).is_some_and(|sess| {
+            !sess.busy
+                && sess.context_tokens >= watchman_engine::LARGE_CONTEXT_TOKENS
+                && sess.context_pct >= 85
+        });
+        if should {
+            let is_clear =
+                self.cache_expiry_setting == watchman_engine::CacheExpirySetting::Handoff;
+            self.compact_or_clear_session(idx, is_clear);
+        }
+    }
+
+    /// Minute-timer sweep matching `cacheGuard.ts` `expirySweep`: triggers auto-handoff-and-clear
+    /// or auto-compact 5 minutes before the 1-hour cache expires on large contexts (>= 50k tokens).
+    /// Topic: session cache
+    pub fn sweep_cache_guard(&mut self, now_ms: i64) {
+        let mut clears = Vec::new();
+        let mut compacts = Vec::new();
+        for (idx, sess) in self.sessions.iter().enumerate() {
+            match watchman_engine::evaluate_expiry_action(
+                sess.cache_last_used_ms,
+                now_ms,
+                sess.context_tokens,
+                sess.busy,
+                self.cache_expiry_setting,
+                sess.cache_spell_acted,
+            ) {
+                Some(watchman_engine::ExpiryActionKind::ClearWithHandoff) => clears.push(idx),
+                Some(watchman_engine::ExpiryActionKind::Compact) => compacts.push(idx),
+                None => {}
+            }
+        }
+        for idx in clears {
+            self.compact_or_clear_session(idx, true);
+        }
+        for idx in compacts {
+            self.compact_or_clear_session(idx, false);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::state::{SessionRecord, SessionTurn};
+
+    #[test]
+    fn apply_harness_event_warms_cache_clamps_cumulative_context_and_auto_compacts() {
+        let mut s = WatchmanState::default();
+        let sess = SessionRecord {
+            id: "s-test".into(),
+            agent: "agy".into(),
+            model: "gemini-4-neon".into(),
+            turn_gen: 1,
+            turns: vec![SessionTurn {
+                id: 1,
+                agent: "agy".into(),
+                model: "gemini-4-neon".into(),
+                user_prompt: "hi".into(),
+                attachments: Vec::new(),
+                work_summary: String::new(),
+                work_open: true,
+                phases: Vec::new(),
+                subagents: Vec::new(),
+                assistant_markdown: String::new(),
+                pending: true,
+                timestamp: "now".into(),
+                duration: "…".into(),
+                metrics_tooltip: String::new(),
+                copied: false,
+            }],
+            ..SessionRecord::default()
+        };
+        s.sessions.push(sess);
+
+        apply_harness_event(
+            &mut s,
+            "s-test",
+            1,
+            1,
+            watchman_engine::HarnessStreamEvent::Metrics {
+                input_tokens: 11_000_000,
+                output_tokens: 2_000,
+                context_used: Some(11_000_000),
+            },
+        );
+        assert!(s.sessions[0].cache_warm);
+        assert!(s.sessions[0].cache_last_used_ms > 0);
+        assert_eq!(s.sessions[0].context_tokens, 1_000_000);
+        assert_eq!(s.sessions[0].context_pct, 100);
+
+        s.sessions[0].busy = false;
+        s.maybe_auto_compact_on_turn_end("s-test");
+        assert_eq!(s.sessions[0].context_tokens, 0);
+        assert!(!s.sessions[0].cache_warm);
     }
 }

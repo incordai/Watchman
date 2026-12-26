@@ -1798,7 +1798,7 @@ impl WatchmanState {
                 let req_bg = original_request.clone();
                 if let Some(handle) = self.app_handle.clone() {
                     let _ = rune::task::spawn("watchman-register-new-project", move || {
-                        let reg_res = watchman_engine::register_project_folder(&target, None);
+                        let reg_res = watchman_engine::register_fresh_project_folder(&target, None);
                         let setup_res = watchman_engine::observe_project_setup(&target, false);
                         watchman_engine::app_log_line(
                             "projects.setup.observe",

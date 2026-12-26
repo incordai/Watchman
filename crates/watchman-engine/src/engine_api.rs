@@ -118,6 +118,16 @@ pub mod memory {
             inmem_api_url(&format!("memory/intake/state?{}", qs.join("&")))
         }
     }
+    /// Returns the Inmem HTTP memory index discovery endpoint URL.
+    /// Topic: engine api
+    pub fn index() -> String {
+        inmem_api_url("memory/index")
+    }
+    /// Returns the Inmem HTTP memory tool-list discovery endpoint URL.
+    /// Topic: engine api
+    pub fn tools_list() -> String {
+        inmem_api_url("memory/tools")
+    }
     pub fn tool(name: &str) -> String {
         inmem_api_url(&format!("memory/tools/{}", url_encode(name)))
     }

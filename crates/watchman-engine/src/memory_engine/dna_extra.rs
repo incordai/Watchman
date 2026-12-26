@@ -149,7 +149,7 @@ pub fn post_team_message_live(team_id: &str, text: &str) -> Result<P2pTeamMessag
         created_at: val
             .get("created_at")
             .and_then(Value::as_i64)
-            .unwrap_or_else(|| crate::current_unix_ms() / 1000),
+            .unwrap_or(crate::current_unix_ms() / 1000),
     })
 }
 
@@ -345,4 +345,17 @@ pub fn record_uma_learning_entry(
         let _ = post_json(&client, &engine_api::dna::ai_refine(), body, tok.as_deref());
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn created_at_fallback_is_positive_unix_seconds() {
+        let val = serde_json::json!({});
+        let ts = val
+            .get("created_at")
+            .and_then(serde_json::Value::as_i64)
+            .unwrap_or(crate::current_unix_ms() / 1000);
+        assert!(ts > 1_700_000_000);
+    }
 }

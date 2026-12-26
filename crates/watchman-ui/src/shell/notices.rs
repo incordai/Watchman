@@ -30,6 +30,44 @@ use crate::state::WatchmanState;
 
 const MAX_FOOTER_CHIPS: usize = 3;
 
+/// Computes the maximum total height (logical px) the bottom-right notification stack may occupy
+/// inside the main app window so the popup header NEVER clips above the titlebar/top frame edge.
+/// Topic: notifications
+pub(crate) fn notice_stack_max_height(s: &WatchmanState) -> f32 {
+    let win_h = s
+        .composer_voice
+        .window_size
+        .map(|[_, h]| h)
+        .filter(|h| h.is_finite() && *h > 100.0)
+        .unwrap_or(720.0);
+    let bottom_pad = if s.settings_open { 12.0 } else { 42.0 };
+    // Reserve 48px for the titlebar + 16px breathing margin above the stack.
+    let available = (win_h - bottom_pad - 64.0).max(160.0);
+    available.min(620.0)
+}
+
+/// Computes the scrollable inner body max height for a decision/approval card so its top header
+/// (level, kind, expiry, minimize button) and bottom action bar always remain visible in-frame.
+/// Topic: notifications
+pub(crate) fn notice_card_body_max_height(s: &WatchmanState, on_minibar: bool) -> f32 {
+    if on_minibar {
+        return 220.0;
+    }
+    let stack_h = notice_stack_max_height(s);
+    // Reserve ~130px for card header, divider, action footer, timeout bar, and deck peek/toggle.
+    (stack_h - 130.0).clamp(110.0, 420.0)
+}
+
+/// Computes the scrollable max height for an expanded `Show details` panel inside a popup card.
+/// Topic: notifications
+pub(crate) fn notice_detail_max_height(s: &WatchmanState, on_minibar: bool) -> f32 {
+    if on_minibar {
+        return 130.0;
+    }
+    let body_h = notice_card_body_max_height(s, false);
+    (body_h * 0.62).clamp(90.0, 240.0)
+}
+
 /// Breaks long unbroken runs (JSON blobs, Windows paths, URLs, long hashes) into wrappable
 /// segments so text inside notification and approval cards NEVER overflows past the card edge.
 fn soft_break_long_runs(input: &str, max_run: usize) -> String {
@@ -244,6 +282,8 @@ pub fn opaque_popup_surface(t: &WatchmanTheme, radius: f32, content: El) -> El {
 
 /* ── 2. Unified Bottom-Right `NoticeStack` Overlay (`NoticeStack.tsx`) ───── */
 
+/// Renders the unified bottom-right notification and approval stack bounded to the window frame.
+/// Topic: notifications
 pub fn notice_stack_overlay(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit) -> Option<El> {
     let visible_cards: Vec<&OwnerCard> = s
         .active_owner_cards()
@@ -268,6 +308,8 @@ pub fn notice_stack_overlay(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit) -> 
 
     let expanded = s.notices_ui.stack_expanded && total_visible > 1;
     let older = total_visible.saturating_sub(1);
+    let stack_max_h = notice_stack_max_height(s);
+    let detail_max_h = notice_detail_max_height(s, false);
 
     // Build unified newest-first list (index 0 = NEWEST in front, index 1.. = older behind):
     // Pending approval cards take front-most priority (newest first), followed by notices (newest first).
@@ -276,13 +318,14 @@ pub fn notice_stack_overlay(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit) -> 
         slots.push(decision_card_view(s, c, t, kit, 408.0, false));
     }
     for n in visible_notices.iter().rev() {
-        slots.push(error_toast_card(n, t));
+        slots.push(error_toast_card_bounded(n, t, detail_max_h));
     }
 
     let mut stack = col()
         .key("watchman-notice-stack")
         .w(408.0)
         .max_w(408.0)
+        .max_h(stack_max_h)
         .gap(6.0);
 
     if total_visible > 0 {
@@ -304,10 +347,11 @@ pub fn notice_stack_overlay(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit) -> 
                         st.notices_ui.stack_expanded = false;
                     },
                 ));
+            let expanded_list_max_h = (stack_max_h - 32.0).max(120.0);
             let mut list = col()
                 .key("notice-stack-expanded-list")
                 .w_full()
-                .max_h(540.0)
+                .max_h(expanded_list_max_h)
                 .scroll(ScrollSpec::default())
                 .gap(8.0);
             for card_el in slots {
@@ -429,6 +473,12 @@ pub fn notice_stack_overlay(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit) -> 
 /// Renders an opaque error, warning, info, or success toast card in the notice stack.
 /// Topic: notifications
 pub fn error_toast_card(item: &NoticeItem, t: &WatchmanTheme) -> El {
+    error_toast_card_bounded(item, t, 220.0)
+}
+
+/// Renders a notification toast card with bounded scrollable title and detail containers.
+/// Topic: notifications
+fn error_toast_card_bounded(item: &NoticeItem, t: &WatchmanTheme, detail_max_h: f32) -> El {
     let id = item.id;
     let (glyph, accent): (&'static Icon, _) = match item.kind {
         NoticeKind::Info => (&ic::INFO, t.content_secondary),
@@ -455,6 +505,8 @@ pub fn error_toast_card(item: &NoticeItem, t: &WatchmanTheme) -> El {
                 .child(
                     el().grow(1.0)
                         .min_w(0.0)
+                        .max_h(112.0)
+                        .scroll(ScrollSpec::default())
                         .clip_x()
                         .child(
                             text(safe_title)
@@ -507,6 +559,8 @@ pub fn error_toast_card(item: &NoticeItem, t: &WatchmanTheme) -> El {
                 .child(neu_inset(
                     el().w_full()
                         .min_w(0.0)
+                        .max_h(detail_max_h)
+                        .scroll(ScrollSpec::default())
                         .padding(8.0)
                         .clip_x()
                         .child(
@@ -701,6 +755,9 @@ pub fn decision_card_view(
     }
     let combined_details = details_parts.join("\n\n");
 
+    let body_max_h = notice_card_body_max_height(s, on_minibar);
+    let detail_max_h = notice_detail_max_height(s, on_minibar);
+
     let details_el = (!combined_details.is_empty()).then(|| {
         if detail_open {
             let safe_details = soft_break_long_runs(&combined_details, 40);
@@ -710,13 +767,19 @@ pub fn decision_card_view(
                 .clip_x()
                 .gap(4.0)
                 .child(neu_inset(
-                    el().w_full().min_w(0.0).padding(8.0).clip_x().child(
-                        text(safe_details)
-                            .font(typo::small())
-                            .color(t.content_secondary)
-                            .w_full()
-                            .wrap(),
-                    ),
+                    el().w_full()
+                        .min_w(0.0)
+                        .max_h(detail_max_h)
+                        .scroll(ScrollSpec::default())
+                        .padding(8.0)
+                        .clip_x()
+                        .child(
+                            text(safe_details)
+                                .font(typo::small())
+                                .color(t.content_secondary)
+                                .w_full()
+                                .wrap(),
+                        ),
                     t,
                     6.0,
                 ))
@@ -819,27 +882,20 @@ pub fn decision_card_view(
             ))
     });
 
-    let body = col()
+    // Pinned card header (never pushed out of the window frame even on giant descriptions/questions).
+    let card_header = col()
         .w_full()
-        .padding(12.0)
-        .gap(6.0)
+        .min_w(0.0)
+        .px(12.0)
+        .pt(12.0)
+        .pb(4.0)
+        .gap(4.0)
         .child(meta_row)
         .children((!meta_right.is_empty()).then(|| {
             text(meta_right)
                 .font(typo::badge())
                 .color(t.content_faint)
                 .truncate()
-        }))
-        .child(title_el)
-        .children(details_el)
-        .children(words_el)
-        .children(pin_el)
-        .children(err_note.map(|msg| {
-            text(soft_break_long_runs(&msg, 40))
-                .font(typo::small())
-                .color(t.content_muted)
-                .w_full()
-                .wrap()
         }));
 
     // Action footer (`DecisionCard.tsx` 1:1 — strictly SINGLE horizontal row, never wraps onto
@@ -1069,11 +1125,30 @@ pub fn decision_card_view(
     });
 
     let card_inner = if !card.questions.is_empty() {
-        col()
+        let q_scroll = col()
+            .key(format!("{key_prefix}-qscroll-{}", card.token))
             .w_full()
             .min_w(0.0)
-            .clip_x()
-            .child(body)
+            .max_h(body_max_h)
+            .scroll(ScrollSpec::default())
+            .child(
+                col()
+                    .w_full()
+                    .min_w(0.0)
+                    .px(12.0)
+                    .pt(2.0)
+                    .pb(6.0)
+                    .gap(6.0)
+                    .child(title_el)
+                    .children(details_el)
+                    .children(err_note.map(|msg| {
+                        text(soft_break_long_runs(&msg, 40))
+                            .font(typo::small())
+                            .color(t.content_muted)
+                            .w_full()
+                            .wrap()
+                    })),
+            )
             .child(crate::pages::workspace::question_card::owner_question_form(
                 s,
                 card,
@@ -1081,13 +1156,43 @@ pub fn decision_card_view(
                 kit,
                 key_prefix,
                 on_minibar,
-            ))
-            .children(share.map(|sh| timeout_bar(t, sh, 4.0, width_px)))
-    } else {
+            ));
         col()
             .w_full()
             .min_w(0.0)
             .clip_x()
+            .child(card_header)
+            .child(q_scroll)
+            .children(share.map(|sh| timeout_bar(t, sh, 4.0, width_px)))
+    } else {
+        // Scrollable inner body bounded to the app frame so long titles or details scroll
+        // cleanly inside the popup while header & action buttons remain always visible.
+        let body = col()
+            .key(format!("{key_prefix}-scroll-body-{}", card.token))
+            .w_full()
+            .min_w(0.0)
+            .max_h(body_max_h)
+            .scroll(ScrollSpec::default())
+            .px(12.0)
+            .pt(2.0)
+            .pb(10.0)
+            .gap(6.0)
+            .child(title_el)
+            .children(details_el)
+            .children(words_el)
+            .children(pin_el)
+            .children(err_note.map(|msg| {
+                text(soft_break_long_runs(&msg, 40))
+                    .font(typo::small())
+                    .color(t.content_muted)
+                    .w_full()
+                    .wrap()
+            }));
+        col()
+            .w_full()
+            .min_w(0.0)
+            .clip_x()
+            .child(card_header)
             .child(body)
             .child(glass_divider(t))
             .child(actions)
@@ -1175,4 +1280,33 @@ pub fn minibar_notice_card(item: &NoticeItem, t: &WatchmanTheme, width_px: f32) 
     el().key(format!("bar-notice-{id}"))
         .w_full()
         .child(opaque_popup_surface(t, 10.0, inner))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn popup_heights_always_stay_inside_window_frame() {
+        let mut s = WatchmanState::default();
+        for &(w, h) in &[(960.0_f32, 480.0_f32), (1280.0, 720.0), (1920.0, 1080.0)] {
+            s.composer_voice.window_size = Some([w, h]);
+            s.settings_open = false;
+            let stack_h = notice_stack_max_height(&s);
+            let body_h = notice_card_body_max_height(&s, false);
+            let detail_h = notice_detail_max_height(&s, false);
+            assert!(
+                stack_h + 42.0 < h,
+                "stack ({stack_h}) + footer must stay strictly below window height ({h})"
+            );
+            assert!(
+                body_h < stack_h,
+                "card body max height ({body_h}) must leave headroom for pinned header + footer inside stack ({stack_h})"
+            );
+            assert!(
+                detail_h <= body_h,
+                "expanded detail height ({detail_h}) must fit within body ({body_h})"
+            );
+        }
+    }
 }

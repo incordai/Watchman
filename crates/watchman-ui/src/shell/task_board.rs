@@ -82,6 +82,8 @@ fn bullet_group(t: &WatchmanTheme, label: &str, items: &[String], mono: bool, da
     Some(g)
 }
 
+/// Renders the slide-over Task Blackboard drawer with live orchestration tasks and reviews.
+/// Topic: task board
 pub fn overlay(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit, overlays: &mut Vec<El>) -> Option<El> {
     if !s.tasks_drawer_open {
         return None;
@@ -568,6 +570,242 @@ pub fn overlay(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit, overlays: &mut V
                     .scroll(ScrollSpec::default())
                     .padding(14.0)
                     .child(tab_body),
+            );
+    } else if let Some((sess_idx, run)) = active_project_orch_run(s) {
+        let done_cnt = run
+            .tasks
+            .iter()
+            .filter(|tk| matches!(tk.status.as_str(), "completed" | "done" | "accepted" | "merged"))
+            .count();
+        let active = run.status == "active";
+        let paused = run.status == "paused";
+        let run_col = match run.status.as_str() {
+            "active" => t.accent,
+            "paused" => srgb(245, 158, 11),
+            "finished" | "completed" => t.sage,
+            _ => t.danger,
+        };
+        let strip = col()
+            .key("task-board-orch-strip")
+            .w_full()
+            .px(14.0)
+            .py(10.0)
+            .gap(6.0)
+            .fill(t.content.alpha(0.02))
+            .child(
+                row()
+                    .w_full()
+                    .center_y()
+                    .justify_between()
+                    .gap(8.0)
+                    .child(
+                        row()
+                            .grow(1.0)
+                            .min_w(0.0)
+                            .center_y()
+                            .gap(6.0)
+                            .child(badge(t, "ORCHESTRATION", run_col))
+                            .child(badge(t, run.status.clone(), run_col))
+                            .child(
+                                text(format!("{done_cnt}/{} tasks", run.tasks.len()))
+                                    .font(typo::mono())
+                                    .color(t.content_muted),
+                            ),
+                    )
+                    .child(
+                        row()
+                            .shrink_by(0.0)
+                            .center_y()
+                            .gap(4.0)
+                            .children(active.then(|| {
+                                button(
+                                    t,
+                                    "tb-orch-pause",
+                                    "Pause",
+                                    ButtonKind::Secondary,
+                                    ButtonSize::Xs,
+                                    Some(&ic::STOP_SQUARE),
+                                    None,
+                                    None,
+                                    move |st: &mut WatchmanState| st.orch_run_pause_active(sess_idx),
+                                )
+                            }))
+                            .children(paused.then(|| {
+                                button(
+                                    t,
+                                    "tb-orch-resume",
+                                    "Resume",
+                                    ButtonKind::Primary,
+                                    ButtonSize::Xs,
+                                    Some(&ic::PLAY),
+                                    None,
+                                    None,
+                                    move |st: &mut WatchmanState| st.orch_run_resume_active(sess_idx),
+                                )
+                            }))
+                            .children((active || paused).then(|| {
+                                button(
+                                    t,
+                                    "tb-orch-stop",
+                                    "Stop",
+                                    ButtonKind::Danger,
+                                    ButtonSize::Xs,
+                                    Some(&ic::CLOSE),
+                                    None,
+                                    None,
+                                    move |st: &mut WatchmanState| st.orch_run_stop_active(sess_idx),
+                                )
+                            })),
+                    ),
+            )
+            .child(
+                text(format!("Run · {}", run.run_id))
+                    .font(typo::mono())
+                    .color(t.content_faint)
+                    .truncate(),
+            );
+
+        let mut list = col().w_full().gap(8.0);
+        for task in &run.tasks {
+            let st_low = task.status.to_ascii_lowercase();
+            let is_active = matches!(st_low.as_str(), "running" | "starting" | "in_progress");
+            let is_cancelable = is_active || matches!(st_low.as_str(), "queued" | "waiting");
+            let is_failed = matches!(st_low.as_str(), "failed" | "error" | "blocked");
+            let is_done = matches!(st_low.as_str(), "completed" | "done" | "accepted" | "merged");
+            let col_st = if is_done {
+                t.sage
+            } else if is_failed {
+                t.danger
+            } else if is_active {
+                t.accent
+            } else {
+                t.content_muted
+            };
+            let title_lbl = if task.title.trim().is_empty() {
+                task.task_id.clone()
+            } else {
+                task.title.clone()
+            };
+            let (_, mascot_rest, _) = ic::resolve_project_mascot_pair(&title_lbl, None);
+            let mascot = if is_active {
+                crate::shell::project_menu::animated_mascot_icon(
+                    s,
+                    &title_lbl,
+                    None,
+                    col_st,
+                    14.0,
+                    true,
+                )
+            } else {
+                rune::icon(mascot_rest, 14.0).color(col_st)
+            };
+            let tid_cancel = task.task_id.clone();
+            let mut card = col()
+                .key(format!("tb-orch-task-{}", task.task_id))
+                .w_full()
+                .min_w(0.0)
+                .padding(10.0)
+                .gap(5.0)
+                .child(
+                    row()
+                        .w_full()
+                        .min_w(0.0)
+                        .center_y()
+                        .justify_between()
+                        .gap(8.0)
+                        .child(
+                            row()
+                                .grow(1.0)
+                                .min_w(0.0)
+                                .center_y()
+                                .gap(7.0)
+                                .child(mascot)
+                                .child(
+                                    text(title_lbl)
+                                        .font(typo::label())
+                                        .color(t.content)
+                                        .truncate(),
+                                ),
+                        )
+                        .child(
+                            row()
+                                .shrink_by(0.0)
+                                .center_y()
+                                .gap(5.0)
+                                .child(badge(t, task.status.clone(), col_st))
+                                .children(is_cancelable.then(|| {
+                                    button(
+                                        t,
+                                        format!("tb-orch-cancel-{}", task.task_id),
+                                        "Cancel",
+                                        ButtonKind::Ghost,
+                                        ButtonSize::Xs,
+                                        Some(&ic::CLOSE),
+                                        None,
+                                        None,
+                                        move |st: &mut WatchmanState| {
+                                            st.orch_run_cancel_worker(sess_idx, tid_cancel.clone());
+                                        },
+                                    )
+                                })),
+                        ),
+                )
+                .child(
+                    text(if task.model.trim().is_empty() {
+                        task.harness.clone()
+                    } else {
+                        format!("{} · {}", task.harness, task.model)
+                    })
+                    .font(typo::badge())
+                    .color(t.content_faint)
+                    .truncate(),
+                );
+            if !task.files.is_empty() {
+                card = card.child(
+                    text(format!("Files · {}", task.files.join(", ")))
+                        .font(typo::badge())
+                        .color(t.content_faint)
+                        .w_full()
+                        .wrap(),
+                );
+            }
+            if !task.result.trim().is_empty() {
+                card = card.child(
+                    text(task.result.trim().to_string())
+                        .font(typo::small())
+                        .color(t.content_secondary)
+                        .w_full()
+                        .wrap(),
+                );
+            }
+            if let Some(ref err) = task.error
+                && !err.trim().is_empty()
+            {
+                card = card.child(
+                    text(err.trim().to_string())
+                        .font(typo::small())
+                        .color(t.danger)
+                        .w_full()
+                        .wrap(),
+                );
+            }
+            list = list.child(if is_active {
+                neu_raised(card, t, 10.0)
+            } else {
+                neu_outset(card, t, 10.0)
+            });
+        }
+        drawer_col = drawer_col
+            .child(strip)
+            .child(glass_divider(t))
+            .child(
+                col()
+                    .grow(1.0)
+                    .min_h(0.0)
+                    .w_full()
+                    .scroll(ScrollSpec::default())
+                    .padding(14.0)
+                    .child(list),
             );
     } else {
         let mut empty = col()
@@ -1213,4 +1451,84 @@ pub fn task_list_preview(
         t,
         10.0,
     )
+}
+
+/// Finds the active (or most recent) Orchestration Run belonging to the currently selected project
+/// so the Tasks drawer displays live orchestration tasks even before a `/v1/memory/tasks` blackboard exists.
+/// Topic: task board
+fn active_project_orch_run(s: &WatchmanState) -> Option<(usize, &crate::state::SessionOrchRun)> {
+    let cwd = s.active_workspace_cwd();
+    let norm = |p: &str| {
+        p.trim()
+            .replace('\\', "/")
+            .trim_end_matches('/')
+            .to_ascii_lowercase()
+    };
+    let want = norm(&cwd);
+    if let Some(sess) = s.sessions.get(s.active_session)
+        && let Some(ref run) = sess.orch_run
+        && !run.tasks.is_empty()
+        && (want.is_empty() || norm(&sess.project_path) == want)
+    {
+        return Some((s.active_session, run));
+    }
+    s.sessions
+        .iter()
+        .enumerate()
+        .find_map(|(idx, sess)| {
+            let run = sess.orch_run.as_ref()?;
+            if run.tasks.is_empty() {
+                return None;
+            }
+            if !want.is_empty() && norm(&sess.project_path) != want {
+                return None;
+            }
+            Some((idx, run))
+        })
+}
+
+#[cfg(test)]
+mod tests {
+    use watchman_engine::{OrchTaskSnapshot, ProjectItem};
+
+    use super::*;
+    use crate::state::{SessionOrchRun, SessionRecord};
+
+    #[test]
+    fn active_project_orch_run_surfaces_live_tasks_for_selected_project() {
+        let mut s = WatchmanState::default();
+        s.engine.projects = vec![ProjectItem {
+            id: "p1".into(),
+            name: "Pool".into(),
+            path: r"D:\Systum\pool".into(),
+            branch: "main".into(),
+            branches: vec!["main".into()],
+            pinned: false,
+            additions: 0,
+            deletions: 0,
+        }];
+        s.active_project = 0;
+        let sess = SessionRecord {
+            id: "s1".into(),
+            project_path: r"D:\Systum\pool".into(),
+            orch_run: Some(SessionOrchRun {
+                run_id: "r1".into(),
+                status: "active".into(),
+                tasks: vec![OrchTaskSnapshot {
+                    task_id: "t1".into(),
+                    title: "Build table".into(),
+                    harness: "agy".into(),
+                    model: "gemini-4-neon".into(),
+                    status: "running".into(),
+                    ..OrchTaskSnapshot::default()
+                }],
+                ..SessionOrchRun::default()
+            }),
+            ..SessionRecord::default()
+        };
+        s.sessions = vec![sess];
+        let found = active_project_orch_run(&s).expect("finds active project orch run");
+        assert_eq!(found.0, 0);
+        assert_eq!(found.1.tasks.len(), 1);
+    }
 }

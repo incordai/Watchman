@@ -52,8 +52,7 @@ Watchman-RUST integrates directly with Incord's project workspace layout under `
 Generated from `.incord/layout.toml` by `inmem layout render --write`. Do not edit it by hand: change the layout file, get it approved, and render again.
 
 ```text
-(root)                    root files allowed: Cargo.toml, Cargo.lock, README.md, ARCHITECTURE.md, MIGRATION_MANIFEST.md, PARITY_MATRIX.md, MIGRATION_GAPS.md, PARITY_TESTS.md, PERFORMANCE_REPORT.md, AUDIT_REPORT.md, .gitignore, .gitleaksignore, .trivyignore, *.mp3
-apps/pool-game/           Browser-based Classic 8-Ball pool game (HTML5 Canvas / JavaScript) with 1P vs CPU (Easy/Medium/Hard) and 2P local pass-and-play modes [at most file 2000 lines]
+(root)                    root files allowed: Cargo.toml, Cargo.lock, README.md, CHANGELOG.md, CODE_OF_CONDUCT.md, CONTRIBUTING.md, LICENSE, NOTICE, SECURITY.md, ARCHITECTURE.md, MIGRATION_MANIFEST.md, PARITY_MATRIX.md, MIGRATION_GAPS.md, PARITY_TESTS.md, PERFORMANCE_REPORT.md, AUDIT_REPORT.md, .gitignore, .gitleaksignore, .trivyignore, *.mp3
 apps/watchman-cli/        Headless Watchman CLI binary sharing watchman-engine (may use: crates/watchman-engine) [at most file 2000 lines]
 apps/watchman-desktop/    Thin native desktop window host producing watchman.exe, tray/menu bindings, single-instance lock, and desktop phase tests (may use: crates/watchman-theme, crates/watchman-icons, crates/watchman-kit, crates/watchman-term, crates/watchman-browser, crates/watchman-engine, crates/watchman-ui) [at most file 2000 lines]
 assets/                   Runtime deck audio assets, voice-help clips, and static media shipped beside watchman.exe

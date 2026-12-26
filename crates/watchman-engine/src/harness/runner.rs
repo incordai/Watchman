@@ -390,6 +390,8 @@ pub struct HarnessSubagentEvent {
     pub failed: bool,
 }
 
+/// Normalized live streaming event emitted by any coding CLI harness (Agy, Claude, Codex, etc.).
+/// Topic: harness runner
 #[derive(Clone, Debug)]
 pub enum HarnessStreamEvent {
     ConversationId(String),
@@ -403,12 +405,60 @@ pub enum HarnessStreamEvent {
         done: bool,
         failed: bool,
     },
+    /// Individual real edited file path (never a collapsed `"file (+3)"` UI label), used by
+    /// the Orchestrator host to report `write_observed` facts with exact scope matching.
+    FileWrite {
+        path: String,
+        done: bool,
+        failed: bool,
+    },
     Subagent(HarnessSubagentEvent),
     Metrics {
         input_tokens: u64,
         output_tokens: u64,
         context_used: Option<u64>,
     },
+}
+
+/// Splits `<watchman_tools>...</watchman_tools>` out of an optional memory/tools payload so that
+/// real project memory is wrapped in `<incord_memory>` BEFORE `prompt` (1:1 `withSessionMemory`),
+/// while `<watchman_tools>` is ALWAYS appended AFTER `prompt` (1:1 `submitSessionPromptTails.ts`)
+/// and NEVER wrapped inside `<incord_memory>` on a brand-new project.
+pub(crate) fn assemble_harness_prompt(prompt: &str, block: Option<&str>) -> String {
+    let Some(raw) = block.map(str::trim).filter(|s| !s.is_empty()) else {
+        return prompt.to_string();
+    };
+    let (mem_part, tools_part) = if let Some(start) = raw.find("<watchman_tools>") {
+        let end = raw[start..]
+            .find("</watchman_tools>")
+            .map(|rel| start + rel + "</watchman_tools>".len())
+            .unwrap_or(raw.len());
+        let tools = raw[start..end].trim().to_string();
+        let mut rest = String::new();
+        rest.push_str(raw[..start].trim());
+        let after = raw[end..].trim();
+        if !after.is_empty() {
+            if !rest.is_empty() {
+                rest.push_str("\n\n");
+            }
+            rest.push_str(after);
+        }
+        (rest, Some(tools))
+    } else {
+        (raw.to_string(), None)
+    };
+    let mut out = if mem_part.is_empty() {
+        prompt.to_string()
+    } else {
+        wrap_with_session_memory(prompt, &mem_part)
+    };
+    if let Some(tools) = tools_part.filter(|t| !t.is_empty()) {
+        if !out.is_empty() {
+            out.push_str("\n\n");
+        }
+        out.push_str(&tools);
+    }
+    out
 }
 
 #[derive(Clone, Debug, Default)]
@@ -506,12 +556,9 @@ pub fn run_harness_turn(
         text: req.prompt.clone(),
     }];
 
-    let effective_req = match req.memory_block.as_deref() {
-        Some(mem) if !mem.trim().is_empty() => HarnessTurnRequest {
-            prompt: wrap_with_session_memory(&req.prompt, mem),
-            ..req.clone()
-        },
-        _ => req.clone(),
+    let effective_req = HarnessTurnRequest {
+        prompt: assemble_harness_prompt(&req.prompt, req.memory_block.as_deref()),
+        ..req.clone()
     };
 
     let mut track_event = |ev: HarnessStreamEvent| {
@@ -709,6 +756,8 @@ pub fn run_harness_turn(
     res
 }
 
+/// Runs one Antigravity CLI turn, streaming events and tracking file edits and context usage.
+/// Topic: harness runner
 fn run_agy_turn(
     bin: &Path,
     req: &HarnessTurnRequest,
@@ -745,16 +794,19 @@ fn run_agy_turn(
     let is_worker = os_sandbox::get_worker_scratch_dir(&req.session_id).is_some()
         || wag_runtime::get_worker_wag_env(&req.session_id).is_some();
     let sandbox_required = is_worker_sandbox_required(&req.session_id);
-    // 1:1 with original Watchman (`antigravityCli.ts` + `sandbox_pool.rs`):
-    // Whenever Windows `insbx` run-pool is ready and `cwd` is a real directory, run EVERY `agy`
-    // turn (lead, regular, AND worker) inside `insbx` (`insbx-run-N` isolated account, private
-    // TMPDIR, stripped parent agent env, writable ONLY inside `cwd` + `git_common_dir` + profile).
-    let insbx_opt = (!cwd.trim().is_empty() && Path::new(cwd).is_dir())
+    // 1:1 with original Watchman (`antigravityCli.ts:84-99` + `sandbox_pool.rs`):
+    // ONLY orchestration workers (`is_worker` or `sandbox_required`, non-planning) run inside
+    // Windows `insbx` (`insbx-run-N` isolated account confined to worktree + `.git`).
+    // The owner's own session and Orchestrator Lead run directly under the user's Windows account
+    // (with isolated account `HOME`/`USERPROFILE` + real `INCORD_HOME`) so `inmem hook session-start`
+    // (`PreInvocation`: Tools/Skills Index, `new_project.rs`, commit baseline) and `inmem hook pre-tool`
+    // (`ask_question` visual cards) read `~/.incord/memory-config.toml` and fire 100% reliably.
+    let wants_sandbox = !req.planning && (is_worker || sandbox_required);
+    let insbx_opt = (wants_sandbox && !cwd.trim().is_empty() && Path::new(cwd).is_dir())
         .then(|| os_sandbox::sandbox_pool_available().then(os_sandbox::resolve_insbx).flatten())
         .flatten();
     let use_sandbox = insbx_opt.is_some();
-    if use_sandbox
-        && !req.planning
+    if !req.planning
         && !args
             .iter()
             .any(|a| a == "--mode" || a == "--dangerously-skip-permissions")
@@ -1322,11 +1374,12 @@ mod tests {
         assert_eq!(p.output_tokens, 5);
 
         let (e4, end4) = p.read_line(
-            r#"{"event":"result","result":{"status":"OK","response":"Hello world","usage":{"input_tokens":120,"cache_read_tokens":30,"output_tokens":15}}}"#,
+            r#"{"event":"result","result":{"status":"OK","response":"Hello world","usage":{"input_tokens":120000,"cache_read_tokens":30000,"output_tokens":15}}}"#,
         );
         assert!(matches!(end4, Some(Ok(()))));
         assert!(e4.iter().any(|e| matches!(e, HarnessStreamEvent::TextDelta(t) if t == "world")));
-        assert!(e4.iter().any(|e| matches!(e, HarnessStreamEvent::Metrics { input_tokens: 120, output_tokens: 15, context_used: Some(150) })));
+        // Cumulative `result.usage` must NOT overwrite the real single-step `context_used` (140)!
+        assert!(e4.iter().any(|e| matches!(e, HarnessStreamEvent::Metrics { input_tokens: 120000, output_tokens: 15, context_used: Some(140) })));
         assert_eq!(p.text, "Hello world");
     }
 

@@ -10,6 +10,12 @@ allow = [
   "Cargo.toml",
   "Cargo.lock",
   "README.md",
+  "CHANGELOG.md",
+  "CODE_OF_CONDUCT.md",
+  "CONTRIBUTING.md",
+  "LICENSE",
+  "NOTICE",
+  "SECURITY.md",
   "ARCHITECTURE.md",
   "MIGRATION_MANIFEST.md",
   "PARITY_MATRIX.md",
@@ -101,8 +107,3 @@ purpose = "Verification, live API probing, scratchpad/docs checks, icon syncing,
 [[part]]
 path = "installer"
 purpose = "Windows NSIS and desktop installer definitions"
-
-[[part]]
-path = "apps/pool-game"
-purpose = "Browser-based Classic 8-Ball pool game (HTML5 Canvas / JavaScript) with 1P vs CPU (Easy/Medium/Hard) and 2P local pass-and-play modes"
-max_file_lines = 2000

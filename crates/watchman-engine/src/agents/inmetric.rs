@@ -364,6 +364,8 @@ pub fn compute_auto_benchmark_snapshot(category_filter: &str) -> AutoBenchmarkSn
     compute_auto_benchmark_snapshot_from(&all, category_filter)
 }
 
+/// Computes live KPIs, suite rollups, and model leaderboard from a slice of task benchmark records.
+/// Topic: benchmarks
 pub(crate) fn compute_auto_benchmark_snapshot_from(
     all: &[AutoTaskBenchmarkRecord],
     category_filter: &str,
@@ -415,7 +417,7 @@ pub(crate) fn compute_auto_benchmark_snapshot_from(
                 passed,
                 corrected,
                 failed,
-                success_rate: (tasks > 0).then(|| (passed + corrected) as f64 / tasks as f64),
+                success_rate: (tasks > 0).then_some((passed + corrected) as f64 / tasks as f64),
                 top_model,
             }
         })
@@ -447,7 +449,7 @@ pub(crate) fn compute_auto_benchmark_snapshot_from(
     let mut leaderboard: Vec<AutoBenchmarkModelRow> = by_model
         .into_iter()
         .map(|(key, (agent, model, runs, passed, corrected, failed, lat, tok, cost))| {
-            let pass_rate = (runs > 0).then(|| (passed + corrected) as f64 / runs as f64);
+            let pass_rate = (runs > 0).then_some((passed + corrected) as f64 / runs as f64);
             AutoBenchmarkModelRow {
                 key,
                 agent,
@@ -472,11 +474,11 @@ pub(crate) fn compute_auto_benchmark_snapshot_from(
 
     AutoBenchmarkSnapshot {
         observed_tasks: n,
-        success_rate: (n > 0).then(|| (passed_all + corrected_all) as f64 / n as f64),
-        failure_rate: (n > 0).then(|| failed_all as f64 / n as f64),
-        correction_rate: (n > 0).then(|| corrected_all as f64 / n as f64),
+        success_rate: (n > 0).then_some((passed_all + corrected_all) as f64 / n as f64),
+        failure_rate: (n > 0).then_some(failed_all as f64 / n as f64),
+        correction_rate: (n > 0).then_some(corrected_all as f64 / n as f64),
         total_cost_usd: total_cost,
-        tasks_per_usd: (n > 0 && total_cost > 0.0001).then(|| n as f64 / total_cost),
+        tasks_per_usd: (n > 0 && total_cost > 0.0001).then_some(n as f64 / total_cost),
         cache_hit_ratio: if total_in > 0 {
             total_cached as f64 / total_in as f64
         } else {

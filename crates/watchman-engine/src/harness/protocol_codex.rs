@@ -439,6 +439,8 @@ impl CodexTurnState {
         }
     }
 
+    /// Processes one Codex app-server JSON-RPC notification into Watchman stream events.
+    /// Topic: harness protocol
     pub(crate) fn handle_notification(
         &mut self,
         msg: &Value,
@@ -664,6 +666,13 @@ impl CodexTurnState {
                                         on_mark_edited(p);
                                     }
                                 }
+                            }
+                            for p in &paths {
+                                on_event(HarnessStreamEvent::FileWrite {
+                                    path: p.clone(),
+                                    done,
+                                    failed,
+                                });
                             }
                             let target = file_change_target_label(&paths);
                             on_event(HarnessStreamEvent::ToolStep {

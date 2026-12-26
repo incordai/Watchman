@@ -569,7 +569,17 @@ pub fn install_desktop_app_tool_dispatcher(handle: rune::AppHandle<WatchmanState
                             .map(|g| g.visible_text())
                             .unwrap_or_default();
                         let tail: Vec<&str> = full.lines().rev().take(max_lines).collect();
-                        let output: String = tail.into_iter().rev().collect::<Vec<_>>().join("\n");
+                        let raw_output: String =
+                            tail.into_iter().rev().collect::<Vec<_>>().join("\n");
+                        let term_cwd = tab
+                            .cwd
+                            .as_ref()
+                            .map(|p| p.to_string_lossy().into_owned())
+                            .unwrap_or_else(|| cwd.clone());
+                        let output = watchman_engine::redact_project_secret_values(
+                            &term_cwd,
+                            &raw_output,
+                        );
                         Ok(json!({
                             "id": id,
                             "title": tab.title,

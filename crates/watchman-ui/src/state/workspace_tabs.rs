@@ -432,7 +432,7 @@ impl WatchmanState {
                 && t.session_id
                     .as_deref()
                     .and_then(|sid| self.sessions.iter().find(|s| s.id == sid))
-                    .is_some_and(&same_empty)
+                    .is_some_and(same_empty)
         }) {
             let tid = existing_tab.id.clone();
             self.select_workspace_tab(&tid);
@@ -441,7 +441,7 @@ impl WatchmanState {
         let existing_sess_id = self
             .sessions
             .iter()
-            .position(&same_empty)
+            .position(same_empty)
             .map(|pos| {
                 self.active_session = pos;
                 self.sessions[pos].id.clone()
@@ -521,7 +521,7 @@ impl WatchmanState {
             t.session_id
                 .as_deref()
                 .and_then(|sid| self.sessions.iter().find(|s| s.id == sid))
-                .is_some_and(&is_empty_new_proj)
+                .is_some_and(is_empty_new_proj)
         }) {
             let tid = existing_tab.id.clone();
             self.settings_open = false;
@@ -531,7 +531,7 @@ impl WatchmanState {
         let existing_sid = self
             .sessions
             .iter()
-            .position(&is_empty_new_proj)
+            .position(is_empty_new_proj)
             .map(|pos| {
                 self.active_session = pos;
                 self.sessions[pos].id.clone()

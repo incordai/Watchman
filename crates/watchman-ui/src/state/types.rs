@@ -676,7 +676,9 @@ pub struct SessionOrchProposal {
     pub show_all_tasks: bool,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// Active orchestration run state attached to a session (workers, status, pause/resume, tasks).
+/// Topic: session state
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SessionOrchRun {
     pub run_id: String,
     pub run_token: String,
@@ -693,7 +695,9 @@ pub struct SessionOrchRun {
     pub stop_requested: bool,
 }
 
-#[derive(Clone, Debug)]
+/// Full reactive state for one Watchman coding session including turns, context, cache, and workers.
+/// Topic: session state
+#[derive(Clone, Debug, Default)]
 pub struct SessionRecord {
     pub id: String,
     pub title: String,

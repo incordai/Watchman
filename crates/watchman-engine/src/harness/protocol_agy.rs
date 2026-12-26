@@ -21,12 +21,15 @@ pub(crate) fn agy_mode_args(proxy_level: u8, planning: bool) -> Vec<&'static str
     }
 }
 
+/// Maps an Antigravity tool call name to its Watchman tool kind and display verb.
+/// Topic: harness protocol
 pub(crate) fn agy_tool_kind_and_verb(name: &str) -> (HarnessToolKind, &'static str) {
     let low = name.to_ascii_lowercase();
     if low.starts_with("view_file") || low.starts_with("read_") || low.starts_with("list_dir") {
         (HarnessToolKind::Research, "Read")
     } else if low.contains("replace_file_content")
         || low.contains("write_to_file")
+        || low.contains("write_file")
         || low.contains("edit")
         || low.contains("create_file")
     {
@@ -120,6 +123,7 @@ pub struct AgyStreamParser {
     pub plan_artifact_path: Option<String>,
     pub input_tokens: u64,
     pub output_tokens: u64,
+    pub last_step_context: Option<u64>,
     pub run_events: Vec<Value>,
 }
 
@@ -222,10 +226,14 @@ impl AgyStreamParser {
                         let o = out.unwrap_or(self.output_tokens);
                         self.input_tokens = i;
                         self.output_tokens = o;
+                        let step_ctx = i + cache;
+                        if step_ctx > 0 {
+                            self.last_step_context = Some(step_ctx);
+                        }
                         events.push(HarnessStreamEvent::Metrics {
                             input_tokens: i,
                             output_tokens: o,
-                            context_used: Some(i + cache),
+                            context_used: (step_ctx > 0).then_some(step_ctx),
                         });
                     }
                 }
@@ -257,7 +265,7 @@ impl AgyStreamParser {
                     self.plan_artifact_path = Some(ep.clone());
                 }
                 let edit_info = (kind == HarnessToolKind::Edit)
-                    .then(|| (call_id.clone(), edit_path, done));
+                    .then(|| (call_id.clone(), edit_path.clone(), done));
                 let err_msg = info.and_then(|i| {
                     i.get("error").and_then(|e| {
                         e.as_str()
@@ -286,6 +294,15 @@ impl AgyStreamParser {
                         "target": target,
                         "failed": failed,
                     }));
+                }
+                if kind == HarnessToolKind::Edit
+                    && let Some(ref ep) = edit_path
+                {
+                    events.push(HarnessStreamEvent::FileWrite {
+                        path: ep.clone(),
+                        done,
+                        failed,
+                    });
                 }
                 events.push(HarnessStreamEvent::ToolStep {
                     call_id,
@@ -362,10 +379,16 @@ impl AgyStreamParser {
                 .unwrap_or(self.output_tokens);
             self.input_tokens = inp;
             self.output_tokens = out;
+            // `agy` `result.usage` is the cumulative billing total across ALL steps in the turn
+            // (e.g. 11M tokens over 150 steps), NOT the live context window fill! Prefer the last
+            // single-step `context_used` whenever any `step_update` reported one.
+            let ctx = self
+                .last_step_context
+                .or_else(|| (inp + cache > 0).then_some(inp + cache));
             events.push(HarnessStreamEvent::Metrics {
                 input_tokens: self.input_tokens,
                 output_tokens: self.output_tokens,
-                context_used: (inp + cache > 0).then_some(inp + cache),
+                context_used: ctx,
             });
         }
         (events, None, Some(Ok(())))
@@ -375,5 +398,30 @@ impl AgyStreamParser {
     pub fn read_line(&mut self, line: &str) -> (Vec<HarnessStreamEvent>, Option<Result<(), String>>) {
         let (events, _, outcome) = self.read_line_with_edit_path(line);
         (events, outcome)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn emits_file_write_and_preserves_single_step_context_over_cumulative_usage() {
+        let mut p = AgyStreamParser::default();
+        let edit_line = r#"{"event":"step_update","step_update":{"step_index":1,"step_type":"tool","state":"DONE","tool_info":{"name":"write_file","parameters":{"Path":"src/app.rs"}}}}"#;
+        let (evs, _) = p.read_line(edit_line);
+        assert!(evs.iter().any(|e| matches!(
+            e,
+            HarnessStreamEvent::FileWrite { path, done: true, failed: false } if path == "src/app.rs"
+        )));
+        let step_usage_line = r#"{"event":"step_update","step_update":{"step_index":2,"step_type":"agent_response","state":"DONE","text":"done","usage":{"input_tokens":184000,"output_tokens":500}}}"#;
+        let _ = p.read_line(step_usage_line);
+        let res_line = r#"{"event":"result","result":{"status":"success","usage":{"input_tokens":11000000,"output_tokens":5000}}}"#;
+        let (res_evs, outcome) = p.read_line(res_line);
+        assert!(matches!(outcome, Some(Ok(()))));
+        assert!(res_evs.iter().any(|e| matches!(
+            e,
+            HarnessStreamEvent::Metrics { context_used: Some(184000), .. }
+        )));
     }
 }

@@ -183,20 +183,48 @@ pub fn is_refused_project_folder(path: &str) -> Option<String> {
 pub fn fetch_registry_spaces() -> Result<Value, String> {
     get_inmem(&engine_api::registry::spaces(), 4_000)
 }
+/// Registers an existing project folder with Inmem and restores any prior Watchman backup.
+/// Topic: project registry
 pub fn register_project_folder(folder: &str, name: Option<&str>) -> Result<Value, String> {
+    register_project_folder_opts(folder, name, false)
+}
+
+/// Registers a brand-new empty project folder cleanly (`new_project: true`) without auto-reviving
+/// stale deleted project backups that happened to share the same path.
+/// Topic: project registry
+pub fn register_fresh_project_folder(folder: &str, name: Option<&str>) -> Result<Value, String> {
+    register_project_folder_opts(folder, name, true)
+}
+
+/// Builds the JSON payload for registering a project folder in Inmem.
+/// Topic: project registry
+fn register_project_payload(folder: &str, name: Option<&str>, fresh_new: bool) -> Value {
+    let mut payload = json!({ "folder": folder, "name": name });
+    if fresh_new {
+        payload["new_project"] = json!(true);
+    }
+    payload
+}
+
+/// Shared implementation for registering existing or brand-new project folders in Inmem.
+/// Topic: project registry
+fn register_project_folder_opts(
+    folder: &str,
+    name: Option<&str>,
+    fresh_new: bool,
+) -> Result<Value, String> {
     if let Some(reason) = is_refused_project_folder(folder) {
         return Err(format!(
             "Cannot add {reason} as a project folder. Pick a dedicated project subfolder instead."
         ));
     }
-    let res = post_inmem(
-        &engine_api::registry::projects(),
-        json!({ "folder": folder, "name": name }),
-        10_000,
-    );
-    // Also decompress & restore any backed-up Watchman project links, secrets, servers, sites,
-    // logo, appearance, Proxy brief, and Auditor folder when this previously-removed folder is added again!
-    if let Err(err) = crate::projects::restore_watchman_project_bundle(folder) {
+    let payload = register_project_payload(folder, name, fresh_new);
+    let res = post_inmem(&engine_api::registry::projects(), payload, 10_000);
+    // Only restore a previously-backed-up Watchman project bundle when re-opening an existing folder,
+    // NEVER when the owner explicitly creates a brand-new empty project!
+    if !fresh_new
+        && let Err(err) = crate::projects::restore_watchman_project_bundle(folder)
+    {
         crate::app_log_line(
             "projects.restore.err",
             &format!("path={folder} err={err}"),
@@ -921,4 +949,17 @@ pub fn run_research_context_text_with_news(
 ) -> Result<String, String> {
     let v = run_research_context_full(query, category, None, window, news_category, None, None, None)?;
     Ok(format_research_context_markdown(&v))
+}
+
+#[cfg(test)]
+mod fresh_project_tests {
+    use super::*;
+
+    #[test]
+    fn register_fresh_project_payload_sets_new_project_flag_only_when_fresh() {
+        let fresh = register_project_payload(r"D:\Systum\pool", Some("pool"), true);
+        assert_eq!(fresh["new_project"], json!(true));
+        let existing = register_project_payload(r"D:\Systum\pool", Some("pool"), false);
+        assert!(existing.get("new_project").is_none());
+    }
 }

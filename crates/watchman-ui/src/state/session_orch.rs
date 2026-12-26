@@ -761,6 +761,8 @@ impl WatchmanState {
         !is_talk
     }
 
+    /// Dispatches an orchestration proposal turn for the Lead agent (docs-only or milestone plan).
+    /// Topic: orchestration turns
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn dispatch_orch_proposal_turn(
         &mut self,
@@ -1076,6 +1078,9 @@ impl WatchmanState {
                             tr.duration = format!("{elapsed:.1}s");
                             match direct_res {
                                 Ok((txt, cid)) => {
+                                    sess.cache_warm = true;
+                                    sess.cache_last_used_ms = watchman_engine::current_unix_ms();
+                                    sess.cache_spell_acted = false;
                                     if let Some(c) = cid {
                                         sess.provider_session_id = Some(c);
                                     }
@@ -1955,5 +1960,27 @@ impl WatchmanState {
             None,
             Some("orchestrator"),
         );
+    }
+}
+
+#[cfg(test)]
+mod orch_wake_tests {
+    use super::*;
+    use crate::state::{SessionOrchRun, SessionRecord};
+
+    #[test]
+    fn orch_run_wake_active_pushes_notice_when_run_exists() {
+        let mut s = WatchmanState::default();
+        s.sessions.push(SessionRecord {
+            id: "s-orch".into(),
+            orch_run: Some(SessionOrchRun {
+                run_id: "run-wake".into(),
+                status: "active".into(),
+                ..SessionOrchRun::default()
+            }),
+            ..SessionRecord::default()
+        });
+        s.orch_run_wake_active(0);
+        assert!(s.notices.iter().any(|n| n.title.contains("Woke orchestration lead")));
     }
 }

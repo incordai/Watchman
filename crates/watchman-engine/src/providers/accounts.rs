@@ -283,7 +283,27 @@ fn ensure_isolated_agy_hooks(profile_dir: &Path) {
     }
 }
 
+/// Applies isolated account profile environment variables and prepends Watchman's bundled tools to PATH.
+/// Topic: provider accounts
 pub(crate) fn apply_isolated_account_env(cmd: &mut Command, provider: &str, profile_dir: Option<&Path>) {
+    // Prepend Watchman's bundled tool directory (containing `inmem.exe` and `watchman-cli.exe`)
+    // onto PATH and export `INCORD_ENGINE_BIN` so every spawned agent (Lead & workers) can invoke
+    // `inmem` directly without searching outside the project folder.
+    if let Some(exe_dir) = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(PathBuf::from))
+    {
+        let inmem_bin = exe_dir.join(format!("inmem{}", std::env::consts::EXE_SUFFIX));
+        if inmem_bin.is_file() {
+            cmd.env("INCORD_ENGINE_BIN", &inmem_bin);
+        }
+        let current_path = std::env::var_os("PATH").unwrap_or_default();
+        let mut parts = vec![exe_dir];
+        parts.extend(std::env::split_paths(&current_path));
+        if let Ok(joined) = std::env::join_paths(parts) {
+            cmd.env("PATH", joined);
+        }
+    }
     if provider == "claude" {
         cmd.env_remove("CLAUDECODE")
             .env_remove("CLAUDE_CODE_ENTRYPOINT")

@@ -9,11 +9,14 @@ use serde_json::Value;
 use super::protocol_agy::{agy_tool_kind_and_verb, extract_edit_path, tool_target_from_params};
 use super::runner::{HarnessStreamEvent, HarnessSubagentEvent, HarnessToolKind, is_safe_id};
 
+/// Tracks an in-flight Claude stream tool invocation until its tool_result arrives.
+/// Topic: harness protocol
 #[derive(Clone, Debug)]
 struct OpenedClaudeTool {
     kind: HarnessToolKind,
     verb: String,
     target: String,
+    edit_path: Option<String>,
     explain_detail: Option<String>,
 }
 
@@ -296,24 +299,33 @@ impl ClaudeStreamParser {
                                 }));
                             } else {
                                 let explain = super::extract_explain_tool_payload_json(name, input);
-                                let (tkind, verb, target, init_detail, explain_detail) =
+                                let (tkind, verb, target, edit_path_opt, init_detail, explain_detail) =
                                     if let Some((ex_title, ex_json)) = explain {
                                         (
                                             HarnessToolKind::Other,
                                             "explain".to_string(),
                                             ex_title,
+                                            None,
                                             Some(ex_json.clone()),
                                             Some(ex_json),
                                         )
                                     } else {
                                         let (tkind, verb) = claude_tool_kind_and_verb(name);
-                                        if tkind == HarnessToolKind::Edit
-                                            && let Some(p) = extract_edit_path(input)
-                                        {
-                                            edit_paths.push(p);
+                                        let ep = if tkind == HarnessToolKind::Edit {
+                                            extract_edit_path(input)
+                                        } else {
+                                            None
+                                        };
+                                        if let Some(ref p) = ep {
+                                            edit_paths.push(p.clone());
+                                            events.push(HarnessStreamEvent::FileWrite {
+                                                path: p.clone(),
+                                                done: false,
+                                                failed: false,
+                                            });
                                         }
                                         let target = tool_target_from_params(name, input);
-                                        (tkind, verb.to_string(), target, None, None)
+                                        (tkind, verb.to_string(), target, ep, None, None)
                                     };
                                 self.opened_tools.insert(
                                     id.clone(),
@@ -321,6 +333,7 @@ impl ClaudeStreamParser {
                                         kind: tkind.clone(),
                                         verb: verb.clone(),
                                         target: target.clone(),
+                                        edit_path: edit_path_opt,
                                         explain_detail,
                                     },
                                 );
@@ -366,6 +379,13 @@ impl ClaudeStreamParser {
                                 failed: is_error,
                             }));
                         } else if let Some(tool) = self.opened_tools.remove(tool_use_id) {
+                            if let Some(ep) = tool.edit_path {
+                                events.push(HarnessStreamEvent::FileWrite {
+                                    path: ep,
+                                    done: true,
+                                    failed: is_error,
+                                });
+                            }
                             events.push(HarnessStreamEvent::ToolStep {
                                 call_id: tool_use_id.to_string(),
                                 kind: tool.kind,
@@ -455,5 +475,27 @@ impl ClaudeStreamParser {
     pub fn read_line(&mut self, line: &str) -> (Vec<HarnessStreamEvent>, Option<Result<(), String>>) {
         let (events, _, outcome) = self.read_line_with_edit_paths(line);
         (events, outcome)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn emits_file_write_on_claude_edit_tool_use_and_result() {
+        let mut p = ClaudeStreamParser::default();
+        let use_line = r#"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"tu1","name":"Edit","input":{"file_path":"src/lib.rs","old_string":"a","new_string":"b"}}]}}"#;
+        let (evs1, _) = p.read_line(use_line);
+        assert!(evs1.iter().any(|e| matches!(
+            e,
+            HarnessStreamEvent::FileWrite { path, done: false, failed: false } if path == "src/lib.rs"
+        )));
+        let res_line = r#"{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"tu1","content":"ok","is_error":false}]}}"#;
+        let (evs2, _) = p.read_line(res_line);
+        assert!(evs2.iter().any(|e| matches!(
+            e,
+            HarnessStreamEvent::FileWrite { path, done: true, failed: false } if path == "src/lib.rs"
+        )));
     }
 }

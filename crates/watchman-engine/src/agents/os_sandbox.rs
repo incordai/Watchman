@@ -340,6 +340,16 @@ pub fn wrap_agy_sandbox_args_with_profile(
 
     args.push("--set-env".into());
     args.push(format!("{AGY_FILE_MODE_KEY}={AGY_FILE_MODE_VAL}"));
+    if let Some(exe_dir) = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(PathBuf::from))
+    {
+        let inmem_bin = exe_dir.join(format!("inmem{}", std::env::consts::EXE_SUFFIX));
+        if inmem_bin.is_file() {
+            args.push("--set-env".into());
+            args.push(format!("INCORD_ENGINE_BIN={}", inmem_bin.display()));
+        }
+    }
     #[cfg(windows)]
     {
         let ps_cache = std::env::temp_dir().join("watchman-ps-module-cache");

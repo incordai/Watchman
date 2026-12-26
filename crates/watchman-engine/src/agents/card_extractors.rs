@@ -720,6 +720,8 @@ fn parse_prose_markets_from_text(text: &str) -> Vec<RadarAssetData> {
     out
 }
 
+/// Extracts structured market radar chart series from an activity card's metadata.
+/// Topic: card extractors
 pub fn extract_radar_charts_from_card(card: &ActivityCardRecord) -> Vec<RadarAssetData> {
     let mut out = Vec::new();
     let mut seen = HashSet::new();
@@ -834,7 +836,7 @@ pub fn extract_radar_charts_from_card(card: &ActivityCardRecord) -> Vec<RadarAss
             let avg_vol = volumes.iter().sum::<f32>() / (volumes.len().max(1) as f32);
             let last_vol = volumes.last().copied().unwrap_or(avg_vol);
             let rel_vol = f_field(item, &["rel_vol", "relVol"])
-                .unwrap_or_else(|| if avg_vol > 0.0 { last_vol / avg_vol } else { 1.0 })
+                .unwrap_or(if avg_vol > 0.0 { last_vol / avg_vol } else { 1.0 })
                 .clamp(0.2, 4.5);
 
             let computed = compute_ai_outlook_from_series(&closes, Some(rsi), Some(macd_hist), Some(ema20));
@@ -1568,4 +1570,37 @@ pub fn extract_docs_from_card(card: &ActivityCardRecord) -> Vec<DocItemData> {
     }
     out.truncate(6);
     out
+}
+
+#[cfg(test)]
+mod radar_rel_vol_tests {
+    use super::*;
+
+    #[test]
+    fn extract_radar_charts_computes_rel_vol_fallback_cleanly() {
+        let card = ActivityCardRecord {
+            id: "c1".into(),
+            kind: "trend".into(),
+            connector: "research".into(),
+            status: "ok".into(),
+            title: "Market".into(),
+            body: String::new(),
+            summary: None,
+            recipient: None,
+            contact_key: None,
+            timestamp: None,
+            created_at_unix: 1,
+            card_id: None,
+            payload_sha256: None,
+            action_id: None,
+            undo_until_unix: None,
+            url: None,
+            meta: serde_json::json!({
+                "markets": [{ "symbol": "BTC-USD", "price": 95000.0, "change_pct": 2.5 }]
+            }),
+        };
+        let charts = extract_radar_charts_from_card(&card);
+        assert_eq!(charts.len(), 1);
+        assert!(charts[0].rel_vol >= 0.2 && charts[0].rel_vol <= 4.5);
+    }
 }

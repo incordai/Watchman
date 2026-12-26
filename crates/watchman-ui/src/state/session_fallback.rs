@@ -1387,6 +1387,8 @@ pub(crate) fn handle_orch_answer_question(
     }
 }
 
+/// Spawns a background orchestration Lead or worker turn thread with sandbox and event forwarding.
+/// Topic: orchestration turns
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn spawn_orch_turn_thread(
     handle: rune::AppHandle<WatchmanState>,
@@ -1413,7 +1415,7 @@ pub(crate) fn spawn_orch_turn_thread(
             let _ = orch_report_fact_retry(
                 &rid_w,
                 &cwd_w,
-                serde_json::json!({ "kind": "turn_started", "session_id": &sid }),
+                serde_json::json!({ "fact": "turn_started", "session_id": &sid }),
             );
             let mut ui_turn_meta: Option<(u64, u64)> = None;
             if is_lead {
@@ -1490,18 +1492,23 @@ pub(crate) fn spawn_orch_turn_thread(
                 let sid_ev = sid.clone();
                 let disp_ev = current_dispatch.clone();
                 run_harness_turn(&req, move |ev| {
-                    // Exact `engineOrchestrator.ts::observe` 1:1: report `write_observed` (for worker edits)
-                    // and `verification_observed` (for passing shell commands) so `inmem`'s scope & evidence gates work.
-                    if let HarnessStreamEvent::ToolStep {
-                        kind,
-                        target,
-                        detail,
-                        done,
-                        failed,
-                        ..
-                    } = &ev
-                    {
-                        if *kind == HarnessToolKind::Run && *done && !*failed && !target.trim().is_empty() {
+                    // Exact `engineOrchestrator.ts::observe` 1:1: report `write_observed` (for EVERY
+                    // real individual file path, NEVER collapsed `"file (+3)"` UI labels!) and
+                    // `verification_observed` (for passing shell commands) so `inmem`'s scope &
+                    // evidence gates match accurately without false out-of-scope worker kills.
+                    match &ev {
+                        HarnessStreamEvent::ToolStep {
+                            kind,
+                            target,
+                            detail,
+                            done,
+                            failed,
+                            ..
+                        } if *kind == HarnessToolKind::Run
+                            && *done
+                            && !*failed
+                            && !target.trim().is_empty() =>
+                        {
                             let _ = orch_report_verification_observed(
                                 &rid_ev,
                                 &cwd_ev,
@@ -1510,19 +1517,22 @@ pub(crate) fn spawn_orch_turn_thread(
                                 true,
                                 detail.as_deref(),
                             );
-                        } else if *kind == HarnessToolKind::Edit
-                            && !target.trim().is_empty()
-                            && let Some(ref did) = disp_ev
-                        {
-                            let st = if *done {
-                                if *failed { "failed" } else { "completed" }
-                            } else {
-                                "started"
-                            };
-                            let _ = orch_report_write_observed(
-                                &rid_ev, &cwd_ev, &sid_ev, did, target, st,
-                            );
                         }
+                        HarnessStreamEvent::FileWrite { path, done, failed }
+                            if !path.trim().is_empty() =>
+                        {
+                            if let Some(ref did) = disp_ev {
+                                let st = if *done {
+                                    if *failed { "failed" } else { "completed" }
+                                } else {
+                                    "started"
+                                };
+                                let _ = orch_report_write_observed(
+                                    &rid_ev, &cwd_ev, &sid_ev, did, path, st,
+                                );
+                            }
+                        }
+                        _ => {}
                     }
                     if let Some((tgen, tid)) = ui_turn_meta {
                         let l_id = lead_ev.clone();
@@ -1570,6 +1580,9 @@ pub(crate) fn spawn_orch_turn_thread(
                             {
                                 sess.busy = false;
                                 sess.active_activity.clear();
+                                sess.cache_warm = true;
+                                sess.cache_last_used_ms = watchman_engine::current_unix_ms();
+                                sess.cache_spell_acted = false;
                                 if let Some(c) = cid_u {
                                     sess.provider_session_id = Some(c);
                                 }
@@ -1613,11 +1626,28 @@ pub(crate) fn spawn_orch_turn_thread(
                     Err(e)
                 }
             };
-            let mut fact = serde_json::json!({ "kind": "turn_settled", "session_id": &sid, "ok": settled.is_ok() });
-            if let Some(d) = current_dispatch.as_deref().filter(|s| !s.is_empty()) { fact["dispatch_id"] = serde_json::json!(d); }
-            match settled {
-                Ok((txt, tok)) => { fact["text"] = serde_json::json!(txt); fact["tokens"] = serde_json::json!(tok); }
-                Err(err) => { fact["error"] = serde_json::json!(err); }
+            let mut fact = match settled {
+                Ok((txt, tok)) => {
+                    let total_chars = txt.chars().count();
+                    let skip = total_chars.saturating_sub(20_000);
+                    let tail: String = txt.chars().skip(skip).collect();
+                    serde_json::json!({
+                        "fact": "turn_settled",
+                        "session_id": &sid,
+                        "status": "completed",
+                        "text_tail": tail,
+                        "used": tok,
+                    })
+                }
+                Err(err) => serde_json::json!({
+                    "fact": "turn_settled",
+                    "session_id": &sid,
+                    "status": "failed",
+                    "error": err,
+                }),
+            };
+            if let Some(d) = current_dispatch.as_deref().filter(|s| !s.is_empty()) {
+                fact["dispatch_id"] = serde_json::json!(d);
             }
             let _ = orch_report_fact_retry(&rid_w, &cwd_w, fact);
 
@@ -1834,6 +1864,7 @@ mod tests {
     #[test]
     fn enforces_exact_fallback_priority_order() {
         let mut st = WatchmanState::default();
+        let m = |v: &str, l: &str| AgentModelInfo { value: v.into(), label: l.into(), ..Default::default() };
         st.engine.agents = vec![
             AgentProviderInfo {
                 name: "agy".into(),
@@ -1841,21 +1872,9 @@ mod tests {
                 installed: true,
                 is_api: false,
                 models: vec![
-                    AgentModelInfo {
-                        value: "gemini-4-neon".into(),
-                        label: "Gemini 4 Neon".into(),
-                        ..Default::default()
-                    },
-                    AgentModelInfo {
-                        value: "gemini-4-hydrogen".into(),
-                        label: "Gemini 4 Hydrogen".into(),
-                        ..Default::default()
-                    },
-                    AgentModelInfo {
-                        value: "claude-sonnet-5-5".into(),
-                        label: "Claude Sonnet 5.5".into(),
-                        ..Default::default()
-                    },
+                    m("gemini-4-neon", "Gemini 4 Neon"),
+                    m("gemini-4-hydrogen", "Gemini 4 Hydrogen"),
+                    m("claude-sonnet-5-5", "Claude Sonnet 5.5"),
                 ],
             },
             AgentProviderInfo {
@@ -1863,49 +1882,41 @@ mod tests {
                 label: "Codex".into(),
                 installed: true,
                 is_api: false,
-                models: vec![AgentModelInfo {
-                    value: "gpt-6.2-sol".into(),
-                    label: "GPT-6.2 Sol".into(),
-                    ..Default::default()
-                }],
+                models: vec![m("gpt-6.2-sol", "GPT-6.2 Sol")],
             },
         ];
         // Add sibling account B on Antigravity with 80% headroom
         st.providers.snapshot.accounts.accounts.insert(
             "antigravity".into(),
             vec![
-                ProviderAccountRecord {
-                    id: "default".into(),
-                    provider: "antigravity".into(),
-                    label: "Personal".into(),
-                    auth: None,
-                },
-                ProviderAccountRecord {
-                    id: "acct-b".into(),
-                    provider: "antigravity".into(),
-                    label: "Work".into(),
-                    auth: None,
-                },
+                ProviderAccountRecord { id: "default".into(), provider: "antigravity".into(), label: "Personal".into(), auth: None },
+                ProviderAccountRecord { id: "acct-b".into(), provider: "antigravity".into(), label: "Work".into(), auth: None },
             ],
         );
-        st.providers.snapshot.identities.insert(
-            "antigravity:default".into(),
-            AccountIdentity { signed_in: true, ..Default::default() },
-        );
-        st.providers.snapshot.identities.insert(
-            "antigravity:acct-b".into(),
-            AccountIdentity { signed_in: true, ..Default::default() },
-        );
+        for k in ["antigravity:default", "antigravity:acct-b"] {
+            st.providers.snapshot.identities.insert(k.into(), AccountIdentity { signed_in: true, ..Default::default() });
+        }
+        let make_usage = |prov: &str, lbl: &str, pct: u8, groups: Vec<UsageGroup>| ProviderUsageItem {
+            provider: prov.into(),
+            label: lbl.into(),
+            status: "ok".into(),
+            session: if groups.is_empty() {
+                Some(UsageWindow { label: "5h".into(), used_percent: pct, resets_at: None })
+            } else {
+                None
+            },
+            weekly: None,
+            monthly: None,
+            groups,
+            error: None,
+        };
         st.providers.snapshot.account_usage.insert(
             "antigravity:default".into(),
-            ProviderUsageItem {
-                provider: "antigravity".into(),
-                label: "Antigravity".into(),
-                status: "ok".into(),
-                session: None,
-                weekly: None,
-                monthly: None,
-                groups: vec![
+            make_usage(
+                "antigravity",
+                "Antigravity",
+                100,
+                vec![
                     UsageGroup {
                         label: "Gemini Models".into(),
                         session: Some(UsageWindow { label: "5h".into(), used_percent: 100, resets_at: None }),
@@ -1917,35 +1928,16 @@ mod tests {
                         weekly: None,
                     },
                 ],
-                error: None,
-            },
+            ),
         );
-        st.providers.snapshot.account_usage.insert(
-            "antigravity:acct-b".into(),
-            ProviderUsageItem {
-                provider: "antigravity".into(),
-                label: "Antigravity".into(),
-                status: "ok".into(),
-                session: Some(UsageWindow { label: "5h".into(), used_percent: 20, resets_at: None }),
-                weekly: None,
-                monthly: None,
-                groups: Vec::new(),
-                error: None,
-            },
-        );
-        st.providers.snapshot.account_usage.insert(
-            "codex:default".into(),
-            ProviderUsageItem {
-                provider: "codex".into(),
-                label: "Codex".into(),
-                status: "ok".into(),
-                session: Some(UsageWindow { label: "5h".into(), used_percent: 15, resets_at: None }),
-                weekly: None,
-                monthly: None,
-                groups: Vec::new(),
-                error: None,
-            },
-        );
+        st.providers
+            .snapshot
+            .account_usage
+            .insert("antigravity:acct-b".into(), make_usage("antigravity", "Antigravity", 20, Vec::new()));
+        st.providers
+            .snapshot
+            .account_usage
+            .insert("codex:default".into(), make_usage("codex", "Codex", 15, Vec::new()));
 
         // Step 1: Same provider, sibling account B first!
         let step1 = st

@@ -171,7 +171,12 @@ pub fn orch_report_write_observed(
     path: &str,
     status: &str,
 ) -> Result<(), String> {
-    if path.trim().is_empty() || dispatch_id.trim().is_empty() {
+    let clean_path = path
+        .trim()
+        .strip_prefix(r"\\?\")
+        .or_else(|| path.trim().strip_prefix("//?/"))
+        .unwrap_or(path.trim());
+    if clean_path.is_empty() || dispatch_id.trim().is_empty() {
         return Ok(());
     }
     orch_report_fact(
@@ -181,7 +186,7 @@ pub fn orch_report_write_observed(
             "fact": "write_observed",
             "session_id": session_id,
             "dispatch_id": dispatch_id,
-            "path": path,
+            "path": clean_path,
             "status": status,
         }),
     )

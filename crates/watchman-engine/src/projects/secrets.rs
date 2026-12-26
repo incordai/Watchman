@@ -651,6 +651,117 @@ pub fn share_project_secrets_with_engine(project_path: &str) -> Result<(), Strin
     Ok(())
 }
 
+/// Ensures a requested secret key exists as a metadata entry in `.incord/secrets.json`
+/// (`Settings › Secrets`) so the owner can fill in its value without ever pasting secrets in chat
+/// or creating `.env` files. Never stores or exposes secret values.
+pub fn request_project_secret_key(
+    project_path: &str,
+    name: &str,
+    env: Option<&str>,
+) -> Result<ProjectSecretRecord, String> {
+    let clean_name = normalize_secret_name(name)?;
+    let norm_env = normalize_secret_env(env);
+    let scoped = scoped_secret_key(&norm_env, &clean_name);
+    let has_value = os_secret_exists(&secret_account(project_path, &scoped));
+
+    let mut rows = read_project_secrets_file(project_path);
+    let rec = ProjectSecretRecord {
+        name: clean_name.clone(),
+        kind: secret_kind_of(&clean_name).into(),
+        file: String::new(),
+        line: 0,
+        env: norm_env.clone(),
+        has_value,
+    };
+    if let Some(existing) = rows
+        .iter_mut()
+        .find(|r| r.name == clean_name && normalize_secret_env(Some(&r.env)) == norm_env)
+    {
+        existing.has_value = existing.has_value || has_value;
+        let out = existing.clone();
+        let _ = write_project_secrets_file(project_path, &rows);
+        return Ok(out);
+    }
+    rows.push(rec.clone());
+    let _ = write_project_secrets_file(project_path, &rows);
+    Ok(rec)
+}
+
+/// Loads all saved `(KEY, VALUE)` secret pairs for a project from the OS credential store
+/// (default + development scope) so Watchman terminals inherit them as runtime env vars
+/// without ever revealing values to the coding agent.
+/// Topic: project secrets
+pub fn load_project_secret_env_for_terminal(project_path: &str) -> Vec<(String, String)> {
+    let key = normalize_project_key(project_path);
+    if key.is_empty() {
+        return Vec::new();
+    }
+    let records = list_project_secrets_full(project_path);
+    let mut out: std::collections::BTreeMap<String, String> = std::collections::BTreeMap::new();
+    // Apply `default` first, then `development` overrides for local Watchman terminals.
+    for target_env in ["default", "development"] {
+        for rec in &records {
+            if !rec.has_value || normalize_secret_env(Some(&rec.env)) != target_env {
+                continue;
+            }
+            let scoped = scoped_secret_key(&rec.env, &rec.name);
+            let acc = secret_account(project_path, &scoped);
+            if let Ok(Some(val)) = load_os_secret(&acc)
+                && !val.trim().is_empty()
+            {
+                out.insert(rec.name.clone(), val);
+            }
+        }
+    }
+    out.into_iter().collect()
+}
+
+/// Redacts any stored project secret values from terminal output before returning it to an agent.
+/// Topic: project secrets
+pub fn redact_project_secret_values(project_path: &str, text: &str) -> String {
+    if text.is_empty() || project_path.trim().is_empty() {
+        return text.to_string();
+    }
+    let pairs = load_project_secret_env_for_terminal(project_path);
+    redact_secret_pairs(&pairs, text)
+}
+
+/// Replaces any matching secret values with `[REDACTED:<KEY>]` markers in terminal output.
+/// Topic: project secrets
+fn redact_secret_pairs(pairs: &[(String, String)], text: &str) -> String {
+    let mut out = text.to_string();
+    for (key, val) in pairs {
+        if val.len() >= 4 && out.contains(val.as_str()) {
+            out = out.replace(val.as_str(), &format!("[REDACTED:{key}]"));
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod agent_secret_vault_tests {
+    use super::*;
+
+    #[test]
+    fn request_key_creates_metadata_without_value_and_redaction_hides_values() {
+        let dir = std::env::temp_dir().join(format!("wm-sec-req-{}", crate::current_unix_ms()));
+        let _ = std::fs::create_dir_all(&dir);
+        let dir_s = dir.to_string_lossy().to_string();
+        let rec = request_project_secret_key(&dir_s, "STRIPE_API_KEY", None).expect("request ok");
+        assert_eq!(rec.name, "STRIPE_API_KEY");
+        assert!(!rec.has_value);
+        let rows = read_project_secrets_file(&dir_s);
+        assert!(rows.iter().any(|r| r.name == "STRIPE_API_KEY" && !r.has_value));
+
+        let redacted = redact_secret_pairs(
+            &[("STRIPE_API_KEY".into(), "sk_live_demo_999999".into())],
+            "token=sk_live_demo_999999 ok",
+        );
+        assert_eq!(redacted, "token=[REDACTED:STRIPE_API_KEY] ok");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
 /// Maps a `.env*` filename to its environment scope (matches old Watchman `env_file_scope`).
 pub fn env_file_scope(file_name: &str) -> Option<&'static str> {
     let low = file_name.to_ascii_lowercase();

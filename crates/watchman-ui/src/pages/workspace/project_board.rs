@@ -612,6 +612,8 @@ fn status_kv_row(t: &WatchmanTheme, k: &str, v: String, v_col: Color) -> El {
         )
 }
 
+/// Renders one communication board entry card with clipped header, actor badge, and status pill.
+/// Topic: project board
 fn entry_card(entry: &BoardEntry, t: &WatchmanTheme) -> El {
     let status_col = if entry.status_urgent {
         t.danger
@@ -633,6 +635,7 @@ fn entry_card(entry: &BoardEntry, t: &WatchmanTheme) -> El {
         .key(entry.id.clone())
         .w_full()
         .min_w(0.0)
+        .clip_x()
         .padding(12.0)
         .gap(6.0)
         .child(
@@ -645,21 +648,32 @@ fn entry_card(entry: &BoardEntry, t: &WatchmanTheme) -> El {
                 .flex_wrap()
                 .child(
                     row()
+                        .grow(1.0)
                         .min_w(0.0)
-                        .shrink()
                         .center_y()
                         .gap(6.0)
                         .child(status_dot(actor_col, 7.0, None))
-                        .child(text(entry.from_label.clone()).font(typo::label()).color(actor_col))
+                        .child(
+                            text(entry.from_label.clone())
+                                .font(typo::label())
+                                .color(actor_col)
+                                .min_w(0.0)
+                                .shrink()
+                                .truncate(),
+                        )
                         .child(text("→").font(typo::badge()).color(t.content_faint))
                         .child(
                             text(entry.to_label.clone())
                                 .font(typo::small())
-                                .color(t.content_secondary),
+                                .color(t.content_secondary)
+                                .min_w(0.0)
+                                .shrink()
+                                .truncate(),
                         ),
                 )
                 .child(
                     row()
+                        .shrink_by(0.0)
                         .center_y()
                         .gap(5.0)
                         .child(badge(
@@ -677,6 +691,7 @@ fn entry_card(entry: &BoardEntry, t: &WatchmanTheme) -> El {
                 .font(typo::body_medium())
                 .color(t.content)
                 .w_full()
+                .min_w(0.0)
                 .wrap()
         }))
         .children((!entry.body.trim().is_empty()).then(|| {
@@ -684,6 +699,7 @@ fn entry_card(entry: &BoardEntry, t: &WatchmanTheme) -> El {
                 .font(typo::small())
                 .color(t.content_secondary)
                 .w_full()
+                .min_w(0.0)
                 .wrap()
         }));
 
@@ -964,6 +980,8 @@ fn composer_bar(
         )
 }
 
+/// Collects strictly project-isolated board entries (approvals, tasks, auditor findings, posts).
+/// Topic: project board
 fn collect_project_entries(s: &WatchmanState, proj_path: &str) -> Vec<BoardEntry> {
     let mut out: Vec<BoardEntry> = Vec::new();
     let active_board_id = project_board_id(proj_path);
@@ -1048,7 +1066,88 @@ fn collect_project_entries(s: &WatchmanState, proj_path: &str) -> Vec<BoardEntry
         if !proj_path.is_empty() && !same_project_ref(&sess.project_path, proj_path) {
             continue;
         }
+        let mut emitted_task_ids: std::collections::HashSet<String> =
+            std::collections::HashSet::new();
+        if let Some(ref run) = sess.orch_run {
+            let body = run
+                .awaiting_lead_prompt
+                .as_deref()
+                .or(run.error.as_deref())
+                .unwrap_or("Orchestrator run active on this project")
+                .to_string();
+            let done = matches!(run.status.as_str(), "completed" | "finished" | "done");
+            out.push(BoardEntry {
+                id: format!("pb-orch-{}", run.run_id),
+                at: 1_960_000_000,
+                from_id: "orchestrator",
+                from_label: "Orchestrator".into(),
+                to_label: "Subagents & Board".into(),
+                status: run.status.clone(),
+                pending: !done,
+                status_urgent: run.error.is_some(),
+                status_ok: done,
+                title: format!("Run {} ({} tasks)", run.run_id, run.tasks.len()),
+                body,
+                tags: vec!["orchestrator", "subagent"],
+                card_token: None,
+                post_id: None,
+            });
+            for (ti, task) in run.tasks.iter().enumerate() {
+                emitted_task_ids.insert(task.task_id.clone());
+                let st_low = task.status.to_ascii_lowercase();
+                let is_done =
+                    matches!(st_low.as_str(), "completed" | "done" | "accepted" | "merged");
+                let is_urgent = matches!(st_low.as_str(), "failed" | "error" | "blocked");
+                let status_lbl = if task.status.trim().is_empty() {
+                    "queued".to_string()
+                } else {
+                    task.status.clone()
+                };
+                let mut body_parts = Vec::new();
+                if let Some(ref err) = task.error
+                    && !err.trim().is_empty()
+                {
+                    body_parts.push(err.trim().to_string());
+                } else if !task.result.trim().is_empty() {
+                    body_parts.push(task.result.trim().to_string());
+                }
+                if !task.files.is_empty() {
+                    body_parts.push(format!("Files: {}", task.files.join(", ")));
+                }
+                let title_lbl = if task.model.trim().is_empty() {
+                    format!("worker ({})", task.harness)
+                } else {
+                    format!("worker ({} · {})", task.harness, task.model)
+                };
+                out.push(BoardEntry {
+                    id: format!("pb-task-{}-{}", sess.id, task.task_id),
+                    at: 1_955_000_000 - ti as i64,
+                    from_id: "subagent",
+                    from_label: format!(
+                        "Subagent · {}",
+                        if task.title.trim().is_empty() {
+                            &task.task_id
+                        } else {
+                            &task.title
+                        }
+                    ),
+                    to_label: format!("Lead ({})", sess.title),
+                    status: status_lbl,
+                    pending: !is_done,
+                    status_urgent: is_urgent,
+                    status_ok: is_done,
+                    title: title_lbl,
+                    body: body_parts.join("\n"),
+                    tags: vec!["subagent", "orchestrator", "coder"],
+                    card_token: None,
+                    post_id: None,
+                });
+            }
+        }
         for (si, sub) in sess.subagents.iter().enumerate() {
+            if emitted_task_ids.contains(&sub.id) {
+                continue;
+            }
             let status = if sub.failed {
                 "failed"
             } else if sub.active {
@@ -1075,31 +1174,6 @@ fn collect_project_entries(s: &WatchmanState, proj_path: &str) -> Vec<BoardEntry
                 title: format!("{} ({})", sub.type_name, sub.model),
                 body,
                 tags: vec!["subagent", "orchestrator", "coder"],
-                card_token: None,
-                post_id: None,
-            });
-        }
-        if let Some(ref run) = sess.orch_run {
-            let body = run
-                .awaiting_lead_prompt
-                .as_deref()
-                .or(run.error.as_deref())
-                .unwrap_or("Orchestrator run active on this project")
-                .to_string();
-            let done = run.status.eq_ignore_ascii_case("completed");
-            out.push(BoardEntry {
-                id: format!("pb-orch-{}", run.run_id),
-                at: 1_960_000_000,
-                from_id: "orchestrator",
-                from_label: "Orchestrator".into(),
-                to_label: "Subagents & Board".into(),
-                status: run.status.clone(),
-                pending: !done,
-                status_urgent: run.error.is_some(),
-                status_ok: done,
-                title: format!("Run {} ({} tasks)", run.run_id, run.tasks.len()),
-                body,
-                tags: vec!["orchestrator", "subagent"],
                 card_token: None,
                 post_id: None,
             });

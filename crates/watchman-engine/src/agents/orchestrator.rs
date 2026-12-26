@@ -1705,6 +1705,7 @@ pub fn save_plan_decision_memory(plan_markdown: &str, cwd: &str, session_id: &st
     let _ = super::agent_memory::write_agent_lesson(
         "decision",
         json!({
+            "topic": format!("plan: {title}"),
             "title": format!("Approved plan: {title}"),
             "decision": summary,
             "context": format!("Owner approved implementation plan in Watchman session {session_id}"),

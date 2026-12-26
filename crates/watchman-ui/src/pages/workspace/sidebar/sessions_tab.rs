@@ -20,6 +20,8 @@ use super::short_path_tail;
 use crate::shell::project_menu::{project_mark, project_mark_active};
 use crate::state::{SessionFilter, SessionRecord, WatchmanState};
 
+/// Renders the workspace sidebar Sessions tab including separated subagent tabs per session.
+/// Topic: workspace sidebar
 pub(super) fn view(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit, overlays: &mut Vec<El>) -> El {
     let toolbar = toolbar_view(s, t, kit, overlays);
     let mut list = col().w_full().padding(10.0).gap(10.0);
@@ -222,6 +224,9 @@ pub(super) fn view(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit, overlays: &m
         if s.ws.pinned_open {
             for (idx, sess) in &pinned {
                 pin_sec = pin_sec.child(session_card(s, t, kit, *idx, sess, true));
+                for wk_el in sidebar_subagent_cards(s, t, *idx, sess) {
+                    pin_sec = pin_sec.child(wk_el);
+                }
             }
         }
         list = list.child(pin_sec);
@@ -285,6 +290,9 @@ pub(super) fn view(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit, overlays: &m
     } else {
         for (idx, sess) in &regular {
             sess_sec = sess_sec.child(session_card(s, t, kit, *idx, sess, false));
+            for wk_el in sidebar_subagent_cards(s, t, *idx, sess) {
+                sess_sec = sess_sec.child(wk_el);
+            }
         }
     }
 
@@ -672,6 +680,8 @@ fn worktree_card(s: &WatchmanState, t: &WatchmanTheme, idx: usize, wt: &Worktree
     }
 }
 
+/// Renders one session card in the workspace sidebar with model, branch, and quick actions.
+/// Topic: workspace sidebar
 fn session_card(
     s: &WatchmanState,
     t: &WatchmanTheme,
@@ -933,7 +943,7 @@ fn session_card(
                 })),
         );
 
-    let mut card = col()
+    let card = col()
         .key(format!("sess-card-{idx}"))
         .role("button")
         .label(sess.title.clone())
@@ -961,25 +971,39 @@ fn session_card(
         .child(title_row)
         .child(meta_row);
 
-    // M21 (`OrchestrationSidebarAgents.tsx`): live per-worker rows under an active/paused lead
-    // with lane status dot, task title + harness/model, and inline Cancel button (B1).
+    if active {
+        neu_raised(card, t, 10.0)
+    } else {
+        neu_outset(card, t, 10.0)
+    }
+}
+
+/// Separate individual sidebar tabs/cards for each subagent or orchestration worker,
+/// each with its own mascot icon, harness/model metadata, live status badge, and Cancel button.
+/// Topic: workspace sidebar
+fn sidebar_subagent_cards(
+    s: &WatchmanState,
+    t: &WatchmanTheme,
+    idx: usize,
+    sess: &SessionRecord,
+) -> Vec<El> {
+    let mut out = Vec::new();
+    let sess_active = idx == s.active_session && s.ws.active_viewer.is_none();
+
     if let Some(ref run) = sess.orch_run
         && !run.tasks.is_empty()
     {
-        let mut workers_col = col()
-            .w_full()
-            .pt(4.0)
-            .gap(3.0)
-            .child(el().w_full().h(t.hair).fill(t.stroke));
-        for (ti, tk) in run.tasks.iter().take(6).enumerate() {
-            let is_running = matches!(tk.status.as_str(), "running" | "in_progress" | "queued" | "waiting");
-            let is_failed = matches!(tk.status.as_str(), "failed" | "error");
-            let is_done = matches!(tk.status.as_str(), "done" | "completed" | "merged");
+        for (ti, tk) in run.tasks.iter().enumerate() {
+            let st_low = tk.status.to_ascii_lowercase();
+            let is_active = matches!(st_low.as_str(), "running" | "starting" | "in_progress");
+            let is_cancelable = is_active || matches!(st_low.as_str(), "queued" | "waiting");
+            let is_failed = matches!(st_low.as_str(), "failed" | "error" | "blocked");
+            let is_done = matches!(st_low.as_str(), "done" | "completed" | "accepted" | "merged");
             let dot_col = if is_failed {
                 t.danger
             } else if is_done {
                 t.sage
-            } else if is_running {
+            } else if is_active {
                 t.accent
             } else {
                 t.content_faint
@@ -989,74 +1013,184 @@ fn session_card(
             } else {
                 tk.title.clone()
             };
-            let sub_lbl = format!(
-                "{} · {}",
-                tk.harness,
-                if tk.status.is_empty() { "pending" } else { tk.status.as_str() }
-            );
+            let runner_lbl = if tk.model.trim().is_empty() {
+                tk.harness.clone()
+            } else {
+                format!("{} · {}", tk.harness, tk.model)
+            };
+            let status_lbl = if tk.status.trim().is_empty() {
+                "queued".to_string()
+            } else {
+                tk.status.clone()
+            };
+            let (_, mascot_rest, _) = ic::resolve_project_mascot_pair(&title_lbl, None);
+            let mascot = if is_active {
+                crate::shell::project_menu::animated_mascot_icon(
+                    s,
+                    &title_lbl,
+                    None,
+                    dot_col,
+                    14.0,
+                    true,
+                )
+            } else {
+                rune::icon(mascot_rest, 14.0).color(dot_col)
+            };
+            let tid_open = tk.task_id.clone();
             let tid_cancel = tk.task_id.clone();
-            workers_col = workers_col.child(
-                row()
-                    .key(format!("sess-{idx}-wk-{ti}"))
-                    .w_full()
-                    .min_w(0.0)
-                    .center_y()
-                    .justify_between()
-                    .gap(4.0)
-                    .px(4.0)
-                    .py(2.0)
-                    .radius(4.0)
-                    .fill(t.content.alpha(0.03))
-                    .child(
-                        row()
-                            .grow(1.0)
-                            .min_w(0.0)
-                            .center_y()
-                            .gap(5.0)
-                            .child(el().size(6.0, 6.0).radius(3.0).fill(dot_col).shrink_by(0.0))
-                            .child(
-                                col()
-                                    .grow(1.0)
-                                    .min_w(0.0)
-                                    .gap(1.0)
-                                    .child(
-                                        text(title_lbl)
-                                            .font(typo::badge())
-                                            .color(t.content)
-                                            .truncate(),
-                                    )
-                                    .child(
-                                        text(sub_lbl)
-                                            .font(typo::badge())
-                                            .color(t.content_faint)
-                                            .truncate(),
-                                    ),
-                            ),
-                    )
-                    .children(is_running.then(|| {
-                        icon_button(
-                            t,
-                            format!("sess-{idx}-wk-cancel-{ti}"),
-                            &ic::X,
-                            "Cancel worker task",
-                            16.0,
-                            false,
-                            false,
-                            move |s: &mut WatchmanState| {
-                                s.orch_cancel_task_action(idx, tid_cancel.clone());
-                            },
+            let detail_open = sess
+                .subagents
+                .iter()
+                .any(|sa| sa.id == tk.task_id && sa.open);
+
+            let tab_body = col()
+                .key(format!("sess-{idx}-wk-{ti}"))
+                .role("button")
+                .label(format!("Subagent {title_lbl}"))
+                .w_full()
+                .min_w(0.0)
+                .px(9.0)
+                .py(7.0)
+                .gap(4.0)
+                .hover(t.selection_subtle)
+                .on_press(move |st: &mut WatchmanState| {
+                    st.active_session = idx;
+                    st.ws.active_viewer = None;
+                    st.project_board.open = false;
+                    st.orch_run_toggle_worker_detail(idx, tid_open.clone());
+                })
+                .child(
+                    row()
+                        .w_full()
+                        .min_w(0.0)
+                        .center_y()
+                        .justify_between()
+                        .gap(6.0)
+                        .child(
+                            row()
+                                .grow(1.0)
+                                .min_w(0.0)
+                                .center_y()
+                                .gap(6.0)
+                                .child(mascot)
+                                .child(
+                                    text(title_lbl)
+                                        .font(typo::small())
+                                        .color(if sess_active && detail_open {
+                                            t.content
+                                        } else {
+                                            t.content_secondary
+                                        })
+                                        .truncate(),
+                                ),
                         )
-                    })),
-            );
+                        .child(
+                            row()
+                                .shrink_by(0.0)
+                                .center_y()
+                                .gap(3.0)
+                                .child(badge(t, status_lbl, dot_col))
+                                .children(is_cancelable.then(|| {
+                                    icon_button(
+                                        t,
+                                        format!("sess-{idx}-wk-cancel-{ti}"),
+                                        &ic::X,
+                                        "Cancel worker task",
+                                        16.0,
+                                        false,
+                                        false,
+                                        move |st: &mut WatchmanState| {
+                                            st.orch_cancel_task_action(idx, tid_cancel.clone());
+                                        },
+                                    )
+                                })),
+                        ),
+                )
+                .child(
+                    text(runner_lbl)
+                        .font(typo::badge())
+                        .color(t.content_faint)
+                        .truncate(),
+                );
+            let card_el = if sess_active && (is_active || detail_open) {
+                neu_raised(tab_body, t, 8.0)
+            } else {
+                neu_outset(tab_body, t, 8.0)
+            };
+            out.push(el().w_full().pl(10.0).child(card_el));
         }
-        card = card.child(workers_col);
+        return out;
     }
 
-    if active {
-        neu_raised(card, t, 10.0)
-    } else {
-        neu_outset(card, t, 10.0)
+    for (si, sub) in sess.subagents.iter().enumerate() {
+        let dot_col = if sub.failed {
+            t.danger
+        } else if sub.active {
+            t.accent
+        } else {
+            t.sage
+        };
+        let (_, mascot_rest, _) = ic::resolve_project_mascot_pair(&sub.name, None);
+        let mascot = if sub.active {
+            crate::shell::project_menu::animated_mascot_icon(
+                s,
+                &sub.name,
+                None,
+                dot_col,
+                14.0,
+                true,
+            )
+        } else {
+            rune::icon(mascot_rest, 14.0).color(dot_col)
+        };
+        let status_lbl = if sub.failed {
+            "failed"
+        } else if sub.active {
+            "running"
+        } else {
+            "done"
+        };
+        let tab_body = row()
+            .key(format!("sess-{idx}-sub-{si}"))
+            .role("button")
+            .label(format!("Subagent {}", sub.name))
+            .w_full()
+            .min_w(0.0)
+            .px(9.0)
+            .py(7.0)
+            .center_y()
+            .justify_between()
+            .gap(6.0)
+            .hover(t.selection_subtle)
+            .on_press(move |st: &mut WatchmanState| {
+                st.active_session = idx;
+                st.ws.active_viewer = None;
+                st.project_board.open = false;
+            })
+            .child(
+                row()
+                    .grow(1.0)
+                    .min_w(0.0)
+                    .center_y()
+                    .gap(6.0)
+                    .child(mascot)
+                    .child(
+                        text(sub.name.clone())
+                            .font(typo::small())
+                            .color(t.content_secondary)
+                            .truncate(),
+                    ),
+            )
+            .child(badge(t, status_lbl, dot_col));
+        let card_el = if sub.active {
+            neu_raised(tab_body, t, 8.0)
+        } else {
+            neu_outset(tab_body, t, 8.0)
+        };
+        out.push(el().w_full().pl(10.0).child(card_el));
     }
+
+    out
 }
 
 #[cfg(test)]
