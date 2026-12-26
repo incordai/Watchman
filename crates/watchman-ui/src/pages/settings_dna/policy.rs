@@ -1,0 +1,382 @@
+//! Settings › DNA › Company (Coming soon) & Policy (`DnaPrivacyPanel.tsx` 1:1 port).
+//! Manages `dna_access_grants` (Data Protection Protocol) and live `dna_audit_log` in `dna.redb`.
+
+#![forbid(unsafe_code)]
+
+use rune::{El, TextEdit, col, el, row, text};
+use rune_kit::Kit;
+use watchman_engine::{GRANTABLE_DNA_TABLES, QUICK_DNA_GRANTEES};
+use watchman_icons as ic;
+use watchman_kit::{
+    ButtonKind, ButtonSize, badge, button, checkbox_row, chip_button, form_surface, glass_card,
+    glass_divider, glass_icon, glass_input, icon_button, segment_button, segmented_tray,
+};
+use watchman_theme::{WatchmanTheme, typo};
+
+use crate::state::WatchmanState;
+
+pub fn company_view(t: &WatchmanTheme) -> El {
+    form_surface(
+        t,
+        Some("Company DNA"),
+        col()
+            .key("dna-panel-company")
+            .w_full()
+            .gap(10.0)
+            .child(
+                row()
+                    .center_y()
+                    .gap(8.0)
+                    .child(glass_icon(t, &ic::BUILDING, 16.0, t.accent))
+                    .child(
+                        text("Shared Organization & Department DNA")
+                            .font(typo::body_medium())
+                            .color(t.content),
+                    )
+                    .child(badge(t, "Coming soon", t.accent)),
+            )
+            .child(
+                text("Shared organization DNA for companies and departments — brand voice, compliance rules, team playbooks, and per-department memory boundaries stored in Inmem's redb graph — is coming soon.")
+                    .font(typo::small())
+                    .color(t.content_muted)
+                    .wrap(),
+            ),
+    )
+}
+
+pub fn policy_view(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit) -> El {
+    // 1. Add / Update Agent Grant form
+    let mut presets = row().w_full().min_w(0.0).flex_wrap().center_y().gap(6.0);
+    for preset in QUICK_DNA_GRANTEES {
+        let p_str = preset.to_string();
+        presets = presets.child(button(
+            t,
+            format!("dna-grant-preset-{preset}"),
+            *preset,
+            ButtonKind::Ghost,
+            ButtonSize::Xs,
+            None,
+            None,
+            None,
+            move |st: &mut WatchmanState| st.dna.grant_grantee = TextEdit::new(&p_str),
+        ));
+    }
+
+    let mut table_chips = row().w_full().min_w(0.0).flex_wrap().gap(6.0);
+    for (tid, tlbl) in GRANTABLE_DNA_TABLES {
+        let checked = s.dna.grant_allowed_tables.iter().any(|x| x == tid);
+        let id_s = *tid;
+        table_chips = table_chips.child(chip_button(
+            t,
+            format!("dna-gtable-{tid}"),
+            if checked { format!("✓ {tlbl}") } else { (*tlbl).into() },
+            None,
+            checked,
+            format!("Allow agent read access to {tlbl}"),
+            move |st: &mut WatchmanState| st.toggle_grant_table(id_s),
+        ));
+    }
+
+    let grant_form = col()
+        .w_full()
+        .gap(10.0)
+        .child(presets)
+        .child(
+            row()
+                .w_full()
+                .center_y()
+                .gap(10.0)
+                .child(el().grow(1.0).min_w(0.0).child(glass_input(
+                    t,
+                    kit,
+                    "dna-grant-grantee-in",
+                    &s.dna.grant_grantee,
+                    "Grantee agent id (e.g. personal_assistant.reply_writer)",
+                    Some(&ic::SHIELD),
+                    |st: &mut WatchmanState| &mut st.dna.grant_grantee,
+                )))
+                .child(el().w(110.0).child(glass_input(
+                    t,
+                    kit,
+                    "dna-grant-maxrows-in",
+                    &s.dna.grant_max_rows,
+                    "Max rows (8)",
+                    None,
+                    |st: &mut WatchmanState| &mut st.dna.grant_max_rows,
+                ))),
+        )
+        .child(
+            col()
+                .w_full()
+                .gap(5.0)
+                .child(
+                    text("Allowed DNA Tables & Scopes")
+                        .font(typo::small())
+                        .color(t.content_muted),
+                )
+                .child(table_chips),
+        )
+        .child(glass_input(
+            t,
+            kit,
+            "dna-grant-denied-in",
+            &s.dna.grant_denied_fields,
+            "Denied fields (comma-separated, stripped before leaving Inmem)",
+            Some(&ic::LOCK),
+            |st: &mut WatchmanState| &mut st.dna.grant_denied_fields,
+        ))
+        .child(
+            row()
+                .w_full()
+                .center_y()
+                .justify_between()
+                .gap(10.0)
+                .child(checkbox_row(
+                    t,
+                    "dna-grant-approval-cb",
+                    "Require owner approval to expand scope",
+                    s.dna.grant_require_approval,
+                    |st: &mut WatchmanState| {
+                        st.dna.grant_require_approval = !st.dna.grant_require_approval;
+                    },
+                ))
+                .child(button(
+                    t,
+                    "dna-grant-save-btn",
+                    "Save Grant",
+                    ButtonKind::Primary,
+                    ButtonSize::Sm,
+                    Some(&ic::SAVE),
+                    None,
+                    Some("Save Data Protection Protocol grant into dna.redb"),
+                    |st: &mut WatchmanState| st.save_dna_grant_action(),
+                )),
+        );
+
+    // 2. Active Grants list
+    let grants_body = if s.dna.grants.is_empty() {
+        text("No grants configured yet in dna.redb. All agent reads are denied by default until granted.")
+            .font(typo::small())
+            .color(t.content_faint)
+    } else {
+        let mut glist = col().w_full();
+        for (idx, g) in s.dna.grants.iter().enumerate() {
+            if idx > 0 {
+                glist = glist.child(glass_divider(t));
+            }
+            let g_edit = g.clone();
+            let g_rev = g.grantee.clone();
+            glist = glist.child(
+                row()
+                    .key(format!("dna-grant-row-{}", g.grantee))
+                    .w_full()
+                    .px(12.0)
+                    .py(8.0)
+                    .center_y()
+                    .justify_between()
+                    .gap(10.0)
+                    .child(
+                        col()
+                            .grow(1.0)
+                            .min_w(0.0)
+                            .gap(3.0)
+                            .child(
+                                row()
+                                    .center_y()
+                                    .gap(6.0)
+                                    .child(
+                                        text(g.grantee.clone())
+                                            .font(typo::mono())
+                                            .color(t.content),
+                                    )
+                                    .child(badge(
+                                        t,
+                                        format!("max {} rows", g.max_rows_per_query),
+                                        t.content_muted,
+                                    )),
+                            )
+                            .child(
+                                text(format!("Tables: {}", g.allowed_tables.join(", ")))
+                                    .font(typo::small())
+                                    .color(t.sage)
+                                    .wrap(),
+                            )
+                            .children((!g.denied_fields.is_empty()).then(|| {
+                                text(format!("Redacted: {}", g.denied_fields.join(", ")))
+                                    .font(typo::badge())
+                                    .color(t.content_faint)
+                                    .wrap()
+                            })),
+                    )
+                    .child(
+                        row()
+                            .center_y()
+                            .gap(4.0)
+                            .child(button(
+                                t,
+                                format!("dna-grant-edit-{}", g.grantee),
+                                "Edit",
+                                ButtonKind::Secondary,
+                                ButtonSize::Xs,
+                                None,
+                                None,
+                                None,
+                                move |st: &mut WatchmanState| {
+                                    st.dna.grant_grantee = TextEdit::new(&g_edit.grantee);
+                                    st.dna.grant_allowed_tables = g_edit.allowed_tables.clone();
+                                    st.dna.grant_denied_fields =
+                                        TextEdit::new(g_edit.denied_fields.join(", "));
+                                    st.dna.grant_max_rows =
+                                        TextEdit::new(g_edit.max_rows_per_query.to_string());
+                                    st.dna.grant_require_approval =
+                                        g_edit.require_owner_approval_to_expand;
+                                },
+                            ))
+                            .child(icon_button(
+                                t,
+                                format!("dna-grant-rev-{}", g.grantee),
+                                &ic::TRASH2,
+                                "Revoke grant",
+                                24.0,
+                                false,
+                                false,
+                                move |st: &mut WatchmanState| {
+                                    st.revoke_dna_grant_action(g_rev.clone());
+                                },
+                            )),
+                    ),
+            );
+        }
+        glass_card(t, glist)
+    };
+
+    // 3. Live DNA Access Audit Log
+    let audit_header = row()
+        .w_full()
+        .center_y()
+        .justify_between()
+        .child(
+            text("Every allowed or denied agent read from dna.redb is logged below.")
+                .font(typo::small())
+                .color(t.content_muted),
+        )
+        .child(segmented_tray(
+            t,
+            vec![
+                segment_button(
+                    t,
+                    "dna-audit-all",
+                    "All",
+                    s.dna.audit_filter == "all",
+                    |st: &mut WatchmanState, _| st.dna.audit_filter = "all".into(),
+                ),
+                segment_button(
+                    t,
+                    "dna-audit-allowed",
+                    "Allowed",
+                    s.dna.audit_filter == "allowed",
+                    |st: &mut WatchmanState, _| st.dna.audit_filter = "allowed".into(),
+                ),
+                segment_button(
+                    t,
+                    "dna-audit-denied",
+                    "Denied",
+                    s.dna.audit_filter == "denied",
+                    |st: &mut WatchmanState, _| st.dna.audit_filter = "denied".into(),
+                ),
+            ],
+        ));
+
+    let visible_audit: Vec<_> = s
+        .dna
+        .audit
+        .iter()
+        .filter(|e| match s.dna.audit_filter.as_str() {
+            "allowed" => e.denied_reason.is_none(),
+            "denied" => e.denied_reason.is_some(),
+            _ => true,
+        })
+        .collect();
+
+    let audit_list = if visible_audit.is_empty() {
+        text("No audit events recorded yet.")
+            .font(typo::small())
+            .color(t.content_faint)
+    } else {
+        let mut alist = col().w_full();
+        for (idx, ev) in visible_audit.iter().take(40).enumerate() {
+            if idx > 0 {
+                alist = alist.child(glass_divider(t));
+            }
+            let denied = ev.denied_reason.is_some();
+            alist = alist.child(
+                row()
+                    .key(format!("dna-audit-{}", ev.id))
+                    .w_full()
+                    .px(12.0)
+                    .py(7.0)
+                    .center_y()
+                    .justify_between()
+                    .gap(10.0)
+                    .child(
+                        col()
+                            .grow(1.0)
+                            .min_w(0.0)
+                            .gap(2.0)
+                            .child(
+                                row()
+                                    .center_y()
+                                    .gap(6.0)
+                                    .child(badge(
+                                        t,
+                                        if denied {
+                                            "Denied".into()
+                                        } else {
+                                            format!("Allowed ({})", ev.row_ids_returned.len())
+                                        },
+                                        if denied { t.danger } else { t.sage },
+                                    ))
+                                    .child(text(ev.grantee.clone()).font(typo::mono()).color(t.content))
+                                    .child(
+                                        text(ev.tables_touched.join(", "))
+                                            .font(typo::badge())
+                                            .color(t.content_muted),
+                                    ),
+                            )
+                            .child(
+                                text(ev.denied_reason.clone().unwrap_or_else(|| ev.query.clone()))
+                                    .font(typo::small())
+                                    .color(if denied {
+                                        t.danger
+                                    } else {
+                                        t.content_secondary
+                                    })
+                                    .wrap(),
+                            ),
+                    )
+                    .child(text(ev.ts.clone()).font(typo::badge()).color(t.content_faint)),
+            );
+        }
+        glass_card(t, alist)
+    };
+
+    col()
+        .key("dna-panel-policy")
+        .w_full()
+        .gap(16.0)
+        .child(form_surface(
+            t,
+            Some("Add or Update Agent DNA Access Grant"),
+            grant_form,
+        ))
+        .child(form_surface(
+            t,
+            Some(&format!("Active Grants ({})", s.dna.grants.len())),
+            grants_body,
+        ))
+        .child(form_surface(
+            t,
+            Some("DNA Access Audit Log"),
+            col().w_full().gap(10.0).child(audit_header).child(audit_list),
+        ))
+}

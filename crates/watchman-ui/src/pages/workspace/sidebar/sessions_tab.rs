@@ -1,0 +1,1158 @@
+//! Workspace Sidebar — `Sessions` tab:
+//! - Live search & `ListFilter` popover toolbar (`SidebarSessionsTab.tsx`)
+//! - Collapsible `WORKTREES` section (`WorktreesSection.tsx`): main checkout + linked worktrees,
+//!   live `+add -del` stats, switch focus, Merge, Discard, and `+ New worktree`
+//! - Collapsible `Pinned` section + full `Sessions` list with pin, inline rename, and archive.
+
+#![forbid(unsafe_code)]
+
+use rune::{Color, El, Key, ScrollSpec, col, el, row, text};
+use rune_kit::{Kit, Placement};
+use watchman_engine::WorktreeInfo;
+use watchman_icons as ic;
+use watchman_kit::{
+    badge, diff_stat, glass_divider, glass_icon, glass_input, glass_popover, icon_button,
+    menu_header, menu_item, neu_outset, neu_raised, status_dot,
+};
+use watchman_theme::{WatchmanTheme, dim, typo};
+
+use super::short_path_tail;
+use crate::shell::project_menu::{project_mark, project_mark_active};
+use crate::state::{SessionFilter, SessionRecord, WatchmanState};
+
+pub(super) fn view(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit, overlays: &mut Vec<El>) -> El {
+    let toolbar = toolbar_view(s, t, kit, overlays);
+    let mut list = col().w_full().padding(10.0).gap(10.0);
+
+    // 1. Filtered Sessions (Pinned + Regular) — strictly scoped to the selected project!
+    let query = s.ws.session_search.text.trim().to_ascii_lowercase();
+    let active_branch = s.active_workspace_branch();
+    let current_proj_path = s
+        .current_project()
+        .map(|p| p.path.trim().to_string())
+        .filter(|p| !p.is_empty());
+    let active_is_blank_new_proj = s.is_in_blank_new_project();
+
+    // Only trust `s.ws.worktrees` when they actually belong to the currently selected project
+    // (never show another project's stale worktrees during/after a project switch or in New project!).
+    let worktrees_match_project = if active_is_blank_new_proj {
+        false
+    } else {
+        match current_proj_path.as_deref() {
+            None => true,
+            Some(proj_path) => {
+                (!s.ws.loaded_cwd.trim().is_empty()
+                    && watchman_engine::same_project_ref(&s.ws.loaded_cwd, proj_path))
+                    || s.ws
+                        .worktrees
+                        .iter()
+                        .any(|w| w.is_main && watchman_engine::same_project_ref(&w.path, proj_path))
+            }
+        }
+    };
+
+    let mut pinned: Vec<(usize, &SessionRecord)> = Vec::new();
+    let mut regular: Vec<(usize, &SessionRecord)> = Vec::new();
+    let mut project_has_active_agent = false;
+
+    for (idx, sess) in s.sessions.iter().enumerate() {
+        // Strict per-project isolation (1:1 original Watchman `SidebarSessionsTab.tsx`):
+        // - In a blank `"New project"` workspace, show ONLY blank new-project sessions.
+        // - In a saved project, show ONLY that project's sessions (including its linked
+        //   worktrees), never blank new-project sessions or another project's sessions.
+        let is_blank_sess = sess.is_new_project && sess.project_path.trim().is_empty();
+        if active_is_blank_new_proj {
+            if !is_blank_sess {
+                continue;
+            }
+        } else if let Some(ref proj_path) = current_proj_path {
+            if is_blank_sess || sess.project_path.trim().is_empty() {
+                continue;
+            }
+            let matches_main = watchman_engine::same_project_ref(&sess.project_path, proj_path);
+            let matches_wt = worktrees_match_project
+                && s.ws
+                    .worktrees
+                    .iter()
+                    .any(|w| watchman_engine::same_project_ref(&sess.project_path, &w.path));
+            if !matches_main && !matches_wt {
+                continue;
+            }
+        }
+        if sess.busy || !sess.subagents.is_empty() {
+            project_has_active_agent = true;
+        }
+        let is_archived = s.ws.archived_session_ids.contains(&sess.id);
+        if is_archived && !s.wp_pages.show_archived_in_sidebar {
+            continue;
+        }
+        let is_pinned = s.ws.pinned_session_ids.contains(&sess.id);
+        match s.ws.session_filter {
+            SessionFilter::All => {}
+            SessionFilter::Pinned => {
+                if !is_pinned {
+                    continue;
+                }
+            }
+            SessionFilter::Active => {
+                if !sess.busy {
+                    continue;
+                }
+            }
+            SessionFilter::CurrentWorktree => {
+                if !active_branch.is_empty()
+                    && !sess.branch.is_empty()
+                    && !sess.branch.eq_ignore_ascii_case(&active_branch)
+                {
+                    continue;
+                }
+            }
+        }
+        if !query.is_empty() {
+            let matches_title = sess.title.to_ascii_lowercase().contains(&query);
+            let matches_branch = sess.branch.to_ascii_lowercase().contains(&query);
+            if !matches_title && !matches_branch {
+                continue;
+            }
+        }
+        if is_pinned {
+            pinned.push((idx, sess));
+        } else {
+            regular.push((idx, sess));
+        }
+    }
+
+    // 2. Centralized Project Board card (for saved projects — mirrors Company Boardroom!)
+    if !active_is_blank_new_proj
+        && let Some(ref proj_path) = current_proj_path
+    {
+        let board_cnt =
+            crate::pages::workspace::project_board::project_board_item_count(s, proj_path);
+        let board_active = s.project_board.open;
+        let board_card_inner = row()
+            .key("ws-project-board-card")
+            .role("button")
+            .label("Project Board")
+            .help("Open centralized per-project board for Proxy, Auditor, Insi & Subagents")
+            .w_full()
+            .min_w(0.0)
+            .px(10.0)
+            .py(8.0)
+            .center_y()
+            .justify_between()
+            .gap(8.0)
+            .radius(dim::RADIUS_CHIP)
+            .clip_rounded(dim::RADIUS_CHIP)
+            .fill(if board_active {
+                t.selection
+            } else {
+                t.content.alpha(0.03)
+            })
+            .hover(t.selection_subtle)
+            .on_press(|st: &mut WatchmanState| st.open_project_board())
+            .child(
+                row()
+                    .grow(1.0)
+                    .min_w(0.0)
+                    .center_y()
+                    .gap(8.0)
+                    .child(glass_icon(t, &ic::MESSAGE_SQUARE, 14.0, t.accent))
+                    .child(
+                        col()
+                            .grow(1.0)
+                            .min_w(0.0)
+                            .gap(1.0)
+                            .child(
+                                text("Project Board")
+                                    .font(typo::label())
+                                    .color(t.content)
+                                    .truncate(),
+                            )
+                            .child(
+                                text("Proxy · Auditor · Insi · Subagents")
+                                    .font(typo::badge())
+                                    .color(t.content_faint)
+                                    .truncate(),
+                            ),
+                    ),
+            )
+            .children((board_cnt > 0).then(|| badge(t, board_cnt.to_string(), t.accent)));
+        list = list.child(neu_outset(board_card_inner, t, 8.0));
+        list = list.child(glass_divider(t).key("ws-board-div"));
+    }
+
+    // 3. Worktrees Section (matches `WorktreesSection.tsx`: shown ONLY for the selected project
+    //    when >=2 worktrees exist or an agent is working IN THIS PROJECT).
+    let visible_wt_count = if worktrees_match_project {
+        s.ws.worktrees.iter().filter(|w| !w.is_missing).count()
+    } else {
+        0
+    };
+    if worktrees_match_project && (visible_wt_count >= 2 || (visible_wt_count >= 1 && project_has_active_agent)) {
+        list = list.child(worktrees_section(s, t));
+        list = list.child(glass_divider(t).key("ws-wt-div"));
+    }
+
+    if !pinned.is_empty() {
+        let chevron = if s.ws.pinned_open {
+            &ic::CHEVRON_DOWN
+        } else {
+            &ic::CHEVRON_RIGHT
+        };
+        let mut pin_sec = col().key("ws-pinned-sec").w_full().gap(8.0).child(
+            row()
+                .key("ws-pinned-toggle")
+                .role("button")
+                .w_full()
+                .h(22.0)
+                .px(4.0)
+                .gap(4.0)
+                .center_y()
+                .radius(dim::RADIUS_CHIP)
+                .hover(t.selection_subtle)
+                .on_press(|s: &mut WatchmanState| s.ws.pinned_open = !s.ws.pinned_open)
+                .child(glass_icon(t, chevron, 11.5, t.content_faint))
+                .child(
+                    text("PINNED")
+                        .font(typo::section_title())
+                        .color(t.content_faint),
+                )
+                .child(badge(t, pinned.len().to_string(), t.accent)),
+        );
+        if s.ws.pinned_open {
+            for (idx, sess) in &pinned {
+                pin_sec = pin_sec.child(session_card(s, t, kit, *idx, sess, true));
+            }
+        }
+        list = list.child(pin_sec);
+    }
+
+    let mut sess_sec = col().key("ws-sessions-sec").w_full().gap(8.0).child(
+        row()
+            .w_full()
+            .h(22.0)
+            .px(4.0)
+            .center_y()
+            .justify_between()
+            .child(
+                row()
+                    .center_y()
+                    .gap(5.0)
+                    .child(
+                        text("SESSIONS")
+                            .font(typo::section_title())
+                            .color(t.content_faint),
+                    )
+                    .children((!regular.is_empty()).then(|| {
+                        text(regular.len().to_string())
+                            .font(typo::small())
+                            .color(t.content_faint)
+                    })),
+            )
+            .children((s.ws.session_filter != SessionFilter::All).then(|| {
+                badge(t, s.ws.session_filter.label(), t.accent)
+            })),
+    );
+
+    if pinned.is_empty() && regular.is_empty() {
+        sess_sec = sess_sec.child(
+            col()
+                .w_full()
+                .padding(12.0)
+                .gap(5.0)
+                .child(
+                    text(if !query.is_empty() || s.ws.session_filter != SessionFilter::All {
+                        "No matching sessions"
+                    } else {
+                        "No sessions yet"
+                    })
+                    .font(typo::label())
+                    .color(t.content_muted),
+                )
+                .child(
+                    text(if !query.is_empty() {
+                        "Try a different search query or reset the filter."
+                    } else if s.engine.inmem.online {
+                        "Start a prompt in the composer or click + above."
+                    } else {
+                        "Start inmem to load saved project sessions."
+                    })
+                    .font(typo::small())
+                    .color(t.content_faint)
+                    .wrap(),
+                ),
+        );
+    } else {
+        for (idx, sess) in &regular {
+            sess_sec = sess_sec.child(session_card(s, t, kit, *idx, sess, false));
+        }
+    }
+
+    list = list.child(sess_sec);
+
+    col()
+        .key("ws-tab-sessions")
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .child(toolbar)
+        .child(glass_divider(t))
+        .child(list.grow(1.0).min_h(0.0).scroll(ScrollSpec::default()))
+}
+
+fn toolbar_view(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit, overlays: &mut Vec<El>) -> El {
+    let filter_active = s.ws.session_filter != SessionFilter::All;
+    let trigger = icon_button(
+        t,
+        "ws-session-filter-btn",
+        &ic::LIST_FILTER,
+        "Filter sessions",
+        26.0,
+        s.ws.session_filter_open || filter_active,
+        filter_active,
+        |s: &mut WatchmanState| s.ws.session_filter_open = !s.ws.session_filter_open,
+    );
+
+    let mut menu = col().padding(6.0).gap(2.0);
+    menu = menu.child(menu_header(t, "FILTER SESSIONS"));
+    for f in SessionFilter::ALL {
+        menu = menu.child(menu_item(
+            t,
+            format!("ws-filter-{f:?}"),
+            f.label(),
+            None,
+            None,
+            s.ws.session_filter == f,
+            s.ws.session_filter == f,
+            None,
+            move |s: &mut WatchmanState| {
+                s.ws.session_filter = f;
+                s.ws.session_filter_open = false;
+            },
+        ));
+    }
+
+    let filter_pop = glass_popover(
+        "ws-session-filter-pop",
+        t,
+        kit,
+        overlays,
+        s.ws.session_filter_open,
+        Placement::BottomEnd,
+        196.0,
+        trigger,
+        menu,
+        |s: &mut WatchmanState| s.ws.session_filter_open = false,
+    );
+
+    row()
+        .w_full()
+        .px(8.0)
+        .py(6.0)
+        .gap(5.0)
+        .center_y()
+        .child(el().grow(1.0).min_w(0.0).child(glass_input(
+            t,
+            kit,
+            "ws-session-search",
+            &s.ws.session_search,
+            "Search sessions…",
+            Some(&ic::SEARCH),
+            |s: &mut WatchmanState| &mut s.ws.session_search,
+        )))
+        .child(filter_pop)
+}
+
+fn worktrees_section(s: &WatchmanState, t: &WatchmanTheme) -> El {
+    let visible: Vec<&WorktreeInfo> = s.ws.worktrees.iter().filter(|w| !w.is_missing).collect();
+    let count = visible.len();
+    let chevron = if s.ws.worktrees_section_open {
+        &ic::CHEVRON_DOWN
+    } else {
+        &ic::CHEVRON_RIGHT
+    };
+
+    let header = row()
+        .w_full()
+        .h(24.0)
+        .px(4.0)
+        .center_y()
+        .justify_between()
+        .gap(4.0)
+        .child(
+            row()
+                .key("ws-worktrees-toggle")
+                .role("button")
+                .grow(1.0)
+                .min_w(0.0)
+                .h_full()
+                .gap(4.0)
+                .center_y()
+                .radius(dim::RADIUS_CHIP)
+                .hover(t.selection_subtle)
+                .on_press(|s: &mut WatchmanState| {
+                    s.ws.worktrees_section_open = !s.ws.worktrees_section_open;
+                })
+                .child(glass_icon(t, chevron, 11.5, t.content_faint))
+                .child(
+                    text("WORKTREES")
+                        .font(typo::section_title())
+                        .color(t.content_faint),
+                )
+                .children((count > 0).then(|| badge(t, count.to_string(), t.content_muted))),
+        )
+        .child(icon_button(
+            t,
+            "ws-add-worktree-btn",
+            &ic::PLUS,
+            "New Git worktree",
+            20.0,
+            false,
+            false,
+            |s: &mut WatchmanState| s.open_create_worktree_modal(),
+        ));
+
+    let mut sec = col().key("ws-worktrees-sec").w_full().gap(4.0).child(header);
+
+    if s.ws.worktrees_section_open {
+        if visible.is_empty() {
+            sec = sec.child(
+                col()
+                    .w_full()
+                    .min_w(0.0)
+                    .px(8.0)
+                    .py(6.0)
+                    .child(
+                        text("Main checkout only — click + to branch a worktree.")
+                            .font(typo::small())
+                            .color(t.content_faint)
+                            .wrap(),
+                    ),
+            );
+        } else {
+            for (idx, wt) in visible.iter().enumerate() {
+                sec = sec.child(worktree_card(s, t, idx, wt));
+            }
+        }
+    }
+
+    sec
+}
+
+fn worktree_card(s: &WatchmanState, t: &WatchmanTheme, idx: usize, wt: &WorktreeInfo) -> El {
+    let focused = if wt.is_main {
+        s.ws.focused_worktree.is_none()
+    } else {
+        s.ws.focused_worktree
+            .as_deref()
+            .is_some_and(|p| p.eq_ignore_ascii_case(&wt.path))
+    };
+    let wt_path = wt.path.clone();
+    let is_main = wt.is_main;
+    let branch_label = if wt.branch.is_empty() {
+        "HEAD".to_string()
+    } else {
+        wt.branch.clone()
+    };
+    let proj_path = s
+        .current_project()
+        .map(|p| p.path.clone())
+        .unwrap_or_else(|| wt.path.clone());
+    let folder_name = wt
+        .path
+        .rsplit(['/', '\\'])
+        .find(|seg| !seg.is_empty())
+        .unwrap_or(&branch_label)
+        .to_string();
+
+    // Matching live agents working in this worktree (`WorktreesSection.tsx` `AgentRow`!)
+    let wt_agents: Vec<(usize, &SessionRecord)> = s
+        .sessions
+        .iter()
+        .enumerate()
+        .filter(|(_, ss)| {
+            (ss.busy || !ss.subagents.is_empty())
+                && ((wt.is_main && (ss.branch.is_empty() || ss.branch.eq_ignore_ascii_case(&wt.branch)))
+                    || (!wt.is_main && !wt.branch.is_empty() && ss.branch.eq_ignore_ascii_case(&wt.branch)))
+        })
+        .collect();
+
+    // Row 1: project mascot/logo + folder name + diff stat (or `changed`)
+    let mut top = row()
+        .w_full()
+        .center_y()
+        .gap(6.0)
+        .child(project_mark(s, t, &proj_path, 14.0))
+        .child(
+            el().grow(1.0).min_w(0.0).child(
+                text(folder_name)
+                    .font(typo::label())
+                    .color(if focused { t.content } else { t.content_secondary })
+                    .truncate(),
+            ),
+        );
+
+    if wt.additions > 0 || wt.deletions > 0 {
+        top = top.child(diff_stat(t, wt.additions, wt.deletions));
+    } else if wt.dirty {
+        top = top.child(text("changed").font(typo::small()).color(t.content_faint));
+    }
+
+    // Row 2: branch + `· main checkout` (and merge/discard for non-main worktrees)
+    let branch_sub = if wt.is_main {
+        format!("{branch_label} · main checkout")
+    } else {
+        branch_label.clone()
+    };
+    let mut bottom = row()
+        .w_full()
+        .pl(20.0)
+        .center_y()
+        .justify_between()
+        .gap(4.0)
+        .child(
+            el().grow(1.0).min_w(0.0).child(
+                text(branch_sub)
+                    .font(typo::small())
+                    .color(t.content_faint)
+                    .truncate()
+                    .help(short_path_tail(&wt.path)),
+            ),
+        );
+
+    if !wt.is_main {
+        let merge_path = wt.path.clone();
+        let merge_branch = branch_label.clone();
+        let disc_path = wt.path.clone();
+        let disc_branch = branch_label.clone();
+        bottom = bottom.child(
+            row()
+                .center_y()
+                .gap(2.0)
+                .child(icon_button(
+                    t,
+                    format!("wt-merge-{idx}"),
+                    &ic::GIT_MERGE,
+                    "Merge worktree into main checkout",
+                    20.0,
+                    false,
+                    false,
+                    move |s: &mut WatchmanState| {
+                        s.ws.confirm_merge_wt = Some((merge_path.clone(), merge_branch.clone()));
+                    },
+                ))
+                .child(icon_button(
+                    t,
+                    format!("wt-discard-{idx}"),
+                    &ic::TRASH2,
+                    "Remove worktree",
+                    20.0,
+                    false,
+                    false,
+                    move |s: &mut WatchmanState| {
+                        s.ws.confirm_discard_wt = Some((disc_path.clone(), disc_branch.clone()));
+                    },
+                )),
+        );
+    }
+
+    let mut card = col()
+        .key(format!("ws-wt-card-{idx}"))
+        .role("button")
+        .label(format!("Switch to worktree {branch_label}"))
+        .w_full()
+        .px(8.0)
+        .py(6.0)
+        .gap(3.0)
+        .radius(dim::RADIUS_CHIP)
+        .clip_rounded(dim::RADIUS_CHIP)
+        .fill(if focused {
+            t.selection
+        } else {
+            Color::TRANSPARENT
+        })
+        .hover(t.selection_subtle)
+        .on_press(move |s: &mut WatchmanState| {
+            s.focus_worktree(if is_main { None } else { Some(wt_path.clone()) });
+        })
+        .child(top)
+        .child(bottom);
+
+    if !wt_agents.is_empty() {
+        let mut agents_col = col().w_full().pl(16.0).pt(3.0).gap(2.0).child(
+            text(format!(
+                "{} {}",
+                wt_agents.len(),
+                if wt_agents.len() == 1 { "agent" } else { "agents" }
+            ))
+            .font(typo::badge())
+            .color(t.content_faint),
+        );
+        for (a_idx, agent) in wt_agents {
+            let doing = if !agent.active_activity.is_empty() {
+                agent.active_activity.as_str()
+            } else {
+                agent.title.as_str()
+            };
+            agents_col = agents_col.child(
+                row()
+                    .key(format!("wt-agent-{idx}-{a_idx}"))
+                    .role("button")
+                    .w_full()
+                    .px(4.0)
+                    .py(2.0)
+                    .gap(5.0)
+                    .center_y()
+                    .radius(4.0)
+                    .hover(t.selection_subtle)
+                    .on_press(move |s: &mut WatchmanState| {
+                        s.active_session = a_idx;
+                        if let Some(ss) = s.sessions.get_mut(a_idx) {
+                            ss.status_done = false;
+                        }
+                        s.ws.active_viewer = None;
+                    })
+                    .child(project_mark_active(s, t, &proj_path, 12.0, agent.busy))
+                    .child(
+                        text(doing.to_string())
+                            .font(typo::small())
+                            .color(if agent.busy { t.accent } else { t.content_secondary })
+                            .truncate()
+                            .grow(1.0)
+                            .min_w(0.0),
+                    ),
+            );
+            for sub in &agent.subagents {
+                let (_, sub_rest, _) = ic::resolve_project_mascot_pair(&sub.name, None);
+                let sub_icon = if sub.active {
+                    crate::shell::project_menu::animated_mascot_icon(
+                        s,
+                        &sub.name,
+                        None,
+                        if sub.failed { t.danger } else { t.accent },
+                        11.5,
+                        true,
+                    )
+                } else {
+                    rune::icon(sub_rest, 11.5).color(if sub.failed {
+                        t.danger
+                    } else {
+                        t.content_faint
+                    })
+                };
+                agents_col = agents_col.child(
+                    row()
+                        .key(format!("wt-sub-{idx}-{a_idx}-{}", sub.id))
+                        .w_full()
+                        .pl(16.0)
+                        .py(1.0)
+                        .gap(5.0)
+                        .center_y()
+                        .child(sub_icon)
+                        .child(
+                            text(sub.name.clone())
+                                .font(typo::badge())
+                                .color(if sub.failed {
+                                    t.danger
+                                } else {
+                                    t.content_muted
+                                })
+                                .truncate(),
+                        ),
+                );
+            }
+        }
+        card = card.child(agents_col);
+    }
+
+    if focused {
+        neu_raised(card, t, 10.0)
+    } else {
+        neu_outset(card, t, 10.0)
+    }
+}
+
+fn session_card(
+    s: &WatchmanState,
+    t: &WatchmanTheme,
+    kit: &Kit,
+    idx: usize,
+    sess: &SessionRecord,
+    is_pinned: bool,
+) -> El {
+    let active = idx == s.active_session && s.ws.active_viewer.is_none();
+    let renaming = s.ws.renaming_session_id.as_deref() == Some(sess.id.as_str());
+    let sess_id_pin = sess.id.clone();
+    let sess_id_ren = sess.id.clone();
+    let sess_title_ren = sess.title.clone();
+    let sess_id_arch = sess.id.clone();
+    let sess_id_rm = sess.id.clone();
+    let is_archived = s.ws.archived_session_ids.contains(&sess.id);
+
+    let eff_agent = if !sess.agent.is_empty() {
+        sess.agent.as_str()
+    } else {
+        s.selected_agent.as_str()
+    };
+    let eff_model_label = if !sess.model.is_empty() {
+        sess.model.clone()
+    } else if !eff_agent.is_empty() {
+        watchman_engine::harness_title(eff_agent).to_string()
+    } else {
+        "Session".into()
+    };
+    let proj_path = if !sess.project_path.is_empty() {
+        sess.project_path.clone()
+    } else {
+        s.active_workspace_cwd()
+    };
+
+    // Row 1 (`SidebarSessionCard.tsx` `CardHeading`): AI icon + model name (left) · status/age (right)
+    let heading_meta = row()
+        .w_full()
+        .center_y()
+        .justify_between()
+        .gap(6.0)
+        .child(
+            row()
+                .grow(1.0)
+                .min_w(0.0)
+                .center_y()
+                .gap(5.0)
+                .child(glass_icon(
+                    t,
+                    if eff_agent.is_empty() {
+                        &ic::INCORD_MARK
+                    } else {
+                        ic::resolve_provider(eff_agent)
+                    },
+                    12.5,
+                    t.content_muted,
+                ))
+                .child(
+                    text(eff_model_label)
+                        .font(typo::badge())
+                        .color(t.content_faint)
+                        .truncate(),
+                ),
+        )
+        .child(if sess.busy {
+            row()
+                .center_y()
+                .gap(4.0)
+                .child(status_dot(t.accent, 5.5, Some("Working")))
+                .child(text("Working…").font(typo::badge()).color(t.accent))
+        } else if sess.status_done {
+            row()
+                .center_y()
+                .gap(3.0)
+                .child(glass_icon(t, &ic::CHECK, 10.5, t.sage))
+                .child(text("Done").font(typo::badge()).color(t.sage))
+        } else {
+            row().child(
+                text(sess.updated.clone())
+                    .font(typo::badge())
+                    .color(t.content_faint),
+            )
+        });
+
+    // Row 2: optional pin + project mascot/logo + session title
+    let title_row = if renaming {
+        row()
+            .w_full()
+            .center_y()
+            .gap(4.0)
+            .child(el().grow(1.0).min_w(0.0).child(
+                glass_input(
+                    t,
+                    kit,
+                    format!("sess-rename-in-{idx}"),
+                    &s.ws.rename_session_input,
+                    "Session title",
+                    None,
+                    |s: &mut WatchmanState| &mut s.ws.rename_session_input,
+                )
+                .on_key(|s: &mut WatchmanState, ev, _| {
+                    if ev.key == Key::Enter {
+                        s.commit_rename_session();
+                        true
+                    } else if ev.key == Key::Escape {
+                        s.ws.renaming_session_id = None;
+                        true
+                    } else {
+                        false
+                    }
+                }),
+            ))
+            .child(icon_button(
+                t,
+                format!("sess-rename-ok-{idx}"),
+                &ic::CHECK,
+                "Save title",
+                20.0,
+                false,
+                true,
+                |s: &mut WatchmanState| s.commit_rename_session(),
+            ))
+    } else {
+        let sess_working = sess.busy
+            || sess.turns.iter().any(|tr| tr.pending || tr.subagents.iter().any(|sub| sub.active))
+            || sess.orch_run.as_ref().is_some_and(|r| r.status == "active");
+        let sess_icon = if sess.is_new_project && sess.project_path.trim().is_empty() {
+            glass_icon(t, &ic::SPARKLES, 13.5, t.accent)
+        } else {
+            project_mark_active(s, t, &proj_path, 13.5, sess_working)
+        };
+        row()
+            .w_full()
+            .center_y()
+            .gap(5.0)
+            .children(is_pinned.then(|| glass_icon(t, &ic::PIN, 11.0, t.content_faint)))
+            .child(sess_icon)
+            .child(
+                el().grow(1.0).min_w(0.0).child(
+                    text(sess.title.clone())
+                        .font(typo::label())
+                        .color(if active { t.content } else { t.content_secondary })
+                        .truncate(),
+                ),
+            )
+    };
+
+    // Row 3 (`SidebarSessionCard.tsx` `CardFooter`): GitBranch icon + branch (left) · actions & subagents (right)
+    let sub_done = sess.subagents.iter().filter(|sb| !sb.active && !sb.failed).count();
+    let sub_tip = if sess.subagents.is_empty() {
+        String::new()
+    } else {
+        let mut lines = vec![format!("Subagents ({}/{})", sub_done, sess.subagents.len())];
+        for sb in &sess.subagents {
+            let st = if sb.failed {
+                "failed"
+            } else if sb.active {
+                "working"
+            } else {
+                "done"
+            };
+            lines.push(format!("• {} — {st}", sb.name));
+        }
+        lines.join("\n")
+    };
+    let meta_row = row()
+        .w_full()
+        .center_y()
+        .justify_between()
+        .gap(6.0)
+        .child(
+            row()
+                .grow(1.0)
+                .min_w(0.0)
+                .center_y()
+                .gap(4.0)
+                .children((!sess.branch.is_empty()).then(|| {
+                    glass_icon(t, &ic::GIT_BRANCH, 10.5, t.content_faint)
+                }))
+                .child(
+                    text(sess.branch.clone())
+                        .font(typo::badge())
+                        .color(t.content_faint)
+                        .truncate(),
+                ),
+        )
+        .child(
+            row()
+                .center_y()
+                .gap(1.0)
+                .children((!sess.subagents.is_empty()).then(|| {
+                    row()
+                        .px(3.0)
+                        .gap(2.0)
+                        .center_y()
+                        .help(sub_tip)
+                        .child(glass_icon(t, &ic::SHARE, 10.5, t.accent))
+                        .child(
+                            text(format!("{}/{}", sub_done, sess.subagents.len()))
+                                .font(typo::badge())
+                                .color(t.accent),
+                        )
+                }))
+                .child(icon_button(
+                    t,
+                    format!("sess-pin-{idx}"),
+                    if is_pinned { &ic::PIN_OFF } else { &ic::PIN },
+                    if is_pinned { "Unpin session" } else { "Pin session" },
+                    18.0,
+                    false,
+                    is_pinned,
+                    move |s: &mut WatchmanState| s.toggle_pin_session(sess_id_pin.clone()),
+                ))
+                .child(icon_button(
+                    t,
+                    format!("sess-ren-{idx}"),
+                    &ic::PENCIL,
+                    "Rename session",
+                    18.0,
+                    false,
+                    false,
+                    move |s: &mut WatchmanState| {
+                        s.start_rename_session(sess_id_ren.clone(), sess_title_ren.clone())
+                    },
+                ))
+                .child(icon_button(
+                    t,
+                    format!("sess-arch-{idx}"),
+                    &ic::ARCHIVE,
+                    if is_archived {
+                        "Unarchive session"
+                    } else {
+                        "Archive session"
+                    },
+                    18.0,
+                    false,
+                    is_archived,
+                    move |s: &mut WatchmanState| {
+                        if is_archived {
+                            s.unarchive_session(sess_id_arch.clone());
+                        } else {
+                            s.archive_session(sess_id_arch.clone());
+                        }
+                    },
+                ))
+                .children((!sess.busy).then(|| {
+                    icon_button(
+                        t,
+                        format!("sess-rm-{idx}"),
+                        &ic::X,
+                        "Remove this chat from Watchman",
+                        18.0,
+                        false,
+                        false,
+                        move |s: &mut WatchmanState| {
+                            s.ws.confirm_remove_session = Some(sess_id_rm.clone());
+                        },
+                    )
+                })),
+        );
+
+    let mut card = col()
+        .key(format!("sess-card-{idx}"))
+        .role("button")
+        .label(sess.title.clone())
+        .w_full()
+        .padding(10.0)
+        .gap(5.0)
+        .hover(t.selection_subtle)
+        .on_press(move |s: &mut WatchmanState| {
+            s.active_session = idx;
+            let picked_id = if let Some(ss) = s.sessions.get_mut(idx) {
+                ss.status_done = false;
+                Some(ss.id.clone())
+            } else {
+                None
+            };
+            if let Some(sid) = picked_id
+                && let Some(tab) = s.active_workspace_tab_mut()
+            {
+                tab.session_id = Some(sid);
+                tab.browser_tab_id = None;
+            }
+            s.ws.active_viewer = None;
+        })
+        .child(heading_meta)
+        .child(title_row)
+        .child(meta_row);
+
+    // M21 (`OrchestrationSidebarAgents.tsx`): live per-worker rows under an active/paused lead
+    // with lane status dot, task title + harness/model, and inline Cancel button (B1).
+    if let Some(ref run) = sess.orch_run
+        && !run.tasks.is_empty()
+    {
+        let mut workers_col = col()
+            .w_full()
+            .pt(4.0)
+            .gap(3.0)
+            .child(el().w_full().h(t.hair).fill(t.stroke));
+        for (ti, tk) in run.tasks.iter().take(6).enumerate() {
+            let is_running = matches!(tk.status.as_str(), "running" | "in_progress" | "queued" | "waiting");
+            let is_failed = matches!(tk.status.as_str(), "failed" | "error");
+            let is_done = matches!(tk.status.as_str(), "done" | "completed" | "merged");
+            let dot_col = if is_failed {
+                t.danger
+            } else if is_done {
+                t.sage
+            } else if is_running {
+                t.accent
+            } else {
+                t.content_faint
+            };
+            let title_lbl = if tk.title.trim().is_empty() {
+                tk.task_id.clone()
+            } else {
+                tk.title.clone()
+            };
+            let sub_lbl = format!(
+                "{} · {}",
+                tk.harness,
+                if tk.status.is_empty() { "pending" } else { tk.status.as_str() }
+            );
+            let tid_cancel = tk.task_id.clone();
+            workers_col = workers_col.child(
+                row()
+                    .key(format!("sess-{idx}-wk-{ti}"))
+                    .w_full()
+                    .min_w(0.0)
+                    .center_y()
+                    .justify_between()
+                    .gap(4.0)
+                    .px(4.0)
+                    .py(2.0)
+                    .radius(4.0)
+                    .fill(t.content.alpha(0.03))
+                    .child(
+                        row()
+                            .grow(1.0)
+                            .min_w(0.0)
+                            .center_y()
+                            .gap(5.0)
+                            .child(el().size(6.0, 6.0).radius(3.0).fill(dot_col).shrink_by(0.0))
+                            .child(
+                                col()
+                                    .grow(1.0)
+                                    .min_w(0.0)
+                                    .gap(1.0)
+                                    .child(
+                                        text(title_lbl)
+                                            .font(typo::badge())
+                                            .color(t.content)
+                                            .truncate(),
+                                    )
+                                    .child(
+                                        text(sub_lbl)
+                                            .font(typo::badge())
+                                            .color(t.content_faint)
+                                            .truncate(),
+                                    ),
+                            ),
+                    )
+                    .children(is_running.then(|| {
+                        icon_button(
+                            t,
+                            format!("sess-{idx}-wk-cancel-{ti}"),
+                            &ic::X,
+                            "Cancel worker task",
+                            16.0,
+                            false,
+                            false,
+                            move |s: &mut WatchmanState| {
+                                s.orch_cancel_task_action(idx, tid_cancel.clone());
+                            },
+                        )
+                    })),
+            );
+        }
+        card = card.child(workers_col);
+    }
+
+    if active {
+        neu_raised(card, t, 10.0)
+    } else {
+        neu_outset(card, t, 10.0)
+    }
+}
+
+#[cfg(test)]
+mod project_scoping_tests {
+    use rune::{Env, Runtime};
+    use watchman_engine::ProjectItem;
+
+    use crate::state::{Page, SessionRecord, WatchmanState, WorkspaceTab};
+
+    fn make_session(id: &str, title: &str, project_path: &str) -> SessionRecord {
+        SessionRecord {
+            id: id.into(),
+            title: title.into(),
+            agent: "claude".into(),
+            model: "sonnet".into(),
+            project_path: project_path.into(),
+            branch: "main".into(),
+            updated: "just now".into(),
+            busy: false,
+            status_done: false,
+            active_activity: String::new(),
+            provider_session_id: None,
+            memory_primed_agent: None,
+            memory_project: None,
+            memory_topics: Vec::new(),
+            capture_seq: 0,
+            context_pct: 0,
+            context_tokens: 0,
+            cache_last_used_ms: 0,
+            cache_spell_acted: false,
+            cache_warm: false,
+            review_open: false,
+            edited_files: Vec::new(),
+            subagents: Vec::new(),
+            turns: Vec::new(),
+            operator_enabled: false,
+            saved_drafts: Vec::new(),
+            pending_plan: None,
+            orch_proposal: None,
+            orch_run: None,
+            turn_gen: 0,
+            is_new_project: false,
+        }
+    }
+
+    #[test]
+    fn sidebar_shows_only_sessions_belonging_to_selected_project() {
+        let mut s = WatchmanState {
+            page: Page::Workspace,
+            workspace_tab: WorkspaceTab::Sessions,
+            active_project: 0,
+            ..WatchmanState::default()
+        };
+        s.engine.projects = vec![
+            ProjectItem {
+                id: "proj-a".into(),
+                name: "Alpha".into(),
+                path: r"D:\Work\Alpha".into(),
+                branch: "main".into(),
+                branches: vec!["main".into()],
+                pinned: false,
+                additions: 0,
+                deletions: 0,
+            },
+            ProjectItem {
+                id: "proj-b".into(),
+                name: "Beta".into(),
+                path: r"D:\Work\Beta".into(),
+                branch: "main".into(),
+                branches: vec!["main".into()],
+                pinned: false,
+                additions: 0,
+                deletions: 0,
+            },
+        ];
+        s.sessions = vec![
+            make_session("sa", "Alpha Chat", r"D:\Work\Alpha"),
+            make_session("sb", "Beta Chat", r"D:\Work\Beta"),
+        ];
+
+        let mut rt = Runtime::new(s, crate::shell::view, (1280.0, 800.0), Env::new(true, 1.0));
+        rt.frame(0.0);
+        // Project Alpha selected: sess-card-0 visible, sess-card-1 hidden
+        assert!(rt.find("sess-card-0").is_some(), "Alpha session must be visible");
+        assert!(
+            rt.find("sess-card-1").is_none(),
+            "Beta session must NOT appear under Alpha"
+        );
+
+        // Switch to Project Beta: sess-card-1 visible, sess-card-0 hidden
+        rt.update(|st, _| st.select_project(1));
+        rt.frame(0.016);
+        assert!(rt.find("sess-card-1").is_some(), "Beta session must be visible");
+        assert!(
+            rt.find("sess-card-0").is_none(),
+            "Alpha session must NOT appear under Beta"
+        );
+    }
+}

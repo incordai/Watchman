@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none">
+  <defs>
+    <linearGradient id="atlas-grad" x1="2" y1="20" x2="22" y2="4" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0EA5E9"/>
+      <stop offset="100%" stop-color="#6366F1"/>
+    </linearGradient>
+  </defs>
+  <path fill="url(#atlas-grad)" d="M12 2.5 2.5 20.5h3.9l2-4h7.2l2 4h3.9L12 2.5Zm0 6.6 2.2 4.4H9.8L12 9.1Z"/>
+</svg>

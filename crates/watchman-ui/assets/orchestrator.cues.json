@@ -1,0 +1,14 @@
+{
+  "the-problem": { "duration": 7.7, "starts": [0, 2.56] },
+  "the-answer": { "duration": 9.07, "starts": [0, 3.98] },
+  "mix-your-team": { "duration": 18.88, "starts": [0, 3.72, 11.28, 15.52] },
+  "start-from-an-idea": { "duration": 15.82, "starts": [0, 2.22, 7.56, 11.62] },
+  "approve-the-layout": { "duration": 8.39, "starts": [0, 3.98] },
+  "the-plan-card": { "duration": 17.29, "starts": [0, 3.18, 10.84, 12.3] },
+  "building-side-by-side": { "duration": 11.84, "starts": [0, 7.24] },
+  "tested-checked-joined": { "duration": 14.23, "starts": [0, 5.52, 8.62] },
+  "existing-code": { "duration": 17.63, "starts": [0, 4.46, 6.82, 14.06] },
+  "one-task-another-agent": { "duration": 11.37, "starts": [0, 2.16, 6.98] },
+  "you-stay-in-charge": { "duration": 11.58, "starts": [0, 2.38, 5.3] },
+  "close": { "duration": 7.71, "starts": [0, 2.56] }
+}

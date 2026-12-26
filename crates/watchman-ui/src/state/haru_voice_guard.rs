@@ -1,0 +1,369 @@
+//! Haru hands-free voice guard helpers (`haruVoiceFilter.ts` 1:1 parity + ambient chatter protection).
+//! Kept in a dedicated module so `composer_voice.rs` stays well below 2,000 lines.
+
+#![forbid(unsafe_code)]
+
+const EXPLICIT_REQUEST_PREFIXES: &[&str] = &[
+    "can you ",
+    "could you ",
+    "would you ",
+    "will you ",
+    "please ",
+    "tell me ",
+    "show me ",
+    "give me ",
+    "help me ",
+    "explain ",
+    "summarize ",
+    "compare ",
+    "translate ",
+    "calculate ",
+    "define ",
+    "list ",
+    "check ",
+    "find ",
+    "search ",
+    "look up ",
+    "remind me ",
+    "schedule ",
+    "open ",
+    "close ",
+    "play ",
+    "watch ",
+    "create ",
+    "make ",
+    "build ",
+    "write ",
+    "draft ",
+    "read ",
+    "run ",
+    "fix ",
+    "update ",
+    "add ",
+    "remove ",
+    "delete ",
+    "what ",
+    "what's ",
+    "whats ",
+    "who ",
+    "who's ",
+    "when ",
+    "when's ",
+    "where ",
+    "where's ",
+    "why ",
+    "how ",
+    "how's ",
+    "which ",
+    "any updates",
+    "status update",
+    "latest update",
+    "weather",
+    "news",
+    "price of ",
+    "stock of ",
+    "option a",
+    "option b",
+    "option c",
+    "option d",
+];
+
+const PERSONAL_TOOL_CUES: &[&str] = &[
+    "weather",
+    "forecast",
+    "temperature",
+    "calendar",
+    "schedule",
+    "meeting",
+    "email",
+    "inbox",
+    "mail",
+    "whatsapp",
+    "github",
+    "pull request",
+    "issue",
+    "commit",
+    "tweet",
+    "linkedin",
+    "instagram",
+    "facebook",
+    "stock",
+    "market",
+    "crypto",
+    "bitcoin",
+    "news",
+    "headline",
+    "headline",
+    "joke",
+    "research",
+    "document",
+    "report",
+    "summary",
+    "briefing",
+];
+
+const AMBIENT_CHATTER_FRAGMENTS: &[&str] = &[
+    "more like ",
+    "coffee with",
+    "lunch with",
+    "dinner with",
+    "drinks with",
+    "hang out with",
+    "she said",
+    "he said",
+    "they said",
+    "tell him",
+    "tell her",
+    "ask him",
+    "ask her",
+    "did you see",
+    "look at that",
+    "look at this guy",
+    "over there",
+    "right behind",
+    "on the table",
+    "in the kitchen",
+    "in the car",
+    "at the store",
+    "what did she",
+    "what did he",
+    "no way",
+    "are you serious",
+    "just kidding",
+    "hold on a sec",
+    "wait a second",
+    "one second",
+    "be right back",
+    "excuse me",
+    "bless you",
+];
+
+fn normalize_lower(text: &str) -> String {
+    text.trim()
+        .to_ascii_lowercase()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// True when the spoken utterance is clearly an explicit question, request, or command for AI.
+pub fn has_explicit_ai_request_cue(draft: &str) -> bool {
+    let trimmed = draft.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    if trimmed.ends_with('?') {
+        return true;
+    }
+    let low = normalize_lower(trimmed);
+    let stripped = low
+        .strip_prefix("also ")
+        .or_else(|| low.strip_prefix("then "))
+        .or_else(|| low.strip_prefix("now "))
+        .or_else(|| low.strip_prefix("next "))
+        .or_else(|| low.strip_prefix("so "))
+        .or_else(|| low.strip_prefix("and "))
+        .unwrap_or(&low);
+    EXPLICIT_REQUEST_PREFIXES
+        .iter()
+        .any(|p| stripped.starts_with(p) || stripped == p.trim())
+}
+
+/// True when the spoken utterance invokes a live Watchman personal tool (weather, mail, calendar,
+/// stocks, news, social, GitHub, research, jokes, docs).
+pub fn has_personal_tool_cue(draft: &str) -> bool {
+    let low = normalize_lower(draft);
+    PERSONAL_TOOL_CUES.iter().any(|c| low.contains(c))
+}
+
+/// True when the utterance resembles overheard room chatter or a casual off-mic fragment.
+pub fn has_ambient_chatter_fragment(draft: &str) -> bool {
+    let low = normalize_lower(draft);
+    AMBIENT_CHATTER_FRAGMENTS.iter().any(|p| low.contains(p))
+}
+
+/// Evaluates whether an utterance should be HELD in the composer when Stage 3 Haru LLM is
+/// unavailable, skipped, or timed out (instead of blindly blasting garbage voice to an agent!).
+/// Returns `Some(hold_label)` when the draft should stay held, or `None` when safe to dispatch.
+pub fn fallback_hold_label_when_stage3_unavailable(
+    draft: &str,
+    is_workspace_session: bool,
+    has_phone: bool,
+    has_side: bool,
+    has_work: bool,
+    overlap: usize,
+) -> Option<&'static str> {
+    if has_phone {
+        return Some("Held — sounds like a phone call");
+    }
+    if has_side {
+        return Some("Held — sounds like a side conversation");
+    }
+    let has_explicit = has_explicit_ai_request_cue(draft);
+    let has_tool = has_personal_tool_cue(draft);
+    if has_work || has_tool || overlap >= 1 {
+        return None;
+    }
+    if has_ambient_chatter_fragment(draft) {
+        return Some("Held — sounds like a side conversation");
+    }
+    // On coding/orchestrator sessions, never auto-send unrelated non-request fragments when
+    // Stage 3 could not verify them: keep them safely in the composer so the agent is not disturbed.
+    if is_workspace_session && !has_explicit {
+        return Some("Held — ambient or unclear voice (say 'send' or 'clear')");
+    }
+    None
+}
+
+/// Syncs Haru compact state off-thread after a Session turn settles (`250ms` timeout, fail-soft).
+pub(crate) fn spawn_session_compact_state_sync(
+    session_id: String,
+    cwd: String,
+    reply_raw: String,
+    edited_files: Vec<String>,
+) {
+    if session_id.trim().is_empty() {
+        return;
+    }
+    std::thread::spawn(move || {
+        let topic = watchman_engine::reply_topic(&reply_raw);
+        let clean = watchman_engine::without_reply_topic(&reply_raw, false);
+        let summary: String = clean
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .chars()
+            .take(380)
+            .collect();
+        let _ = watchman_engine::update_haru_compact_state(
+            &session_id,
+            &cwd,
+            topic.as_deref(),
+            (!summary.is_empty()).then_some(summary.as_str()),
+            &edited_files,
+        );
+    });
+}
+
+/// Runs `<1ms` deterministic reply quality judge (`replyQualityJudge.ts`) on a settled UMA Chat
+/// turn and posts fire-and-forget telemetry to Inagent's Heartbeat Reply-Judge
+/// (`POST /v1/personal/judge/record`).
+#[allow(clippy::too_many_arguments)]
+pub fn run_post_reply_judge(
+    question: &str,
+    reply: &str,
+    mode: &str,
+    had_live_data: bool,
+    whiteboard_requested: bool,
+    whiteboard_ok_count: usize,
+    whiteboard_failed: bool,
+    has_missing_dna_task: bool,
+) {
+    let verdict = watchman_engine::judge_chat_reply(&watchman_engine::ReplyJudgeInput {
+        question,
+        reply,
+        chat_window: true,
+        whiteboard_requested,
+        whiteboard_calls_executed: whiteboard_ok_count,
+        whiteboard_failed,
+        has_live_data: had_live_data,
+        has_missing_dna_task,
+    });
+    let issue_lines: Vec<String> = verdict
+        .issues
+        .iter()
+        .map(|i| format!("{}: {}", i.code, i.detail))
+        .collect();
+    watchman_engine::record_reply_judge_turn_async(
+        question.to_string(),
+        reply.to_string(),
+        mode.to_string(),
+        issue_lines,
+        false,
+        had_live_data,
+        whiteboard_ok_count > 0,
+    );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn holds_ambient_room_chatter_like_coffee_with_girls() {
+        let label_ws = fallback_hold_label_when_stage3_unavailable(
+            "More like coffee with a girls.",
+            true,
+            false,
+            false,
+            false,
+            0,
+        );
+        assert!(label_ws.is_some(), "workspace must hold ambient chatter");
+
+        let label_chat = fallback_hold_label_when_stage3_unavailable(
+            "More like coffee with a girls.",
+            false,
+            false,
+            false,
+            false,
+            0,
+        );
+        assert!(label_chat.is_some(), "chat must hold overheard ambient fragment");
+    }
+
+    #[test]
+    fn allows_legitimate_questions_tools_and_coding_requests() {
+        assert!(
+            fallback_hold_label_when_stage3_unavailable(
+                "Can you fix the build error in orchestrator?",
+                true,
+                false,
+                false,
+                true,
+                0,
+            )
+            .is_none()
+        );
+        assert!(
+            fallback_hold_label_when_stage3_unavailable(
+                "What is the weather in Austin today?",
+                false,
+                false,
+                false,
+                false,
+                0,
+            )
+            .is_none()
+        );
+        assert!(
+            fallback_hold_label_when_stage3_unavailable(
+                "Tell me a quick joke",
+                false,
+                false,
+                false,
+                false,
+                0,
+            )
+            .is_none()
+        );
+    }
+
+    #[test]
+    fn voice_echo_and_send_phrase_boundaries_hold() {
+        use super::super::composer_voice::{is_voice_echo, strip_send_phrase};
+        let said = "I updated the database migration script and verified every unit test.";
+        let saying = "Okay, let me find that for you.";
+        assert!(is_voice_echo("Okay", said, saying));
+        assert!(!is_voice_echo("deploy", said, saying));
+        assert!(is_voice_echo("updated the database migration script", said, saying));
+        assert!(is_voice_echo("blah database migration whatever foo", said, saying));
+        assert!(!is_voice_echo("Please open the settings page and check notifications", said, saying));
+        assert_eq!(strip_send_phrase("start over"), ("start over".into(), false));
+        assert_eq!(strip_send_phrase("let's go"), ("let's go".into(), false));
+        assert_eq!(strip_send_phrase("ready to send"), ("ready to send".into(), false));
+        assert_eq!(strip_send_phrase("Fix the build. Go."), ("Fix the build.".into(), true));
+        assert_eq!(strip_send_phrase("fix the build send"), ("fix the build".into(), true));
+        assert_eq!(strip_send_phrase("Sand."), ("".into(), true));
+    }
+}

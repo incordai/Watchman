@@ -1,0 +1,17 @@
+[package]
+name = "watchman-ui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+rune = { workspace = true }
+rune-kit = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+watchman-theme = { workspace = true }
+watchman-icons = { workspace = true }
+watchman-kit = { workspace = true }
+watchman-engine = { workspace = true }
+watchman-term = { workspace = true }
+watchman-browser = { workspace = true }

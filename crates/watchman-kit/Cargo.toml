@@ -1,0 +1,11 @@
+[package]
+name = "watchman-kit"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+rune = { workspace = true }
+rune-kit = { workspace = true }
+watchman-theme = { workspace = true }
+watchman-icons = { workspace = true }

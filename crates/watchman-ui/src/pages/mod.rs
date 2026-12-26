@@ -1,0 +1,56 @@
+//! Watchman page surfaces ported to Rune.
+
+#![forbid(unsafe_code)]
+
+pub mod account;
+pub mod agents;
+pub mod automations;
+pub mod browser;
+pub mod chat;
+pub mod company;
+pub mod design;
+pub mod explain_deck;
+pub mod explain_dot_art;
+pub mod explain_dot_field;
+pub mod inbox;
+pub mod live_stage;
+pub mod memory;
+pub mod network;
+pub mod notes;
+pub mod other;
+pub mod providers;
+pub mod settings;
+pub mod settings_agents;
+pub mod settings_agents_ext;
+pub mod settings_appearance;
+pub mod settings_archive;
+pub mod settings_chat;
+pub mod settings_companies;
+pub mod settings_connectors;
+pub mod settings_deep;
+pub mod settings_design;
+pub mod settings_dna;
+pub mod settings_dna_keys;
+pub mod settings_extra;
+pub mod settings_general;
+pub mod settings_gestures;
+pub mod settings_guards;
+pub mod settings_http;
+pub mod settings_inbox;
+pub mod settings_keybindings;
+pub mod settings_local_models;
+pub mod settings_permissions;
+pub mod settings_phones;
+pub mod settings_plugins;
+pub mod settings_profile;
+pub mod settings_project_sites;
+pub mod settings_research;
+pub mod settings_rules;
+pub mod settings_secrets;
+pub mod settings_services;
+pub mod settings_skills;
+pub mod settings_team;
+pub mod settings_voice;
+pub mod settings_worktrees;
+pub mod voice_stage;
+pub mod workspace;

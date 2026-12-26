@@ -1,0 +1,1216 @@
+//! 1:1 Pure-Rust port of `D:\Projects\watchman\src\features\tasks\ui\TaskBoardDrawer.tsx`
+//! and `D:\Projects\watchman\src\features\sessions\ui\TaskListPreview.tsx`:
+//! - Slide-over right glass-neumorphic Task Blackboard drawer (`max_w: 540px`, full height,
+//!   scrim backdrop, Escape or outside-click dismisses)
+//! - Top bar: Task Selector dropdown, `+ New task`, `Repo map`, `Refresh`, `Close ×`
+//! - Inline `+ New task` form (Title, Goal, Acceptance criteria)
+//! - Stage & Budget Strip (`stage`, `status`, `active_agent`, `iter X/Y · $cost/$max`,
+//!   `.incord/tasks/<id>/`, repeated failures, provenance, `Approve` & `Resume` when waiting)
+//! - 4 exact tabs: `Scratchpad (N)` | `Handoffs (N)` | `Reviews & Gates (N)` | `Trace (N)`
+//!   (including Real Functional Tests `PASS`/`FAIL`/`PENDING`, Gates, and Reviews!)
+
+#![forbid(unsafe_code)]
+
+use rune::{Color, El, ScrollSpec, col, el, row, text};
+use rune_kit::{Kit, Placement};
+use watchman_engine::{
+    RealTestResult, RealTestSpec, SCRATCHPAD_KINDS, TaskGateResult, TaskHandoff, TaskReview,
+    TaskScratchpadEntry, TaskTraceEvent,
+};
+use watchman_icons as ic;
+use watchman_kit::{
+    ButtonKind, ButtonSize, badge, button, glass_divider, glass_floating, glass_icon, glass_input,
+    glass_popover, glass_textarea, icon_button, menu_item, neu_inset, neu_outset, neu_raised,
+};
+use watchman_theme::{WatchmanTheme, dim, srgb, typo};
+
+use crate::state::{TaskBoardTab, WatchmanState};
+
+fn stage_color(stage: &str, t: &WatchmanTheme) -> Color {
+    match stage {
+        "done" => t.sage,
+        "escalated" => t.danger,
+        "approval" => t.accent,
+        "review" | "gate" => srgb(0x4C, 0xA3, 0xFF),
+        _ => t.content_secondary,
+    }
+}
+
+fn kind_color(kind: &str, t: &WatchmanTheme) -> Color {
+    match kind {
+        "blocker" => t.danger,
+        "decision" => srgb(0x9C, 0x7A, 0xF5),
+        "command" => srgb(0x4C, 0xA3, 0xFF),
+        "fact" => t.sage,
+        _ => t.content_secondary,
+    }
+}
+
+fn agent_tag(agent: Option<&str>, account: Option<&str>) -> String {
+    match (agent.filter(|s| !s.is_empty()), account.filter(|s| !s.is_empty())) {
+        (Some(ag), Some(acc)) => format!("{ag} · {acc}"),
+        (Some(ag), None) => ag.to_string(),
+        _ => "unassigned".into(),
+    }
+}
+
+fn format_cost(cost: f64) -> String {
+    if cost >= 1.0 {
+        format!("${cost:.2}")
+    } else {
+        format!("${cost:.3}")
+    }
+}
+
+fn bullet_group(t: &WatchmanTheme, label: &str, items: &[String], mono: bool, danger: bool) -> Option<El> {
+    if items.is_empty() {
+        return None;
+    }
+    let mut g = col().w_full().gap(3.0).child(
+        text(label.to_ascii_uppercase())
+            .font(typo::badge())
+            .color(if danger { t.danger } else { t.content_faint }),
+    );
+    for item in items {
+        g = g.child(
+            text(format!("• {item}"))
+                .font(if mono { typo::mono() } else { typo::small() })
+                .color(if danger { t.danger } else { t.content_secondary })
+                .wrap(),
+        );
+    }
+    Some(g)
+}
+
+pub fn overlay(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit, overlays: &mut Vec<El>) -> Option<El> {
+    if !s.tasks_drawer_open {
+        return None;
+    }
+    let tb = &s.task_board;
+    let selected_label = tb
+        .selected_id
+        .as_deref()
+        .and_then(|id| tb.tasks.iter().find(|x| x.task_id == id))
+        .map(|x| format!("{} ({})", x.title, x.stage))
+        .or_else(|| {
+            tb.snapshot
+                .as_ref()
+                .map(|sn| format!("{} ({})", sn.state.title, sn.state.stage))
+        })
+        .unwrap_or_else(|| "No tasks yet".into());
+
+    let picker_trigger = row()
+        .key("task-board-selector")
+        .role("button")
+        .grow(1.0)
+        .min_w(0.0)
+        .h(28.0)
+        .px(8.0)
+        .center_y()
+        .justify_between()
+        .gap(6.0)
+        .radius(dim::RADIUS_CHIP)
+        .fill(t.content.alpha(0.05))
+        .border(t.hair, t.stroke)
+        .hover(t.selection_subtle)
+        .on_press(|st: &mut WatchmanState| {
+            st.task_board.task_picker_open = !st.task_board.task_picker_open;
+        })
+        .child(
+            el().grow(1.0).min_w(0.0).clip_x().child(
+                text(selected_label)
+                    .font(typo::small())
+                    .color(t.content)
+                    .truncate(),
+            ),
+        )
+        .child(glass_icon(t, &ic::CHEVRON_DOWN, 12.0, t.content_muted));
+
+    let mut picker_menu = col()
+        .w_full()
+        .max_h(260.0)
+        .scroll(ScrollSpec::default())
+        .padding(4.0)
+        .gap(2.0);
+    if tb.tasks.is_empty() {
+        picker_menu = picker_menu.child(
+            el().px(8.0).py(6.0).child(
+                text("No tasks yet")
+                    .font(typo::small())
+                    .color(t.content_faint),
+            ),
+        );
+    } else {
+        for (idx, item) in tb.tasks.iter().enumerate() {
+            let tid = item.task_id.clone();
+            let active = tb.selected_id.as_deref() == Some(item.task_id.as_str());
+            picker_menu = picker_menu.child(menu_item(
+                t,
+                format!("task-opt-{idx}"),
+                item.title.clone(),
+                Some(item.stage.as_str()),
+                None,
+                active,
+                false,
+                Some(item.status.as_str()),
+                move |st: &mut WatchmanState| st.select_task_board(tid.clone()),
+            ));
+        }
+    }
+
+    let task_picker = glass_popover(
+        "task-board-selector-pop",
+        t,
+        kit,
+        overlays,
+        tb.task_picker_open,
+        Placement::BottomStart,
+        290.0,
+        picker_trigger,
+        picker_menu,
+        |st: &mut WatchmanState| st.task_board.task_picker_open = false,
+    );
+
+    // ── Top Bar (1:1 TaskBoardDrawer.tsx) ─────────────────────────────────
+    let top_bar = row()
+        .w_full()
+        .px(14.0)
+        .py(10.0)
+        .center_y()
+        .gap(6.0)
+        .child(glass_icon(t, &ic::LIST_BULLET, 15.0, t.accent))
+        .child(el().grow(1.0).min_w(0.0).child(task_picker))
+        .child(button(
+            t,
+            "task-board-new-btn",
+            "New task",
+            if tb.creating {
+                ButtonKind::ActiveAccent
+            } else {
+                ButtonKind::Secondary
+            },
+            ButtonSize::Xs,
+            Some(&ic::PLUS),
+            None,
+            Some("Create a new task blackboard for this project"),
+            |st: &mut WatchmanState| st.task_board.creating = !st.task_board.creating,
+        ))
+        .child(button(
+            t,
+            "task-board-repomap-btn",
+            "Repo map",
+            ButtonKind::Secondary,
+            ButtonSize::Xs,
+            Some(&ic::FOLDER_TREE),
+            None,
+            Some("Refresh repo map (POST /memory/tasks/repo-map)"),
+            |st: &mut WatchmanState| st.refresh_task_repo_map_action(),
+        ))
+        .child(icon_button(
+            t,
+            "task-board-refresh-btn",
+            &ic::REFRESH,
+            "Refresh task blackboard",
+            26.0,
+            false,
+            false,
+            |st: &mut WatchmanState| st.refresh_task_board(None),
+        ))
+        .child(icon_button(
+            t,
+            "task-board-close-btn",
+            &ic::X,
+            "Close task blackboard",
+            26.0,
+            false,
+            false,
+            |st: &mut WatchmanState| st.close_tasks_drawer(),
+        ));
+
+    let mut drawer_col = col()
+        .key("task-board-drawer")
+        .w(540.0)
+        .max_w(540.0)
+        .h_full()
+        .child(top_bar)
+        .child(glass_divider(t));
+
+    // ── Inline + New task form ────────────────────────────────────────────
+    if tb.creating {
+        let form = col()
+            .key("task-board-create-form")
+            .w_full()
+            .px(14.0)
+            .py(12.0)
+            .gap(8.0)
+            .fill(t.content.alpha(0.025))
+            .child(
+                text("Create task blackboard")
+                    .font(typo::label())
+                    .color(t.content),
+            )
+            .child(glass_input(
+                t,
+                kit,
+                "task-new-title-in",
+                &tb.new_title,
+                "Task title",
+                None,
+                |st: &mut WatchmanState| &mut st.task_board.new_title,
+            ))
+            .child(neu_inset(
+                el().w_full().padding(8.0).child(glass_textarea(
+                    kit,
+                    &tb.new_goal,
+                    "Goal & expected outcome",
+                    2,
+                    4,
+                    |st: &mut WatchmanState| &mut st.task_board.new_goal,
+                    |_, _, _| false,
+                )),
+                t,
+                dim::RADIUS_CHIP,
+            ))
+            .child(neu_inset(
+                el().w_full().padding(8.0).child(glass_textarea(
+                    kit,
+                    &tb.new_acceptance,
+                    "Acceptance criteria (one per line, optional)",
+                    2,
+                    4,
+                    |st: &mut WatchmanState| &mut st.task_board.new_acceptance,
+                    |_, _, _| false,
+                )),
+                t,
+                dim::RADIUS_CHIP,
+            ))
+            .child(
+                row()
+                    .w_full()
+                    .justify_end()
+                    .gap(8.0)
+                    .child(button(
+                        t,
+                        "task-create-cancel",
+                        "Cancel",
+                        ButtonKind::Ghost,
+                        ButtonSize::Xs,
+                        None,
+                        None,
+                        None,
+                        |st: &mut WatchmanState| st.task_board.creating = false,
+                    ))
+                    .child(button(
+                        t,
+                        "task-create-submit",
+                        if tb.busy_action == Some("create") {
+                            "Creating…"
+                        } else {
+                            "Create task"
+                        },
+                        ButtonKind::Primary,
+                        ButtonSize::Xs,
+                        Some(&ic::CHECK),
+                        None,
+                        None,
+                        |st: &mut WatchmanState| st.create_task_board_action(),
+                    )),
+            );
+        drawer_col = drawer_col.child(form).child(glass_divider(t));
+    }
+
+    // ── Alerts ────────────────────────────────────────────────────────────
+    if let Some(ref err) = tb.error {
+        let mut err_col = col().grow(1.0).min_w(0.0).gap(3.0).child(
+            text(err.clone())
+                .font(typo::small())
+                .color(t.danger)
+                .wrap(),
+        );
+        if let Some(ref guide) = tb.error_guide {
+            err_col = err_col.child(
+                text(format!("Next step: {guide}"))
+                    .font(typo::small())
+                    .color(t.content_secondary)
+                    .wrap(),
+            );
+        }
+        drawer_col = drawer_col
+            .child(
+                row()
+                    .w_full()
+                    .px(14.0)
+                    .py(8.0)
+                    .gap(8.0)
+                    .fill(t.danger.alpha(0.10))
+                    .child(glass_icon(t, &ic::ALERT_TRIANGLE, 14.0, t.danger))
+                    .child(err_col),
+            )
+            .child(glass_divider(t));
+    }
+    if let Some(ref note) = tb.notice {
+        drawer_col = drawer_col
+            .child(
+                el().w_full()
+                    .px(14.0)
+                    .py(7.0)
+                    .fill(t.sage.alpha(0.10))
+                    .child(text(note.clone()).font(typo::small()).color(t.sage).wrap()),
+            )
+            .child(glass_divider(t));
+    }
+
+    // ── Active Snapshot Body (Stage Strip + 4 Tabs) or Empty State ───────
+    if let Some(ref snap) = tb.snapshot {
+        let st = &snap.state;
+        let needs_decision = matches!(
+            st.status.as_str(),
+            "waiting_approval" | "escalated"
+        ) || matches!(st.stage.as_str(), "approval" | "escalated");
+
+        let mut strip = col()
+            .key("task-stage-strip")
+            .w_full()
+            .px(14.0)
+            .py(10.0)
+            .gap(6.0)
+            .fill(t.content.alpha(0.02))
+            .child(
+                row()
+                    .w_full()
+                    .center_y()
+                    .gap(6.0)
+                    .child(badge(
+                        t,
+                        st.stage.to_ascii_uppercase(),
+                        stage_color(&st.stage, t),
+                    ))
+                    .child(badge(t, st.status.clone(), t.content_secondary))
+                    .child(badge(
+                        t,
+                        agent_tag(st.active_agent.as_deref(), st.active_account.as_deref()),
+                        t.content_muted,
+                    ))
+                    .child(el().grow(1.0))
+                    .child(
+                        text(format!(
+                            "iter {}/{} · {}/{}",
+                            st.iteration,
+                            st.max_iterations,
+                            format_cost(st.cost_usd),
+                            format_cost(st.max_cost_usd)
+                        ))
+                        .font(typo::mono())
+                        .color(t.content_muted),
+                    ),
+            )
+            .child(
+                row()
+                    .w_full()
+                    .center_y()
+                    .justify_between()
+                    .gap(8.0)
+                    .child(
+                        text(format!(".incord/tasks/{}/", st.task_id))
+                            .font(typo::mono())
+                            .color(t.content_faint)
+                            .truncate(),
+                    )
+                    .children((st.repeated_failures > 0).then(|| {
+                        badge(
+                            t,
+                            format!(
+                                "{} repeated {}",
+                                st.repeated_failures,
+                                if st.repeated_failures == 1 {
+                                    "failure"
+                                } else {
+                                    "failures"
+                                }
+                            ),
+                            t.skill,
+                        )
+                    })),
+            );
+
+        if st.project_id.is_some()
+            || st.lead_agent.is_some()
+            || st.orchestrator_run_id.is_some()
+            || st.updated_at.is_some()
+        {
+            let mut prov = row().w_full().center_y().gap(10.0);
+            if let Some(ref pid) = st.project_id {
+                prov = prov.child(
+                    text(format!("project: {pid}"))
+                        .font(typo::mono())
+                        .color(t.content_faint),
+                );
+            }
+            if st.lead_agent.is_some() {
+                prov = prov.child(
+                    text(format!(
+                        "lead: {}",
+                        agent_tag(st.lead_agent.as_deref(), st.lead_account.as_deref())
+                    ))
+                    .font(typo::small())
+                    .color(t.content_faint),
+                );
+            }
+            if let Some(ref run_id) = st.orchestrator_run_id {
+                prov = prov.child(
+                    text(format!("run: {run_id}"))
+                        .font(typo::mono())
+                        .color(t.content_faint),
+                );
+            }
+            strip = strip.child(prov);
+        }
+
+        if needs_decision {
+            strip = strip.child(
+                row()
+                    .w_full()
+                    .pt(2.0)
+                    .gap(8.0)
+                    .child(button(
+                        t,
+                        "task-board-approve-btn",
+                        "Approve",
+                        ButtonKind::Primary,
+                        ButtonSize::Xs,
+                        Some(&ic::CHECK_CIRCLE),
+                        None,
+                        None,
+                        |state: &mut WatchmanState| state.task_board_state_action("approve"),
+                    ))
+                    .child(button(
+                        t,
+                        "task-board-resume-btn",
+                        "Resume",
+                        ButtonKind::Secondary,
+                        ButtonSize::Xs,
+                        Some(&ic::PLAY),
+                        None,
+                        None,
+                        |state: &mut WatchmanState| state.task_board_state_action("resume"),
+                    )),
+            );
+        }
+
+        let review_count = snap.real_tests.len() + snap.reviews.len() + snap.gates.len();
+        let tab_defs: [(TaskBoardTab, &'static str, String); 4] = [
+            (
+                TaskBoardTab::Scratchpad,
+                "task-tab-scratchpad",
+                format!("Scratchpad ({})", snap.scratchpad_tail.len()),
+            ),
+            (
+                TaskBoardTab::Handoffs,
+                "task-tab-handoffs",
+                format!("Handoffs ({})", snap.handoffs.len()),
+            ),
+            (
+                TaskBoardTab::Reviews,
+                "task-tab-reviews",
+                format!("Reviews & Gates ({review_count})"),
+            ),
+            (
+                TaskBoardTab::Trace,
+                "task-tab-trace",
+                format!("Trace ({})", snap.recent_trace.len()),
+            ),
+        ];
+
+        let mut tabs_row = row().w_full().px(14.0).pt(6.0).gap(4.0);
+        for (tv, key, lbl) in tab_defs {
+            let active = tb.tab == tv;
+            tabs_row = tabs_row.child(
+                col()
+                    .key(key)
+                    .role("button")
+                    .px(9.0)
+                    .py(6.0)
+                    .gap(4.0)
+                    .hover(t.selection_subtle)
+                    .on_press(move |state: &mut WatchmanState| state.task_board.tab = tv)
+                    .child(
+                        text(lbl)
+                            .font(typo::small())
+                            .color(if active { t.content } else { t.content_muted }),
+                    )
+                    .child(el().w_full().h(2.0).fill(if active {
+                        t.accent
+                    } else {
+                        Color::TRANSPARENT
+                    })),
+            );
+        }
+
+        let tab_body = match tb.tab {
+            TaskBoardTab::Scratchpad => scratchpad_tab(s, t, kit, overlays, &snap.scratchpad_tail),
+            TaskBoardTab::Handoffs => handoffs_tab(t, &snap.handoffs),
+            TaskBoardTab::Reviews => {
+                reviews_and_gates_tab(t, &snap.real_tests, &snap.test_results, &snap.gates, &snap.reviews)
+            }
+            TaskBoardTab::Trace => trace_tab(t, &snap.recent_trace),
+        };
+
+        drawer_col = drawer_col
+            .child(strip)
+            .child(glass_divider(t))
+            .child(tabs_row)
+            .child(glass_divider(t))
+            .child(
+                col()
+                    .grow(1.0)
+                    .min_h(0.0)
+                    .w_full()
+                    .scroll(ScrollSpec::default())
+                    .padding(14.0)
+                    .child(tab_body),
+            );
+    } else {
+        let mut empty = col()
+            .key("task-board-empty")
+            .grow(1.0)
+            .w_full()
+            .center()
+            .padding(24.0)
+            .gap(10.0);
+        if tb.loading {
+            empty = empty.child(
+                text("Loading task blackboard…")
+                    .font(typo::small())
+                    .color(t.content_muted),
+            );
+        } else {
+            empty = empty
+                .child(glass_icon(t, &ic::LIST_BULLET, 24.0, t.content_faint))
+                .child(
+                    text("No active task blackboard for this project yet.")
+                        .font(typo::small())
+                        .color(t.content_muted),
+                )
+                .children(tb.empty_guide.as_ref().map(|g| {
+                    text(g.clone())
+                        .font(typo::small())
+                        .color(t.content_faint)
+                        .wrap()
+                }))
+                .child(button(
+                    t,
+                    "task-board-create-first",
+                    "Create first task",
+                    ButtonKind::Secondary,
+                    ButtonSize::Sm,
+                    Some(&ic::PLUS),
+                    None,
+                    None,
+                    |state: &mut WatchmanState| state.task_board.creating = true,
+                ));
+        }
+        drawer_col = drawer_col.child(empty);
+    }
+
+    let drawer_surface = el()
+        .w(540.0)
+        .h_full()
+        .radius(12.0)
+        .clip_rounded(12.0)
+        .fill(if t.dark {
+            t.window_bg.alpha(0.92)
+        } else {
+            t.window_bg.alpha(0.95)
+        })
+        .child(glass_floating(t, 12.0, drawer_col));
+
+    // Full-screen translucent scrim with right-docked slide-over drawer
+    Some(
+        row()
+            .key("task-board-backdrop")
+            .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+            .w_full()
+            .h_full()
+            .fill(Color::BLACK.alpha(0.42))
+            .child(
+                el().grow(1.0)
+                    .h_full()
+                    .on_press(|st: &mut WatchmanState| st.close_tasks_drawer()),
+            )
+            .child(el().h_full().padding(12.0).child(drawer_surface)),
+    )
+}
+
+fn scratchpad_tab(
+    s: &WatchmanState,
+    t: &WatchmanTheme,
+    kit: &Kit,
+    overlays: &mut Vec<El>,
+    entries: &[TaskScratchpadEntry],
+) -> El {
+    let tb = &s.task_board;
+    let kind_trigger = row()
+        .key("task-pad-kind-btn")
+        .role("button")
+        .h(26.0)
+        .px(8.0)
+        .center_y()
+        .gap(5.0)
+        .radius(dim::RADIUS_CHIP)
+        .fill(t.content.alpha(0.06))
+        .border(t.hair, t.stroke)
+        .hover(t.selection_subtle)
+        .on_press(|st: &mut WatchmanState| {
+            st.task_board.kind_picker_open = !st.task_board.kind_picker_open;
+        })
+        .child(text(tb.pad_kind).font(typo::small()).color(t.content))
+        .child(glass_icon(t, &ic::CHEVRON_DOWN, 11.0, t.content_muted));
+
+    let mut kind_menu = col().w_full().padding(4.0).gap(2.0);
+    for k in SCRATCHPAD_KINDS {
+        let kv = k;
+        kind_menu = kind_menu.child(menu_item(
+            t,
+            format!("task-pad-kind-{k}"),
+            k,
+            None,
+            None,
+            tb.pad_kind == k,
+            false,
+            None,
+            move |st: &mut WatchmanState| {
+                st.task_board.pad_kind = kv;
+                st.task_board.kind_picker_open = false;
+            },
+        ));
+    }
+
+    let kind_pop = glass_popover(
+        "task-pad-kind-pop",
+        t,
+        kit,
+        overlays,
+        tb.kind_picker_open,
+        Placement::BottomStart,
+        140.0,
+        kind_trigger,
+        kind_menu,
+        |st: &mut WatchmanState| st.task_board.kind_picker_open = false,
+    );
+
+    let compose = neu_outset(
+        col()
+            .w_full()
+            .padding(10.0)
+            .gap(8.0)
+            .child(
+                row()
+                    .w_full()
+                    .center_y()
+                    .gap(8.0)
+                    .child(kind_pop)
+                    .child(
+                        text("Append directive or note for all agents")
+                            .font(typo::small())
+                            .color(t.content_faint),
+                    ),
+            )
+            .child(
+                row()
+                    .w_full()
+                    .center_y()
+                    .gap(8.0)
+                    .child(el().grow(1.0).min_w(0.0).child(glass_input(
+                        t,
+                        kit,
+                        "task-pad-body-in",
+                        &tb.pad_body,
+                        "Write a note, decision, or blocker…",
+                        None,
+                        |st: &mut WatchmanState| &mut st.task_board.pad_body,
+                    )))
+                    .child(button(
+                        t,
+                        "task-pad-append-btn",
+                        if tb.busy_action == Some("scratchpad") {
+                            "Saving…"
+                        } else {
+                            "Append"
+                        },
+                        ButtonKind::Primary,
+                        ButtonSize::Xs,
+                        None,
+                        None,
+                        None,
+                        |st: &mut WatchmanState| st.append_task_scratchpad_action(),
+                    )),
+            ),
+        t,
+        10.0,
+    );
+
+    let mut out = col().w_full().gap(10.0).child(compose);
+    if entries.is_empty() {
+        out = out.child(
+            el().w_full().py(20.0).center().child(
+                text("No scratchpad entries yet.")
+                    .font(typo::small())
+                    .color(t.content_faint),
+            ),
+        );
+    } else {
+        for (i, entry) in entries.iter().enumerate() {
+            let mut card = col()
+                .key(format!("task-sp-{i}"))
+                .w_full()
+                .padding(10.0)
+                .gap(6.0)
+                .child(
+                    row()
+                        .w_full()
+                        .center_y()
+                        .gap(6.0)
+                        .child(badge(
+                            t,
+                            entry.kind.to_ascii_uppercase(),
+                            kind_color(&entry.kind, t),
+                        ))
+                        .child(
+                            text(agent_tag(Some(&entry.agent), entry.account.as_deref()))
+                                .font(typo::small())
+                                .color(t.content_secondary),
+                        )
+                        .child(el().grow(1.0))
+                        .children(entry.ts.as_ref().map(|ts| {
+                            text(ts.clone())
+                                .font(typo::mono())
+                                .color(t.content_faint)
+                        })),
+                )
+                .child(
+                    text(entry.body.clone())
+                        .font(typo::small())
+                        .color(t.content)
+                        .wrap(),
+                );
+            if !entry.refs.is_empty() {
+                let mut refs_row = row().w_full().min_w(0.0).flex_wrap().gap(4.0);
+                for r in entry.refs.iter().take(6) {
+                    refs_row = refs_row.child(badge(t, r.clone(), t.content_muted));
+                }
+                card = card.child(refs_row);
+            }
+            out = out.child(neu_raised(card, t, 10.0));
+        }
+    }
+    out
+}
+
+fn handoffs_tab(t: &WatchmanTheme, handoffs: &[TaskHandoff]) -> El {
+    if handoffs.is_empty() {
+        return el().w_full().py(24.0).center().child(
+            text("No structured handoffs recorded yet.")
+                .font(typo::small())
+                .color(t.content_faint),
+        );
+    }
+    let mut out = col().w_full().gap(10.0);
+    for (i, ho) in handoffs.iter().enumerate() {
+        let mut card = col()
+            .key(format!("task-ho-{i}"))
+            .w_full()
+            .padding(12.0)
+            .gap(8.0)
+            .child(
+                row()
+                    .w_full()
+                    .center_y()
+                    .gap(6.0)
+                    .child(
+                        text(agent_tag(Some(&ho.from_agent), ho.from_account.as_deref()))
+                            .font(typo::label())
+                            .color(t.content),
+                    )
+                    .child(text("→").font(typo::small()).color(t.content_faint))
+                    .child(
+                        text(agent_tag(Some(&ho.to_agent), ho.to_account.as_deref()))
+                            .font(typo::label())
+                            .color(t.content),
+                    )
+                    .child(el().grow(1.0))
+                    .children(ho.ts.as_ref().map(|ts| {
+                        text(ts.clone()).font(typo::mono()).color(t.content_faint)
+                    })),
+            );
+        if !ho.requested_next_action.is_empty() {
+            card = card.child(neu_inset(
+                el().w_full().px(10.0).py(7.0).child(
+                    text(format!("Next: {}", ho.requested_next_action))
+                        .font(typo::small())
+                        .color(t.content)
+                        .wrap(),
+                ),
+                t,
+                8.0,
+            ));
+        }
+        card = card
+            .children(bullet_group(t, "Facts", &ho.facts, false, false))
+            .children(bullet_group(t, "Files touched", &ho.files_touched, true, false))
+            .children(bullet_group(t, "Evidence", &ho.evidence, false, false))
+            .children(bullet_group(t, "Uncertainties", &ho.uncertainties, false, false));
+        out = out.child(neu_raised(card, t, 10.0));
+    }
+    out
+}
+
+fn reviews_and_gates_tab(
+    t: &WatchmanTheme,
+    real_tests: &[RealTestSpec],
+    test_results: &[RealTestResult],
+    gates: &[TaskGateResult],
+    reviews: &[TaskReview],
+) -> El {
+    if real_tests.is_empty() && gates.is_empty() && reviews.is_empty() {
+        return el().w_full().py(24.0).center().child(
+            text("No functional tests, gate runs, or reviews yet.")
+                .font(typo::small())
+                .color(t.content_faint),
+        );
+    }
+    let mut out = col().w_full().gap(12.0);
+
+    if !real_tests.is_empty() {
+        let mut sec = col().w_full().gap(8.0).child(
+            row()
+                .center_y()
+                .gap(6.0)
+                .child(glass_icon(t, &ic::CHECK_CIRCLE, 13.0, t.content_muted))
+                .child(
+                    text(format!("REAL FUNCTIONAL TESTS ({})", real_tests.len()))
+                        .font(typo::badge())
+                        .color(t.content_muted),
+                ),
+        );
+        for spec in real_tests {
+            let latest = test_results.iter().rev().find(|r| r.test_id == spec.id);
+            let (status_lbl, status_col) = match latest {
+                Some(r) if r.passed => ("PASS", t.sage),
+                Some(_) => ("FAIL", t.danger),
+                None => ("PENDING", t.skill),
+            };
+            let mut card = col()
+                .key(format!("task-rt-{}", spec.id))
+                .w_full()
+                .padding(10.0)
+                .gap(6.0)
+                .child(
+                    row()
+                        .w_full()
+                        .center_y()
+                        .gap(6.0)
+                        .child(badge(t, status_lbl, status_col))
+                        .child(
+                            text(spec.title.clone())
+                                .font(typo::label())
+                                .color(t.content)
+                                .truncate(),
+                        )
+                        .children((!spec.target_component.is_empty()).then(|| {
+                            badge(t, spec.target_component.clone(), t.content_muted)
+                        })),
+                )
+                .child(neu_inset(
+                    el().w_full().px(8.0).py(5.0).child(
+                        text(spec.command.clone())
+                            .font(typo::mono())
+                            .color(t.content_secondary)
+                            .wrap(),
+                    ),
+                    t,
+                    6.0,
+                ));
+            if !spec.expected_behavior.is_empty() {
+                card = card.child(
+                    text(format!("Expected: {}", spec.expected_behavior))
+                        .font(typo::small())
+                        .color(t.content_secondary)
+                        .wrap(),
+                );
+            }
+            if let Some(res) = latest {
+                card = card.child(
+                    col()
+                        .w_full()
+                        .px(8.0)
+                        .py(6.0)
+                        .gap(4.0)
+                        .radius(6.0)
+                        .fill(t.content.alpha(0.03))
+                        .child(
+                            row()
+                                .w_full()
+                                .gap(8.0)
+                                .child(
+                                    text(agent_tag(
+                                        Some(&res.tested_by_agent),
+                                        res.tested_by_account.as_deref(),
+                                    ))
+                                    .font(typo::small())
+                                    .color(t.content_muted),
+                                )
+                                .child(
+                                    text(format!("exit {}", res.exit_code))
+                                        .font(typo::mono())
+                                        .color(t.content_faint),
+                                ),
+                        )
+                        .children((!res.observed_output.is_empty()).then(|| {
+                            text(res.observed_output.chars().take(280).collect::<String>())
+                                .font(typo::mono())
+                                .color(t.content_secondary)
+                                .wrap()
+                        })),
+                );
+            }
+            sec = sec.child(neu_raised(card, t, 10.0));
+        }
+        out = out.child(sec);
+    }
+
+    if !gates.is_empty() {
+        let mut sec = col().w_full().gap(8.0).child(
+            row()
+                .center_y()
+                .gap(6.0)
+                .child(glass_icon(t, &ic::SHIELD, 13.0, t.content_muted))
+                .child(
+                    text(format!("GATES ({})", gates.len()))
+                        .font(typo::badge())
+                        .color(t.content_muted),
+                ),
+        );
+        for (i, gate) in gates.iter().enumerate() {
+            let card = col()
+                .key(format!("task-gate-{i}"))
+                .w_full()
+                .padding(10.0)
+                .gap(6.0)
+                .child(
+                    row()
+                        .w_full()
+                        .center_y()
+                        .gap(6.0)
+                        .child(badge(
+                            t,
+                            if gate.passed { "PASSED" } else { "BLOCKED" },
+                            if gate.passed { t.sage } else { t.danger },
+                        ))
+                        .children(gate.observed_test_count.map(|n| {
+                            text(format!("{n} tests"))
+                                .font(typo::mono())
+                                .color(t.content_muted)
+                        }))
+                        .children(gate.agent.as_deref().map(|ag| {
+                            text(agent_tag(Some(ag), gate.account.as_deref()))
+                                .font(typo::small())
+                                .color(t.content_faint)
+                        })),
+                )
+                .children(gate.summary.as_ref().map(|sm| {
+                    text(sm.clone())
+                        .font(typo::small())
+                        .color(t.content_secondary)
+                        .wrap()
+                }))
+                .children(bullet_group(t, "Violations", &gate.violations, false, true));
+            sec = sec.child(neu_raised(card, t, 10.0));
+        }
+        out = out.child(sec);
+    }
+
+    if !reviews.is_empty() {
+        let mut sec = col().w_full().gap(8.0).child(
+            text(format!("REVIEWS ({})", reviews.len()))
+                .font(typo::badge())
+                .color(t.content_muted),
+        );
+        for (i, rev) in reviews.iter().enumerate() {
+            let approved = matches!(
+                rev.verdict.to_ascii_lowercase().as_str(),
+                "approve" | "approved"
+            );
+            let card = col()
+                .key(format!("task-rev-{i}"))
+                .w_full()
+                .padding(10.0)
+                .gap(6.0)
+                .child(
+                    row()
+                        .w_full()
+                        .center_y()
+                        .gap(6.0)
+                        .child(
+                            text(agent_tag(
+                                Some(&rev.reviewer_agent),
+                                rev.reviewer_account.as_deref(),
+                            ))
+                            .font(typo::label())
+                            .color(t.content),
+                        )
+                        .child(badge(
+                            t,
+                            rev.verdict.to_ascii_uppercase(),
+                            if approved { t.sage } else { t.skill },
+                        ))
+                        .child(el().grow(1.0))
+                        .child(
+                            text(format!("score {:.1}", rev.score))
+                                .font(typo::mono())
+                                .color(t.content_muted),
+                        ),
+                )
+                .children(bullet_group(t, "Blocking issues", &rev.blocking_issues, false, true))
+                .children(bullet_group(t, "Non-blocking", &rev.non_blocking_issues, false, false))
+                .children(bullet_group(t, "Evidence checked", &rev.evidence_checked, false, false))
+                .children(rev.recommended_next_step.as_ref().map(|nxt| {
+                    text(format!("Next: {nxt}"))
+                        .font(typo::small())
+                        .color(t.content_secondary)
+                        .wrap()
+                }));
+            sec = sec.child(neu_raised(card, t, 10.0));
+        }
+        out = out.child(sec);
+    }
+
+    out
+}
+
+fn trace_tab(t: &WatchmanTheme, events: &[TaskTraceEvent]) -> El {
+    if events.is_empty() {
+        return el().w_full().py(24.0).center().child(
+            text("No trace events recorded yet.")
+                .font(typo::small())
+                .color(t.content_faint),
+        );
+    }
+    let mut out = col().w_full().gap(6.0);
+    for (i, ev) in events.iter().enumerate() {
+        let mut metrics = Vec::new();
+        if let Some(ms) = ev.latency_ms {
+            metrics.push(format!("{ms}ms"));
+        }
+        if let Some(c) = ev.cost_usd {
+            metrics.push(format_cost(c));
+        }
+        out = out.child(
+            row()
+                .key(format!("task-trace-{i}"))
+                .w_full()
+                .px(10.0)
+                .py(7.0)
+                .center_y()
+                .gap(7.0)
+                .radius(dim::RADIUS_CHIP)
+                .fill(t.content.alpha(0.025))
+                .border(t.hair, t.stroke)
+                .children(ev.ts.as_ref().map(|ts| {
+                    text(ts.clone()).font(typo::mono()).color(t.content_faint)
+                }))
+                .child(badge(t, ev.event.clone(), t.content))
+                .children(ev.agent.as_deref().map(|ag| {
+                    text(agent_tag(Some(ag), ev.account.as_deref()))
+                        .font(typo::small())
+                        .color(t.content_secondary)
+                }))
+                .children(ev.model.as_ref().map(|m| {
+                    text(m.clone()).font(typo::mono()).color(t.content_faint)
+                }))
+                .child(el().grow(1.0))
+                .children((!metrics.is_empty()).then(|| {
+                    text(metrics.join(" · "))
+                        .font(typo::mono())
+                        .color(t.content_faint)
+                })),
+        );
+    }
+    out
+}
+
+/// 1:1 `TaskListPreview.tsx` compact live checklist card (shows completed / in-progress / pending
+/// checklist items inside Session transcripts or previews).
+pub fn task_list_preview(
+    t: &WatchmanTheme,
+    key: impl Into<String>,
+    items: &[(&str, &str)],
+    explanation: Option<&str>,
+) -> El {
+    let done = items.iter().filter(|(_, st)| *st == "completed").count();
+    let progress = format!("{done}/{} done", items.len());
+    let mut list = col().w_full().py(4.0).gap(2.0);
+    for (idx, (label, status)) in items.iter().enumerate() {
+        let (icon, col_ic, text_col) = match *status {
+            "completed" => (&ic::CHECK_CIRCLE, t.sage, t.content_faint),
+            "in_progress" => (&ic::PLAY, t.accent, t.content),
+            "cancelled" => (&ic::MINIMIZE, t.content_faint, t.content_faint),
+            _ => (&ic::CIRCLE_DASHED, t.content_muted, t.content_secondary),
+        };
+        list = list.child(
+            row()
+                .key(format!("task-preview-item-{idx}"))
+                .w_full()
+                .px(10.0)
+                .py(5.0)
+                .center_y()
+                .gap(8.0)
+                .child(glass_icon(t, icon, 13.0, col_ic))
+                .child(
+                    text((*label).to_string())
+                        .font(typo::small())
+                        .color(text_col)
+                        .wrap(),
+                ),
+        );
+    }
+
+    let mut hdr_col = col()
+        .grow(1.0)
+        .min_w(0.0)
+        .gap(2.0)
+        .child(
+            row()
+                .w_full()
+                .center_y()
+                .justify_between()
+                .child(text("Tasks").font(typo::mono()).color(t.content))
+                .child(badge(t, progress, t.content_muted)),
+        );
+    if let Some(exp) = explanation {
+        hdr_col = hdr_col.child(
+            text(exp.to_string())
+                .font(typo::small())
+                .color(t.content_muted)
+                .wrap(),
+        );
+    }
+
+    neu_outset(
+        col()
+            .key(key.into())
+            .w_full()
+            .child(
+                row()
+                    .w_full()
+                    .px(10.0)
+                    .py(8.0)
+                    .gap(8.0)
+                    .child(glass_icon(t, &ic::LIST_END, 14.0, t.content_muted))
+                    .child(hdr_col),
+            )
+            .child(glass_divider(t))
+            .child(list),
+        t,
+        10.0,
+    )
+}

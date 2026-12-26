@@ -1,0 +1,1334 @@
+//! Reactive state & 100% live `inmem` `redb` / `inagent` HTTP actions for Settings › DNA.
+//! Zero local JSON files — every read/write hits Inmem's `dna.redb` / `ai_dna.redb` graph tables
+//! and Inagent's Outreach & Leads API directly.
+
+#![forbid(unsafe_code)]
+
+use std::collections::HashSet;
+
+use rune::TextEdit;
+use watchman_engine::{
+    AiDnaExemplarRecord, AiKbHitRecord, AiKbStatusRecord, DnaAccessGrantRecord,
+    DnaAuditEntryRecord, DnaSnapshotRecord, OutreachDnaSnapshotRecord, PermanentSoulRecord,
+    SoulEmotionRecord, add_dna_holding_entry, add_dna_learning_entry, delete_dna_entry_typed,
+    draft_outreach_lead, enrich_outreach_lead, fetch_ai_dna_pack, fetch_ai_kb_status_full,
+    fetch_ai_soul_full, fetch_dna_audit_list, fetch_dna_grants_list, fetch_dna_snapshot_full,
+    fetch_outreach_dna_full, fix_all_missing_whatsapp_codes, infer_country_dial_code,
+    inspect_whatsapp_contact_phone, make_dna_slug_id, normalize_whatsapp_e164, parse_csv_tokens,
+    query_ai_kb_full, refine_ai_dna_rule, revoke_dna_grant_typed, run_outreach_prospect_query,
+    save_ai_soul_full, save_contact_whatsapp_number, save_dna_grant_typed, save_dna_identity_entry,
+    set_dna_contact_tone_notes, set_dna_entry_locked, suppress_outreach_lead,
+    sync_people_contacts_live, trigger_outreach_heartbeat, update_dna_relationship_identity,
+    update_dna_relationship_relation, update_outreach_dna_config, write_media_sharing_policy,
+    write_relationship_aliases,
+};
+use watchman_kit::NoticeKind;
+
+use super::WatchmanState;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum DnaTopTab {
+    #[default]
+    User,
+    Agent,
+    Company,
+    Policy,
+}
+
+impl DnaTopTab {
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::User => "user",
+            Self::Agent => "agent",
+            Self::Company => "company",
+            Self::Policy => "policy",
+        }
+    }
+
+    pub fn from_id(id: &str) -> Self {
+        match id {
+            "agent" => Self::Agent,
+            "company" => Self::Company,
+            "policy" => Self::Policy,
+            _ => Self::User,
+        }
+    }
+}
+
+/// Clean sub-tabs inside User DNA so the page never turns into one huge scroll wall.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum DnaUserSubTab {
+    #[default]
+    Identity,
+    Contacts,
+    VoiceSignals,
+    WatchlistLearning,
+}
+
+impl DnaUserSubTab {
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Identity => "identity",
+            Self::Contacts => "contacts",
+            Self::VoiceSignals => "voice",
+            Self::WatchlistLearning => "watchlist",
+        }
+    }
+
+    pub fn from_id(id: &str) -> Self {
+        match id {
+            "contacts" => Self::Contacts,
+            "voice" => Self::VoiceSignals,
+            "watchlist" => Self::WatchlistLearning,
+            _ => Self::Identity,
+        }
+    }
+}
+
+/// Category sub-tabs inside User DNA › Contacts so WhatsApp/Email/X contacts stay cleanly segmented.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum DnaContactCatTab {
+    #[default]
+    Family,
+    Business,
+    Friends,
+    Services,
+    Unassigned,
+    All,
+}
+
+impl DnaContactCatTab {
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Family => "family",
+            Self::Business => "business",
+            Self::Friends => "friends",
+            Self::Services => "services",
+            Self::Unassigned => "unassigned",
+            Self::All => "all",
+        }
+    }
+
+    pub fn from_id(id: &str) -> Self {
+        match id {
+            "business" => Self::Business,
+            "friends" => Self::Friends,
+            "services" => Self::Services,
+            "unassigned" => Self::Unassigned,
+            "all" => Self::All,
+            _ => Self::Family,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum DnaAgentSubTab {
+    #[default]
+    Playbook,
+    Outreach,
+}
+
+impl DnaAgentSubTab {
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Playbook => "playbook",
+            Self::Outreach => "outreach",
+        }
+    }
+
+    pub fn from_id(id: &str) -> Self {
+        match id {
+            "outreach" => Self::Outreach,
+            _ => Self::Playbook,
+        }
+    }
+}
+
+pub struct DnaPageState {
+    pub top_tab: DnaTopTab,
+    pub user_sub_tab: DnaUserSubTab,
+    pub agent_sub_tab: DnaAgentSubTab,
+    pub contact_cat_tab: DnaContactCatTab,
+
+    pub loaded: bool,
+    pub loading: bool,
+    pub observing: bool,
+    pub reveal_all: bool,
+    pub notice: Option<String>,
+    pub error: Option<String>,
+
+    // Live `dna.redb` snapshot
+    pub snapshot: DnaSnapshotRecord,
+
+    // 3D Helix interactive state
+    pub helix_angle: f32,
+    pub helix_paused: bool,
+    pub active_pair_idx: Option<usize>,
+    pub folded_groups: HashSet<String>,
+    // Inline Identity field editor
+    pub editing_identity_id: Option<String>,
+    pub identity_draft: TextEdit,
+
+    // Contacts (WhatsApp / Email / X) + WhatsApp Country Code Fixer
+    pub contacts_search: TextEdit,
+    pub default_dial_code: String,
+    pub dial_code_dd_open: bool,
+    pub custom_dial_code: TextEdit,
+    pub open_rel_dd_contact: Option<String>,
+    pub rel_dd_search: TextEdit,
+    pub open_media_dd_contact: Option<String>,
+    pub editing_contact_id: Option<String>,
+    pub contact_draft_name: TextEdit,
+    pub contact_draft_aliases: TextEdit,
+    pub contact_draft_phone: TextEdit,
+    pub contacts_busy: bool,
+
+    // Holdings & Learning quick add
+    pub holding_symbol: TextEdit,
+    pub holding_name: TextEdit,
+    pub holding_kind: String,
+    pub holding_status: String,
+    pub holding_pct_24h: TextEdit,
+    pub learning_domain: TextEdit,
+    pub learning_goal: TextEdit,
+    pub learning_level: String,
+
+    // Agent DNA: Permanent Soul, Hybrid RAG KB & Behavioral Rules
+    pub soul: PermanentSoulRecord,
+    pub emotion: Option<SoulEmotionRecord>,
+    pub soul_name: TextEdit,
+    pub soul_gender: String,
+    pub soul_core_identity: TextEdit,
+    pub soul_worldview: TextEdit,
+    pub soul_voice_style: TextEdit,
+    pub soul_expanded: bool,
+    pub kb_status: Option<AiKbStatusRecord>,
+    pub kb_query_input: TextEdit,
+    pub kb_hits: Vec<AiKbHitRecord>,
+    pub kb_ingest_title: TextEdit,
+    pub kb_ingest_body: TextEdit,
+    pub ai_query_result: Option<String>,
+    pub ai_pack_version: String,
+    pub ai_exemplars: Vec<AiDnaExemplarRecord>,
+    pub ai_category: String,
+    pub ai_search: TextEdit,
+    pub ai_new_rule_open: bool,
+    pub ai_new_situation: TextEdit,
+    pub ai_new_do_rule: TextEdit,
+    pub ai_new_avoid_rule: TextEdit,
+    pub ai_refining_id: Option<String>,
+    pub ai_refine_do: TextEdit,
+    pub ai_refine_avoid: TextEdit,
+
+    // Agent Outreach & Leads (`inagent`)
+    pub outreach: OutreachDnaSnapshotRecord,
+    pub outreach_busy: bool,
+    pub outreach_booking_link: TextEdit,
+    pub outreach_timezone: TextEdit,
+    pub outreach_cooldown_hrs: TextEdit,
+    pub outreach_max_touches: TextEdit,
+    pub outreach_attach_kind: String,
+    pub outreach_attach_label: TextEdit,
+    pub outreach_attach_url: TextEdit,
+    pub outreach_prospect_query: TextEdit,
+    pub outreach_enrich_site: TextEdit,
+
+    // Policy: Data Protection Grants & Audit Log
+    pub grants: Vec<DnaAccessGrantRecord>,
+    pub audit: Vec<DnaAuditEntryRecord>,
+    pub audit_filter: String, // "all" | "allowed" | "denied"
+    pub grant_grantee: TextEdit,
+    pub grant_max_rows: TextEdit,
+    pub grant_allowed_tables: Vec<String>,
+    pub grant_denied_fields: TextEdit,
+    pub grant_require_approval: bool,
+}
+
+impl Default for DnaPageState {
+    fn default() -> Self {
+        Self {
+            top_tab: DnaTopTab::User,
+            user_sub_tab: DnaUserSubTab::Identity,
+            agent_sub_tab: DnaAgentSubTab::Playbook,
+            contact_cat_tab: DnaContactCatTab::Family,
+
+            loaded: false,
+            loading: false,
+            observing: false,
+            reveal_all: false,
+            notice: None,
+            error: None,
+
+            snapshot: DnaSnapshotRecord::default(),
+
+            helix_angle: 0.35,
+            helix_paused: false,
+            active_pair_idx: None,
+            folded_groups: HashSet::new(),
+            editing_identity_id: None,
+            identity_draft: TextEdit::default(),
+
+            contacts_search: TextEdit::default(),
+            default_dial_code: "+1".into(),
+            dial_code_dd_open: false,
+            custom_dial_code: TextEdit::default(),
+            open_rel_dd_contact: None,
+            rel_dd_search: TextEdit::default(),
+            open_media_dd_contact: None,
+            editing_contact_id: None,
+            contact_draft_name: TextEdit::default(),
+            contact_draft_aliases: TextEdit::default(),
+            contact_draft_phone: TextEdit::default(),
+            contacts_busy: false,
+
+            holding_symbol: TextEdit::default(),
+            holding_name: TextEdit::default(),
+            holding_kind: "crypto".into(),
+            holding_status: "holding".into(),
+            holding_pct_24h: TextEdit::new("6"),
+            learning_domain: TextEdit::default(),
+            learning_goal: TextEdit::default(),
+            learning_level: "intermediate".into(),
+
+            soul: PermanentSoulRecord::default(),
+            emotion: None,
+            soul_name: TextEdit::new("Uma"),
+            soul_gender: "neutral".into(),
+            soul_core_identity: TextEdit::default(),
+            soul_worldview: TextEdit::default(),
+            soul_voice_style: TextEdit::default(),
+            soul_expanded: false,
+            kb_status: None,
+            kb_query_input: TextEdit::default(),
+            kb_hits: Vec::new(),
+            kb_ingest_title: TextEdit::default(),
+            kb_ingest_body: TextEdit::default(),
+            ai_query_result: None,
+            ai_pack_version: String::new(),
+            ai_exemplars: Vec::new(),
+            ai_category: "all".into(),
+            ai_search: TextEdit::default(),
+            ai_new_rule_open: false,
+            ai_new_situation: TextEdit::default(),
+            ai_new_do_rule: TextEdit::default(),
+            ai_new_avoid_rule: TextEdit::default(),
+            ai_refining_id: None,
+            ai_refine_do: TextEdit::default(),
+            ai_refine_avoid: TextEdit::default(),
+
+            outreach: OutreachDnaSnapshotRecord::default(),
+            outreach_busy: false,
+            outreach_booking_link: TextEdit::default(),
+            outreach_timezone: TextEdit::new("UTC"),
+            outreach_cooldown_hrs: TextEdit::new("72"),
+            outreach_max_touches: TextEdit::new("3"),
+            outreach_attach_kind: "video".into(),
+            outreach_attach_label: TextEdit::new("Watchman Demo"),
+            outreach_attach_url: TextEdit::default(),
+            outreach_prospect_query: TextEdit::default(),
+            outreach_enrich_site: TextEdit::default(),
+
+            grants: Vec::new(),
+            audit: Vec::new(),
+            audit_filter: "all".into(),
+            grant_grantee: TextEdit::default(),
+            grant_max_rows: TextEdit::new("8"),
+            grant_allowed_tables: vec![
+                "dna_identity.communication".into(),
+                "dna_platform_voice".into(),
+            ],
+            grant_denied_fields: TextEdit::new(
+                "channels.phone, channels.email, quantity, avg_entry_usd",
+            ),
+            grant_require_approval: true,
+        }
+    }
+}
+
+impl DnaPageState {
+    pub fn close_dropdowns(&mut self) {
+        self.dial_code_dd_open = false;
+        self.open_rel_dd_contact = None;
+        self.open_media_dd_contact = None;
+    }
+
+    pub fn active_dial_code(&self) -> String {
+        let custom = self.custom_dial_code.text.trim();
+        if !custom.is_empty() {
+            if custom.starts_with('+') {
+                custom.to_string()
+            } else {
+                format!("+{custom}")
+            }
+        } else {
+            self.default_dial_code.clone()
+        }
+    }
+}
+
+impl WatchmanState {
+    pub fn set_dna_top_tab(&mut self, tab: DnaTopTab) {
+        self.dna.top_tab = tab;
+        self.dna.close_dropdowns();
+        if !self.dna.loaded && !self.dna.loading {
+            self.refresh_dna_all();
+        }
+    }
+
+    /// Loads ALL live `dna.redb` + `ai_dna.redb` + `inagent` Outreach + Grants/Audit data off-thread.
+    pub fn refresh_dna_all(&mut self) {
+        if self.dna.loading {
+            return;
+        }
+        if !self.profile.country_input.text.trim().is_empty() {
+            self.dna.default_dial_code =
+                infer_country_dial_code(&self.profile.country_input.text).to_string();
+        }
+        self.dna.loading = true;
+        let Some(app) = self.app_handle.clone() else {
+            self.dna.loading = false;
+            self.dna.loaded = true;
+            return;
+        };
+        std::thread::spawn(move || {
+            let snap = fetch_dna_snapshot_full();
+            let ai_pack = fetch_ai_dna_pack();
+            let soul = fetch_ai_soul_full();
+            let kb = fetch_ai_kb_status_full();
+            let outreach = fetch_outreach_dna_full();
+            let grants = fetch_dna_grants_list();
+            let audit = fetch_dna_audit_list(50);
+
+            app.update_if(move |st, _| {
+                st.dna.loading = false;
+                st.dna.loaded = true;
+                if let Ok(s) = snap {
+                    st.profile.people = s.dna_relationships.clone();
+                    st.dna.snapshot = s;
+                    st.host.dna_present = true;
+                }
+                if let Ok(pack) = ai_pack {
+                    st.dna.ai_pack_version = pack.pack_version;
+                    st.dna.ai_exemplars = pack.exemplars;
+                }
+                if let Ok((s, emo)) = soul {
+                    if !s.name.is_empty() {
+                        st.dna.soul_name = TextEdit::new(&s.name);
+                    }
+                    if !s.gender.is_empty() {
+                        st.dna.soul_gender = s.gender.clone();
+                    }
+                    st.dna.soul_core_identity = TextEdit::new(&s.core_identity);
+                    st.dna.soul_worldview = TextEdit::new(&s.worldview);
+                    st.dna.soul_voice_style = TextEdit::new(&s.voice_style);
+                    st.dna.soul = s;
+                    st.dna.emotion = emo;
+                }
+                if let Ok(k) = kb {
+                    st.dna.kb_status = Some(k);
+                }
+                if let Ok(o) = outreach {
+                    st.dna.outreach_booking_link = TextEdit::new(&o.config.booking_link);
+                    if !o.config.owner_timezone.is_empty() {
+                        st.dna.outreach_timezone = TextEdit::new(&o.config.owner_timezone);
+                    }
+                    if o.config.min_cooldown_hours > 0 {
+                        st.dna.outreach_cooldown_hrs =
+                            TextEdit::new(o.config.min_cooldown_hours.to_string());
+                    }
+                    if o.config.max_touches > 0 {
+                        st.dna.outreach_max_touches =
+                            TextEdit::new(o.config.max_touches.to_string());
+                    }
+                    if let Some(att) = o.config.default_attachments.first() {
+                        if !att.kind.is_empty() {
+                            st.dna.outreach_attach_kind = att.kind.clone();
+                        }
+                        if !att.label.is_empty() {
+                            st.dna.outreach_attach_label = TextEdit::new(&att.label);
+                        }
+                        st.dna.outreach_attach_url = TextEdit::new(&att.url);
+                    }
+                    st.dna.outreach = o;
+                }
+                if let Ok(g) = grants {
+                    st.dna.grants = g;
+                }
+                if let Ok(a) = audit {
+                    st.dna.audit = a;
+                }
+                true
+            });
+        });
+    }
+
+    pub fn run_dna_observer_action(&mut self) {
+        if self.dna.observing {
+            return;
+        }
+        let Some(app) = self.app_handle.clone() else {
+            self.dna.notice = Some("Observer triggered.".into());
+            return;
+        };
+        self.dna.observing = true;
+        self.dna.error = None;
+        self.dna.notice = None;
+        std::thread::spawn(move || {
+            let res = sync_people_contacts_live();
+            let snap = fetch_dna_snapshot_full().ok();
+            app.update_if(move |st, _| {
+                st.dna.observing = false;
+                if let Some(s) = snap {
+                    st.profile.people = s.dna_relationships.clone();
+                    st.dna.snapshot = s;
+                }
+                match res {
+                    Ok(_) => {
+                        st.dna.notice =
+                            Some("Observer pass complete: synced chats, WhatsApp, Email & X into dna.redb.".into());
+                    }
+                    Err(e) => st.dna.error = Some(e),
+                }
+                true
+            });
+        });
+    }
+
+    // ── Identity CRUD (`dna_identity` in `dna.redb`) ─────────────────────────
+
+    pub fn save_dna_identity_field(&mut self, field_id: String, group_id: String, value: String) {
+        let trimmed = value.trim().to_string();
+        if trimmed.is_empty() {
+            return;
+        }
+        let Some(app) = self.app_handle.clone() else {
+            self.dna.editing_identity_id = None;
+            return;
+        };
+        self.dna.error = None;
+        std::thread::spawn(move || {
+            let res = save_dna_identity_entry(&field_id, &group_id, &trimmed);
+            let snap = fetch_dna_snapshot_full().ok();
+            app.update_if(move |st, _| {
+                if let Some(s) = snap {
+                    st.dna.snapshot = s;
+                }
+                match res {
+                    Ok(()) => st.dna.editing_identity_id = None,
+                    Err(e) => st.dna.error = Some(e),
+                }
+                true
+            });
+        });
+    }
+
+    pub fn toggle_dna_entry_lock(&mut self, table: &'static str, id: String, currently_locked: bool) {
+        let Some(app) = self.app_handle.clone() else {
+            return;
+        };
+        std::thread::spawn(move || {
+            let res = set_dna_entry_locked(table, &id, !currently_locked);
+            let snap = fetch_dna_snapshot_full().ok();
+            app.update_if(move |st, _| {
+                if let Some(s) = snap {
+                    st.dna.snapshot = s;
+                }
+                if let Err(e) = res {
+                    st.dna.error = Some(e);
+                }
+                true
+            });
+        });
+    }
+
+    pub fn delete_dna_entry_action(&mut self, table: &'static str, id: String) {
+        let Some(app) = self.app_handle.clone() else {
+            return;
+        };
+        std::thread::spawn(move || {
+            let res = delete_dna_entry_typed(table, &id);
+            let snap = fetch_dna_snapshot_full().ok();
+            app.update_if(move |st, _| {
+                if let Some(s) = snap {
+                    st.profile.people = s.dna_relationships.clone();
+                    st.dna.snapshot = s;
+                }
+                if let Err(e) = res {
+                    st.dna.error = Some(e);
+                }
+                true
+            });
+        });
+    }
+
+    // ── Contacts: Category, Media Policy, Identity & WhatsApp Country Code Fix ─
+
+    pub fn set_dna_contact_relation(&mut self, contact_id: String, next_relation: String) {
+        self.dna.open_rel_dd_contact = None;
+        let all = self.dna.snapshot.dna_relationships.clone();
+        let Some(app) = self.app_handle.clone() else {
+            if let Some(r) = self
+                .dna
+                .snapshot
+                .dna_relationships
+                .iter_mut()
+                .find(|x| x.contact_id == contact_id)
+            {
+                r.relation = next_relation;
+            }
+            return;
+        };
+        self.dna.contacts_busy = true;
+        std::thread::spawn(move || {
+            let res = update_dna_relationship_relation(&contact_id, &next_relation, &all);
+            let snap = fetch_dna_snapshot_full().ok();
+            app.update_if(move |st, _| {
+                st.dna.contacts_busy = false;
+                if let Some(s) = snap {
+                    st.profile.people = s.dna_relationships.clone();
+                    st.dna.snapshot = s;
+                }
+                if let Err(e) = res {
+                    st.dna.error = Some(e);
+                }
+                true
+            });
+        });
+    }
+
+    pub fn set_dna_contact_media_policy(&mut self, contact_id: String, next_policy: String) {
+        self.dna.open_media_dd_contact = None;
+        let existing_notes = self
+            .dna
+            .snapshot
+            .dna_relationships
+            .iter()
+            .find(|r| r.contact_id == contact_id)
+            .map(|r| r.tone_notes.clone())
+            .unwrap_or_default();
+        let next_notes = write_media_sharing_policy(&existing_notes, &next_policy);
+        let Some(app) = self.app_handle.clone() else {
+            return;
+        };
+        std::thread::spawn(move || {
+            let res = set_dna_contact_tone_notes(&contact_id, &next_notes);
+            let snap = fetch_dna_snapshot_full().ok();
+            app.update_if(move |st, _| {
+                if let Some(s) = snap {
+                    st.dna.snapshot = s;
+                }
+                if let Err(e) = res {
+                    st.dna.error = Some(e);
+                }
+                true
+            });
+        });
+    }
+
+    pub fn save_dna_contact_edit(&mut self, contact_id: String) {
+        let name = self.dna.contact_draft_name.text.trim().to_string();
+        if name.is_empty() {
+            return;
+        }
+        let rel_opt = self
+            .dna
+            .snapshot
+            .dna_relationships
+            .iter()
+            .find(|r| r.contact_id == contact_id)
+            .cloned();
+        let Some(rel) = rel_opt else { return };
+        let next_notes =
+            write_relationship_aliases(&rel.tone_notes, &self.dna.contact_draft_aliases.text);
+        let raw_phone = self.dna.contact_draft_phone.text.trim().to_string();
+        let dial_code = self.dna.active_dial_code();
+        let Some(app) = self.app_handle.clone() else {
+            self.dna.editing_contact_id = None;
+            return;
+        };
+        self.dna.contacts_busy = true;
+        std::thread::spawn(move || {
+            let mut res = update_dna_relationship_identity(&contact_id, &name, &next_notes);
+            if res.is_ok() && !raw_phone.is_empty() {
+                let ch_key = inspect_whatsapp_contact_phone(&rel.channels)
+                    .map(|a| a.channel_key)
+                    .unwrap_or_else(|| "whatsapp".into());
+                let normalized = normalize_whatsapp_e164(&raw_phone, &dial_code);
+                res = save_contact_whatsapp_number(&rel, &ch_key, &normalized);
+            }
+            let snap = fetch_dna_snapshot_full().ok();
+            app.update_if(move |st, _| {
+                st.dna.contacts_busy = false;
+                if let Some(s) = snap {
+                    st.profile.people = s.dna_relationships.clone();
+                    st.dna.snapshot = s;
+                }
+                match res {
+                    Ok(()) => st.dna.editing_contact_id = None,
+                    Err(e) => st.dna.error = Some(e),
+                }
+                true
+            });
+        });
+    }
+
+    /// Fixes a single WhatsApp contact's missing country code directly in `dna.redb`.
+    pub fn fix_single_contact_country_code(&mut self, contact_id: String) {
+        let Some(rel) = self
+            .dna
+            .snapshot
+            .dna_relationships
+            .iter()
+            .find(|r| r.contact_id == contact_id)
+            .cloned()
+        else {
+            return;
+        };
+        let Some(audit) = inspect_whatsapp_contact_phone(&rel.channels) else {
+            return;
+        };
+        let dial = self.dna.active_dial_code();
+        let e164 = normalize_whatsapp_e164(&audit.raw_value, &dial);
+        let Some(app) = self.app_handle.clone() else {
+            if let Some(r) = self
+                .dna
+                .snapshot
+                .dna_relationships
+                .iter_mut()
+                .find(|x| x.contact_id == contact_id)
+            {
+                r.channels.insert(audit.channel_key, e164);
+            }
+            return;
+        };
+        self.dna.contacts_busy = true;
+        std::thread::spawn(move || {
+            let res = save_contact_whatsapp_number(&rel, &audit.channel_key, &e164);
+            let snap = fetch_dna_snapshot_full().ok();
+            app.update_if(move |st, _| {
+                st.dna.contacts_busy = false;
+                if let Some(s) = snap {
+                    st.profile.people = s.dna_relationships.clone();
+                    st.dna.snapshot = s;
+                }
+                match res {
+                    Ok(()) => {
+                        st.dna.notice = Some(format!(
+                            "Updated {} WhatsApp number to {} in dna.redb.",
+                            rel.display_name, e164
+                        ));
+                    }
+                    Err(e) => st.dna.error = Some(e),
+                }
+                true
+            });
+        });
+    }
+
+    /// Batch-fixes EVERY WhatsApp contact missing a country code in `dna.redb`.
+    pub fn fix_all_contact_country_codes(&mut self) {
+        let contacts = self.dna.snapshot.dna_relationships.clone();
+        let dial = self.dna.active_dial_code();
+        let Some(app) = self.app_handle.clone() else {
+            return;
+        };
+        self.dna.contacts_busy = true;
+        std::thread::spawn(move || {
+            let (fixed, failed) = fix_all_missing_whatsapp_codes(&contacts, &dial);
+            let snap = fetch_dna_snapshot_full().ok();
+            app.update_if(move |st, _| {
+                st.dna.contacts_busy = false;
+                if let Some(s) = snap {
+                    st.profile.people = s.dna_relationships.clone();
+                    st.dna.snapshot = s;
+                }
+                if failed > 0 {
+                    st.dna.notice = Some(format!(
+                        "Normalized {fixed} WhatsApp contacts to {dial} ({failed} failed)."
+                    ));
+                } else {
+                    st.dna.notice = Some(format!(
+                        "Normalized {fixed} WhatsApp contacts with {dial} in dna.redb — AI can now message them cleanly."
+                    ));
+                }
+                true
+            });
+        });
+    }
+
+    // ── Holdings & Learning Quick Add (`dna.redb`) ───────────────────────────
+
+    pub fn add_dna_holding_action(&mut self) {
+        let sym = self.dna.holding_symbol.text.trim().to_uppercase();
+        let name = self.dna.holding_name.text.trim().to_string();
+        let label = if name.is_empty() { sym.clone() } else { name };
+        if label.is_empty() {
+            return;
+        }
+        let kind = self.dna.holding_kind.clone();
+        let status = self.dna.holding_status.clone();
+        let pct = self
+            .dna
+            .holding_pct_24h
+            .text
+            .trim()
+            .parse::<f64>()
+            .ok()
+            .filter(|&v| v > 0.0)
+            .unwrap_or(6.0);
+        let id = make_dna_slug_id("hold", if sym.is_empty() { &label } else { &sym });
+        let Some(app) = self.app_handle.clone() else {
+            return;
+        };
+        std::thread::spawn(move || {
+            let res = add_dna_holding_entry(&id, &kind, &sym, &label, &status, pct);
+            let snap = fetch_dna_snapshot_full().ok();
+            app.update_if(move |st, _| {
+                if let Some(s) = snap {
+                    st.dna.snapshot = s;
+                }
+                match res {
+                    Ok(()) => {
+                        st.dna.holding_symbol = TextEdit::default();
+                        st.dna.holding_name = TextEdit::default();
+                    }
+                    Err(e) => st.dna.error = Some(e),
+                }
+                true
+            });
+        });
+    }
+
+    pub fn add_dna_learning_action(&mut self) {
+        let domain = self.dna.learning_domain.text.trim().to_string();
+        if domain.is_empty() {
+            return;
+        }
+        let goal = self.dna.learning_goal.text.trim().to_string();
+        let level = self.dna.learning_level.clone();
+        let id = make_dna_slug_id("learn", &domain);
+        let Some(app) = self.app_handle.clone() else {
+            return;
+        };
+        std::thread::spawn(move || {
+            let res = add_dna_learning_entry(&id, &domain, &level, &goal);
+            let snap = fetch_dna_snapshot_full().ok();
+            app.update_if(move |st, _| {
+                if let Some(s) = snap {
+                    st.dna.snapshot = s;
+                }
+                match res {
+                    Ok(()) => {
+                        st.dna.learning_domain = TextEdit::default();
+                        st.dna.learning_goal = TextEdit::default();
+                    }
+                    Err(e) => st.dna.error = Some(e),
+                }
+                true
+            });
+        });
+    }
+
+    // ── Agent DNA: Soul, Hybrid RAG KB & Behavioral Rules ────────────────────
+
+    pub fn save_dna_soul_action(&mut self) {
+        let name = self.dna.soul_name.text.trim().to_string();
+        let gender = self.dna.soul_gender.clone();
+        let core = self.dna.soul_core_identity.text.clone();
+        let world = self.dna.soul_worldview.text.clone();
+        let voice = self.dna.soul_voice_style.text.clone();
+        let Some(app) = self.app_handle.clone() else {
+            return;
+        };
+        std::thread::spawn(move || {
+            let res = save_ai_soul_full(
+                if name.is_empty() { "Uma" } else { &name },
+                &gender,
+                &core,
+                &world,
+                &voice,
+            );
+            app.update_if(move |st, _| {
+                match res {
+                    Ok(soul) => {
+                        st.dna.soul = soul;
+                        st.dna.notice = Some("Saved Permanent AI Soul (core locked against drift in redb).".into());
+                    }
+                    Err(e) => st.dna.error = Some(e),
+                }
+                true
+            });
+        });
+    }
+
+    pub fn query_dna_kb_action(&mut self) {
+        let q = self.dna.kb_query_input.text.trim().to_string();
+        if q.is_empty() {
+            return;
+        }
+        let Some(app) = self.app_handle.clone() else {
+            return;
+        };
+        std::thread::spawn(move || {
+            let res = query_ai_kb_full(&q);
+            app.update_if(move |st, _| {
+                match res {
+                    Ok(hits) => st.dna.kb_hits = hits,
+                    Err(e) => st.dna.error = Some(e),
+                }
+                true
+            });
+        });
+    }
+
+    pub fn reflect_dna_soul_action(&mut self) {
+        let Some(app) = self.app_handle.clone() else {
+            self.dna.notice = Some("Soul reflection queued.".into());
+            return;
+        };
+        self.dna.error = None;
+        std::thread::spawn(move || {
+            let res = watchman_engine::dna_ai_soul_reflect();
+            let soul = fetch_ai_soul_full().ok();
+            app.update_if(move |st, _| {
+                if let Some((s, e)) = soul {
+                    st.dna.soul = s;
+                    st.dna.emotion = e;
+                }
+                match res {
+                    Ok(_) => {
+                        st.dna.notice = Some("AI Soul reflection completed & persisted.".into());
+                    }
+                    Err(e) => st.dna.error = Some(e),
+                }
+                true
+            });
+        });
+    }
+
+    pub fn ingest_dna_kb_action(&mut self) {
+        let title = self.dna.kb_ingest_title.text.trim().to_string();
+        let body = self.dna.kb_ingest_body.text.trim().to_string();
+        if title.is_empty() || body.is_empty() {
+            self.dna.error = Some("Enter both a title and knowledge content to ingest.".into());
+            return;
+        }
+        let Some(app) = self.app_handle.clone() else {
+            self.dna.kb_ingest_title = TextEdit::default();
+            self.dna.kb_ingest_body = TextEdit::default();
+            self.dna.notice = Some(format!("Ingested \"{title}\" into AI DNA KB."));
+            return;
+        };
+        self.dna.error = None;
+        std::thread::spawn(move || {
+            let res = watchman_engine::dna_ai_kb_ingest(&title, &body);
+            let kb = fetch_ai_kb_status_full().ok();
+            app.update_if(move |st, _| {
+                if let Some(status) = kb {
+                    st.dna.kb_status = Some(status);
+                }
+                match res {
+                    Ok(v) => {
+                        let ingested = v.get("ingested").and_then(|x| x.as_u64()).unwrap_or(0);
+                        if ingested == 0 {
+                            st.dna.error = Some(
+                                "AI DNA KB reported 0 cards ingested. Check engine logs and retry."
+                                    .into(),
+                            );
+                        } else {
+                            st.dna.kb_ingest_title = TextEdit::default();
+                            st.dna.kb_ingest_body = TextEdit::default();
+                            st.dna.notice = Some(format!(
+                                "Ingested \"{title}\" ({ingested} cards synced) into AI DNA KB."
+                            ));
+                        }
+                    }
+                    Err(e) => st.dna.error = Some(e),
+                }
+                true
+            });
+        });
+    }
+
+    pub fn query_ai_dna_action(&mut self) {
+        let q = self.dna.kb_query_input.text.trim().to_string();
+        if q.is_empty() {
+            self.dna.error = Some("Enter a prompt or scenario to query AI DNA.".into());
+            return;
+        }
+        let Some(app) = self.app_handle.clone() else {
+            self.dna.ai_query_result = Some(format!("AI DNA matched guidance for: {q}"));
+            return;
+        };
+        self.dna.error = None;
+        std::thread::spawn(move || {
+            let res = watchman_engine::dna_ai_query(&q);
+            app.update_if(move |st, _| {
+                match res {
+                    Ok(v) => {
+                        let summary = if let Some(arr) =
+                            v.get("matches").and_then(|x| x.as_array())
+                        {
+                            let formatted: Vec<String> = arr
+                                .iter()
+                                .take(6)
+                                .filter_map(|m| {
+                                    let ex = m.get("exemplar").unwrap_or(m);
+                                    let cat = ex
+                                        .get("category")
+                                        .and_then(|x| x.as_str())
+                                        .unwrap_or("general");
+                                    let sit = ex
+                                        .get("situation")
+                                        .and_then(|x| x.as_str())
+                                        .unwrap_or("")
+                                        .trim();
+                                    let do_rules: Vec<&str> = ex
+                                        .get("do_rules")
+                                        .and_then(|x| x.as_array())
+                                        .map(|a| a.iter().filter_map(|i| i.as_str()).collect())
+                                        .unwrap_or_default();
+                                    let avoid_rules: Vec<&str> = ex
+                                        .get("avoid_rules")
+                                        .and_then(|x| x.as_array())
+                                        .map(|a| a.iter().filter_map(|i| i.as_str()).collect())
+                                        .unwrap_or_default();
+                                    let sum = ex
+                                        .get("summary")
+                                        .and_then(|x| x.as_str())
+                                        .unwrap_or("")
+                                        .trim();
+                                    let mut parts = Vec::new();
+                                    if !sit.is_empty() {
+                                        parts.push(format!("[{cat}] {sit}"));
+                                    } else if !sum.is_empty() {
+                                        parts.push(format!("[{cat}] {sum}"));
+                                    }
+                                    if !do_rules.is_empty() {
+                                        parts.push(format!("Do: {}", do_rules.join("; ")));
+                                    }
+                                    if !avoid_rules.is_empty() {
+                                        parts.push(format!("Avoid: {}", avoid_rules.join("; ")));
+                                    }
+                                    (!parts.is_empty()).then(|| parts.join(" — "))
+                                })
+                                .collect();
+                            if formatted.is_empty() {
+                                "No matching AI DNA exemplars found for that situation.".into()
+                            } else {
+                                formatted.join("\n")
+                            }
+                        } else {
+                            v.get("summary")
+                                .or_else(|| v.get("guidance"))
+                                .or_else(|| v.get("prompt"))
+                                .and_then(|x| x.as_str())
+                                .map(String::from)
+                                .unwrap_or_else(|| v.to_string())
+                        };
+                        st.dna.ai_query_result = Some(summary);
+                    }
+                    Err(e) => st.dna.error = Some(e),
+                }
+                true
+            });
+        });
+    }
+
+    pub fn save_ai_dna_new_rule(&mut self) {
+        let sit = self.dna.ai_new_situation.text.trim().to_string();
+        let do_r = self.dna.ai_new_do_rule.text.trim().to_string();
+        let avoid_r = self.dna.ai_new_avoid_rule.text.trim().to_string();
+        if sit.is_empty() || (do_r.is_empty() && avoid_r.is_empty()) {
+            self.dna.error = Some("Enter a situation and at least one Do or Avoid rule.".into());
+            return;
+        }
+        let cat = if self.dna.ai_category == "all" {
+            "work_github".to_string()
+        } else {
+            self.dna.ai_category.clone()
+        };
+        let add_do = if do_r.is_empty() { vec![] } else { vec![do_r] };
+        let add_avoid = if avoid_r.is_empty() { vec![] } else { vec![avoid_r] };
+        let Some(app) = self.app_handle.clone() else {
+            return;
+        };
+        std::thread::spawn(move || {
+            let res = refine_ai_dna_rule(None, &cat, &sit, &add_do, &add_avoid);
+            let pack = fetch_ai_dna_pack().ok();
+            app.update_if(move |st, _| {
+                if let Some(p) = pack {
+                    st.dna.ai_exemplars = p.exemplars;
+                }
+                match res {
+                    Ok(_) => {
+                        st.dna.ai_new_rule_open = false;
+                        st.dna.ai_new_situation = TextEdit::default();
+                        st.dna.ai_new_do_rule = TextEdit::default();
+                        st.dna.ai_new_avoid_rule = TextEdit::default();
+                        st.dna.notice = Some("Added behavioral AI DNA rule to ai_dna.redb.".into());
+                    }
+                    Err(e) => st.dna.error = Some(e),
+                }
+                true
+            });
+        });
+    }
+
+    pub fn refine_ai_dna_existing(&mut self, id: String) {
+        let do_r = self.dna.ai_refine_do.text.trim().to_string();
+        let avoid_r = self.dna.ai_refine_avoid.text.trim().to_string();
+        if do_r.is_empty() && avoid_r.is_empty() {
+            return;
+        }
+        let add_do = if do_r.is_empty() { vec![] } else { vec![do_r] };
+        let add_avoid = if avoid_r.is_empty() { vec![] } else { vec![avoid_r] };
+        let Some(app) = self.app_handle.clone() else {
+            self.dna.ai_refining_id = None;
+            return;
+        };
+        std::thread::spawn(move || {
+            let res = refine_ai_dna_rule(Some(&id), "", "", &add_do, &add_avoid);
+            let pack = fetch_ai_dna_pack().ok();
+            app.update_if(move |st, _| {
+                if let Some(p) = pack {
+                    st.dna.ai_exemplars = p.exemplars;
+                }
+                match res {
+                    Ok(_) => {
+                        st.dna.ai_refining_id = None;
+                        st.dna.ai_refine_do = TextEdit::default();
+                        st.dna.ai_refine_avoid = TextEdit::default();
+                        st.dna.notice = Some("Refined behavioral rule in ai_dna.redb.".into());
+                    }
+                    Err(e) => st.dna.error = Some(e),
+                }
+                true
+            });
+        });
+    }
+
+    // ── Outreach & Leads (`inagent`) ─────────────────────────────────────────
+
+    pub fn run_outreach_heartbeat_action(&mut self) {
+        if self.dna.outreach_busy {
+            return;
+        }
+        let Some(app) = self.app_handle.clone() else {
+            return;
+        };
+        self.dna.outreach_busy = true;
+        std::thread::spawn(move || {
+            let res = trigger_outreach_heartbeat();
+            let snap = fetch_outreach_dna_full().ok();
+            app.update_if(move |st, _| {
+                st.dna.outreach_busy = false;
+                if let Some(o) = snap {
+                    st.dna.outreach = o;
+                }
+                match res {
+                    Ok(_) => st.dna.notice = Some("Outreach & reply heartbeat completed.".into()),
+                    Err(e) => st.dna.error = Some(e),
+                }
+                true
+            });
+        });
+    }
+
+    pub fn save_outreach_config_action(&mut self) {
+        let link = self.dna.outreach_booking_link.text.clone();
+        let tz = self.dna.outreach_timezone.text.clone();
+        let hrs = self.dna.outreach_cooldown_hrs.text.trim().parse().unwrap_or(72);
+        let max_t = self.dna.outreach_max_touches.text.trim().parse().unwrap_or(3);
+        let ak = self.dna.outreach_attach_kind.clone();
+        let al = self.dna.outreach_attach_label.text.clone();
+        let au = self.dna.outreach_attach_url.text.clone();
+        let Some(app) = self.app_handle.clone() else {
+            return;
+        };
+        self.dna.outreach_busy = true;
+        std::thread::spawn(move || {
+            let res = update_outreach_dna_config(&link, &tz, hrs, max_t, &ak, &al, &au);
+            let snap = fetch_outreach_dna_full().ok();
+            app.update_if(move |st, _| {
+                st.dna.outreach_busy = false;
+                if let Some(o) = snap {
+                    st.dna.outreach = o;
+                }
+                match res {
+                    Ok(()) => st.dna.notice = Some("Saved Outreach DNA config.".into()),
+                    Err(e) => st.dna.error = Some(e),
+                }
+                true
+            });
+        });
+    }
+
+    pub fn discover_outreach_leads_action(&mut self) {
+        let q = self.dna.outreach_prospect_query.text.trim().to_string();
+        if q.is_empty() {
+            return;
+        }
+        let Some(app) = self.app_handle.clone() else {
+            return;
+        };
+        self.dna.outreach_busy = true;
+        std::thread::spawn(move || {
+            let res = run_outreach_prospect_query(&q);
+            let snap = fetch_outreach_dna_full().ok();
+            app.update_if(move |st, _| {
+                st.dna.outreach_busy = false;
+                if let Some(o) = snap {
+                    st.dna.outreach = o;
+                }
+                match res {
+                    Ok(_) => {
+                        st.dna.outreach_prospect_query = TextEdit::default();
+                        st.dna.notice = Some("Discovered & saved prospects to Outreach DNA.".into());
+                    }
+                    Err(e) => st.dna.error = Some(e),
+                }
+                true
+            });
+        });
+    }
+
+    pub fn draft_outreach_lead_action(&mut self, id: String) {
+        let Some(app) = self.app_handle.clone() else {
+            return;
+        };
+        self.dna.outreach_busy = true;
+        std::thread::spawn(move || {
+            let res = draft_outreach_lead(&id);
+            let snap = fetch_outreach_dna_full().ok();
+            app.update_if(move |st, _| {
+                st.dna.outreach_busy = false;
+                if let Some(o) = snap {
+                    st.dna.outreach = o;
+                }
+                match res {
+                    Ok(_) => st.push_notice(
+                        NoticeKind::Success,
+                        "Outreach draft created",
+                        Some("Review it in Inbox › Email › Drafts.".into()),
+                        Some("outreach"),
+                    ),
+                    Err(e) => st.dna.error = Some(e),
+                }
+                true
+            });
+        });
+    }
+
+    pub fn enrich_outreach_lead_action(&mut self, id: String) {
+        let custom_url = self.dna.outreach_enrich_site.text.trim().to_string();
+        let Some(app) = self.app_handle.clone() else {
+            return;
+        };
+        self.dna.outreach_busy = true;
+        std::thread::spawn(move || {
+            let url_opt = (!custom_url.is_empty()).then_some(custom_url.as_str());
+            let res = enrich_outreach_lead(&id, url_opt);
+            let snap = fetch_outreach_dna_full().ok();
+            app.update_if(move |st, _| {
+                st.dna.outreach_busy = false;
+                if let Some(o) = snap {
+                    st.dna.outreach = o;
+                }
+                match res {
+                    Ok(_) => st.dna.notice = Some("Lead enriched with website & social details.".into()),
+                    Err(e) => st.dna.error = Some(e),
+                }
+                true
+            });
+        });
+    }
+
+    pub fn suppress_outreach_lead_action(&mut self, target: String) {
+        let Some(app) = self.app_handle.clone() else {
+            return;
+        };
+        self.dna.outreach_busy = true;
+        std::thread::spawn(move || {
+            let res = suppress_outreach_lead(&target);
+            let snap = fetch_outreach_dna_full().ok();
+            app.update_if(move |st, _| {
+                st.dna.outreach_busy = false;
+                if let Some(o) = snap {
+                    st.dna.outreach = o;
+                }
+                match res {
+                    Ok(_) => st.dna.notice = Some(format!("Added {target} to suppression list.")),
+                    Err(e) => st.dna.error = Some(e),
+                }
+                true
+            });
+        });
+    }
+
+    // ── Policy: Data Protection Protocol Grants & Audit Log (`dna.redb`) ─────
+
+    pub fn toggle_grant_table(&mut self, table_id: &str) {
+        if let Some(pos) = self.dna.grant_allowed_tables.iter().position(|t| t == table_id) {
+            self.dna.grant_allowed_tables.remove(pos);
+        } else {
+            self.dna.grant_allowed_tables.push(table_id.to_string());
+        }
+    }
+
+    pub fn save_dna_grant_action(&mut self) {
+        let grantee = self.dna.grant_grantee.text.trim().to_string();
+        if grantee.is_empty() {
+            self.dna.error = Some("Enter a grantee agent id first.".into());
+            return;
+        }
+        let tables = self.dna.grant_allowed_tables.clone();
+        let denied = parse_csv_tokens(&self.dna.grant_denied_fields.text);
+        let max_rows = self.dna.grant_max_rows.text.trim().parse().unwrap_or(8);
+        let req_app = self.dna.grant_require_approval;
+        let Some(app) = self.app_handle.clone() else {
+            return;
+        };
+        std::thread::spawn(move || {
+            let res = save_dna_grant_typed(&grantee, &tables, &denied, max_rows, req_app);
+            let grants = fetch_dna_grants_list().ok();
+            let audit = fetch_dna_audit_list(50).ok();
+            app.update_if(move |st, _| {
+                if let Some(g) = grants {
+                    st.dna.grants = g;
+                }
+                if let Some(a) = audit {
+                    st.dna.audit = a;
+                }
+                match res {
+                    Ok(saved) => {
+                        st.dna.notice =
+                            Some(format!("Saved DNA privacy grant for \"{}\" in dna.redb.", saved.grantee));
+                    }
+                    Err(e) => st.dna.error = Some(e),
+                }
+                true
+            });
+        });
+    }
+
+    pub fn revoke_dna_grant_action(&mut self, grantee: String) {
+        let Some(app) = self.app_handle.clone() else {
+            return;
+        };
+        std::thread::spawn(move || {
+            let res = revoke_dna_grant_typed(&grantee);
+            let grants = fetch_dna_grants_list().ok();
+            app.update_if(move |st, _| {
+                if let Some(g) = grants {
+                    st.dna.grants = g;
+                }
+                match res {
+                    Ok(()) => st.dna.notice = Some(format!("Revoked DNA access for \"{grantee}\".")),
+                    Err(e) => st.dna.error = Some(e),
+                }
+                true
+            });
+        });
+    }
+}

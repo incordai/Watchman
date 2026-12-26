@@ -1,0 +1,1139 @@
+//! Interactive Session cards for Orchestration Proposals (Go / Workers / Discard),
+//! Active Orchestration Runs (Workers + Pause / Resume / Wake / Stop),
+//! Standalone Plan Previews (Approve & Build), and Saved Drafts.
+
+#![forbid(unsafe_code)]
+
+use rune::{El, col, el, row, text};
+use watchman_icons as ic;
+use watchman_kit::{
+    ButtonKind, ButtonSize, badge, button, glass_icon, icon_button, neu_outset, neu_raised,
+    neu_thinking_dots_inline, status_dot,
+};
+use watchman_theme::{WatchmanTheme, dim, srgb, typo};
+
+use crate::state::{
+    SessionDraftItem, SessionOrchProposal, SessionOrchRun, SessionPlanPreview, WatchmanState,
+};
+
+/// 1:1 `OrchestrationPreview.tsx`: Proposal card rendered ONLY after the lead settles
+/// (`!sess.busy && prop.status != "planning"`, matching `AgentTranscript.tsx` lines 1094–1105).
+pub(super) fn orch_proposal_card(
+    s: &WatchmanState,
+    sess_idx: usize,
+    prop: &SessionOrchProposal,
+    t: &WatchmanTheme,
+) -> El {
+    let busy = s.sessions.get(sess_idx).is_some_and(|x| x.busy);
+    let editable = prop.status == "ready" && !prop.approving && !busy;
+    let starting = prop.approving || prop.status == "starting";
+    let can_start = prop.status == "ready" || prop.status == "starting";
+
+    let total_est: u64 = prop.tasks.iter().filter_map(|tk| tk.estimate).sum();
+    let est_missing = prop.tasks.iter().filter(|tk| tk.estimate.is_none()).count();
+    let author_label = if prop.author_name.trim().is_empty() {
+        watchman_engine::harness_title(&prop.author_harness).to_string()
+    } else {
+        prop.author_name.clone()
+    };
+    let mut sub_parts = vec![format!("Lead · {author_label}")];
+    if !prop.tasks.is_empty() {
+        sub_parts.push(format!(
+            "{} {}",
+            prop.tasks.len(),
+            if prop.tasks.len() == 1 { "task" } else { "tasks" }
+        ));
+    }
+    if prop.docs_only {
+        sub_parts.push("Documents only".into());
+    }
+    if total_est > 0 {
+        let suffix = if est_missing > 0 {
+            format!(" + {est_missing} not estimated")
+        } else {
+            String::new()
+        };
+        sub_parts.push(format!(
+            "about {}{suffix}",
+            watchman_engine::format_orch_estimate(total_est)
+        ));
+    }
+    let subtitle = sub_parts.join(" · ");
+
+    let has_run = s
+        .sessions
+        .get(sess_idx)
+        .is_some_and(|x| x.orch_run.is_some());
+    let mut action_row = row().shrink_by(0.0).center_y().gap(6.0);
+    if has_run {
+        action_row = action_row.child(button(
+            t,
+            "orch-view-agents-btn",
+            "View agents",
+            ButtonKind::Secondary,
+            ButtonSize::Sm,
+            Some(&ic::BOT),
+            None,
+            None,
+            move |st: &mut WatchmanState| {
+                st.workspace_tab = crate::state::WorkspaceTab::Sessions;
+            },
+        ));
+    } else {
+        if prop.status == "invalid" {
+            action_row = action_row.child(button(
+                t,
+                "orch-retry-btn",
+                "Try again",
+                ButtonKind::Secondary,
+                ButtonSize::Sm,
+                Some(&ic::REFRESH),
+                None,
+                None,
+                move |st: &mut WatchmanState| st.orch_proposal_retry(sess_idx),
+            ));
+        }
+        if prop.status == "ready" {
+            action_row = action_row
+                .child(button(
+                    t,
+                    "orch-talk-more-btn",
+                    "Talk more",
+                    ButtonKind::Secondary,
+                    ButtonSize::Sm,
+                    None,
+                    None,
+                    None,
+                    move |st: &mut WatchmanState| st.orch_proposal_talk_more(sess_idx),
+                ))
+                .child(button(
+                    t,
+                    "orch-research-more-btn",
+                    "Research more",
+                    ButtonKind::Secondary,
+                    ButtonSize::Sm,
+                    None,
+                    None,
+                    None,
+                    move |st: &mut WatchmanState| st.orch_proposal_research_more(sess_idx),
+                ));
+        }
+        if can_start {
+            action_row = action_row.child(button(
+                t,
+                "orch-approve-btn",
+                if starting { "Starting…" } else { "Go" },
+                ButtonKind::Primary,
+                ButtonSize::Sm,
+                Some(&ic::PLAY),
+                None,
+                None,
+                move |st: &mut WatchmanState| st.orch_proposal_approve_and_start(sess_idx),
+            ));
+        }
+    }
+
+    let header = row()
+        .w_full()
+        .px(12.0)
+        .py(10.0)
+        .center_y()
+        .gap(10.0)
+        .child(
+            el().size(32.0, 32.0)
+                .shrink_by(0.0)
+                .radius(8.0)
+                .fill(t.content.alpha(0.07))
+                .center()
+                .child(glass_icon(t, &ic::SPARKLES, 15.0, t.content_muted)),
+        )
+        .child(
+            col()
+                .grow(1.0)
+                .min_w(0.0)
+                .gap(2.0)
+                .child(
+                    text(prop.title.clone())
+                        .font(typo::label())
+                        .color(t.content)
+                        .truncate(),
+                )
+                .child(
+                    text(subtitle)
+                        .font(typo::badge())
+                        .color(t.content_faint)
+                        .truncate(),
+                ),
+        )
+        .child(action_row);
+
+    let mut card = col()
+        .key("orch-proposal-card")
+        .w_full()
+        .radius(12.0)
+        .clip_rounded(12.0)
+        .fill(t.content.alpha(0.03))
+        .border(t.hair, t.content.alpha(0.10))
+        .child(header);
+
+    if let Some(ref expl) = prop.explanation
+        && !expl.trim().is_empty()
+    {
+        card = card.child(
+            el().w_full().px(12.0).pb(10.0).child(
+                text(expl.trim().to_string())
+                    .font(typo::small())
+                    .color(t.content_secondary)
+                    .wrap(),
+            ),
+        );
+    } else if !prop.summary.trim().is_empty() {
+        card = card.child(
+            el().w_full().px(12.0).pb(10.0).child(
+                text(prop.summary.trim().to_string())
+                    .font(typo::small())
+                    .color(t.content_secondary)
+                    .wrap(),
+            ),
+        );
+    }
+
+    if prop.status == "replaced" {
+        card = card.child(
+            el().w_full().px(12.0).pb(10.0).child(
+                text("Replaced by a newer plan after Research more. Use the newest card.")
+                    .font(typo::small())
+                    .color(t.content_muted)
+                    .wrap(),
+            ),
+        );
+    } else if starting {
+        card = card.child(
+            el().w_full().px(12.0).pb(10.0).child(
+                text("Go confirmed — starting work now…")
+                    .font(typo::small())
+                    .color(t.content_secondary)
+                    .wrap(),
+            ),
+        );
+    }
+
+    if !prop.tasks.is_empty() {
+        let visible_count = if prop.show_all_tasks {
+            prop.tasks.len()
+        } else {
+            prop.tasks.len().min(3)
+        };
+        let mut tasks_col = col()
+            .w_full()
+            .child(el().w_full().h(t.hair).fill(t.stroke))
+            .py(4.0);
+        for task in prop.tasks.iter().take(visible_count) {
+            let open = prop.expanded_task_ids.iter().any(|x| x == &task.id);
+            let tid_toggle = task.id.clone();
+            let model_lbl = if task.model.is_empty() {
+                watchman_engine::harness_title(&task.harness).to_string()
+            } else {
+                format!(
+                    "{} · {}",
+                    watchman_engine::harness_title(&task.harness),
+                    task.model
+                )
+            };
+            let diff_est = match (&task.difficulty, task.estimate) {
+                (Some(d), Some(e)) => Some(format!("{d} · ~{}", watchman_engine::format_orch_estimate(e))),
+                (Some(d), None) => Some(d.clone()),
+                (None, Some(e)) => Some(format!("~{}", watchman_engine::format_orch_estimate(e))),
+                (None, None) => None,
+            };
+            let mut item = col().w_full().child(
+                row()
+                    .key(format!("orch-task-row-{}", task.id))
+                    .w_full()
+                    .px(12.0)
+                    .py(6.0)
+                    .center_y()
+                    .gap(8.0)
+                    .hover(t.content.alpha(0.05))
+                    .on_press(move |st: &mut WatchmanState, _: &mut rune::Tx| {
+                        st.orch_proposal_toggle_task(sess_idx, tid_toggle.clone());
+                    })
+                    .child(glass_icon(
+                        t,
+                        if open { &ic::CHEVRON_DOWN } else { &ic::CHEVRON_RIGHT },
+                        12.0,
+                        t.content_muted,
+                    ))
+                    .children((!task.id.trim().is_empty()).then(|| {
+                        badge(t, task.id.clone(), t.content_faint)
+                    }))
+                    .child(
+                        text(task.title.clone())
+                            .font(typo::small())
+                            .color(t.content)
+                            .grow(1.0)
+                            .min_w(0.0)
+                            .truncate(),
+                    )
+                    .children(diff_est.map(|lbl| {
+                        text(lbl)
+                            .font(typo::badge())
+                            .color(t.content_faint)
+                            .shrink_by(0.0)
+                    }))
+                    .child({
+                        let tid_h = task.id.clone();
+                        let chip = el()
+                            .key(format!("orch-task-harness-{}", task.id))
+                            .shrink_by(0.0)
+                            .px(8.0)
+                            .py(3.0)
+                            .radius(6.0)
+                            .fill(t.content.alpha(0.05))
+                            .child(
+                                text(model_lbl)
+                                    .font(typo::badge())
+                                    .color(t.content_muted)
+                                    .max_w(200.0)
+                                    .truncate(),
+                            );
+                        if editable {
+                            chip.role("button")
+                                .help("Click to cycle assigned agent harness for this task")
+                                .hover(t.content.alpha(0.11))
+                                .on_press(move |st: &mut WatchmanState, _: &mut rune::Tx| {
+                                    st.orch_proposal_cycle_task_harness(sess_idx, tid_h.clone());
+                                })
+                        } else {
+                            chip
+                        }
+                    }),
+            );
+            if open {
+                let mut details = col()
+                    .w_full()
+                    .pl(32.0)
+                    .pr(12.0)
+                    .pb(8.0)
+                    .gap(5.0);
+                if !task.prompt.trim().is_empty() {
+                    details = details.child(
+                        text(task.prompt.trim().to_string())
+                            .font(typo::small())
+                            .color(t.content_secondary)
+                            .wrap(),
+                    );
+                }
+                if !task.files.is_empty() {
+                    details = details.child(
+                        text(format!("Files · {}", task.files.join(", ")))
+                            .font(typo::badge())
+                            .color(t.content_faint)
+                            .wrap(),
+                    );
+                }
+                if let Some(ref tst) = task.test
+                    && !tst.trim().is_empty()
+                {
+                    details = details.child(
+                        text(format!("Tested by · {}", tst.trim()))
+                            .font(typo::badge())
+                            .color(t.content_faint)
+                            .wrap(),
+                    );
+                }
+                if let Some(est) = task.estimate {
+                    details = details.child(
+                        text(format!(
+                            "Estimate · about {}",
+                            watchman_engine::format_orch_estimate(est)
+                        ))
+                        .font(typo::badge())
+                        .color(t.content_faint),
+                    );
+                }
+                if !task.depends_on.is_empty() {
+                    let dep_names = task
+                        .depends_on
+                        .iter()
+                        .map(|did| {
+                            prop.tasks
+                                .iter()
+                                .find(|e| &e.id == did)
+                                .map(|e| e.title.as_str())
+                                .unwrap_or(did.as_str())
+                        })
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    details = details.child(
+                        text(format!("After · {dep_names}"))
+                            .font(typo::badge())
+                            .color(t.content_faint)
+                            .wrap(),
+                    );
+                }
+                item = item.child(details);
+            }
+            tasks_col = tasks_col.child(item);
+        }
+        card = card.child(tasks_col);
+
+        if prop.tasks.len() > 3 {
+            let remaining = prop.tasks.len() - 3;
+            let toggle_lbl = if prop.show_all_tasks {
+                "Show fewer tasks".to_string()
+            } else {
+                format!(
+                    "Show {remaining} more {}",
+                    if remaining == 1 { "task" } else { "tasks" }
+                )
+            };
+            card = card
+                .child(el().w_full().h(t.hair).fill(t.stroke))
+                .child(
+                    row()
+                        .key("orch-show-all-tasks")
+                        .w_full()
+                        .h(30.0)
+                        .px(12.0)
+                        .center_y()
+                        .gap(6.0)
+                        .hover(t.content.alpha(0.05))
+                    .on_press(move |st: &mut WatchmanState, _: &mut rune::Tx| {
+                        st.orch_proposal_toggle_show_all(sess_idx);
+                    })
+                    .child(glass_icon(
+                        t,
+                        if prop.show_all_tasks {
+                            &ic::CHEVRON_DOWN
+                        } else {
+                            &ic::CHEVRON_RIGHT
+                        },
+                        12.0,
+                        t.content_faint,
+                    ))
+                    .child(
+                        text(toggle_lbl)
+                            .font(typo::badge())
+                            .color(t.content_muted),
+                    ),
+            );
+        }
+    }
+
+    if !prop.rating_changes.is_empty() {
+        let rc_text = prop.rating_changes.join(" · ");
+        card = card.child(
+            el().w_full().px(12.0).py(6.0).child(
+                text(format!("Model ratings updated: {rc_text}"))
+                    .font(typo::badge())
+                    .color(t.content_faint)
+                    .wrap(),
+            ),
+        );
+    }
+
+    if let Some(ref err) = prop.error {
+        card = card.child(
+            el().w_full().px(12.0).py(8.0).child(
+                text(err.clone())
+                    .font(typo::small())
+                    .color(t.danger)
+                    .wrap(),
+            ),
+        );
+    }
+
+    // Exact `OrchestrationPreviewFooter` 1:1
+    let status_lbl = match prop.status.as_str() {
+        "approved" => "Approved",
+        "ready" => "Awaiting confirmation",
+        "replaced" => "Replaced",
+        "invalid" => "Needs retry",
+        _ => "",
+    };
+    let worker_limit = prop.worker_limit.clamp(1, 3);
+    let mut workers_ctrl = row().center_y().gap(6.0);
+    if editable {
+        let mut pills = row()
+            .center_y()
+            .gap(2.0)
+            .padding(2.0)
+            .radius(6.0)
+            .fill(t.content.alpha(0.05));
+        for n in 1..=worker_limit {
+            let active_n = prop.max_workers == n;
+            pills = pills.child(
+                el().key(format!("orch-workers-{n}"))
+                    .size(20.0, 20.0)
+                    .radius(5.0)
+                    .center()
+                    .fill(if active_n {
+                        t.content.alpha(0.14)
+                    } else {
+                        t.content.alpha(0.0)
+                    })
+                    .hover(t.content.alpha(0.09))
+                    .on_press(move |st: &mut WatchmanState, _: &mut rune::Tx| {
+                        st.orch_proposal_set_workers(sess_idx, n);
+                    })
+                    .child(
+                        text(n.to_string())
+                            .font(typo::badge())
+                            .color(if active_n { t.content } else { t.content_faint }),
+                    ),
+            );
+        }
+        workers_ctrl = workers_ctrl
+            .child(
+                text("Parallel workers")
+                    .font(typo::badge())
+                    .color(t.content_faint),
+            )
+            .child(pills);
+    } else {
+        workers_ctrl = workers_ctrl.child(
+            text(format!("{} parallel", prop.max_workers))
+                .font(typo::badge())
+                .color(t.content_faint),
+        );
+    }
+    workers_ctrl = workers_ctrl.child(
+        el().size(18.0, 18.0)
+            .center()
+            .radius(9.0)
+            .help("How many workers run at once. Tasks with dependencies wait either way; each worker edits in its assigned isolated task lane.")
+            .child(glass_icon(t, &ic::HELP_CIRCLE, 12.5, t.content_faint)),
+    );
+    let footer_right = if status_lbl.is_empty() {
+        "Shared project folder".to_string()
+    } else {
+        format!("{status_lbl} · Shared project folder")
+    };
+    card = card
+        .child(el().w_full().h(t.hair).fill(t.stroke))
+        .child(
+            row()
+                .w_full()
+                .px(12.0)
+                .py(8.0)
+                .center_y()
+                .justify_between()
+                .gap(8.0)
+                .child(workers_ctrl)
+                .child(
+                    text(footer_right)
+                        .font(typo::badge())
+                        .color(t.content_faint),
+                ),
+        );
+
+    card
+}
+
+/// Exact `LeadRunNotice.tsx` 1:1: shown right above the composer (never blocking the composer)
+/// whenever the session has a paused orchestration run or a failed worker.
+pub(super) fn lead_run_notice(
+    sess_idx: usize,
+    run: &SessionOrchRun,
+    lead_busy: bool,
+    t: &WatchmanTheme,
+) -> Option<El> {
+    let paused = run.status == "paused";
+    let budget_hold = run.budget_hold;
+    let failed_tasks: Vec<_> = run
+        .tasks
+        .iter()
+        .filter(|tk| matches!(tk.status.as_str(), "failed" | "error"))
+        .collect();
+    let failed_count = failed_tasks.len();
+    if !paused && !budget_hold && failed_count == 0 {
+        return None;
+    }
+    let detail = if budget_hold {
+        "Orchestration paused on token budget hold — click Continue (Unlimited) to finish."
+            .to_string()
+    } else if paused {
+        run.last_pause_reason
+            .as_deref()
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or("Orchestration is paused. You can still message the lead, or resume workers.")
+            .to_string()
+    } else {
+        let first_err = failed_tasks
+            .first()
+            .and_then(|tk| tk.error.as_deref())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(|e| format!(" ({e})"))
+            .unwrap_or_default();
+        format!(
+            "{failed_count} orchestration {} failed{first_err}",
+            if failed_count == 1 { "worker" } else { "workers" }
+        )
+    };
+    let dot_col = if paused || budget_hold {
+        srgb(245, 158, 11)
+    } else {
+        t.danger
+    };
+    Some(
+        col()
+            .key("lead-run-notice")
+            .w_full()
+            .fill(dot_col.alpha(0.08))
+            .child(el().w_full().h(t.hair).fill(dot_col.alpha(0.28)))
+            .child(
+                row()
+                    .w_full()
+                    .px(16.0)
+                    .py(7.0)
+                    .center_y()
+                    .justify_between()
+                    .gap(10.0)
+                    .child(
+                        row()
+                            .grow(1.0)
+                            .min_w(0.0)
+                            .center_y()
+                            .gap(8.0)
+                            .child(status_dot(dot_col, 7.0, None))
+                            .child(
+                                text(detail)
+                                    .font(typo::small())
+                                    .color(t.content)
+                                    .wrap(),
+                            ),
+                    )
+                    .child(
+                        row()
+                            .shrink_by(0.0)
+                            .center_y()
+                            .gap(6.0)
+                            .children(budget_hold.then(|| {
+                                button(
+                                    t,
+                                    "lead-notice-budget-cont",
+                                    "Continue (Unlimited)",
+                                    ButtonKind::Primary,
+                                    ButtonSize::Xs,
+                                    None,
+                                    None,
+                                    None,
+                                    move |st: &mut WatchmanState| st.orch_continue_budget_hold(sess_idx),
+                                )
+                            }))
+                            .children((!paused && failed_count > 0).then(|| {
+                                button(
+                                    t,
+                                    "lead-notice-dismiss",
+                                    "Dismiss",
+                                    ButtonKind::Ghost,
+                                    ButtonSize::Xs,
+                                    None,
+                                    None,
+                                    None,
+                                    move |st: &mut WatchmanState| st.orch_run_dismiss_active(sess_idx),
+                                )
+                            }))
+                            .children((paused && !budget_hold && !lead_busy).then(|| {
+                                button(
+                                    t,
+                                    "lead-notice-resume",
+                                    "Resume",
+                                    ButtonKind::Primary,
+                                    ButtonSize::Sm,
+                                    Some(&ic::PLAY),
+                                    None,
+                                    None,
+                                    move |st: &mut WatchmanState| st.orch_run_resume_active(sess_idx),
+                                )
+                            }))
+                            .child(button(
+                                t,
+                                "lead-notice-stop",
+                                "Stop run",
+                                ButtonKind::Secondary,
+                                ButtonSize::Sm,
+                                Some(&ic::CLOSE),
+                                None,
+                                None,
+                                move |st: &mut WatchmanState| st.orch_run_stop_active(sess_idx),
+                            )),
+                    ),
+            ),
+    )
+}
+
+/// Active live Orchestration Run Card (`Pause` / `Resume` / `Wake` / `Stop` + live worker tasks).
+pub(super) fn orch_run_card(
+    s: &WatchmanState,
+    sess_idx: usize,
+    run: &SessionOrchRun,
+    t: &WatchmanTheme,
+) -> El {
+    let active = run.status == "active";
+    let paused = run.status == "paused";
+    let status_color = match run.status.as_str() {
+        "active" => t.accent,
+        "paused" => srgb(245, 158, 11),
+        "finished" => t.sage,
+        _ => t.danger,
+    };
+
+    let header = row()
+        .w_full()
+        .center_y()
+        .justify_between()
+        .gap(8.0)
+        .child(
+            row()
+                .grow(1.0)
+                .min_w(0.0)
+                .center_y()
+                .gap(8.0)
+                .child(status_dot(status_color, 8.0, None))
+                .child(
+                    text(format!("Orchestration Run · {}", run.run_id))
+                        .font(typo::label())
+                        .color(t.content)
+                        .truncate(),
+                )
+                .child(badge(t, run.status.clone(), status_color))
+                .children(active.then(|| {
+                    neu_thinking_dots_inline(t, s.thinking_anim_secs, t.content, 7.5)
+                })),
+        )
+        .child(
+            row()
+                .shrink_by(0.0)
+                .center_y()
+                .gap(5.0)
+                .children(active.then(|| {
+                    button(
+                        t,
+                        "orch-pause-btn",
+                        "Pause",
+                        ButtonKind::Secondary,
+                        ButtonSize::Sm,
+                        Some(&ic::STOP_SQUARE),
+                        None,
+                        None,
+                        move |st: &mut WatchmanState| st.orch_run_pause_active(sess_idx),
+                    )
+                }))
+                .children(paused.then(|| {
+                    button(
+                        t,
+                        "orch-resume-btn",
+                        "Resume",
+                        ButtonKind::Primary,
+                        ButtonSize::Sm,
+                        Some(&ic::PLAY),
+                        None,
+                        None,
+                        move |st: &mut WatchmanState| st.orch_run_resume_active(sess_idx),
+                    )
+                }))
+                .children(active.then(|| {
+                    button(
+                        t,
+                        "orch-wake-btn",
+                        "Wake",
+                        ButtonKind::Ghost,
+                        ButtonSize::Sm,
+                        Some(&ic::REFRESH),
+                        None,
+                        None,
+                        move |st: &mut WatchmanState| st.orch_run_wake_active(sess_idx),
+                    )
+                }))
+                .children((active || paused).then(|| {
+                    button(
+                        t,
+                        "orch-stop-btn",
+                        "Stop",
+                        ButtonKind::Danger,
+                        ButtonSize::Sm,
+                        Some(&ic::CLOSE),
+                        None,
+                        None,
+                        move |st: &mut WatchmanState| st.orch_run_stop_active(sess_idx),
+                    )
+                }))
+                .children((!active && !paused).then(|| {
+                    icon_button(
+                        t,
+                        "orch-dismiss-run-btn",
+                        &ic::CLOSE,
+                        "Dismiss finished run card",
+                        22.0,
+                        false,
+                        false,
+                        move |st: &mut WatchmanState| st.orch_run_dismiss_active(sess_idx),
+                    )
+                })),
+        );
+
+    let mut body = col()
+        .key("orch-run-card")
+        .w_full()
+        .px(14.0)
+        .py(12.0)
+        .gap(8.0)
+        .child(header);
+
+    if let Some(ref prompt) = run.awaiting_lead_prompt
+        && !prompt.trim().is_empty()
+    {
+        let trimmed = prompt.trim();
+        let preview: String = trimmed.chars().take(280).collect();
+        let banner_text = if trimmed.chars().count() > 280 {
+            format!("{preview}…")
+        } else {
+            preview
+        };
+        body = body.child(
+            col()
+                .key("orch-awaiting-lead-banner")
+                .w_full()
+                .px(10.0)
+                .py(8.0)
+                .radius(dim::RADIUS_CHIP)
+                .fill(t.accent.alpha(0.10))
+                .gap(4.0)
+                .child(
+                    row()
+                        .w_full()
+                        .center_y()
+                        .gap(6.0)
+                        .child(status_dot(t.accent, 6.5, None))
+                        .child(badge(t, "Waiting on lead", t.accent)),
+                )
+                .child(
+                    text(banner_text)
+                        .font(typo::small())
+                        .color(t.content)
+                        .wrap(),
+                ),
+        );
+    }
+
+    if let Some(ref reason) = run.last_pause_reason {
+        body = body.child(
+            text(reason.clone())
+                .font(typo::small())
+                .color(srgb(245, 158, 11))
+                .wrap(),
+        );
+    }
+    if let Some(ref err) = run.error {
+        body = body.child(text(err.clone()).font(typo::small()).color(t.danger).wrap());
+    }
+
+    if !run.tasks.is_empty() {
+        let sess_subagents = s.sessions.get(sess_idx).map(|x| x.subagents.as_slice()).unwrap_or(&[]);
+        let mut list = col().w_full().gap(5.0);
+        for task in &run.tasks {
+            let dot_col = match task.status.as_str() {
+                "completed" | "done" | "accepted" => t.sage,
+                "failed" | "error" => t.danger,
+                "running" | "starting" => t.accent,
+                _ => t.content_muted,
+            };
+            let is_running = matches!(task.status.as_str(), "running" | "starting" | "queued");
+            let detail_open = sess_subagents
+                .iter()
+                .any(|sa| sa.id == task.task_id && sa.open);
+            let tid_toggle = task.task_id.clone();
+            let tid_cancel = task.task_id.clone();
+            let mut item_col = col()
+                .w_full()
+                .radius(dim::RADIUS_CHIP)
+                .fill(t.content.alpha(0.04))
+                .child(
+                    row()
+                        .key(format!("orch-worker-row-{}", task.task_id))
+                        .w_full()
+                        .px(9.0)
+                        .py(5.0)
+                        .center_y()
+                        .justify_between()
+                        .gap(8.0)
+                        .hover(t.content.alpha(0.06))
+                        .on_press(move |st: &mut WatchmanState, _: &mut rune::Tx| {
+                            st.orch_run_toggle_worker_detail(sess_idx, tid_toggle.clone());
+                        })
+                        .child(
+                            row()
+                                .grow(1.0)
+                                .min_w(0.0)
+                                .center_y()
+                                .gap(7.0)
+                                .child(glass_icon(
+                                    t,
+                                    if detail_open { &ic::CHEVRON_DOWN } else { &ic::CHEVRON_RIGHT },
+                                    11.0,
+                                    t.content_faint,
+                                ))
+                                .child(status_dot(dot_col, 6.5, None))
+                                .child(
+                                    text(task.title.clone())
+                                        .font(typo::small())
+                                        .color(t.content)
+                                        .truncate(),
+                                ),
+                        )
+                        .child(
+                            row()
+                                .shrink_by(0.0)
+                                .center_y()
+                                .gap(6.0)
+                                .child(
+                                    text(if task.model.is_empty() {
+                                        task.harness.clone()
+                                    } else {
+                                        format!("{} · {}", task.harness, task.model)
+                                    })
+                                    .font(typo::badge())
+                                    .color(t.content_faint),
+                                )
+                                .child(badge(t, task.status.clone(), dot_col))
+                                .children(is_running.then(|| {
+                                    button(
+                                        t,
+                                        format!("orch-worker-cancel-{}", task.task_id),
+                                        "Cancel",
+                                        ButtonKind::Ghost,
+                                        ButtonSize::Xs,
+                                        Some(&ic::CLOSE),
+                                        None,
+                                        Some("Cancel this worker task"),
+                                        move |st: &mut WatchmanState| {
+                                            st.orch_run_cancel_worker(sess_idx, tid_cancel.clone());
+                                        },
+                                    )
+                                })),
+                        ),
+                );
+            if detail_open {
+                let mut det = col()
+                    .key(format!("orch-worker-detail-{}", task.task_id))
+                    .w_full()
+                    .px(12.0)
+                    .pb(8.0)
+                    .gap(4.0);
+                if let Some(ref ws) = task.workspace
+                    && !ws.trim().is_empty()
+                {
+                    det = det.child(
+                        text(format!("Workspace · {ws}"))
+                            .font(typo::badge())
+                            .color(t.content_faint)
+                            .wrap(),
+                    );
+                }
+                if !task.files.is_empty() {
+                    det = det.child(
+                        text(format!("Files · {}", task.files.join(", ")))
+                            .font(typo::badge())
+                            .color(t.content_faint)
+                            .wrap(),
+                    );
+                }
+                if !task.result.trim().is_empty() {
+                    det = det.child(
+                        text(task.result.trim().to_string())
+                            .font(typo::small())
+                            .color(t.content_secondary)
+                            .wrap(),
+                    );
+                }
+                if let Some(ref err) = task.error
+                    && !err.trim().is_empty()
+                {
+                    det = det.child(
+                        text(err.trim().to_string())
+                            .font(typo::small())
+                            .color(t.danger)
+                            .wrap(),
+                    );
+                }
+                item_col = item_col.child(det);
+            }
+            list = list.child(item_col);
+        }
+        body = body.child(list);
+    }
+
+    neu_raised(body, t, 12.0)
+}
+
+/// 1:1 `PlanPreview.tsx`: Reviewable Plan Card with **Approve & Build** button.
+pub(super) fn plan_preview_card(
+    sess_idx: usize,
+    plan: &SessionPlanPreview,
+    t: &WatchmanTheme,
+) -> El {
+    let body = row()
+        .key("plan-preview-card")
+        .w_full()
+        .px(14.0)
+        .py(10.0)
+        .center_y()
+        .justify_between()
+        .gap(10.0)
+        .child(
+            row()
+                .grow(1.0)
+                .min_w(0.0)
+                .center_y()
+                .gap(8.0)
+                .child(glass_icon(t, &ic::LIST_BULLET, 15.0, t.accent))
+                .child(
+                    col()
+                        .grow(1.0)
+                        .min_w(0.0)
+                        .gap(2.0)
+                        .child(
+                            text(plan.title.clone())
+                                .font(typo::label())
+                                .color(t.content)
+                                .truncate(),
+                        )
+                        .child(
+                            text(if plan.approved {
+                                "Approved & saved to Inmem memory — building now"
+                            } else {
+                                "Review the plan above, then click Approve & Build"
+                            })
+                            .font(typo::small())
+                            .color(t.content_muted)
+                            .truncate(),
+                        ),
+                ),
+        )
+        .child(
+            row()
+                .shrink_by(0.0)
+                .center_y()
+                .gap(6.0)
+                .children((!plan.approved).then(|| {
+                    button(
+                        t,
+                        "plan-approve-btn",
+                        "Approve & Build",
+                        ButtonKind::Primary,
+                        ButtonSize::Sm,
+                        Some(&ic::PLAY),
+                        None,
+                        None,
+                        move |st: &mut WatchmanState| st.approve_and_build_session_plan(sess_idx),
+                    )
+                }))
+                .child(icon_button(
+                    t,
+                    "plan-dismiss-btn",
+                    &ic::CLOSE,
+                    "Dismiss plan card",
+                    22.0,
+                    false,
+                    false,
+                    move |st: &mut WatchmanState| st.dismiss_session_plan(sess_idx),
+                )),
+        );
+    neu_raised(body, t, 12.0)
+}
+
+/// Unsent Draft cards saved via Draft mode without starting an agent.
+pub(super) fn saved_drafts_strip(
+    sess_idx: usize,
+    drafts: &[SessionDraftItem],
+    t: &WatchmanTheme,
+) -> El {
+    let mut wrap = col().key("session-drafts-strip").w_full().gap(8.0);
+    for draft in drafts {
+        let did_send = draft.id.clone();
+        let did_edit = draft.id.clone();
+        let did_rm = draft.id.clone();
+        let card = row()
+            .key(format!("session-draft-card-{}", draft.id))
+            .w_full()
+            .px(12.0)
+            .py(9.0)
+            .center_y()
+            .justify_between()
+            .gap(10.0)
+            .child(
+                row()
+                    .grow(1.0)
+                    .min_w(0.0)
+                    .center_y()
+                    .gap(8.0)
+                    .child(glass_icon(t, &ic::PEN_LINE, 14.0, t.content_muted))
+                    .child(
+                        col()
+                            .grow(1.0)
+                            .min_w(0.0)
+                            .gap(2.0)
+                            .child(
+                                text(draft.text.clone())
+                                    .font(typo::small())
+                                    .color(t.content)
+                                    .truncate(),
+                            )
+                            .child(
+                                text("Saved draft · not sent to any agent")
+                                    .font(typo::badge())
+                                    .color(t.content_faint),
+                            ),
+                    ),
+            )
+            .child(
+                row()
+                    .shrink_by(0.0)
+                    .center_y()
+                    .gap(5.0)
+                    .child(button(
+                        t,
+                        format!("draft-edit-{}", draft.id),
+                        "Edit",
+                        ButtonKind::Ghost,
+                        ButtonSize::Sm,
+                        None,
+                        None,
+                        None,
+                        move |st: &mut WatchmanState| {
+                            st.load_session_draft_to_composer(sess_idx, &did_edit);
+                        },
+                    ))
+                    .child(button(
+                        t,
+                        format!("draft-send-{}", draft.id),
+                        "Send",
+                        ButtonKind::Primary,
+                        ButtonSize::Sm,
+                        Some(&ic::ARROW_UP),
+                        None,
+                        None,
+                        move |st: &mut WatchmanState| {
+                            st.send_session_draft_now(sess_idx, &did_send);
+                        },
+                    ))
+                    .child(icon_button(
+                        t,
+                        format!("draft-rm-{}", draft.id),
+                        &ic::CLOSE,
+                        "Discard draft",
+                        22.0,
+                        false,
+                        false,
+                        move |st: &mut WatchmanState| {
+                            st.discard_session_draft(sess_idx, &did_rm);
+                        },
+                    )),
+            );
+        wrap = wrap.child(neu_outset(card, t, 10.0));
+    }
+    el().w_full().child(wrap)
+}
