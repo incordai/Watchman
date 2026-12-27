@@ -239,13 +239,11 @@ impl WatchmanState {
         }
     }
 
+    /// Topic: proxy authority sync — persists bottom-bar Proxy level and refreshes Automations draft.
     pub fn set_proxy_level(&mut self, level: ProxyLevel) {
         self.proxy_level = level;
         self.active_popover = None;
-        let project = self
-            .current_project()
-            .map(|p| p.path.clone())
-            .unwrap_or_default();
+        let project = self.current_project().map(|p| p.path.clone()).unwrap_or_default();
         if project.is_empty() {
             return;
         }
@@ -255,7 +253,9 @@ impl WatchmanState {
                 match watchman_engine::set_proxy_authority(&project, lv) {
                     Ok(saved) => {
                         handle.update_if(move |s, _| {
+                            // Keep Automations -> Proxy draft in sync so saving rules/model never reverts Proxy level.
                             s.proxy_level = ProxyLevel::from_u8(saved);
+                            s.refresh_automations();
                             true
                         });
                     }

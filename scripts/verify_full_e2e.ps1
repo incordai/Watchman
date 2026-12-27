@@ -316,6 +316,44 @@ try {
         ((-not $postRes.TimedOut) -and $postRes.ExitCode -eq 0 -and $touchedEntries.Count -ge 1) `
         "touched_count=$($touchedEntries.Count)"
 
+    # 3d. Non-product utility folders (`scripts/`, `backup/`, `temp/`) skip docs/comment gates,
+    #     while Rule 4 secret/credential blocks remain strictly enforced everywhere (e.g. `scripts/.env`).
+    $utilEv = @{
+        hook_event_name = 'PreToolUse'
+        conversationId  = $oldSid
+        cwd             = $oldProj
+        workspacePaths  = @($oldProj)
+        toolCall        = @{
+            name = 'write_file'
+            args = @{
+                Path    = (Join-Path $oldProj 'scripts\helper.rs')
+                Content = "fn quick_script() { println!(`"ok`"); }"
+            }
+        }
+    }
+    $utilRes = Invoke-InmemHook -HookArgs @('hook', 'pre-tool', '--agy') -Payload $utilEv -WorkingDir $oldProj
+    $utilCombined = ($utilRes.Stdout + "`n" + $utilRes.Stderr)
+    $utilAllowed = ((-not $utilRes.TimedOut) -and ($utilCombined -notmatch '"decision"\s*:\s*"deny"' -and $utilCombined -notmatch 'BLOCKED'))
+    Assert-Check 'Non-product scripts/ folder skips docs/comment guards' $utilAllowed "exit=$($utilRes.ExitCode)"
+
+    $utilSecretEv = @{
+        hook_event_name = 'PreToolUse'
+        conversationId  = $oldSid
+        cwd             = $oldProj
+        workspacePaths  = @($oldProj)
+        toolCall        = @{
+            name = 'write_file'
+            args = @{
+                Path    = (Join-Path $oldProj 'scripts\.env')
+                Content = "API_SECRET=leak123"
+            }
+        }
+    }
+    $utilSecretRes = Invoke-InmemHook -HookArgs @('hook', 'pre-tool', '--agy') -Payload $utilSecretEv -WorkingDir $oldProj
+    Assert-Check 'Rule 4 still hard-denies secrets inside scripts/.env' `
+        (Test-PreToolDeniedForReason -HookResult $utilSecretRes -ReasonRegex 'Rule 4|secret|credential|\.env') `
+        "exit=$($utilSecretRes.ExitCode)"
+
     Write-Host "`n=== 4. Real Intelligent HTTP Auto-Serve Memory (0 MCP) ===" -ForegroundColor Cyan
     # Seed two distinct deploy facts in oldProj memory using the exact lesson_write schema.
     Invoke-RestMethod -Method Post -Uri "$baseUrl/v1/memory/lesson_write" -Headers $hdr -ContentType 'application/json' -Body (@{
@@ -365,11 +403,14 @@ try {
         ([bool]$auditCfg.settings.enabled -and $auditCfg.resolved.model -eq 'gemini-4-carbon') `
         "enabled=$($auditCfg.settings.enabled) model=$($auditCfg.resolved.model)"
 
+    # Verify Watchman-RUST Proxy is strictly at Level 3 (`mode=decide`, `auto_max_severity=5`, authority `level=3`),
+    # catching silent downgrades to Proxy 1 that previously only checked `mode == decide`.
     $proxyCfg = Invoke-RestMethod "$baseUrl/v1/owner/proxy" -Headers $hdr
     $wmBrief = $proxyCfg.briefs | Where-Object { $_.project -match 'Watchman-RUST' } | Select-Object -First 1
-    Assert-Check 'Watchman-RUST Proxy brief configured at Level 3 / decide' `
-        ($null -ne $wmBrief -and $wmBrief.decision.mode -eq 'decide') `
-        "mode=$($wmBrief.decision.mode) paused=$($wmBrief.paused)"
+    $wmAuth = Invoke-RestMethod "$baseUrl/v1/owner/proxy/authority?project=$wmProj" -Headers $hdr
+    Assert-Check 'Watchman-RUST Proxy brief configured at Level 3 / decide (sev=5)' `
+        ($null -ne $wmBrief -and $wmBrief.decision.mode -eq 'decide' -and $wmBrief.decision.auto_max_severity -eq 5 -and $wmAuth.level -eq 3) `
+        "mode=$($wmBrief.decision.mode) sev=$($wmBrief.decision.auto_max_severity) level=$($wmAuth.level) paused=$($wmBrief.paused)"
 
     Write-Host "`n=== 6. Real Insi Windows Verbatim \\?\ Path Git Clone Test ===" -ForegroundColor Cyan
     git -C $insiRepo init -q

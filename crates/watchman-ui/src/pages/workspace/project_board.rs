@@ -132,6 +132,8 @@ pub fn view(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit, overlays: &mut Vec<
 }
 
 #[allow(clippy::too_many_arguments)]
+/// Topic: project board header
+/// Renders the Project Board header bar with isolated channel chips, live Insi status, and filter controls.
 fn header_bar(
     s: &WatchmanState,
     t: &WatchmanTheme,
@@ -331,22 +333,30 @@ fn header_bar(
         .filter(|sess| !proj_path.is_empty() && same_project_ref(&sess.project_path, proj_path))
         .map(|sess| sess.subagents.len())
         .sum();
-    let insi_lbl = s
-        .auto
-        .insi_report
-        .as_ref()
-        .map(|r| {
-            let low = r.last_outcome.to_ascii_lowercase();
-            if low.contains("fail") || low.contains("could not") {
-                "Needs commit / check".into()
-            } else if !r.checks.is_empty() {
-                let pass = r.checks.iter().filter(|c| c.passed).count();
-                format!("{pass}/{} checks passed", r.checks.len())
-            } else {
-                "Ready".into()
-            }
-        })
-        .unwrap_or_else(|| "Idle".into());
+    // Surface live running Insi runs in the Board controls summary instead of stale prior failures.
+    let insi_lbl = if s.auto.insi_busy {
+        "Running checks…".into()
+    } else {
+        s.auto
+            .insi_report
+            .as_ref()
+            .map(|r| {
+                if r.state_status.eq_ignore_ascii_case("running") {
+                    "Running checks…".into()
+                } else {
+                    let low = r.last_outcome.to_ascii_lowercase();
+                    if low.contains("fail") || low.contains("could not") {
+                        "Needs commit / check".into()
+                    } else if !r.checks.is_empty() {
+                        let pass = r.checks.iter().filter(|c| c.passed).count();
+                        format!("{pass}/{} checks passed", r.checks.len())
+                    } else {
+                        "Ready".into()
+                    }
+                }
+            })
+            .unwrap_or_else(|| "Idle".into())
+    };
 
     let status_dot_col = if watch_on && handoff_on {
         t.sage
@@ -1184,24 +1194,71 @@ fn collect_project_entries(s: &WatchmanState, proj_path: &str) -> Vec<BoardEntry
     if cache_matches_project
         && let Some(ref rep) = s.auto.insi_report
     {
-        if !rep.last_outcome.trim().is_empty() {
-            let low = rep.last_outcome.to_ascii_lowercase();
-            let is_err = low.contains("fail")
-                || low.contains("error")
-                || low.contains("could not")
-                || low.starts_with("waiting");
+        let insi_running = s.auto.insi_busy || rep.state_status.eq_ignore_ascii_case("running");
+        // Check if a `completed` board post for THIS project already closed the previous Insi failure.
+        let insi_completed_on_board = s.auto.proxy_chat.feed.iter().any(|p| {
+            p.kind == "completed"
+                && p.reply_to.starts_with("insi-")
+                && !p.project.trim().is_empty()
+                && project_board_id(&p.project) == active_board_id
+                && (rep.last_at <= 0 || p.at >= rep.last_at)
+        });
+        if insi_running {
+            // While a fresh Insi run is executing, show active Running status instead of a stale Pending failure.
+            let body = if !rep.last_outcome.trim().is_empty() {
+                format!(
+                    "Running isolated checks on current HEAD… (previous: {})",
+                    rep.last_outcome.trim().trim_end_matches(':').trim()
+                )
+            } else {
+                "Running isolated checks on current HEAD…".into()
+            };
             out.push(BoardEntry {
                 id: "pb-insi-outcome".into(),
                 at: 1_900_000_000,
                 from_id: "insi",
                 from_label: "Insi".into(),
                 to_label: "Proxy & Coder".into(),
-                status: if is_err { "Needs action".into() } else { "Report".into() },
+                status: "Running".into(),
+                pending: false,
+                status_urgent: false,
+                status_ok: false,
+                title: "Insi check running…".into(),
+                body,
+                tags: vec!["insi", "proxy", "coder"],
+                card_token: None,
+                post_id: None,
+            });
+        } else if !rep.last_outcome.trim().is_empty() {
+            // Only mark Pending/Needs action if the latest failed run has not already been marked Completed on this board.
+            let low = rep.last_outcome.to_ascii_lowercase();
+            let raw_err = low.contains("fail")
+                || low.contains("error")
+                || low.contains("could not")
+                || low.starts_with("waiting");
+            let is_err = raw_err && !insi_completed_on_board;
+            let mut body = rep.last_outcome.trim().to_string();
+            if body.ends_with(':') && !rep.state_error.trim().is_empty() {
+                body = format!("{body} {}", rep.state_error.trim());
+            }
+            out.push(BoardEntry {
+                id: "pb-insi-outcome".into(),
+                at: 1_900_000_000,
+                from_id: "insi",
+                from_label: "Insi".into(),
+                to_label: "Proxy & Coder".into(),
+                status: if is_err {
+                    "Needs action".into()
+                } else if raw_err && insi_completed_on_board {
+                    "Completed".into()
+                } else {
+                    "Report".into()
+                },
                 pending: is_err,
                 status_urgent: is_err,
                 status_ok: !is_err,
                 title: format!("Insi latest check ({} checks)", rep.checks.len()),
-                body: rep.last_outcome.trim().to_string(),
+                body,
                 tags: vec!["insi", "proxy", "coder"],
                 card_token: None,
                 post_id: None,
@@ -1656,5 +1713,52 @@ mod project_board_view_tests {
             "sidebar tabs must fit cleanly inside sidebar [{sb_left:.1}..{sb_right:.1}]: sessions={sess_x:.1} explorer={exp_x:.1} changes={chg_x:.1}"
         );
         watchman_theme::set_viewport_size(1280.0, 800.0);
+    }
+
+    /// Verifies that an active Insi run (`state_status == "running"`) shows `Running` rather than
+    /// a stale `Pending / Needs action` error, and a matching `completed` board post resolves it.
+    /// Topic: tests
+    #[test]
+    fn insi_running_and_completed_board_posts_clear_stale_pending_status() {
+        let proj = r"D:\Projects\Watchman-RUST";
+        let mut s = WatchmanState::default();
+        s.project_board.last_loaded_project = proj.into();
+        s.auto.insi_report = Some(InsiReportFull {
+            last_outcome: "failed (38s, draft PR allowed): ".into(),
+            last_at: 1_798_325_508,
+            state_status: "running".into(),
+            state_error: String::new(),
+            ..Default::default()
+        });
+        let entries_running = collect_project_entries(&s, proj);
+        let insi_running = entries_running
+            .iter()
+            .find(|e| e.id == "pb-insi-outcome")
+            .expect("insi entry while running");
+        assert_eq!(insi_running.status, "Running");
+        assert!(!insi_running.pending);
+        assert!(!insi_running.status_urgent);
+
+        // Once not running, a matching `completed` post for the same board resolves the old failure.
+        if let Some(ref mut rep) = s.auto.insi_report {
+            rep.state_status = "failed".into();
+        }
+        s.auto.proxy_chat.feed.push(FeedPost {
+            id: "done-1".into(),
+            at: 1_798_325_900,
+            by: "coder".into(),
+            kind: "completed".into(),
+            project: proj.into(),
+            text: "Fixed and triggered fresh Insi run".into(),
+            reply_to: "insi-1798325508-abc".into(),
+        });
+        let entries_done = collect_project_entries(&s, proj);
+        let insi_done = entries_done
+            .iter()
+            .find(|e| e.id == "pb-insi-outcome")
+            .expect("insi entry after completed");
+        assert_eq!(insi_done.status, "Completed");
+        assert!(!insi_done.pending);
+        assert!(insi_done.status_ok);
     }
 }

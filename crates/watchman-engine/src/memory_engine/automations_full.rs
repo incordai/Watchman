@@ -1242,6 +1242,8 @@ pub struct InsiResearchEntry {
     pub status: String,
 }
 
+/// Parsed live Insi report from `GET /v1/memory/insi/report?cwd=...` including active run state.
+/// Topic: insi report
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct InsiReportFull {
     pub run_at: i64,
@@ -1252,8 +1254,14 @@ pub struct InsiReportFull {
     pub paused: bool,
     pub last_outcome: String,
     pub last_at: i64,
+    /// Live heartbeat state (`running`, `completed`, `failed`, `idle`) so UI knows when a check is in flight.
+    pub state_status: String,
+    /// Optional error detail from `state.error` when `last.outcome` ends with a bare colon.
+    pub state_error: String,
 }
 
+/// Parses an Insi heartbeat report JSON payload into `InsiReportFull`.
+/// Topic: insi report
 pub fn parse_insi_report(v: &Value) -> InsiReportFull {
     let checks = v
         .get("checks")
@@ -1332,6 +1340,7 @@ pub fn parse_insi_report(v: &Value) -> InsiReportFull {
         .and_then(Value::as_u64)
         .unwrap_or(0);
 
+    let ptr_str = |p: &str| v.pointer(p).and_then(Value::as_str).unwrap_or("").to_string();
     InsiReportFull {
         run_at: v.get("run_at").and_then(Value::as_i64).unwrap_or(0),
         checks,
@@ -1339,12 +1348,11 @@ pub fn parse_insi_report(v: &Value) -> InsiReportFull {
         decision_text,
         tasks,
         paused: failures >= 3,
-        last_outcome: v
-            .pointer("/last/outcome")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_string(),
+        last_outcome: ptr_str("/last/outcome"),
         last_at: v.pointer("/last/at").and_then(Value::as_i64).unwrap_or(0),
+        // Preserve live `state.status` and `state.error` so Project Board shows Running instead of stale errors.
+        state_status: ptr_str("/state/status"),
+        state_error: ptr_str("/state/error"),
     }
 }
 

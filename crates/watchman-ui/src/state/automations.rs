@@ -915,6 +915,8 @@ impl WatchmanState {
         }
     }
 
+    /// Topic: proxy authority sync
+    /// Persists Proxy draft settings to inmem and synchronizes the active Session Window Proxy level pill.
     pub fn save_proxy_draft_action(&mut self) {
         let project = self.auto.proxy_draft.project.trim().to_string();
         if project.is_empty() {
@@ -981,7 +983,7 @@ impl WatchmanState {
         self.auto.saving = true;
         self.auto.save_note = None;
         std::thread::spawn(move || {
-            let res: Result<ProxyConfig, String> = (|| {
+            let res: Result<(ProxyConfig, u8), String> = (|| {
                 let fresh = watchman_engine::fetch_proxy_config_live()?;
                 if is_new && fresh.briefs.iter().any(|b| same_project_ref(&b.project, &project)) {
                     return Err("The proxy already watches this project.".into());
@@ -1029,12 +1031,16 @@ impl WatchmanState {
                 if approve_everything != init_approve {
                     let _ = watchman_engine::set_forward_all_live(approve_everything, &project);
                 }
-                Ok(next)
+                Ok((next, lvl))
             })();
             handle.update(move |s, _| {
                 s.auto.saving = false;
                 match res {
-                    Ok(next) => {
+                    Ok((next, lvl)) => {
+                        // Sync Session Window bottom-bar Proxy pill immediately when saving the active project.
+                        if s.current_project().is_some_and(|p| same_project_ref(&p.path, &project)) {
+                            s.proxy_level = super::ProxyLevel::from_u8(lvl);
+                        }
                         s.auto.proxy_config = next;
                         s.auto.proxy_draft.is_new = false;
                         s.auto.proxy_draft.dirty = false;
@@ -1096,37 +1102,52 @@ impl WatchmanState {
         });
     }
 
+    /// Topic: proxy toggle authority preservation
+    /// Toggles a project's Proxy on/off while preserving high authority instead of downgrading to Proxy 1.
     pub fn toggle_proxy_card_action(&mut self, project: String, enabled: bool) {
-        // Optimistically sync BOTH sidebar (`proxy_config.briefs`) AND open editor (`proxy_draft`) immediately
+        // Optimistically sync BOTH sidebar (`proxy_config.briefs`) AND open editor (`proxy_draft`) immediately.
+        // Default to `"decide"` (not `"recommend"` / Proxy 1) so toggling Proxy back on never silently downgrades Proxy 3 to Proxy 1.
         let fallback_mode = if self.auto.proxy_draft.last_active_mode.is_empty()
             || self.auto.proxy_draft.last_active_mode == "off"
+            || self.auto.proxy_draft.last_active_mode == "recommend"
         {
-            "recommend".to_string()
+            "decide".to_string()
         } else {
             self.auto.proxy_draft.last_active_mode.clone()
+        };
+        let fallback_sev = if self.auto.proxy_draft.auto_max_severity >= 4 {
+            self.auto.proxy_draft.auto_max_severity
+        } else {
+            5
         };
         for b in &mut self.auto.proxy_config.briefs {
             if same_project_ref(&b.project, &project) {
                 b.paused = Some(!enabled);
                 if enabled {
                     let d = b.decision.get_or_insert_with(ProxyDecision::default);
-                    if d.mode == "off" {
+                    if d.mode == "off" || d.mode.is_empty() {
                         d.mode = fallback_mode.clone();
+                    }
+                    if d.auto_max_severity == 0 {
+                        d.auto_max_severity = fallback_sev;
                     }
                 }
             }
         }
         if same_project_ref(&self.auto.proxy_draft.project, &project) {
             self.auto.proxy_draft.paused = !enabled;
-            if enabled && self.auto.proxy_draft.mode == "off" {
+            if enabled && (self.auto.proxy_draft.mode == "off" || self.auto.proxy_draft.mode.is_empty()) {
                 self.auto.proxy_draft.mode = fallback_mode.clone();
+                if self.auto.proxy_draft.auto_max_severity == 0 {
+                    self.auto.proxy_draft.auto_max_severity = fallback_sev;
+                }
             }
         }
         let Some(handle) = self.app_handle.clone() else {
             return;
         };
         std::thread::spawn(move || {
-            let res: Result<(), String> = (|| {
+            let res: Result<u8, String> = (|| {
                 let fresh = watchman_engine::fetch_proxy_config_live()?;
                 if !proxy_per_project(&fresh) {
                     return Err("Engine cannot switch proxy per project.".into());
@@ -1137,8 +1158,13 @@ impl WatchmanState {
                     if same_project_ref(&b.project, &project) {
                         b.paused = Some(!enabled);
                         let d = b.decision.get_or_insert_with(ProxyDecision::default);
-                        if enabled && d.mode == "off" {
-                            d.mode = fallback_mode.clone();
+                        if enabled {
+                            if d.mode == "off" || d.mode.is_empty() {
+                                d.mode = fallback_mode.clone();
+                            }
+                            if d.auto_max_severity == 0 {
+                                d.auto_max_severity = fallback_sev;
+                            }
                         }
                         saved_lvl =
                             authority_from_decision(&d.mode, d.auto_max_severity, b.paused);
@@ -1146,10 +1172,16 @@ impl WatchmanState {
                 }
                 watchman_engine::save_proxy_config_live(&fresh, &next)?;
                 let _ = watchman_engine::set_proxy_authority(&project, saved_lvl);
-                Ok(())
+                Ok(saved_lvl)
             })();
             handle.update(move |s, _| match res {
-                Ok(()) => s.refresh_automations(),
+                Ok(saved_lvl) => {
+                    // Keep the Session Window bottom-bar Proxy pill synchronized with the toggled project.
+                    if s.current_project().is_some_and(|p| same_project_ref(&p.path, &project)) {
+                        s.proxy_level = super::ProxyLevel::from_u8(saved_lvl);
+                    }
+                    s.refresh_automations();
+                }
                 Err(e) => {
                     s.refresh_automations();
                     s.push_notice(
