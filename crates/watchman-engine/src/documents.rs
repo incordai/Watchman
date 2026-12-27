@@ -345,55 +345,67 @@ fn extract_xlsx_markdown(entries: &BTreeMap<String, String>) -> String {
     out.join("\n\n")
 }
 
-fn extract_pdf_text(bytes: &[u8]) -> String {
-    let mut chunks: Vec<String> = Vec::new();
-    let collect_paren_strings = |src: &[u8], out: &mut Vec<String>| {
-        let mut i = 0usize;
-        while i < src.len() {
-            if src[i] == b'(' {
-                i += 1;
-                let mut s = String::new();
-                let mut depth = 1usize;
-                while i < src.len() && depth > 0 {
-                    match src[i] {
-                        b'\\' if i + 1 < src.len() => {
-                            let nxt = src[i + 1];
-                            match nxt {
-                                b'n' => s.push('\n'),
-                                b'r' => {}
-                                b't' => s.push(' '),
-                                _ => s.push(nxt as char),
-                            }
-                            i += 2;
-                        }
-                        b'(' => {
-                            depth += 1;
-                            s.push('(');
-                            i += 1;
-                        }
-                        b')' => {
-                            depth -= 1;
-                            if depth > 0 {
-                                s.push(')');
-                            }
-                            i += 1;
-                        }
-                        b if (0x20..=0x7e).contains(&b) => {
-                            s.push(b as char);
-                            i += 1;
-                        }
-                        _ => i += 1,
-                    }
+/// Parses one PDF parenthesized string literal starting immediately after the opening `(`.
+/// Topic: documents
+fn parse_pdf_paren_literal(src: &[u8], start: usize) -> (String, usize) {
+    let mut i = start;
+    let mut s = String::new();
+    let mut depth = 1usize;
+    while i < src.len() && depth > 0 {
+        match src[i] {
+            b'\\' if i + 1 < src.len() => {
+                match src[i + 1] {
+                    b'n' => s.push('\n'),
+                    b'r' => {}
+                    b't' => s.push(' '),
+                    nxt => s.push(nxt as char),
                 }
-                let trimmed = s.trim();
-                if trimmed.len() >= 2 && trimmed.chars().any(|c| c.is_alphanumeric()) {
-                    out.push(trimmed.to_string());
-                }
-            } else {
+                i += 2;
+            }
+            b'(' => {
+                depth += 1;
+                s.push('(');
                 i += 1;
             }
+            b')' => {
+                depth -= 1;
+                if depth > 0 {
+                    s.push(')');
+                }
+                i += 1;
+            }
+            b if (0x20..=0x7e).contains(&b) => {
+                s.push(b as char);
+                i += 1;
+            }
+            _ => i += 1,
         }
-    };
+    }
+    (s, i)
+}
+
+/// Scans a PDF byte stream and appends printable alphanumeric parenthesized text chunks.
+/// Topic: documents
+fn collect_pdf_paren_strings(src: &[u8], out: &mut Vec<String>) {
+    let mut i = 0usize;
+    while i < src.len() {
+        if src[i] != b'(' {
+            i += 1;
+            continue;
+        }
+        let (raw, next_i) = parse_pdf_paren_literal(src, i + 1);
+        i = next_i;
+        let trimmed = raw.trim();
+        if trimmed.len() >= 2 && trimmed.chars().any(|c| c.is_alphanumeric()) {
+            out.push(trimmed.to_string());
+        }
+    }
+}
+
+/// Extracts readable text from FlateDecode or raw PDF byte streams.
+/// Topic: documents
+fn extract_pdf_text(bytes: &[u8]) -> String {
+    let mut chunks: Vec<String> = Vec::new();
 
     // Scan FlateDecode streams first, then fall back to raw stream text
     let mut pos = 0usize;
@@ -412,9 +424,9 @@ fn extract_pdf_text(bytes: &[u8]) -> String {
         let mut dec = ZlibDecoder::new(stream_bytes);
         let mut inflated = Vec::new();
         if dec.read_to_end(&mut inflated).is_ok() && !inflated.is_empty() {
-            collect_paren_strings(&inflated, &mut chunks);
+            collect_pdf_paren_strings(&inflated, &mut chunks);
         } else {
-            collect_paren_strings(stream_bytes, &mut chunks);
+            collect_pdf_paren_strings(stream_bytes, &mut chunks);
         }
         pos = data_start + e_rel + 9;
         if chunks.len() >= 600 {
@@ -422,7 +434,7 @@ fn extract_pdf_text(bytes: &[u8]) -> String {
         }
     }
     if chunks.is_empty() {
-        collect_paren_strings(bytes, &mut chunks);
+        collect_pdf_paren_strings(bytes, &mut chunks);
     }
     chunks.join(" ")
 }
@@ -1452,5 +1464,15 @@ mod tests {
         assert!(rep.ok && rep.untouched_sections >= 2);
         assert!(next.contains("Updated line."));
         assert!(next.contains("Watchman Local-First Pipeline"));
+    }
+
+    /// Verifies PDF literal parsing (escapes, nested parens) and stream extraction.
+    /// Topic: tests
+    #[test]
+    fn extract_pdf_text_handles_nested_parens_escapes_and_raw_streams() {
+        let raw_pdf = b"%PDF-1.4\nstream\nBT (Hello (Watchman)\\nLine 2) Tj (Test\\tOK) Tj ET\nendstream\n";
+        let extracted = extract_pdf_text(raw_pdf);
+        assert!(extracted.contains("Hello (Watchman)\nLine 2"));
+        assert!(extracted.contains("Test OK"));
     }
 }
