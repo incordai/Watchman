@@ -284,11 +284,14 @@ pub fn proxy_per_project(config: &ProxyConfig) -> bool {
     !config.briefs.is_empty() && config.briefs.iter().all(|b| b.paused.is_some())
 }
 
+/// Returns true when Proxy is active (not off and not paused) for `project`, matching
+/// canonical project names from `/v1/owner/pending` against full folder paths in `/v1/owner/proxy`.
+/// Topic: proxy authority matching
 pub fn proxy_on_for(config: &ProxyConfig, project: &str) -> bool {
     config
         .briefs
         .iter()
-        .find(|b| b.project.trim() == project.trim())
+        .find(|b| b.project.trim() == project.trim() || same_project_ref(&b.project, project))
         .map(|b| {
             let mode = b
                 .decision
@@ -1940,6 +1943,7 @@ mod tests {
         });
         let cfg = parse_proxy_config(&proxy_json);
         assert_eq!(cfg.briefs.len(), 1);
+        assert!(proxy_on_for(&cfg, "watchman") && proxy_on_for(&cfg, "D:/Projects/watchman"));
         assert_eq!(cfg.briefs[0].docs_read, vec!["docs/PRD.md"]);
         assert_eq!(next_roadmap_id(&cfg.briefs[0].roadmap), "r2");
         assert_eq!(

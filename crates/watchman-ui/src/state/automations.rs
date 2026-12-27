@@ -1580,8 +1580,13 @@ impl WatchmanState {
         });
     }
 
+    /// True when Proxy is active for `project` (falling back to active project level before first poll).
+    /// Topic: proxy authority matching
     pub fn is_proxy_on_for(&self, project: &str) -> bool {
         proxy_on_for(&self.auto.proxy_config, project)
+            || (self.auto.proxy_config.briefs.is_empty()
+                && self.current_project().is_some_and(|p| same_project_ref(&p.path, project))
+                && self.proxy_level.as_u8() > 0)
     }
 }
 
