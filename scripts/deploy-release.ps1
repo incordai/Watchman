@@ -91,7 +91,11 @@ if (-not $SkipCompanions) {
     if ($RebuildInmem -or -not (Test-Path (Join-Path $DistDir "inmem.exe"))) {
         Build-And-Stage -Label "inmem (gpu + owner_push)" -RepoDir $InmemRoot `
             -CargoArgs @("build", "-j", "1", "--release", "--features", "owner_push,gpu") `
-            -BuiltExe (Join-Path $InmemRoot "target\release\inmem.exe") -DestNames @("inmem.exe", "incord-memory-service.exe")
+            -BuiltExe (Join-Path $InmemRoot "target\release\inmem.exe") -DestNames @("inmem.exe")
+    }
+    $LegacyInmem = Join-Path $DistDir "incord-memory-service.exe"
+    if (Test-Path $LegacyInmem) {
+        Remove-Item -Force $LegacyInmem -ErrorAction SilentlyContinue
     }
     $StagedInmem = Join-Path $DistDir "inmem.exe"
     if (Test-Path $StagedInmem) {
