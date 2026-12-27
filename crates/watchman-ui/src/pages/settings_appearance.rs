@@ -652,6 +652,8 @@ fn translucency_tab(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit) -> El {
 
 // ═══════════════════════ TAB 4: BACKGROUND ═══════════════════════
 
+/// Renders the Chat Background settings tab with wallpaper presets and visibility sliders.
+/// Topic: appearance settings ui
 fn background_tab(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit) -> El {
     let has_image = s
         .app_ui
@@ -829,10 +831,17 @@ fn background_tab(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit) -> El {
     );
 
     let mut rows = vec![preview_box, gallery_row];
+    // Wrap background error messages inside a vertical container so long paths never clip.
     if let Some(ref err) = s.app_ui.chat_bg_error {
         rows.push(
-            el().w_full().px(14.0).py(6.0).child(
-                text(err.clone()).font(typo::small()).color(t.danger).wrap(),
+            col().w_full().min_w(0.0).px(14.0).py(6.0).child(
+                text(err.clone())
+                    .font(typo::small())
+                    .color(t.danger)
+                    .w_full()
+                    .min_w(0.0)
+                    .shrink()
+                    .wrap(),
             ),
         );
     }

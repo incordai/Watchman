@@ -7,6 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.0.0] - 2026-12-27
+
+### Added
+
+- **100% Pure-Rust Native Desktop Architecture (`watchman.exe` + `watchman-cli`):** Replaced the Tauri/WebView/React frontend with a native Rune GPU-rendered workspace (`watchman-ui`, `watchman-kit`, `watchman-theme`, `watchman-term`, `watchman-browser`, `watchman-engine`, `watchman-desktop`, `watchman-cli`) enforcing `#![forbid(unsafe_code)]` across all UI, terminal, browser, and desktop crates and a strict 2,000-line per-file ceiling.
+- **Add Project from Local Folder or GitHub URL (`project_places.rs`, `add_project.rs`, `project_dialogs.rs`):** Clicking `+` in the project rail opens a two-tab **Local folder | From GitHub** modal supporting `https://`, `ssh://`, `git@`, and `owner/repo` shorthand with live destination preview, optional custom folder name, refused-folder validation, non-interactive `git clone` with `gh auth git-credential` fallback for private repos, and immediate project registration and selection.
+- **Adaptive Tool Optimization & Lossless Replay (`Inmem` `tool_records`):** Automatic tool discovery, output structure profiling, delta/filter compression rules, lossless Zstd raw-output archival for auditing, historical replay verification, and per-tool token-savings telemetry.
+- **Pre-Commit Worktree Verification & `.incord/worktrees/` Isolation (`orch_parity.rs`, `Inmem` `verify/worktree`):** Orchestrator workers run in isolated per-task Git worktrees under `<project>/.incord/worktrees/` and support on-demand pre-commit Auditor + Insi milestone verification before final Git integration.
+- **Insi Incremental Live Reporting & Auditor Finding Forwarding (`insi`, `Inmem` `insi_runner.rs`):** `insi` tests committed `HEAD` cleanly even when WIP files exist, shares a dedicated per-project `CARGO_TARGET_DIR` to eliminate 20+ minute cold rebuilds, executes fast security/doc checks before slow workspace test suites, flushes `observations.json` after every check, and automatically opens/resolves `insi_heartbeat` Code Auditor findings on failure/recovery.
+- **Selective Per-File Commit Gate (`Inmem` `commit_gate.rs`, `commit_view.rs`):** Allows committing clean unaffected files selectively while blocking repo-wide commits (`git commit -a` / `git add -A` / `git add .`) or commits touching any file with open/approved Code Auditor findings.
+- **Built-In Multi-Palette Gradient UI & Owner-Scoped Notification Limits:** Embedded multi-palette gradient styling and viewport-bounded scrollable notification cards.
+
+### Fixed
+
+- **Antigravity Orchestrator Model Dispatch (`harness/runner.rs`, `state/session_orch.rs`):** Stopped appending `-{effort}` suffixes to models without effort variants (such as `gemini-pro-orchestrator` / `Orchestrator (Carbon)` and `gemini-pro-orchestrator-neon` / `Orchestrator (Neon)`) and resolved dispatch effort against the actual selected model instead of a stale session model, eliminating `Antigravity: invalid model selection` errors while keeping every model choice user-controlled.
+- **In-Place Orchestration Retry (`state/session_orch.rs`):** Clicking **Try again** on a failed orchestration proposal card now resets and reuses the existing user turn in place instead of appending duplicate user message bubbles to the conversation window.
+- **Rune Card & Drawer Text Clipping (`orch_cards.rs`, `task_board.rs`, `question_card.rs`):** Replaced horizontal `el().w_full()` wrappers around `.wrap()` text with vertical `col().w_full().min_w(0.0)` containers plus `.w_full().min_w(0.0).shrink().wrap()` so long error banners, handoff notes, and verification commands wrap cleanly instead of clipping at the right border.
+- **Worktree Integration & Cleanup Hardening (`orch_parity.rs`):** Merged committed worker branches before applying uncommitted edits with `git merge --abort` on conflict and 3-dot `HEAD...branch` diffs, rejected symlink traversal via `fs::symlink_metadata`, switched to NUL-delimited `git status --porcelain -z -uall` parsing with `Component::Normal` path checks and rename cleanup, made re-integration idempotent, and guarded `only_if_unchanged` cleanup against detached-HEAD and surviving branch commits.
+- **Add Project Dialog Concurrency & Error Reporting (`add_project.rs`):** Added active-clone `busy` guards across dialog actions, deferred project preference persistence until registration succeeds, and logged/surfaced registration errors when cloning succeeds but registration fails.
+- **Workspace Metadata, Calendar, DNA Observation & Audit Fixes:** Hardened `local_db.rs`, `documents.rs`, `notes.rs`, `calendar.rs`, `methods.rs`, `registry.rs`, `haru_voice_guard.rs`, `automations.rs`, `dna_observe.rs`, `dna_full.rs`, and `memory_topics_records.rs` across all open Code Auditor findings with zero Clippy warnings.
+
 ## [1.0.9] - 2026-12-11
 
 ### Added

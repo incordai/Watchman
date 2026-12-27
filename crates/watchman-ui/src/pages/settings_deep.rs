@@ -556,6 +556,8 @@ pub fn project_secrets_view(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit) -> 
         .child(list)
 }
 
+/// Renders the live Privacy Shield tokenize/detokenize tester card against local inmem HTTP.
+/// Topic: privacy shield ui
 pub fn privacy_shield_card(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit) -> El {
     col()
         .key("settings-privacy-shield")
@@ -613,11 +615,21 @@ pub fn privacy_shield_card(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit) -> E
                     |st: &mut WatchmanState| st.run_privacy_tokenize_action(true),
                 )),
         )
+        // Wrap tokenized preview output inside a vertical container so long tokens never clip.
         .children(s.deep.privacy_sample_output.as_ref().map(|out| {
-            el().w_full()
+            col().w_full()
+                .min_w(0.0)
                 .padding(10.0)
                 .radius(dim::RADIUS_CHIP)
                 .fill(Color::BLACK.alpha(0.18))
-                .child(text(out.clone()).font(typo::mono()).color(t.sage).wrap())
+                .child(
+                    text(out.clone())
+                        .font(typo::mono())
+                        .color(t.sage)
+                        .w_full()
+                        .min_w(0.0)
+                        .shrink()
+                        .wrap(),
+                )
         }))
 }

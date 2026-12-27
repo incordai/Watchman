@@ -631,13 +631,15 @@ pub fn owner_question_form(
         .w_full()
         .min_w(0.0)
         .child(blocks_wrap)
+        // Wrap validation error text inside a vertical container so it never clips horizontally.
         .children(err_note.map(|msg| {
-            el().w_full().min_w(0.0).px(12.0).pb(8.0).child(
+            col().w_full().min_w(0.0).px(12.0).pb(8.0).child(
                 text(msg)
                     .font(typo::badge())
                     .color(t.danger)
                     .w_full()
                     .min_w(0.0)
+                    .shrink()
                     .wrap(),
             )
         }))
@@ -913,14 +915,16 @@ pub fn new_project_dialog_modal(
             .wrap(),
         );
 
+    // Wrap dialog summary text inside a vertical container so long summaries never clip.
     if !dlg.summary.trim().is_empty() {
         body = body.child(neu_inset(
-            el().w_full().min_w(0.0).padding(8.0).child(
+            col().w_full().min_w(0.0).padding(8.0).child(
                 text(dlg.summary.clone())
                     .font(typo::small())
                     .color(t.content)
                     .w_full()
                     .min_w(0.0)
+                    .shrink()
                     .wrap(),
             ),
             t,

@@ -54,10 +54,14 @@ $watchTxt = Get-Content (Join-Path $root ".incord\watch.toml") -Raw -ErrorAction
 if ($watchTxt -and ($watchTxt -notmatch '# BEGIN INSI WATCH MODULE' -or $watchTxt -notmatch '# END INSI WATCH MODULE')) {
     $failures += ".incord/watch.toml is missing the INSI WATCH MODULE markers"
 }
+# Ensure ephemeral/gitignored .incord workspace directories exist in fresh clones (CI / Insi observe trees).
 foreach ($dir in @(".incord\plans", ".incord\handoffs", ".incord\worktrees", ".incord\temp")) {
     $dp = Join-Path $root $dir
     if (-not (Test-Path $dp)) {
-        $failures += "Missing .incord workspace directory: $dir"
+        New-Item -ItemType Directory -Path $dp -Force | Out-Null
+    }
+    if (-not (Test-Path $dp)) {
+        $failures += "Could not ensure .incord workspace directory: $dir"
     }
 }
 

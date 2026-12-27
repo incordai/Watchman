@@ -15,8 +15,8 @@ use watchman_engine::{
     checkout_git_branch, drafting_stage_request, ensure_project_repository, extract_plan_title,
     orch_approve_proposal_host, orch_edit_proposal, orch_fail_proposal, orch_fetch_run_view,
     orch_folder_kind, orch_repo_blocker, orch_research_more_note, orch_respond_proposal,
-    orch_roadmap_setup_done, orch_run_pause_cwd, orch_run_resume_host,
-    orch_wake_run, pick_session_upload_dialog, post_proxy_prd_stage,
+    orch_roadmap_setup_done, orch_run_pause_cwd,
+    pick_session_upload_dialog, post_proxy_prd_stage,
     proxy_research_with_proof, read_attachment_info, run_harness_turn, save_plan_decision_memory,
     send_engine_chat, should_use_incode_chat,
 };
@@ -25,10 +25,23 @@ use watchman_engine::agents::orchestrator::{
 };
 use watchman_kit::NoticeKind;
 
-use super::session_orch_loops::{cancel_orch_loop, spawn_orch_host_loops, tasks_to_subagents};
+use super::session_orch_loops::{spawn_orch_host_loops, tasks_to_subagents};
 use super::{
     MessageMode, SessionDraftItem, SessionOrchProposal, SessionOrchRun, SessionTurn, WatchmanState,
 };
+
+/// Parameters for dispatching an orchestration proposal turn (fresh or in-place retry).
+/// Topic: orchestration turns
+pub(crate) struct OrchProposalDispatch {
+    pub(crate) sess_idx: usize,
+    pub(crate) display_prompt: String,
+    pub(crate) agent_prompt: String,
+    pub(crate) attachments: Vec<super::ComposerAttachment>,
+    pub(crate) agent: String,
+    pub(crate) model: String,
+    pub(crate) docs_only: bool,
+    pub(crate) reuse_last_turn: bool,
+}
 
 /// Augments a Session turn's prompt for active standalone modes (Plan, Operator, Research, Whiteboard).
 /// Returns `(augmented_prompt, optional_research_error)` and invokes `on_status` with live proxy
@@ -761,24 +774,38 @@ impl WatchmanState {
         !is_talk
     }
 
-    /// Dispatches an orchestration proposal turn for the Lead agent (docs-only or milestone plan).
+    /// Dispatches an orchestration proposal turn, optionally reusing the last matching user turn
+    /// in place when retrying (`reuse_last_turn = true`) so clicking "Try again" never spams the
+    /// session window with duplicate user message bubbles.
     /// Topic: orchestration turns
-    #[allow(clippy::too_many_arguments)]
-    pub(crate) fn dispatch_orch_proposal_turn(
-        &mut self,
-        sess_idx: usize,
-        display_prompt: String,
-        agent_prompt: String,
-        attachments: Vec<super::ComposerAttachment>,
-        agent: String,
-        model: String,
-        docs_only: bool,
-    ) {
-        let turn_id = self.alloc_session_turn_id(sess_idx);
+    pub(crate) fn dispatch_orch_proposal_turn(&mut self, args: OrchProposalDispatch) {
+        let OrchProposalDispatch {
+            sess_idx,
+            display_prompt,
+            agent_prompt,
+            attachments,
+            agent,
+            model,
+            docs_only,
+            reuse_last_turn,
+        } = args;
+        let reused_turn_id = if reuse_last_turn {
+            self.sessions.get(sess_idx).and_then(|sess| {
+                sess.turns
+                    .last()
+                    .filter(|t| t.user_prompt.trim() == display_prompt.trim())
+                    .map(|t| t.id)
+            })
+        } else {
+            None
+        };
+        let turn_id = reused_turn_id.unwrap_or_else(|| self.alloc_session_turn_id(sess_idx));
         let norm_agent = Self::normalize_provider_id(&agent);
         let account_id = self.active_account_id_for(&norm_agent);
+        // Resolve effort against the actual dispatched `model` (never `self.selected_model`),
+        // so user-chosen models without effort variants do not inherit another model's effort.
         let effort = self
-            .effective_effort_for(&agent, Some(&self.selected_model))
+            .effective_effort_for(&agent, Some(&model))
             .map(|e| e.as_key().to_string());
         let proxy_lv = self.proxy_level.as_u8();
         let cwd = self
@@ -874,27 +901,48 @@ impl WatchmanState {
                 expanded_task_ids: Vec::new(),
                 show_all_tasks: false,
             });
-            sess.turns.push(SessionTurn {
-                id: turn_id,
-                agent: agent.clone(),
-                model: model.clone(),
-                user_prompt: display_prompt.clone(),
-                attachments,
-                work_summary: if docs_only {
-                    "Drafting document plan…".into()
-                } else {
-                    "Planning assignments…".into()
-                },
-                work_open: true,
-                phases: Vec::new(),
-                subagents: Vec::new(),
-                assistant_markdown: String::new(),
-                pending: true,
-                timestamp: "now".into(),
-                duration: "…".into(),
-                metrics_tooltip: format!("Orchestrator · {agent}"),
-                copied: false,
-            });
+            // On "Try again", reset the existing matching user turn in place instead of appending
+            // a duplicate user message bubble to the conversation window.
+            let next_work_summary = if docs_only {
+                "Drafting document plan…".to_string()
+            } else {
+                "Planning assignments…".to_string()
+            };
+            if reused_turn_id.is_some()
+                && let Some(last_turn) = sess.turns.last_mut()
+                && last_turn.id == turn_id
+            {
+                last_turn.agent = agent.clone();
+                last_turn.model = model.clone();
+                last_turn.work_summary = next_work_summary;
+                last_turn.work_open = true;
+                last_turn.phases.clear();
+                last_turn.subagents.clear();
+                last_turn.assistant_markdown.clear();
+                last_turn.pending = true;
+                last_turn.timestamp = "now".into();
+                last_turn.duration = "…".into();
+                last_turn.metrics_tooltip = format!("Orchestrator · {agent}");
+                last_turn.copied = false;
+            } else {
+                sess.turns.push(SessionTurn {
+                    id: turn_id,
+                    agent: agent.clone(),
+                    model: model.clone(),
+                    user_prompt: display_prompt.clone(),
+                    attachments,
+                    work_summary: next_work_summary,
+                    work_open: true,
+                    phases: Vec::new(),
+                    subagents: Vec::new(),
+                    assistant_markdown: String::new(),
+                    pending: true,
+                    timestamp: "now".into(),
+                    duration: "…".into(),
+                    metrics_tooltip: format!("Orchestrator · {agent}"),
+                    copied: false,
+                });
+            }
             (sess.id.clone(), sess.turn_gen, sess.provider_session_id.clone())
         } else {
             return;
@@ -1506,15 +1554,17 @@ impl WatchmanState {
             agent
         };
         let eff_model = self.resolved_dispatch_model(&eff_agent, &model);
-        self.dispatch_orch_proposal_turn(
+        // Reuse the existing user turn in place so retrying never duplicates the user prompt bubble.
+        self.dispatch_orch_proposal_turn(OrchProposalDispatch {
             sess_idx,
-            req.clone(),
-            req,
-            Vec::new(),
-            eff_agent,
-            eff_model,
+            display_prompt: req.clone(),
+            agent_prompt: req,
+            attachments: Vec::new(),
+            agent: eff_agent,
+            model: eff_model,
             docs_only,
-        );
+            reuse_last_turn: true,
+        });
     }
 
     /// Exact `orchestrationProposalActions.ts::talkMore` ("Talk more" on a ready proposal card).
@@ -1565,15 +1615,17 @@ impl WatchmanState {
         };
         let eff_model = self.resolved_dispatch_model(&eff_agent, &model);
         let agent_prompt = format!("{req}\n\n{note}");
-        self.dispatch_orch_proposal_turn(
+        // Dispatch Research-more proposal turn using the structured dispatch payload.
+        self.dispatch_orch_proposal_turn(OrchProposalDispatch {
             sess_idx,
-            req,
+            display_prompt: req,
             agent_prompt,
-            Vec::new(),
-            eff_agent,
-            eff_model,
+            attachments: Vec::new(),
+            agent: eff_agent,
+            model: eff_model,
             docs_only,
-        );
+            reuse_last_turn: false,
+        });
     }
 
     pub fn orch_proposal_discard(&mut self, sess_idx: usize) {
@@ -1839,128 +1891,6 @@ impl WatchmanState {
             }
         });
     }
-
-    // ── Active Orchestration Run Controls (Pause / Resume / Wake / Stop) ─────
-
-    pub fn orch_run_pause_active(&mut self, sess_idx: usize) {
-        let fallback_cwd = self.active_workspace_cwd();
-        let Some((run_id, cwd)) = self.sessions.get_mut(sess_idx).and_then(|sess| {
-            let run = sess.orch_run.as_mut()?;
-            run.status = "paused".into();
-            run.last_pause_reason = Some("Paused by owner".into());
-            let cwd = if sess.project_path.is_empty() { fallback_cwd } else { sess.project_path.clone() };
-            Some((run.run_id.clone(), cwd))
-        }) else {
-            return;
-        };
-        cancel_orch_loop(&run_id);
-        if self.app_handle.is_some() {
-            let _ = rune::task::spawn("watchman-orch-pause", move || {
-                let _ = orch_run_pause_cwd(&run_id, &cwd, "Paused by owner");
-            });
-        }
-    }
-
-    pub fn orch_run_resume_active(&mut self, sess_idx: usize) {
-        let fallback_cwd = self.active_workspace_cwd();
-        let Some((run_id, run_token, sess_id, cwd, max_workers, lead_agent, lead_model, lead_psid)) =
-            self.sessions.get_mut(sess_idx).and_then(|sess| {
-                let run = sess.orch_run.as_mut()?;
-                run.status = "active".into();
-                run.stop_requested = false;
-                run.last_pause_reason = None;
-                let cwd = if sess.project_path.is_empty() { fallback_cwd } else { sess.project_path.clone() };
-                Some((
-                    run.run_id.clone(),
-                    run.run_token.clone(),
-                    sess.id.clone(),
-                    cwd,
-                    run.max_workers,
-                    sess.agent.clone(),
-                    sess.model.clone(),
-                    sess.provider_session_id.clone(),
-                ))
-            })
-        else {
-            return;
-        };
-        let lead_norm = Self::normalize_provider_id(&lead_agent);
-        let lead_account = self.active_account_id_for(&lead_norm);
-        let lead_effort = self
-            .effective_effort_for(&lead_agent, Some(&lead_model))
-            .map(|e| e.as_key().to_string());
-        let worker_role_prefs = self.agents_full.prefs.orch_roles.clone();
-        let active_accounts: HashMap<String, String> = ["claude", "codex", "antigravity", "grok", "opencode", "copilot", "incode"]
-            .into_iter()
-            .map(|p| (p.to_string(), self.active_account_id_for(p)))
-            .collect();
-        let host_info = self.build_orch_host_info(&sess_id, &cwd, max_workers);
-        let host_id = self.orch_host_id.clone();
-        if let Some(handle) = self.app_handle.clone() {
-            let _ = rune::task::spawn("watchman-orch-resume", move || {
-                if let Err(err) = orch_run_resume_host(&run_id, &host_info) {
-                    handle.update_if(move |s, _| {
-                        s.push_notice(
-                            NoticeKind::Error,
-                            "Could not resume orchestration",
-                            Some(err),
-                            Some("orchestrator"),
-                        );
-                        true
-                    });
-                    return;
-                }
-                let effective_tok = if run_token.trim().is_empty() {
-                    watchman_engine::orch_run_token_load(&run_id)
-                        .ok()
-                        .flatten()
-                        .unwrap_or_default()
-                } else {
-                    run_token.clone()
-                };
-                if !effective_tok.is_empty() {
-                    let _ = watchman_engine::orch_run_token_save(&run_id, &effective_tok);
-                    let _ = watchman_engine::register_lead_control_grant(&sess_id, &run_id, &effective_tok, &cwd);
-                }
-                let _ = watchman_engine::control_save(watchman_engine::SavedControlState {
-                    session_id: sess_id.clone(), run_id: run_id.clone(), cwd: cwd.clone(),
-                    status: "active".into(), updated_at_ms: watchman_engine::current_unix_ms(), snapshot: serde_json::json!({ "resumed": true }),
-                });
-                spawn_orch_host_loops(
-                    handle,
-                    sess_id,
-                    run_id,
-                    cwd,
-                    host_id,
-                    (lead_agent, lead_model, lead_account, lead_effort),
-                    lead_psid,
-                    worker_role_prefs,
-                    active_accounts,
-                );
-            });
-        }
-    }
-
-    pub fn orch_run_wake_active(&mut self, sess_idx: usize) {
-        let Some(run_id) = self
-            .sessions
-            .get(sess_idx)
-            .and_then(|s| s.orch_run.as_ref().map(|r| r.run_id.clone()))
-        else {
-            return;
-        };
-        if self.app_handle.is_some() {
-            let _ = rune::task::spawn("watchman-orch-wake", move || {
-                let _ = orch_wake_run(&run_id);
-            });
-        }
-        self.push_notice(
-            NoticeKind::Info,
-            "Woke orchestration lead",
-            None,
-            Some("orchestrator"),
-        );
-    }
 }
 
 #[cfg(test)]
@@ -1982,5 +1912,48 @@ mod orch_wake_tests {
         });
         s.orch_run_wake_active(0);
         assert!(s.notices.iter().any(|n| n.title.contains("Woke orchestration lead")));
+    }
+
+    /// Retrying a failed orchestration proposal must reuse the existing user turn in place
+    /// instead of duplicating the user prompt bubble in the session transcript.
+    /// Topic: tests
+    #[test]
+    fn orch_proposal_retry_reuses_existing_user_turn_without_duplicating() {
+        let cwd = std::env::temp_dir().to_string_lossy().into_owned();
+        let mut s = WatchmanState::default();
+        s.sessions.push(SessionRecord {
+            id: "s-retry".into(),
+            project_path: cwd,
+            agent: "antigravity".into(),
+            model: "gemini-pro-orchestrator".into(),
+            turns: vec![SessionTurn {
+                id: 7,
+                agent: "antigravity".into(),
+                model: "gemini-pro-orchestrator".into(),
+                user_prompt: "Build milestone 1".into(),
+                assistant_markdown: "old failed output".into(),
+                pending: false,
+                ..SessionTurn::default()
+            }],
+            orch_proposal: Some(SessionOrchProposal {
+                proposal_id: "p1".into(),
+                status: "invalid".into(),
+                title: "Orchestration plan".into(),
+                request: "Build milestone 1".into(),
+                error: Some("previous error".into()),
+                max_workers: 2,
+                worker_limit: 3,
+                ..SessionOrchProposal::default()
+            }),
+            ..SessionRecord::default()
+        });
+        s.orch_proposal_retry(0);
+        assert_eq!(
+            s.sessions[0].turns.len(),
+            1,
+            "Try again must reuse the existing user turn instead of appending a duplicate"
+        );
+        assert_eq!(s.sessions[0].turns[0].id, 7);
+        assert_eq!(s.sessions[0].turns[0].user_prompt, "Build milestone 1");
     }
 }

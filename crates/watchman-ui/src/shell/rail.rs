@@ -729,6 +729,8 @@ fn compact_icon_btn(t: &WatchmanTheme, entry: &NavEntry, active: bool, dot: bool
     cell
 }
 
+/// Renders a sidebar section header with item count and optional New Project / Add Project actions.
+/// Topic: project rail ui
 fn section_header(t: &WatchmanTheme, title: &'static str, count: usize, show_add_group: bool) -> El {
     let mut right = row()
         .center_y()
@@ -750,7 +752,7 @@ fn section_header(t: &WatchmanTheme, title: &'static str, count: usize, show_add
                 t,
                 "rail-add-project-btn",
                 &ic::PLUS,
-                "Open project folder",
+                "Add project (local or GitHub)",
                 20.0,
                 false,
                 false,

@@ -650,42 +650,36 @@ pub const COUNTRY_DIAL_CODES: &[(&str, &str)] = &[
     ("+234", "Nigeria (+234)"),
 ];
 
+/// Country matching rules mapping `(dial_code, exact_codes, substring_matches)` for E.164 inference.
+/// Topic: universal owner DNA observer
+const COUNTRY_DIAL_RULES: &[(&str, &[&str], &[&str])] = &[
+    ("+91", &["in"], &["india"]),
+    ("+44", &["uk", "gb"], &["united kingdom", "britain"]),
+    ("+61", &["au"], &["australia"]),
+    ("+49", &["de"], &["germany"]),
+    ("+33", &["fr"], &["france"]),
+    ("+971", &[], &["uae", "emirates", "dubai"]),
+    ("+65", &["sg"], &["singapore"]),
+    ("+52", &["mx"], &["mexico"]),
+    ("+55", &["br"], &["brazil"]),
+    ("+81", &["jp"], &["japan"]),
+    ("+92", &["pk"], &["pakistan"]),
+    ("+880", &["bd"], &["bangladesh"]),
+    ("+34", &["es"], &["spain"]),
+    ("+39", &["it"], &["italy"]),
+    ("+31", &["nl"], &["netherlands"]),
+];
+
 /// Infers default E.164 country dial code from the owner's Profile `country` field.
+/// Topic: universal owner DNA observer
 pub fn infer_country_dial_code(country: &str) -> &'static str {
     let c = country.trim().to_lowercase();
-    if c.contains("india") || c == "in" {
-        "+91"
-    } else if c.contains("united kingdom") || c == "uk" || c == "gb" || c.contains("britain") {
-        "+44"
-    } else if c.contains("australia") || c == "au" {
-        "+61"
-    } else if c.contains("germany") || c == "de" {
-        "+49"
-    } else if c.contains("france") || c == "fr" {
-        "+33"
-    } else if c.contains("uae") || c.contains("emirates") || c.contains("dubai") {
-        "+971"
-    } else if c.contains("singapore") || c == "sg" {
-        "+65"
-    } else if c.contains("mexico") || c == "mx" {
-        "+52"
-    } else if c.contains("brazil") || c == "br" {
-        "+55"
-    } else if c.contains("japan") || c == "jp" {
-        "+81"
-    } else if c.contains("pakistan") || c == "pk" {
-        "+92"
-    } else if c.contains("bangladesh") || c == "bd" {
-        "+880"
-    } else if c.contains("spain") || c == "es" {
-        "+34"
-    } else if c.contains("italy") || c == "it" {
-        "+39"
-    } else if c.contains("netherlands") || c == "nl" {
-        "+31"
-    } else {
-        "+1"
+    for &(dial, exacts, subs) in COUNTRY_DIAL_RULES {
+        if exacts.contains(&c.as_str()) || subs.iter().any(|sub| c.contains(sub)) {
+            return dial;
+        }
     }
+    "+1"
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

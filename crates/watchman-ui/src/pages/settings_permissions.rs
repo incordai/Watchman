@@ -312,14 +312,24 @@ pub fn permission_setup_modal(s: &WatchmanState, t: &WatchmanTheme) -> Option<El
                 missing_req.len()
             )
         };
+        // Wrap the required-permissions warning inside a vertical container so text never clips.
         body = body.child(
-            el().w_full()
+            col().w_full()
+                .min_w(0.0)
                 .px(12.0)
                 .py(8.0)
                 .radius(8.0)
                 .fill(t.skill.alpha(0.14))
                 .border(1.0, t.skill.alpha(0.35))
-                .child(text(msg).font(typo::small()).color(t.skill).wrap()),
+                .child(
+                    text(msg)
+                        .font(typo::small())
+                        .color(t.skill)
+                        .w_full()
+                        .min_w(0.0)
+                        .shrink()
+                        .wrap(),
+                ),
         );
     }
     body = body.child(

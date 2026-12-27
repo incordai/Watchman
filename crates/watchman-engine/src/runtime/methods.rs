@@ -115,6 +115,8 @@ pub fn dispatch_local_rpc_with_access(
     res
 }
 
+/// Executes a local or paired-device RPC method after checking catalog existence and owner tier.
+/// Topic: local rpc methods
 fn dispatch_local_rpc_inner(
     method: &str,
     params: &Value,
@@ -226,11 +228,13 @@ fn dispatch_local_rpc_inner(
             if !full {
                 return Err(("unauthorized", "Full device access required.".into()));
             }
-            let items: Vec<crate::integrations::ReminderItem> = params
+            // Reject missing or malformed `items` payloads instead of silently wiping stored reminders.
+            let raw_items = params
                 .get("items")
                 .cloned()
-                .and_then(|v| serde_json::from_value(v).ok())
-                .unwrap_or_default();
+                .ok_or(("invalid_params", "Missing `items` array.".to_string()))?;
+            let items: Vec<crate::integrations::ReminderItem> = serde_json::from_value(raw_items)
+                .map_err(|e| ("invalid_params", format!("Invalid `items` payload: {e}")))?;
             crate::integrations::save_reminders(&items).map_err(|e| ("internal", e))?;
             Ok(json!({ "ok": true, "count": items.len() }))
         }

@@ -53,7 +53,11 @@ pub(super) fn view(
     // Reminder, Hot Cache, and Context/Compact controls stay HIDDEN when no session is running yet!
     let has_active_session =
         !is_blank_new && sess.is_some_and(|x| !x.turns.is_empty() || x.busy);
-    let has_text = !s.session_input.text.trim().is_empty() || !s.session_attachments.is_empty();
+    // Read composer text strictly from the active session's owned draft so another project's
+    // unsent text never flashes or leaks when switching projects or opening a new session.
+    let empty_input = rune::TextEdit::default();
+    let active_input = s.active_session_input_for_view().unwrap_or(&empty_input);
+    let has_text = !active_input.text.trim().is_empty() || !s.session_attachments.is_empty();
     // Responsive icon-only mode when split pane is open or window shrinks (< 580px composer width).
     let cw = s.session_composer_width();
     let compact = cw < 580.0;
@@ -550,15 +554,20 @@ pub(super) fn view(
                 )),
         );
 
-    // ── Row 2: Pure transparent `.plain()` auto-growing TextArea ──
-    let editor = el().w_full().px(10.0).py(4.0).child(glass_textarea(
+    // ── Row 2: Pure transparent `.plain()` auto-growing TextArea (keyed per session) ──
+    let composer_key = format!(
+        "session-composer-{}",
+        sess.map(|x| x.id.as_str()).unwrap_or("none")
+    );
+    let editor = el().key(composer_key).w_full().px(10.0).py(4.0).child(glass_textarea(
         kit,
-        &s.session_input,
+        active_input,
         "Ask, build, / for commands, @ for references...",
         1,
         6,
-        |s: &mut WatchmanState| &mut s.session_input,
+        |s: &mut WatchmanState| s.active_session_input_mut(),
         |s: &mut WatchmanState, ev, _| {
+            s.sync_active_session_context();
             if crate::shell::composer_runner::handle_composer_runner_key(
                 s,
                 ev,

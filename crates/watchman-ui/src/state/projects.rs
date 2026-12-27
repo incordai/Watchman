@@ -17,6 +17,8 @@ use watchman_theme::{hsl, srgb};
 
 use super::WatchmanState;
 
+/// Reactive state for the Projects rail, per-project appearance/settings prefs, and project modals.
+/// Topic: project rail state
 pub struct ProjectRailState {
     pub prefs: ProjectPrefsStore,
     pub persist_to_disk: bool,
@@ -40,6 +42,7 @@ pub struct ProjectRailState {
     pub background_dialog_project: Option<(String, String)>,
     pub theme_dialog_project: Option<(String, String)>,
     pub confirm_remove_project: Option<(String, String)>,
+    pub add_project_dialog: Option<super::AddProjectDialogState>,
     pub new_project_dialog: Option<super::NewProjectDialogState>,
     pub pending_project_create_reply:
         Option<std::sync::mpsc::Sender<Result<serde_json::Value, String>>>,
@@ -47,6 +50,8 @@ pub struct ProjectRailState {
 }
 
 impl Default for ProjectRailState {
+    /// Loads persisted project preferences and initializes clean modal/menu state.
+    /// Topic: project rail state
     fn default() -> Self {
         Self {
             prefs: watchman_engine::load_project_prefs(),
@@ -71,6 +76,7 @@ impl Default for ProjectRailState {
             background_dialog_project: None,
             theme_dialog_project: None,
             confirm_remove_project: None,
+            add_project_dialog: None,
             new_project_dialog: None,
             pending_project_create_reply: None,
             projects_place: None,
@@ -1527,77 +1533,10 @@ impl WatchmanState {
         }
     }
 
-    /// Opens the native folder picker to add a project folder to Watchman and `inmem`.
+    /// Opens the Add Project popup (Local folder or From GitHub clone).
+    /// Topic: add project dialog
     pub fn add_project_folder_dialog(&mut self, assign_to_group: Option<String>) {
-        self.proj.close_menu();
-        let Some(picked) = watchman_engine::pick_folder_dialog("Open project folder") else {
-            return;
-        };
-        let path = picked.trim().to_string();
-        if path.is_empty() {
-            return;
-        }
-        if let Some(reason) = watchman_engine::is_refused_project_folder(&path) {
-            self.push_notice(
-                NoticeKind::Error,
-                "Folder cannot be added as a project",
-                Some(format!(
-                    "Watchman cannot register {reason} as a project folder. Choose a dedicated project subfolder instead."
-                )),
-                Some("projects"),
-            );
-            return;
-        }
-        // Clear any prior archived flag for this folder in local prefs & assign group if requested
-        let app = self.proj.appearance_mut(&path);
-        app.archived = false;
-        if let Some(ref gid) = assign_to_group {
-            app.group_id = Some(gid.clone());
-        }
-        self.persist_project_prefs();
-
-        let Some(handle) = self.app_handle.clone() else {
-            return;
-        };
-        let target = path.clone();
-        std::thread::spawn(move || {
-            let res = watchman_engine::register_project_folder(&target, None);
-            if res.is_ok() {
-                let _ = watchman_engine::ensure_project_repository(&target, false);
-                let _ = watchman_engine::sync_project_env_secrets_once(&target);
-            }
-            handle.update(move |st, _| match res {
-                Ok(_) => {
-                    st.proj.prefs = watchman_engine::load_project_prefs();
-                    if let Some(gid) = assign_to_group {
-                        let a = st.proj.appearance_mut(&target);
-                        a.archived = false;
-                        a.group_id = Some(gid);
-                        st.persist_project_prefs();
-                    }
-                    st.hydrate_saved_project_logos();
-                    st.refresh_engines();
-                    st.refresh_automations();
-                    st.refresh_memory_dashboard();
-                    st.refresh_topics_projects_and_list();
-                    st.refresh_tool_records_projects_and_data();
-                    st.push_notice(
-                        NoticeKind::Success,
-                        "Project added",
-                        Some(target),
-                        Some("projects"),
-                    );
-                }
-                Err(e) => {
-                    st.push_notice(
-                        NoticeKind::Error,
-                        "Could not add project",
-                        Some(e),
-                        Some("projects"),
-                    );
-                }
-            });
-        });
+        self.open_add_project_dialog(assign_to_group);
     }
 
     pub fn open_project_in_editor(&mut self, editor_cmd: String, path: String) {

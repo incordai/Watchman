@@ -738,6 +738,8 @@ impl WatchmanState {
 
     /* ── Proxy Chat Actions (`ConsoleChat.tsx` 1:1) ─────────────────────── */
 
+    /// Refreshes the Proxy chat feed and pending cards, ignoring stale replies after a project switch.
+    /// Topic: automations state
     pub fn refresh_proxy_chat(&mut self, project: &str) {
         let Some(handle) = self.app_handle.clone() else {
             return;
@@ -747,6 +749,9 @@ impl WatchmanState {
             let feed = watchman_engine::fetch_project_feed_live(&proj).unwrap_or_default();
             let cards = watchman_engine::fetch_pending_owner_cards_live(&proj).unwrap_or_default();
             handle.update(move |s, _| {
+                if !same_project_ref(&s.auto.proxy_draft.project, &proj) {
+                    return;
+                }
                 s.auto.proxy_chat.feed = feed;
                 s.auto.proxy_chat.pending_cards = cards;
             });
@@ -1054,6 +1059,8 @@ impl WatchmanState {
         }
     }
 
+    /// Refreshes Auditor findings for `folder`, discarding stale results if another project was selected.
+    /// Topic: automations state
     pub fn refresh_auditor_findings(&mut self, folder: &str) {
         let Some(handle) = self.app_handle.clone() else {
             return;
@@ -1062,6 +1069,9 @@ impl WatchmanState {
         std::thread::spawn(move || {
             let res = watchman_engine::fetch_audit_findings_live(&f);
             handle.update(move |s, _| {
+                if !same_project_ref(&s.auto.auditor_draft.project, &f) {
+                    return;
+                }
                 if let Ok(list) = res {
                     s.auto.findings = list;
                 }
@@ -1120,6 +1130,8 @@ impl WatchmanState {
         });
     }
 
+    /// Refreshes the Insi check report for `folder`, ignoring stale replies after a project switch.
+    /// Topic: automations state
     pub fn refresh_auditor_insi_report(&mut self, folder: &str) {
         let Some(handle) = self.app_handle.clone() else {
             return;
@@ -1127,16 +1139,23 @@ impl WatchmanState {
         let f = folder.to_string();
         std::thread::spawn(move || {
             let res = watchman_engine::fetch_insi_report_live(&f);
-            handle.update(move |s, _| match res {
-                Ok(rep) => {
-                    s.auto.insi_report = Some(rep);
-                    s.auto.insi_problem = None;
+            handle.update(move |s, _| {
+                if !same_project_ref(&s.auto.auditor_draft.project, &f) {
+                    return;
                 }
-                Err(e) => s.auto.insi_problem = Some(e),
+                match res {
+                    Ok(rep) => {
+                        s.auto.insi_report = Some(rep);
+                        s.auto.insi_problem = None;
+                    }
+                    Err(e) => s.auto.insi_problem = Some(e),
+                }
             });
         });
     }
 
+    /// Starts an on-demand Insi verification run and polls for early outcome updates.
+    /// Topic: automations state
     pub fn run_insi_now_action(&mut self) {
         let folder = self.auto.auditor_draft.project.clone();
         if folder.is_empty() || self.auto.insi_busy {
@@ -1163,28 +1182,16 @@ impl WatchmanState {
                 match res {
                     Ok(note) => {
                         s.auto.insi_note = Some(note.clone());
-                        s.push_notice(
-                            NoticeKind::Info,
-                            "Insi run started",
-                            Some(note),
-                            Some("auditor"),
-                        );
+                        s.push_notice(NoticeKind::Info, "Insi run started", Some(note), Some("auditor"));
                         s.refresh_auditor_insi_report(&folder);
                     }
                     Err(e) => {
                         s.auto.insi_note = Some(e.clone());
-                        s.push_notice(
-                            NoticeKind::Error,
-                            "Run Insi failed",
-                            Some(e),
-                            Some("auditor"),
-                        );
+                        s.push_notice(NoticeKind::Error, "Run Insi failed", Some(e), Some("auditor"));
                     }
                 }
             });
-            // Insi runs asynchronously in `inmem`; poll the report shortly after so immediate
-            // failures (e.g. `insi init failed` on a repo with 0 commits) surface visibly as a
-            // banner and toast instead of vanishing silently.
+            // Poll shortly after launch so fast failures surface visibly as a banner and toast.
             if started_ok {
                 for wait_secs in [3u64, 6u64] {
                     std::thread::sleep(std::time::Duration::from_secs(wait_secs));
@@ -1195,7 +1202,12 @@ impl WatchmanState {
                             && (outcome.to_ascii_lowercase().contains("fail")
                                 || outcome.to_ascii_lowercase().contains("error")
                                 || outcome.to_ascii_lowercase().contains("could not"));
+                        // Drop stale poll results if the owner switched to another project while waiting.
+                        let folder_check = folder_poll.clone();
                         handle_poll.update(move |s, _| {
+                            if !same_project_ref(&s.auto.auditor_draft.project, &folder_check) {
+                                return;
+                            }
                             s.auto.insi_report = Some(rep);
                             s.auto.insi_problem = None;
                             if updated {
@@ -1219,6 +1231,8 @@ impl WatchmanState {
         });
     }
 
+    /// Refreshes Insi runtime errors for `folder`, discarding stale results after a project switch.
+    /// Topic: automations state
     pub fn refresh_insi_errors(&mut self, folder: &str) {
         let Some(handle) = self.app_handle.clone() else {
             return;
@@ -1229,6 +1243,9 @@ impl WatchmanState {
         std::thread::spawn(move || {
             let res = watchman_engine::fetch_insi_errors_live(&f, st);
             handle.update(move |s, _| {
+                if !same_project_ref(&s.auto.auditor_draft.project, &f) {
+                    return;
+                }
                 s.auto.errors_loading = false;
                 match res {
                     Ok(rep) => {
@@ -1380,6 +1397,8 @@ impl WatchmanState {
         });
     }
 
+    /// Toggles the Code Auditor for `folder` optimistically and persists the update to `inmem`.
+    /// Topic: automations state
     pub fn toggle_auditor_card_action(&mut self, folder: String, enabled: bool) {
         // Optimistically sync BOTH sidebar (`audit_state.settings`) AND open editor (`auditor_draft`)
         if let Some(next) = with_folder_audit(&self.auto.audit_state.settings, &folder, enabled) {
@@ -1396,11 +1415,18 @@ impl WatchmanState {
         let Some(handle) = self.app_handle.clone() else {
             return;
         };
+        // Mirror the optimistic non-per-folder branch so global auditor toggles persist cleanly.
         std::thread::spawn(move || {
             let res: Result<(), String> = (|| {
-                let fresh = watchman_engine::fetch_audit_state_live(None)?.settings;
-                let next = with_folder_audit(&fresh, &folder, enabled)
-                    .ok_or_else(|| "Engine cannot switch auditor per folder.".to_string())?;
+                let mut fresh = watchman_engine::fetch_audit_state_live(None)?.settings;
+                let next = if let Some(n) = with_folder_audit(&fresh, &folder, enabled) {
+                    n
+                } else if !audit_per_folder(&fresh) {
+                    fresh.enabled = enabled;
+                    fresh
+                } else {
+                    return Err("Engine cannot switch auditor per folder.".to_string());
+                };
                 let _ = watchman_engine::save_audit_settings_live(&next)?;
                 Ok(())
             })();
@@ -1421,23 +1447,36 @@ impl WatchmanState {
 
     /* ── Background Jobs Actions (`BackgroundJobsPanel.tsx` 1:1) ────────── */
 
-    /// Saves background jobs settings (including clearing `max_calls_per_hour` when blank).
+    /// Validates numeric fields and saves background jobs settings (clearing `max_calls_per_hour` when blank).
     ///
     /// Topic: background jobs settings
     pub fn save_jobs_draft_action(&mut self) {
         let mut settings = self.auto.jobs_draft.settings.clone();
-        if let Ok(v) = self.auto.jobs_draft.max_calls_in.text.trim().parse::<u32>() {
-            settings.max_calls = v.clamp(1, 1000);
-        }
-        if let Ok(v) = self.auto.jobs_draft.interval_in.text.trim().parse::<u32>() {
-            settings.interval_secs = v.clamp(0, 86400);
-        }
-        // Clear persisted hourly cap when the user clears the input field (previously left stale Some(v)).
-        let hour_raw = self.auto.jobs_draft.max_per_hour_in.text.trim();
-        if hour_raw.is_empty() {
-            settings.max_calls_per_hour = None;
-        } else if let Ok(v) = hour_raw.parse::<u32>() {
-            settings.max_calls_per_hour = Some(v.clamp(1, watchman_engine::MAX_JOBS_CALLS_PER_HOUR));
+        let parse_opt = |label: &str, raw: &str| -> Result<Option<u32>, String> {
+            let t = raw.trim();
+            if t.is_empty() {
+                Ok(None)
+            } else {
+                t.parse::<u32>()
+                    .map(Some)
+                    .map_err(|_| format!("{label}: '{t}' is not a valid whole number."))
+            }
+        };
+        let parsed = (|| -> Result<(), String> {
+            if let Some(v) = parse_opt("Max calls", &self.auto.jobs_draft.max_calls_in.text)? {
+                settings.max_calls = v.clamp(1, 1000);
+            }
+            if let Some(v) = parse_opt("Interval", &self.auto.jobs_draft.interval_in.text)? {
+                settings.interval_secs = v.clamp(0, 86400);
+            }
+            settings.max_calls_per_hour =
+                parse_opt("Hourly cap", &self.auto.jobs_draft.max_per_hour_in.text)?
+                    .map(|v| v.clamp(1, watchman_engine::MAX_JOBS_CALLS_PER_HOUR));
+            Ok(())
+        })();
+        if let Err(msg) = parsed {
+            self.push_notice(NoticeKind::Error, "Invalid background jobs input", Some(msg), Some("jobs"));
+            return;
         }
         let Some(handle) = self.app_handle.clone() else {
             return;
@@ -1726,11 +1765,19 @@ fn save_proxy_payload_live(payload: &ProxySavePayload) -> Result<(ProxyConfig, u
     } else {
         next.briefs.push(brief);
     }
+    // Persist config and propagate authority/forward-all sync failures with rollback on error.
     watchman_engine::save_proxy_config_live(&fresh, &next)?;
     let lvl = authority_from_decision(&payload.mode, payload.auto_max_severity, Some(payload.paused));
-    let _ = watchman_engine::set_proxy_authority(&payload.project, lvl);
-    if payload.approve_everything != payload.init_approve {
-        let _ = watchman_engine::set_forward_all_live(payload.approve_everything, &payload.project);
+    if let Err(err) = watchman_engine::set_proxy_authority(&payload.project, lvl) {
+        let _ = watchman_engine::save_proxy_config_live(&next, &fresh);
+        return Err(format!("Failed syncing proxy authority level: {err}"));
+    }
+    if payload.approve_everything != payload.init_approve
+        && let Err(err) =
+            watchman_engine::set_forward_all_live(payload.approve_everything, &payload.project)
+    {
+        let _ = watchman_engine::save_proxy_config_live(&next, &fresh);
+        return Err(format!("Failed syncing forward-all setting: {err}"));
     }
     Ok((next, lvl))
 }

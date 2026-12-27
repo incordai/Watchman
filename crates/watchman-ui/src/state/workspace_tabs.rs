@@ -506,6 +506,8 @@ impl WatchmanState {
             split_ratio: 0.5,
         });
         self.ws_tabs.active_tab_id = tab_id;
+        // Sync per-session composer draft & model selection for the newly created/focused tab.
+        self.sync_active_session_context();
         self.navigate(Page::Workspace);
         self.sync_voice_surface();
     }
@@ -596,6 +598,8 @@ impl WatchmanState {
             split_ratio: 0.5,
         });
         self.ws_tabs.active_tab_id = tab_id;
+        // Isolate the blank New project session composer from any prior project's typed draft.
+        self.sync_active_session_context();
         self.workspace_tab = super::WorkspaceTab::Sessions;
         self.settings_open = false;
         self.navigate(Page::Workspace);
@@ -676,6 +680,8 @@ impl WatchmanState {
                 self.ws.reset_for_project();
                 self.refresh_workspace_sidebar();
             }
+            // Swap composer draft text and per-project model/mode state to this tab's session.
+            self.sync_active_session_context();
             self.navigate(Page::Workspace);
             self.sync_voice_surface();
         }

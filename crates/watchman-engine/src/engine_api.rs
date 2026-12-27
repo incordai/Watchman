@@ -496,6 +496,11 @@ pub mod settings {
     pub fn insi_report(cwd: &str) -> String {
         inmem_api_url(&format!("memory/insi/report?cwd={}", url_encode(cwd)))
     }
+    /// On-call pre-commit Auditor + Insi worktree/milestone verification route.
+    /// Topic: engine api
+    pub fn verify_worktree() -> String {
+        inmem_api_url("memory/verify/worktree")
+    }
 }
 
 pub mod plugin_auth {
@@ -693,13 +698,28 @@ pub mod design_kit {
     pub fn kit() -> String {
         inmem_api_url("design/kit")
     }
+    /// Builds the versioned URL for a Studio file without hardcoding `/v1/` or allowing path traversal.
+    /// Topic: engine api
     pub fn studio_file(name: &str) -> String {
         let clean = name.trim().trim_start_matches('/');
-        if clean.starts_with("v1/") || clean.starts_with("memory/") {
-            format!("{}/{}", inmem_base_url(), clean)
-        } else {
-            inmem_api_url(&format!("memory/studio/files/{}", url_encode(clean)))
-        }
+        // Use `crate::api_version()` so the version segment stays dynamic instead of hardcoding `v1/`.
+        let ver_prefix = format!("{}/", crate::api_version());
+        // Strip optional version (`/{api_version()}/`) and `memory/studio/files/` prefixes so every
+        // caller routes through `inmem_api_url` with proper segment encoding and traversal rejection.
+        let stripped = clean
+            .strip_prefix(&ver_prefix)
+            .or_else(|| clean.strip_prefix("v1/"))
+            .unwrap_or(clean);
+        let file_part = stripped
+            .strip_prefix("memory/studio/files/")
+            .or_else(|| stripped.strip_prefix("studio/files/"))
+            .unwrap_or(stripped);
+        // Use `rfind` directly (satisfies clippy::filter_next) to pick the final safe path segment.
+        let safe_name = file_part
+            .split(['/', '\\'])
+            .rfind(|seg| !seg.is_empty() && *seg != "." && *seg != "..")
+            .unwrap_or("");
+        inmem_api_url(&format!("memory/studio/files/{}", url_encode(safe_name)))
     }
 }
 
@@ -1055,6 +1075,47 @@ pub mod watchman_recorder {
             "memory/watchman/handoff?task={}&limit={limit}",
             url_encode(task)
         ))
+    }
+
+    /// URL for live adaptive tool-output optimization (`POST /v1/memory/watchman/optimize`).
+    /// Topic: watchman adaptive
+    pub fn optimize() -> String {
+        inmem_api_url("memory/watchman/optimize")
+    }
+
+    /// URL for retrieving lossless redacted raw tool output (`GET /v1/memory/watchman/blob/{sha}`).
+    /// Topic: watchman adaptive
+    pub fn raw_blob(sha: &str) -> String {
+        inmem_api_url(&format!("memory/watchman/blob/{}", url_encode(sha)))
+    }
+
+    /// URL for listing discovered tools and adaptive filters (`GET /v1/memory/watchman/filters`).
+    /// Topic: watchman adaptive
+    pub fn filters(task: &str) -> String {
+        if task.trim().is_empty() {
+            inmem_api_url("memory/watchman/filters")
+        } else {
+            inmem_api_url(&format!("memory/watchman/filters?task={}", url_encode(task)))
+        }
+    }
+
+    /// URL for historical replay validation of adaptive filters (`POST /v1/memory/watchman/filters/replay`).
+    /// Topic: watchman adaptive
+    pub fn replay_filters() -> String {
+        inmem_api_url("memory/watchman/filters/replay")
+    }
+
+    /// URL for per-tool token savings and latency telemetry (`GET /v1/memory/watchman/gain`).
+    /// Topic: watchman adaptive
+    pub fn gain(task: &str, days: u64) -> String {
+        if task.trim().is_empty() {
+            inmem_api_url(&format!("memory/watchman/gain?days={days}"))
+        } else {
+            inmem_api_url(&format!(
+                "memory/watchman/gain?task={}&days={days}",
+                url_encode(task)
+            ))
+        }
     }
 }
 
@@ -1696,32 +1757,39 @@ mod tests {
     use std::fs;
     use std::path::Path;
 
-    fn scan_dir(dir: &Path, offenders: &mut Vec<String>) {
-        let Ok(entries) = fs::read_dir(dir) else {
-            return;
-        };
+    /// Scans all `watchman-engine/src` files for scattered `*_api_url(` calls outside the canonical
+    /// config/endpoint modules using paths relative to `src/`. Topic: tests
+    fn scan_dir(src_root: &Path, dir: &Path, offenders: &mut Vec<String>) {
+        let entries = fs::read_dir(dir).expect("read watchman-engine/src directory");
         for entry in entries.flatten() {
             let p = entry.path();
             if p.is_dir() {
-                scan_dir(&p, offenders);
+                scan_dir(src_root, &p, offenders);
                 continue;
             }
             if p.extension().and_then(|e| e.to_str()) != Some("rs") {
                 continue;
             }
-            let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("");
-            if name == "engine_api.rs" || name == "lib.rs" || name == "config.rs" {
+            let rel = p
+                .strip_prefix(src_root)
+                .unwrap_or(&p)
+                .to_string_lossy()
+                .replace('\\', "/");
+            if matches!(rel.as_str(), "engine_api.rs" | "lib.rs" | "memory_engine/config.rs") {
                 continue;
             }
-            if let Ok(text) = fs::read_to_string(&p) {
-                for (i, line) in text.lines().enumerate() {
-                    if line.contains("inmem_api_url(")
-                        || line.contains("inagent_api_url(")
-                        || line.contains("inbrowse_api_url(")
-                        || line.contains("incu_api_url(")
-                    {
-                        offenders.push(format!("{}:{}: {}", p.display(), i + 1, line.trim()));
-                    }
+            let text = fs::read_to_string(&p).expect("read watchman-engine source file");
+            for (i, line) in text.lines().enumerate() {
+                if line.contains("inmem_api_url(")
+                    || line.contains("inagent_api_url(")
+                    || line.contains("inbrowse_api_url(")
+                    || line.contains("incu_api_url(")
+                    || line.contains("inveda_api_url(")
+                    || line.contains("insi_http_api_url(")
+                    || line.contains("insi_errors_api_url(")
+                    || line.contains("custom_service_api_url(")
+                {
+                    offenders.push(format!("{}:{}: {}", p.display(), i + 1, line.trim()));
                 }
             }
         }
@@ -1731,7 +1799,7 @@ mod tests {
     fn no_scattered_inmem_api_url_literals_outside_engine_api() {
         let src_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
         let mut offenders = Vec::new();
-        scan_dir(&src_dir, &mut offenders);
+        scan_dir(&src_dir, &src_dir, &mut offenders);
         assert!(
             offenders.is_empty(),
             "Found scattered *_api_url() calls outside engine_api.rs:\n{}",
@@ -1739,9 +1807,13 @@ mod tests {
         );
     }
 
-    fn scan_hardcoded_addresses(dir: &Path, offenders: &mut Vec<String>) {
+    /// Scans production code (tracking `#[cfg(test)]` item/brace scope without latching to EOF)
+    /// for forbidden hardcoded loopback addresses and header literals. Topic: tests
+    fn scan_hardcoded_addresses(src_root: &Path, dir: &Path, offenders: &mut Vec<String>) {
         const FORBIDDEN: &[&str] = &[
+            "127.0.0.1:9090",
             "127.0.0.1:9180",
+            "127.0.0.1:9184",
             "127.0.0.1:9185",
             "127.0.0.1:9186",
             "127.0.0.1:9187",
@@ -1754,36 +1826,56 @@ mod tests {
             "\"https://live.incord.ai\"",
             "\"watchman.incord.ai\"",
         ];
-        let Ok(entries) = fs::read_dir(dir) else {
-            return;
-        };
+        let entries = fs::read_dir(dir).expect("read watchman-engine/src directory");
         for entry in entries.flatten() {
             let p = entry.path();
             if p.is_dir() {
-                scan_hardcoded_addresses(&p, offenders);
+                scan_hardcoded_addresses(src_root, &p, offenders);
                 continue;
             }
             if p.extension().and_then(|e| e.to_str()) != Some("rs") {
                 continue;
             }
-            let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("");
-            if name == "engine_api.rs" || name == "config.rs" {
+            let rel = p
+                .strip_prefix(src_root)
+                .unwrap_or(&p)
+                .to_string_lossy()
+                .replace('\\', "/");
+            if matches!(rel.as_str(), "engine_api.rs" | "memory_engine/config.rs") {
                 continue;
             }
-            if let Ok(text) = fs::read_to_string(&p) {
-                let mut in_test = false;
-                for (i, line) in text.lines().enumerate() {
-                    let trim = line.trim();
-                    if trim.starts_with("#[cfg(test)]") {
-                        in_test = true;
+            let text = fs::read_to_string(&p).expect("read watchman-engine source file");
+            let mut awaiting_test_item = false;
+            let mut test_brace_depth: usize = 0;
+            for (i, line) in text.lines().enumerate() {
+                let trim = line.trim();
+                if trim.starts_with("#[cfg(test)]") {
+                    awaiting_test_item = true;
+                    continue;
+                }
+                if awaiting_test_item {
+                    let opens = trim.chars().filter(|&c| c == '{').count();
+                    let closes = trim.chars().filter(|&c| c == '}').count();
+                    if opens > 0 {
+                        test_brace_depth = opens.saturating_sub(closes);
+                        awaiting_test_item = false;
+                    } else if trim.ends_with(';') {
+                        awaiting_test_item = false;
                     }
-                    if in_test || trim.starts_with("//") || trim.starts_with('*') {
-                        continue;
-                    }
-                    for pat in FORBIDDEN {
-                        if line.contains(pat) {
-                            offenders.push(format!("{}:{} contains {pat}: {trim}", p.display(), i + 1));
-                        }
+                    continue;
+                }
+                if test_brace_depth > 0 {
+                    let opens = trim.chars().filter(|&c| c == '{').count();
+                    let closes = trim.chars().filter(|&c| c == '}').count();
+                    test_brace_depth = test_brace_depth.saturating_add(opens).saturating_sub(closes);
+                    continue;
+                }
+                if trim.starts_with("//") || trim.starts_with('*') {
+                    continue;
+                }
+                for pat in FORBIDDEN {
+                    if line.contains(pat) {
+                        offenders.push(format!("{}:{} contains {pat}: {trim}", p.display(), i + 1));
                     }
                 }
             }
@@ -1794,7 +1886,7 @@ mod tests {
     fn no_hardcoded_service_addresses_or_headers_outside_config() {
         let src_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
         let mut offenders = Vec::new();
-        scan_hardcoded_addresses(&src_dir, &mut offenders);
+        scan_hardcoded_addresses(&src_dir, &src_dir, &mut offenders);
         assert!(
             offenders.is_empty(),
             "Found hardcoded service addresses/ports/headers outside memory_engine/config.rs & engine_api.rs:\n{}",
@@ -1816,6 +1908,22 @@ mod tests {
         assert!(super::research::context().ends_with(&format!("/{ver}/memory/research/context")));
         assert!(super::design_kit::backgrounds().ends_with(&format!("/{ver}/design/backgrounds")));
         assert!(super::design_kit::palette("#1d4ed8").contains(&format!("/{ver}/design/palette?seed=")));
+        // Verify `studio_file` strips prefixes dynamically, rejects `..` traversal, and URL-encodes.
+        assert!(super::design_kit::studio_file("v1/memory/studio/files/hero banner.png")
+            .ends_with(&format!("/{ver}/memory/studio/files/hero%20banner.png")));
+        assert!(super::design_kit::studio_file("../../etc/passwd")
+            .ends_with(&format!("/{ver}/memory/studio/files/passwd")));
+        // Verify adaptive tool-recorder and worktree-verification URLs carry dynamic API versions and query args.
+        assert!(super::watchman_recorder::optimize()
+            .ends_with(&format!("/{ver}/memory/watchman/optimize")));
+        assert!(super::watchman_recorder::gain("demo", 7)
+            .contains(&format!("/{ver}/memory/watchman/gain?task=demo&days=7")));
+        assert!(super::watchman_recorder::filters("demo")
+            .contains(&format!("/{ver}/memory/watchman/filters?task=demo")));
+        assert!(super::watchman_recorder::raw_blob("abc12345")
+            .ends_with(&format!("/{ver}/memory/watchman/blob/abc12345")));
+        assert!(super::settings::verify_worktree()
+            .ends_with(&format!("/{ver}/memory/verify/worktree")));
         assert!(super::extended::ocr().ends_with(&format!("/{ver}/ocr")));
         assert!(super::extended::secrets_values().ends_with(&format!("/{ver}/memory/secrets/values")));
         assert!(super::inagent::email_cleanup().ends_with(&format!("/{ver}/personal/email/cleanup")));

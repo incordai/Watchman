@@ -8,13 +8,15 @@ use watchman_engine::{
     AuditFindingFull, EXPLAINER_PAGE_TEMPLATE, ExplainerStyle, GraphConversationMessage,
     GraphLayoutMode, MEMORY_GRAPH_MAX_NODES, MemoryDashboardSnapshot, MemoryStatsFull, NoteRecord,
     NoteRevision, RawMemoryGraph, ReachDirection, RecencyWindow, RecordedProjectItem,
+    // Import WatchmanGainSummary and live adaptive token-gain fetcher for Memory > Tool records.
     RecordedRunItem, RecorderReportFull, RegistryProjectItem, SolvedCallItem, TopicMergeFull,
-    TopicRowFull, TopicViewFull, apply_surgical_section_edit, build_standalone_explainer_html,
-    build_surgical_escalation_prompt, compute_memory_stats, extract_diagram_blocks,
-    fetch_audit_findings_live, fetch_graph_conversation_messages_live, fetch_raw_memory_graph_live,
-    fetch_recent_runs_live, fetch_recorded_projects_live, fetch_recorder_report_live,
-    fetch_registry_projects_live, fetch_solved_calls_live, fetch_topic_merges_full_live,
-    fetch_topic_view_live, fetch_topics_full_live, haru_surgical_edit_live, import_document_bytes,
+    TopicRowFull, TopicViewFull, WatchmanGainSummary, apply_surgical_section_edit,
+    build_standalone_explainer_html, build_surgical_escalation_prompt, compute_memory_stats,
+    extract_diagram_blocks, fetch_audit_findings_live, fetch_graph_conversation_messages_live,
+    fetch_raw_memory_graph_live, fetch_recent_runs_live, fetch_recorded_projects_live,
+    fetch_recorder_report_live, fetch_registry_projects_live, fetch_solved_calls_live,
+    fetch_topic_merges_full_live, fetch_topic_view_live, fetch_topics_full_live,
+    fetch_watchman_gain_live, haru_surgical_edit_live, import_document_bytes,
     import_document_path, load_note_revisions, move_graph_conversation_live,
     parse_explainer_from_note, pick_document_file_dialog, record_note_revision,
     rename_topic_full_live, render_diagram_svg, slice_document_sections, space_graph,
@@ -152,6 +154,9 @@ impl NotesFilter {
     }
 }
 
+/// Holds UI state for Memory overview, knowledge graph, topics, tool records, adaptive token gain,
+/// and Documents Studio notes.
+/// Topic: watchman adaptive
 pub struct MemoryNotesState {
     // Active Memory subpage (1:1 memoryPages.ts)
     pub memory_tab: MemoryTab,
@@ -229,6 +234,9 @@ pub struct MemoryNotesState {
     pub records_tab: ToolRecordsSubTab,
     pub records_loading: bool,
     pub records_error: Option<String>,
+    /// Live adaptive tool-output optimization & token savings summary from `GET /v1/memory/watchman/gain`.
+    /// Topic: watchman adaptive
+    pub records_gain: Option<WatchmanGainSummary>,
 
     // Insights (`WatchmanInsightsPage.tsx`)
     pub insights_monitoring_on: bool,
@@ -280,6 +288,8 @@ pub struct MemoryNotesState {
 }
 
 impl Default for MemoryNotesState {
+    /// Initializes default empty state for all Memory and Documents Studio subpages.
+    /// Topic: watchman adaptive
     fn default() -> Self {
         Self {
             memory_tab: MemoryTab::Overview,
@@ -347,6 +357,8 @@ impl Default for MemoryNotesState {
             records_tab: ToolRecordsSubTab::Recent,
             records_loading: false,
             records_error: None,
+            // Initial empty adaptive token-gain summary populated on Tool Records load.
+            records_gain: None,
             insights_monitoring_on: true,
             insights_share_on: false,
             insights_retention_days: 30,
@@ -918,6 +930,8 @@ impl WatchmanState {
 
     // ── Tool Records Page Live Actions (`ToolRecordsPage.tsx`) ──────────────
 
+    /// Loads recorded projects, determinism stats, activity lists, and 7-day adaptive token savings.
+    /// Topic: watchman adaptive
     pub fn refresh_tool_records_projects_and_data(&mut self) {
         if self.mem.records_loading {
             return;
@@ -940,13 +954,15 @@ impl WatchmanState {
                     } else {
                         projects.first().map(|p| p.task.clone()).unwrap_or_default()
                     };
-                    let (report, recent, solved) = if active.is_empty() {
-                        (None, Vec::new(), Vec::new())
+                    // Load determinism report, recent runs, solved calls, and adaptive token-gain metrics.
+                    let (report, recent, solved, gain) = if active.is_empty() {
+                        (None, Vec::new(), Vec::new(), fetch_watchman_gain_live("", 7).ok())
                     } else {
                         (
                             fetch_recorder_report_live(&active).ok(),
                             fetch_recent_runs_live(&active).unwrap_or_default(),
                             fetch_solved_calls_live(&active).unwrap_or_default(),
+                            fetch_watchman_gain_live(&active, 7).ok(),
                         )
                     };
                     handle.update(move |s, _| {
@@ -972,11 +988,13 @@ impl WatchmanState {
                         s.mem.records_task = next_active;
                         if switched {
                             s.mem.records_report = None;
+                            s.mem.records_gain = gain;
                             s.mem.records_recent.clear();
                             s.mem.records_solved.clear();
                             return;
                         }
                         s.mem.records_report = report;
+                        s.mem.records_gain = gain;
                         s.mem.records_recent = recent;
                         s.mem.records_solved = solved;
                         s.mem.records_error = None;
@@ -992,6 +1010,8 @@ impl WatchmanState {
         });
     }
 
+    /// Switches the active Tool Records project and reloads its report, activity, and adaptive gain metrics.
+    /// Topic: watchman adaptive
     pub fn select_tool_records_task(&mut self, task: String) {
         self.mem.records_task = task.clone();
         self.mem.records_loading = true;
@@ -1001,15 +1021,18 @@ impl WatchmanState {
             return;
         };
         std::thread::spawn(move || {
+            // Fetch selected project's determinism report, activity, and adaptive token savings.
             let report = fetch_recorder_report_live(&task).ok();
             let recent = fetch_recent_runs_live(&task).unwrap_or_default();
             let solved = fetch_solved_calls_live(&task).unwrap_or_default();
+            let gain = fetch_watchman_gain_live(&task, 7).ok();
             handle.update(move |s, _| {
                 if s.mem.records_task != task {
                     return;
                 }
                 s.mem.records_loading = false;
                 s.mem.records_report = report;
+                s.mem.records_gain = gain;
                 s.mem.records_recent = recent;
                 s.mem.records_solved = solved;
             });

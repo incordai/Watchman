@@ -212,6 +212,47 @@ fn looks_like_secret_token(tok: &str) -> bool {
         && t.bytes().any(|b| b.is_ascii_lowercase())
 }
 
+/// Returns true when a trimmed line is a compiler diagnostic or stack trace frame rather than owner intent.
+/// Topic: universal owner DNA observer
+fn is_diagnostic_or_trace_line(trimmed: &str) -> bool {
+    const PREFIXES: &[&str] = &["at ", "error[E", "warning:", "--> ", "stack backtrace:"];
+    PREFIXES.iter().any(|p| trimmed.starts_with(p))
+        || (trimmed.starts_with("0:") && trimmed.contains("::"))
+}
+
+/// Returns true when a `key=value` token looks like a secret assignment or credential.
+/// Topic: universal owner DNA observer
+fn is_secret_assignment(word: &str) -> bool {
+    let Some((k, v)) = word.split_once('=') else {
+        return false;
+    };
+    let kl = k.to_ascii_lowercase();
+    const SECRET_KEYS: &[&str] = &["token", "secret", "apikey", "api_key", "password"];
+    SECRET_KEYS.iter().any(|s| kl.contains(s)) || looks_like_secret_token(v)
+}
+
+/// Scrubs bearer headers, secret assignments, and high-entropy tokens from one trimmed line.
+/// Topic: universal owner DNA observer
+fn scrub_line_secrets(trimmed: &str) -> Option<String> {
+    let mut cleaned_words: Vec<&str> = Vec::new();
+    let mut skip_next = false;
+    for w in trimmed.split_whitespace() {
+        if skip_next {
+            skip_next = false;
+            continue;
+        }
+        if w.eq_ignore_ascii_case("bearer") {
+            skip_next = true;
+            continue;
+        }
+        if is_secret_assignment(w) || looks_like_secret_token(w) {
+            continue;
+        }
+        cleaned_words.push(w);
+    }
+    (!cleaned_words.is_empty()).then(|| cleaned_words.join(" "))
+}
+
 /// Strips fenced code blocks, indented stack traces, and obvious secret tokens from a
 /// Code Station owner prompt so ONLY natural-language owner preferences/goals/context
 /// are passed to the ephemeral DNA observer (never code dumps or credentials).
@@ -244,50 +285,11 @@ pub fn sanitize_owner_coding_input(raw: &str) -> String {
             }
             continue;
         }
-        if trimmed.is_empty() {
+        if trimmed.is_empty() || is_diagnostic_or_trace_line(trimmed) {
             continue;
         }
-        // Skip compiler diagnostics and stack traces so DNA only sees owner intent.
-        if trimmed.starts_with("at ")
-            || trimmed.starts_with("error[E")
-            || trimmed.starts_with("warning:")
-            || trimmed.starts_with("--> ")
-            || trimmed.starts_with("stack backtrace:")
-            || (trimmed.starts_with("0:") && trimmed.contains("::"))
-        {
-            continue;
-        }
-        // Scrub bearer headers, secret assignments, and raw high-entropy API keys inline.
-        let mut cleaned_words: Vec<&str> = Vec::new();
-        let mut skip_next = false;
-        for w in trimmed.split_whitespace() {
-            if skip_next {
-                skip_next = false;
-                continue;
-            }
-            if w.eq_ignore_ascii_case("bearer") {
-                skip_next = true;
-                continue;
-            }
-            if let Some((k, v)) = w.split_once('=') {
-                let kl = k.to_ascii_lowercase();
-                if kl.contains("token")
-                    || kl.contains("secret")
-                    || kl.contains("apikey")
-                    || kl.contains("api_key")
-                    || kl.contains("password")
-                    || looks_like_secret_token(v)
-                {
-                    continue;
-                }
-            }
-            if looks_like_secret_token(w) {
-                continue;
-            }
-            cleaned_words.push(w);
-        }
-        if !cleaned_words.is_empty() {
-            out_lines.push(cleaned_words.join(" "));
+        if let Some(clean) = scrub_line_secrets(trimmed) {
+            out_lines.push(clean);
         }
     }
 
@@ -380,48 +382,47 @@ fn clean_person_name(raw: &str) -> Option<String> {
     Some(candidate)
 }
 
-/// Deterministically detects explicit relationship statements (`"Priya is my wife"`,
-/// `"my brother is Rahul"`, `"tag Sam as friend"`) and media-sharing preferences
-/// (`"allow sharing photos with Priya"`, `"don't share media with Alex"`) from any owner message.
-///
+/// Sentence/clause terminators shared across all relationship and media-policy extractors.
 /// Topic: universal owner DNA observer
-pub fn detect_chat_relationship_and_media(message: &str) -> Option<DetectedChatRelationshipSignal> {
-    let text = message.trim();
-    if text.len() < 6 {
-        return None;
-    }
-    let lc = text.to_ascii_lowercase();
-    let mut display_name = String::new();
-    let mut relation: Option<String> = None;
-    let mut media_sharing: Option<String> = None;
+const CLAUSE_DELIMS: &[char] = &['.', ',', ';', '\n', '!', '?'];
 
+/// Matches a leading relation keyword (supporting multi-word entries like `"best friend"`)
+/// or falls back to single-word `normalize_relation_value`.
+/// Topic: universal owner DNA observer
+fn match_relation_prefix(after: &str) -> Option<String> {
+    let clause = after.split(CLAUSE_DELIMS).next().unwrap_or(after).trim();
+    let lc = clause.to_ascii_lowercase();
+    for (kw, canonical) in RELATION_KEYWORDS {
+        if let Some(rest) = lc.strip_prefix(kw)
+            && (rest.is_empty() || !rest.chars().next().is_some_and(|c| c.is_alphanumeric()))
+        {
+            return Some((*canonical).to_string());
+        }
+    }
+    let first = clause
+        .split(|c: char| !c.is_alphabetic() && c != '-')
+        .next()
+        .unwrap_or("");
+    normalize_relation_value(first)
+}
+
+/// Extracts `(display_name, canonical_relation)` from explicit relationship phrasing
+/// (`"<Name> is my <rel>"`, `"my <rel> is <Name>"`, `"tag/mark/save <Name> as <rel>"`).
+/// Topic: universal owner DNA observer
+fn detect_relationship_pair(text: &str, lc: &str) -> Option<(String, String)> {
     // Pattern 1: "<Name> is my <relation>"
     if let Some(pos) = lc.find(" is my ") {
         let before = text[..pos].trim();
         let after = text[pos + 7..].trim();
-        // Split candidate prefix on sentence punctuation using a concise char array.
-        let name_cand = before
-            .rsplit(['.', ',', ';', '\n', '!'])
-            .next()
-            .unwrap_or(before)
-            .trim();
-        let rel_word = after
-            .split(|c: char| !c.is_alphabetic() && c != '-')
-            .next()
-            .unwrap_or("");
-        if let (Some(name), Some(rel)) = (
-            clean_person_name(name_cand),
-            normalize_relation_value(rel_word),
-        ) {
-            display_name = name;
-            relation = Some(rel);
+        let name_cand = before.rsplit(CLAUSE_DELIMS).next().unwrap_or(before).trim();
+        if let (Some(name), Some(rel)) = (clean_person_name(name_cand), match_relation_prefix(after))
+        {
+            return Some((name, rel));
         }
     }
 
     // Pattern 2: "my <relation> is <Name>" or "my <relation>'s name is <Name>"
-    if display_name.is_empty()
-        && let Some(pos) = lc.find("my ")
-    {
+    if let Some(pos) = lc.find("my ") {
         let tail = &text[pos + 3..];
         let tail_lc = &lc[pos + 3..];
         for (kw, canonical) in RELATION_KEYWORDS {
@@ -435,85 +436,88 @@ pub fn detect_chat_relationship_and_media(message: &str) -> Option<DetectedChatR
                 None
             };
             if let Some(after_name) = rest {
-                // Trim at the first sentence terminator using a char array pattern.
-                let slice = after_name
-                    .split(['.', ',', ';', '\n', '!', '?'])
-                    .next()
-                    .unwrap_or(after_name);
+                let slice = after_name.split(CLAUSE_DELIMS).next().unwrap_or(after_name);
                 if let Some(name) = clean_person_name(slice) {
-                    display_name = name;
-                    relation = Some((*canonical).to_string());
-                    break;
+                    return Some((name, (*canonical).to_string()));
                 }
             }
         }
     }
 
-    // Pattern 3: "tag <Name> as <relation>" / "mark <Name> as <relation>"
-    if display_name.is_empty() {
-        for lead in ["tag ", "mark ", "save "] {
-            if let Some(p) = lc.find(lead) {
-                let after = &text[p + lead.len()..];
-                let after_lc = &lc[p + lead.len()..];
-                if let Some(as_pos) = after_lc.find(" as ") {
-                    let name_part = &after[..as_pos];
-                    let rel_part = after[as_pos + 4..]
-                        .trim_start_matches("my ")
-                        .trim_start_matches("a ")
-                        .split(|c: char| !c.is_alphabetic() && c != '-')
-                        .next()
-                        .unwrap_or("");
-                    if let (Some(name), Some(rel)) = (
-                        clean_person_name(name_part),
-                        normalize_relation_value(rel_part),
-                    ) {
-                        display_name = name;
-                        relation = Some(rel);
-                        break;
-                    }
+    // Pattern 3: "tag/mark/save <Name> as <relation>"
+    for lead in ["tag ", "mark ", "save "] {
+        if let Some(p) = lc.find(lead) {
+            let after = &text[p + lead.len()..];
+            let after_lc = &lc[p + lead.len()..];
+            if let Some(as_pos) = after_lc.find(" as ") {
+                let name_part = &after[..as_pos];
+                let rel_after = after[as_pos + 4..]
+                    .trim_start_matches("my ")
+                    .trim_start_matches("a ");
+                if let (Some(name), Some(rel)) =
+                    (clean_person_name(name_part), match_relation_prefix(rel_after))
+                {
+                    return Some((name, rel));
                 }
             }
         }
     }
+    None
+}
 
-    // Pattern 4: media-sharing preference ("allow sharing photos with Priya", "don't share media with Alex")
+/// Extracts `(media_sharing_policy, fallback_name_after_with)` from media-sharing statements.
+/// Topic: universal owner DNA observer
+fn detect_media_sharing_policy(text: &str, lc: &str) -> (Option<String>, Option<String>) {
     let has_media_word = lc.contains("photo")
         || lc.contains("video")
         || lc.contains("media")
         || lc.contains("picture");
-    let has_share_word = lc.contains("shar");
-    if has_media_word && has_share_word {
-        if lc.contains("don't shar")
-            || lc.contains("dont shar")
-            || lc.contains("never shar")
-            || lc.contains("no shar")
-            || lc.contains("block shar")
-            || lc.contains("do not shar")
-        {
-            media_sharing = Some("deny".to_string());
-        } else if lc.contains("ask before shar") || lc.contains("ask to shar") {
-            media_sharing = Some("ask".to_string());
-        } else if lc.contains("allow shar")
-            || lc.contains("can shar")
-            || lc.contains("ok to shar")
-            || lc.contains("okay to shar")
-        {
-            media_sharing = Some("allow".to_string());
-        }
-        if display_name.is_empty()
-            && let Some(with_pos) = lc.find(" with ")
-        {
-            // Trim person name at the first punctuation char using a char array pattern.
-            let slice = text[with_pos + 6..]
-                .split(['.', ',', ';', '\n', '!', '?'])
-                .next()
-                .unwrap_or("");
-            if let Some(name) = clean_person_name(slice) {
-                display_name = name;
-            }
-        }
+    if !has_media_word || !lc.contains("shar") {
+        return (None, None);
     }
+    let policy = if ["don't shar", "dont shar", "never shar", "no shar", "block shar", "do not shar"]
+        .iter()
+        .any(|p| lc.contains(p))
+    {
+        Some("deny".to_string())
+    } else if lc.contains("ask before shar") || lc.contains("ask to shar") {
+        Some("ask".to_string())
+    } else if ["allow shar", "can shar", "ok to shar", "okay to shar"]
+        .iter()
+        .any(|p| lc.contains(p))
+    {
+        Some("allow".to_string())
+    } else {
+        None
+    };
+    let with_name = lc.find(" with ").and_then(|with_pos| {
+        let slice = text[with_pos + 6..].split(CLAUSE_DELIMS).next().unwrap_or("");
+        clean_person_name(slice)
+    });
+    (policy, with_name)
+}
 
+/// Deterministically detects explicit relationship statements (`"Priya is my wife"`,
+/// `"my brother is Rahul"`, `"tag Sam as friend"`) and media-sharing preferences
+/// (`"allow sharing photos with Priya"`, `"don't share media with Alex"`) from any owner message.
+///
+/// Topic: universal owner DNA observer
+pub fn detect_chat_relationship_and_media(message: &str) -> Option<DetectedChatRelationshipSignal> {
+    let text = message.trim();
+    if text.len() < 6 {
+        return None;
+    }
+    let lc = text.to_ascii_lowercase();
+    let (mut display_name, relation) = match detect_relationship_pair(text, &lc) {
+        Some((name, rel)) => (name, Some(rel)),
+        None => (String::new(), None),
+    };
+    let (media_sharing, with_name) = detect_media_sharing_policy(text, &lc);
+    if display_name.is_empty()
+        && let Some(name) = with_name
+    {
+        display_name = name;
+    }
     if display_name.is_empty() || (relation.is_none() && media_sharing.is_none()) {
         return None;
     }

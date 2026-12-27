@@ -254,6 +254,11 @@ fn is_agy_allowed_slash(trimmed_prompt: &str) -> bool {
         .is_some_and(|cmd| cmd.eq_ignore_ascii_case("/compact"))
 }
 
+/// Resolves the effective Antigravity `--model` argument for `model` and optional `effort`.
+/// Orchestrator models (`gemini-pro-orchestrator`, `gemini-pro-orchestrator-neon`) do not expose
+/// `-low`/`-medium`/`-high`/`-xhigh` variants in `agy models`, so never append an effort suffix
+/// to them (previously caused `Antigravity: invalid model selection (--model "gemini-pro-orchestrator-high")`).
+/// Topic: harness runner
 pub(crate) fn agy_effective_model(model: &str, effort: Option<&str>) -> Option<String> {
     let m = model.trim();
     if m.is_empty() || m.starts_with('-') {
@@ -263,8 +268,11 @@ pub(crate) fn agy_effective_model(model: &str, effort: Option<&str>) -> Option<S
     let has_effort_suffix = low.ends_with("-low")
         || low.ends_with("-medium")
         || low.ends_with("-high")
-        || low.ends_with("-xhigh");
-    if has_effort_suffix {
+        || low.ends_with("-xhigh")
+        || low.ends_with("-max")
+        || low.ends_with("-none");
+    let no_effort_variants = low.contains("orchestrator");
+    if has_effort_suffix || no_effort_variants {
         return Some(m.to_string());
     }
     let eff = effort.map(str::trim).unwrap_or("").to_ascii_lowercase();
@@ -1332,6 +1340,15 @@ mod tests {
         assert_eq!(
             agy_effective_model("gemini-neon", None).as_deref(),
             Some("gemini-neon")
+        );
+        // Orchestrator models do not expose `-low/-medium/-high` variants in `agy models`.
+        assert_eq!(
+            agy_effective_model("gemini-pro-orchestrator", Some("high")).as_deref(),
+            Some("gemini-pro-orchestrator")
+        );
+        assert_eq!(
+            agy_effective_model("gemini-pro-orchestrator-neon", Some("high")).as_deref(),
+            Some("gemini-pro-orchestrator-neon")
         );
 
         assert_eq!(claude_permission_args(1, false), vec!["--permission-mode", "default"]);

@@ -225,9 +225,242 @@ pub fn build_orch_roles_settings_v2(
     }
 }
 
+/// Single uncommitted worker filesystem operation parsed from `git status --porcelain -z -uall`.
+/// Topic: orchestration worktree
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct WorkerStatusOp {
+    rel: String,
+    old_rel: Option<String>,
+    is_del: bool,
+}
+
+/// Validates that a git-reported relative path stays strictly inside the worktree root.
+/// Topic: orchestration worktree
+fn is_safe_rel_path(rel: &str) -> bool {
+    let mut has_component = false;
+    for comp in Path::new(rel).components() {
+        match comp {
+            std::path::Component::Normal(_) => has_component = true,
+            _ => return false,
+        }
+    }
+    has_component
+}
+
+/// Parses NUL-delimited `git status --porcelain -z -uall` output into safe relative operations.
+/// Topic: orchestration worktree
+fn parse_porcelain_z_ops(raw: &str, root: &Path) -> Result<Vec<WorkerStatusOp>, String> {
+    let mut parts = raw.split('\0').peekable();
+    let mut ops = Vec::new();
+    while let Some(entry) = parts.next() {
+        if entry.is_empty() {
+            continue;
+        }
+        if entry.len() < 4 {
+            return Err(format!("Malformed git status entry `{entry}`"));
+        }
+        let xy = &entry[..2];
+        let rel = entry[3..].to_string();
+        if !is_safe_rel_path(&rel) {
+            return Err(format!("Refused unsafe relative path `{rel}`"));
+        }
+        let old_rel = if xy.contains('R') || xy.contains('C') {
+            let orig = parts
+                .next()
+                .ok_or_else(|| format!("Missing rename/copy source for `{rel}`"))?
+                .to_string();
+            if !is_safe_rel_path(&orig) {
+                return Err(format!("Refused unsafe relative source path `{orig}`"));
+            }
+            Some(orig)
+        } else {
+            None
+        };
+        let is_del = xy.contains('D') && fs::symlink_metadata(root.join(&rel)).is_err();
+        ops.push(WorkerStatusOp {
+            rel,
+            old_rel,
+            is_del,
+        });
+    }
+    Ok(ops)
+}
+
+/// Collects every dirty path reported by `git status --porcelain -z -uall`, failing closed on errors.
+/// Topic: orchestration worktree
+fn collect_dirty_paths(dir: &Path) -> Result<std::collections::HashSet<String>, String> {
+    let raw = run_git_out(dir, &["status", "--porcelain", "-z", "-uall"])?;
+    let mut dirty = std::collections::HashSet::new();
+    for op in parse_porcelain_z_ops(&raw, dir)? {
+        if let Some(old) = op.old_rel {
+            dirty.insert(old);
+        }
+        dirty.insert(op.rel);
+    }
+    Ok(dirty)
+}
+
+/// Ensures neither `rel` nor any of its ancestor directories under `root` is a symlink.
+/// Topic: orchestration worktree
+fn reject_symlink_path(root: &Path, rel: &str) -> Result<(), String> {
+    let mut cur = root.to_path_buf();
+    for comp in Path::new(rel).components() {
+        cur.push(comp);
+        if let Ok(meta) = fs::symlink_metadata(&cur)
+            && meta.file_type().is_symlink()
+        {
+            return Err(format!(
+                "Refused symlink traversal while integrating `{rel}`"
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Returns true when both `a` and `b` are regular non-symlink files with identical contents.
+/// Topic: orchestration worktree
+fn regular_files_identical(a: &Path, b: &Path) -> bool {
+    let (Ok(ma), Ok(mb)) = (fs::symlink_metadata(a), fs::symlink_metadata(b)) else {
+        return false;
+    };
+    if !ma.file_type().is_file() || !mb.file_type().is_file() || ma.len() != mb.len() {
+        return false;
+    }
+    match (fs::read(a), fs::read(b)) {
+        (Ok(ba), Ok(bb)) => ba == bb,
+        _ => false,
+    }
+}
+
+/// Applies uncommitted worker edits into `main_p` idempotently while rejecting symlinks and dirty collisions.
+/// Topic: orchestration worktree
+fn apply_uncommitted_worker_edits(
+    main_p: &Path,
+    worker_p: &Path,
+) -> Result<Vec<String>, String> {
+    let main_dirty = collect_dirty_paths(main_p)?;
+    let raw = run_git_out(worker_p, &["status", "--porcelain", "-z", "-uall"])?;
+    let ops = parse_porcelain_z_ops(&raw, worker_p)?;
+
+    // Expand renames into (delete old_rel) + (upsert rel) and validate every path up front.
+    let mut plan: Vec<(String, bool)> = Vec::new();
+    for op in ops {
+        if let Some(old) = op.old_rel
+            && old != op.rel
+        {
+            plan.push((old, true));
+        }
+        plan.push((op.rel, op.is_del));
+    }
+
+    let mut pending: Vec<(String, bool)> = Vec::new();
+    for (rel, is_del) in plan {
+        reject_symlink_path(main_p, &rel)?;
+        let src = worker_p.join(&rel);
+        let dst = main_p.join(&rel);
+        if is_del {
+            if fs::symlink_metadata(&dst).is_err() {
+                continue;
+            }
+        } else {
+            reject_symlink_path(worker_p, &rel)?;
+            let src_meta = fs::symlink_metadata(&src)
+                .map_err(|e| format!("Could not stat worker file `{rel}`: {e}"))?;
+            if !src_meta.file_type().is_file() {
+                continue;
+            }
+            if regular_files_identical(&src, &dst) {
+                continue;
+            }
+        }
+        if main_dirty.contains(&rel) {
+            return Err(format!(
+                "Refused integrating `{rel}`: main checkout has uncommitted local changes at that path"
+            ));
+        }
+        pending.push((rel, is_del));
+    }
+
+    let mut applied_files = Vec::new();
+    for (rel, is_del) in pending {
+        let src = worker_p.join(&rel);
+        let dst = main_p.join(&rel);
+        if is_del {
+            if let Ok(meta) = fs::symlink_metadata(&dst)
+                && meta.file_type().is_file()
+            {
+                fs::remove_file(&dst)
+                    .map_err(|e| format!("Failed removing deleted worker file `{rel}`: {e}"))?;
+                applied_files.push(rel);
+            }
+        } else {
+            if let Some(parent) = dst.parent() {
+                fs::create_dir_all(parent)
+                    .map_err(|e| format!("Failed creating dir for `{rel}`: {e}"))?;
+            }
+            reject_symlink_path(main_p, &rel)?;
+            fs::copy(&src, &dst)
+                .map_err(|e| format!("Failed applying worker file `{rel}`: {e}"))?;
+            applied_files.push(rel);
+        }
+    }
+    Ok(applied_files)
+}
+
+/// Merges `branch` commits into `main_p` before applying uncommitted edits, aborting cleanly on conflict.
+/// Topic: orchestration worktree
+fn merge_worker_branch_if_ahead(main_p: &Path, branch: &str) -> Result<Vec<String>, String> {
+    let br = branch.trim();
+    if br.is_empty() {
+        return Ok(Vec::new());
+    }
+    let ahead_str = run_git_out(main_p, &["rev-list", "--count", &format!("HEAD..{br}")])?;
+    let ahead = ahead_str
+        .trim()
+        .parse::<u64>()
+        .map_err(|e| format!("Invalid rev-list count for `{br}`: {e}"))?;
+    if ahead == 0 {
+        return Ok(Vec::new());
+    }
+
+    let main_dirty = collect_dirty_paths(main_p)?;
+    let prev_head = run_git_out(main_p, &["rev-parse", "HEAD"])?.trim().to_string();
+    let branch_files_raw = run_git_out(main_p, &["diff", "--name-only", &format!("HEAD...{br}")])?;
+    for path in branch_files_raw.lines().map(str::trim).filter(|s| !s.is_empty()) {
+        if main_dirty.contains(path) {
+            return Err(format!(
+                "Refused merging `{br}`: main checkout has uncommitted local changes at `{path}`"
+            ));
+        }
+    }
+
+    let had_merge_head =
+        run_git_out(main_p, &["rev-parse", "-q", "--verify", "MERGE_HEAD"]).is_ok();
+    if let Err(err) = run_git_out(main_p, &["merge", "--no-ff", "--no-edit", br]) {
+        let created_merge_head = !had_merge_head
+            && run_git_out(main_p, &["rev-parse", "-q", "--verify", "MERGE_HEAD"]).is_ok();
+        if created_merge_head {
+            let _ = run_git_out(main_p, &["merge", "--abort"]);
+        }
+        return Err(format!("Merge conflict integrating `{br}`: {err}"));
+    }
+
+    let merged_raw = run_git_out(
+        main_p,
+        &["diff", "--name-only", &format!("{prev_head}...{br}")],
+    )?;
+    Ok(merged_raw
+        .lines()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(String::from)
+        .collect())
+}
+
 /// B2 (`orchestrationHostLifecycle.ts:386-411`): integrates a worker worktree into `main_cwd`
-/// WITHOUT removing the worktree early, supporting BOTH uncommitted dirty worker edits AND
-/// committed branch changes, returning `(applied_files, already_applied)`.
+/// WITHOUT removing the worktree early, merging committed branch history first and then applying
+/// uncommitted worker edits idempotently while refusing symlinks and dirty-path collisions.
+/// Topic: orchestration worktree
 pub fn integrate_worker_worktree(
     main_cwd: &str,
     worker_cwd: &str,
@@ -239,60 +472,10 @@ pub fn integrate_worker_worktree(
         return Ok((Vec::new(), true));
     }
 
-    let porcelain = run_git_out(worker_p, &["status", "--porcelain"]).unwrap_or_default();
-    let mut applied_files: Vec<String> = Vec::new();
-
-    // 1. Copy/apply any uncommitted dirty edits (modified, added, untracked, or deleted) directly
-    //    into `main_cwd` so workers that edit without committing still integrate cleanly!
-    for line in porcelain.lines() {
-        if line.len() < 4 {
-            continue;
-        }
-        let status = &line[..2];
-        let raw_path = line[3..].trim();
-        let rel = raw_path
-            .rsplit(" -> ")
-            .next()
-            .unwrap_or(raw_path)
-            .trim_matches('"');
-        if rel.is_empty() || rel.contains("..") {
-            continue;
-        }
-        let src = worker_p.join(rel);
-        let dst = main_p.join(rel);
-        if status.contains('D') && !src.exists() {
-            if dst.is_file() {
-                let _ = fs::remove_file(&dst);
-            }
-            applied_files.push(rel.to_string());
-        } else if src.is_file() {
-            if let Some(parent) = dst.parent() {
-                fs::create_dir_all(parent)
-                    .map_err(|e| format!("Failed creating dir for `{rel}`: {e}"))?;
-            }
-            fs::copy(&src, &dst)
-                .map_err(|e| format!("Failed applying worker file `{rel}`: {e}"))?;
-            applied_files.push(rel.to_string());
-        }
-    }
-
-    // 2. If the worker also committed changes on `branch` ahead of `main_cwd`, merge cleanly
-    //    WITHOUT removing the worktree (engine `cleanup` intent handles removal).
-    if !branch.trim().is_empty() {
-        let ahead = run_git_out(main_p, &["rev-list", "--count", &format!("HEAD..{branch}")])
-            .ok()
-            .and_then(|s| s.trim().parse::<u64>().ok())
-            .unwrap_or(0);
-        if ahead > 0 {
-            let diff_names = run_git_out(main_p, &["diff", "--name-only", &format!("HEAD..{branch}")])
-                .unwrap_or_default();
-            run_git_out(main_p, &["merge", "--no-ff", "--no-edit", branch])
-                .map_err(|e| format!("Merge conflict integrating `{branch}`: {e}"))?;
-            for f in diff_names.lines().map(str::trim).filter(|s| !s.is_empty()) {
-                if !applied_files.iter().any(|x| x == f) {
-                    applied_files.push(f.to_string());
-                }
-            }
+    let mut applied_files = merge_worker_branch_if_ahead(main_p, branch)?;
+    for f in apply_uncommitted_worker_edits(main_p, worker_p)? {
+        if !applied_files.iter().any(|x| x == &f) {
+            applied_files.push(f);
         }
     }
 
@@ -301,8 +484,9 @@ pub fn integrate_worker_worktree(
 }
 
 /// B3 (`orchestrationHostLifecycle.ts:441-493`): removes a worker worktree & deletes its
-/// `mc/orch-*` git branch, honoring `only_if_unchanged` so unreviewed work is NEVER silently wiped.
-/// Returns `Ok(true)` if cleaned, `Ok(false)` if preserved because unreviewed changes remain.
+/// `mc/orch-*` git branch, honoring `only_if_unchanged` (including detached-HEAD commits and
+/// surviving branches when the worktree folder is already gone) and failing closed on git errors.
+/// Topic: orchestration worktree
 pub fn cleanup_worker_worktree(
     main_cwd: &str,
     worker_cwd: &str,
@@ -311,32 +495,64 @@ pub fn cleanup_worker_worktree(
 ) -> Result<bool, String> {
     let main_p = Path::new(main_cwd);
     let worker_p = Path::new(worker_cwd);
+    let clean_branch = branch.map(str::trim).filter(|b| !b.is_empty());
 
-    if only_if_unchanged && worker_p.is_dir() {
-        let dirty = !run_git_out(worker_p, &["status", "--porcelain"])
-            .unwrap_or_default()
+    if only_if_unchanged {
+        if worker_p.is_dir() {
+            let status_out = run_git_out(worker_p, &["status", "--porcelain", "-z", "-uall"])
+                .map_err(|e| format!("Could not inspect worker worktree cleanliness: {e}"))?;
+            if !status_out.is_empty() {
+                return Ok(false);
+            }
+            let worker_head = run_git_out(worker_p, &["rev-parse", "HEAD"])
+                .map_err(|e| format!("Could not inspect worker HEAD: {e}"))?;
+            let worker_head = worker_head.trim();
+            let head_ahead = run_git_out(
+                main_p,
+                &["rev-list", "--count", &format!("HEAD..{worker_head}")],
+            )
+            .map_err(|e| format!("Could not inspect worker HEAD ancestry: {e}"))?
             .trim()
-            .is_empty();
-        let ahead = branch
-            .filter(|b| !b.trim().is_empty())
-            .and_then(|b| {
-                run_git_out(main_p, &["rev-list", "--count", &format!("HEAD..{b}")])
-                    .ok()
-                    .and_then(|s| s.trim().parse::<u64>().ok())
-            })
-            .unwrap_or(0);
-        if dirty || ahead > 0 {
-            return Ok(false);
+            .parse::<u64>()
+            .map_err(|e| format!("Invalid rev-list count for worker HEAD: {e}"))?;
+            if head_ahead > 0 {
+                return Ok(false);
+            }
+        }
+        if let Some(b) = clean_branch {
+            let exists = run_git_out(
+                main_p,
+                &["show-ref", "--verify", "--quiet", &format!("refs/heads/{b}")],
+            )
+            .is_ok();
+            if exists {
+                let branch_ahead =
+                    run_git_out(main_p, &["rev-list", "--count", &format!("HEAD..{b}")])
+                        .map_err(|e| format!("Could not inspect worker branch `{b}` ancestry: {e}"))?
+                        .trim()
+                        .parse::<u64>()
+                        .map_err(|e| format!("Invalid rev-list count for `{b}`: {e}"))?;
+                if branch_ahead > 0 {
+                    return Ok(false);
+                }
+            }
         }
     }
 
     if worker_p.is_dir() {
-        let _ = crate::projects::remove_git_worktree(main_cwd, worker_cwd, true);
+        crate::projects::remove_git_worktree(main_cwd, worker_cwd, true)?;
     }
-    if let Some(br) = branch.map(str::trim).filter(|s| !s.is_empty()) {
-        // Only delete orchestrator-owned branches (`mc/orch-*`)
+    if let Some(br) = clean_branch {
+        // Only delete orchestrator-owned branches (`mc/orch-*`) and propagate failures.
         if br.starts_with("mc/orch-") {
-            let _ = run_git_out(main_p, &["branch", "-D", br]);
+            let exists = run_git_out(
+                main_p,
+                &["show-ref", "--verify", "--quiet", &format!("refs/heads/{br}")],
+            )
+            .is_ok();
+            if exists {
+                run_git_out(main_p, &["branch", "-D", br])?;
+            }
         }
     }
     Ok(true)
@@ -556,5 +772,94 @@ mod tests {
             env.as_deref(),
             Some("<watchman_orchestration>run=r1</watchman_orchestration>")
         );
+    }
+
+    /// Separate workers must each get their own isolated Git worktree inside `<project>/.incord/worktrees/`,
+    /// keep the main checkout clean, integrate uncommitted worker edits cleanly, and tear down cleanly.
+    /// Topic: tests
+    #[test]
+    fn separate_workers_create_isolated_worktrees_under_dot_incord_worktrees() {
+        let base = std::env::temp_dir().join(format!(
+            "watchman-orch-wt-test-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        fs::create_dir_all(&base).unwrap();
+        let base_str = base.to_string_lossy().to_string();
+        run_git_out(&base, &["init", "-q"]).unwrap();
+        run_git_out(&base, &["config", "user.name", "Watchman Test"]).unwrap();
+        run_git_out(&base, &["config", "user.email", "test@watchman.local"]).unwrap();
+        fs::write(base.join("README.md"), "# Demo\n").unwrap();
+        run_git_out(&base, &["add", "-A"]).unwrap();
+        run_git_out(&base, &["commit", "-q", "-m", "initial"]).unwrap();
+
+        let wt1 = crate::projects::create_git_worktree(&base_str, "mc/orch-t1-1", "HEAD", false)
+            .expect("worker 1 worktree");
+        let wt2 = crate::projects::create_git_worktree(&base_str, "mc/orch-t2-2", "HEAD", false)
+            .expect("worker 2 worktree");
+
+        let norm1 = wt1.path.replace('\\', "/");
+        let norm2 = wt2.path.replace('\\', "/");
+        assert!(
+            norm1.contains("/.incord/worktrees/"),
+            "worker 1 worktree must live under .incord/worktrees/: {norm1}"
+        );
+        assert!(
+            norm2.contains("/.incord/worktrees/"),
+            "worker 2 worktree must live under .incord/worktrees/: {norm2}"
+        );
+        assert_ne!(norm1, norm2, "separate workers must have distinct worktrees");
+
+        // Write independent uncommitted files into each worker's isolated worktree.
+        fs::write(Path::new(&wt1.path).join("worker1.rs"), "pub fn w1() -> i32 { 1 }\n").unwrap();
+        fs::write(Path::new(&wt2.path).join("worker2.rs"), "pub fn w2() -> i32 { 2 }\n").unwrap();
+        assert!(!Path::new(&wt1.path).join("worker2.rs").exists());
+        assert!(!Path::new(&wt2.path).join("worker1.rs").exists());
+        assert!(
+            run_git_out(&base, &["status", "--porcelain"])
+                .unwrap()
+                .trim()
+                .is_empty(),
+            "main checkout must remain clean while workers edit inside .incord/worktrees/"
+        );
+
+        // Integrate both uncommitted worker worktrees into main and clean both up.
+        let (f1, already1) = integrate_worker_worktree(&base_str, &wt1.path, &wt1.branch).unwrap();
+        let (f2, already2) = integrate_worker_worktree(&base_str, &wt2.path, &wt2.branch).unwrap();
+        assert!(!already1 && f1.iter().any(|f| f == "worker1.rs"));
+        assert!(!already2 && f2.iter().any(|f| f == "worker2.rs"));
+        assert!(base.join("worker1.rs").is_file());
+        assert!(base.join("worker2.rs").is_file());
+
+        // Integrating the same uncommitted worker worktree a second time must be idempotent.
+        let (f1_again, already1_again) =
+            integrate_worker_worktree(&base_str, &wt1.path, &wt1.branch).unwrap();
+        assert!(already1_again && f1_again.is_empty());
+
+        assert!(cleanup_worker_worktree(&base_str, &wt1.path, Some(&wt1.branch), false).unwrap());
+        assert!(cleanup_worker_worktree(&base_str, &wt2.path, Some(&wt2.branch), false).unwrap());
+        assert!(!Path::new(&wt1.path).exists());
+        assert!(!Path::new(&wt2.path).exists());
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    /// Verifies NUL-delimited porcelain parsing handles renames and `..` inside filenames safely.
+    /// Topic: tests
+    #[test]
+    fn porcelain_z_handles_renames_and_dotted_route_names() {
+        assert!(is_safe_rel_path("app/[...slug]/page.tsx"));
+        assert!(is_safe_rel_path("foo..bar.json"));
+        assert!(!is_safe_rel_path("../escape.txt"));
+        assert!(!is_safe_rel_path("a/../b.txt"));
+        let raw = "R  src/new_name.rs\0src/old_name.rs\0?? app/[...slug]/page.tsx\0";
+        let ops = parse_porcelain_z_ops(raw, Path::new(".")).expect("parse porcelain -z");
+        assert_eq!(ops.len(), 2);
+        assert_eq!(ops[0].rel, "src/new_name.rs");
+        assert_eq!(ops[0].old_rel.as_deref(), Some("src/old_name.rs"));
+        assert_eq!(ops[1].rel, "app/[...slug]/page.tsx");
+        assert!(ops[1].old_rel.is_none());
     }
 }

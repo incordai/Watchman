@@ -503,6 +503,69 @@ try {
         }
     }
     Assert-Check 'Live AppData notes.json has zero test-spam Uma Live notes' (-not $hasSpamNote) "path=$liveNotesPath"
+
+    Write-Host "`n=== 10. Adaptive Tool-Record Optimization, Lossless Raw Blob & Token Gain ===" -ForegroundColor Cyan
+    $sampleTestOut = ("   Compiling demo v0.1.0`nrunning 35 tests`n" + ((1..35 | ForEach-Object { "test demo::case_$_ ... ok" }) -join "`n") + "`ntest result: ok. 35 passed; 0 failed; 0 ignored;")
+    $lastOpt = $null
+    for ($k = 1; $k -le 5; $k++) {
+        $optBody = @{
+            task       = $oldProj
+            session_id = "e2e-adaptive-$stamp"
+            tool       = 'Bash'
+            input      = @{ command = "cargo test --filter case_$k" }
+            output     = ($sampleTestOut + "`nfinished in 0.${k}2s")
+            is_error   = $false
+        } | ConvertTo-Json -Depth 4 -Compress
+        $lastOpt = Invoke-RestMethod -Method Post -Uri "$baseUrl/v1/memory/watchman/optimize" -Headers $hdr -ContentType 'application/json' -Body $optBody
+    }
+    Assert-Check 'Adaptive tool optimizer promotes filter and compresses noisy test output' `
+        ($lastOpt.ok -and $lastOpt.result.mode -eq 'filter' -and $lastOpt.result.savings_pct -ge 40.0) `
+        "mode=$($lastOpt.result.mode) savings=$($lastOpt.result.savings_pct)% latency_us=$($lastOpt.result.latency_us)"
+
+    $blobSha = $lastOpt.result.raw_blob_sha.Substring(0, 12)
+    $blobRes = Invoke-RestMethod -Method Get -Uri "$baseUrl/v1/memory/watchman/blob/$blobSha" -Headers $hdr
+    Assert-Check 'Lossless redacted raw blob retrieved by short SHA prefix' `
+        ($blobRes.ok -and $blobRes.output -match 'test demo::case_35') `
+        "sha=$blobSha raw_bytes=$($blobRes.meta.raw_bytes) zstd_bytes=$($blobRes.meta.compressed_bytes)"
+
+    $gainRes = Invoke-RestMethod -Method Get -Uri "$baseUrl/v1/memory/watchman/gain?task=$([uri]::EscapeDataString($oldProj))&days=7" -Headers $hdr
+    Assert-Check 'Adaptive per-tool token gain endpoint tracks saved tokens and active filters' `
+        ($gainRes.ok -and $gainRes.gain.est_saved_tokens -gt 0 -and $gainRes.gain.active_filters -ge 1) `
+        "saved=$($gainRes.gain.est_saved_tokens) active_filters=$($gainRes.gain.active_filters) tools=$($gainRes.gain.discovered_tools)"
+
+    Write-Host "`n=== 11. Separate Worker Worktrees (.incord/worktrees) & Pre-Commit Verify ===" -ForegroundColor Cyan
+    $wtRoot = Join-Path $oldProj '.incord\worktrees'
+    New-Item -ItemType Directory -Force -Path $wtRoot | Out-Null
+    $wt1 = Join-Path $wtRoot 'mc-orch-e2e-w1'
+    $wt2 = Join-Path $wtRoot 'mc-orch-e2e-w2'
+    $excludeFile = Join-Path $oldProj '.git\info\exclude'
+    Add-Content -Path $excludeFile -Value "`n.incord/worktrees/`n"
+    git -C $oldProj worktree add -q -b 'mc/orch-e2e-w1' $wt1 HEAD | Out-Null
+    git -C $oldProj worktree add -q -b 'mc/orch-e2e-w2' $wt2 HEAD | Out-Null
+    Assert-Check 'Separate worker worktrees created inside <project>/.incord/worktrees/' `
+        ((Test-Path $wt1) -and (Test-Path $wt2) -and ($wt1 -ne $wt2)) "wt1=$wt1 wt2=$wt2"
+
+    # Uncommitted edits inside each separate worker worktree (main stays clean).
+    Set-Content -Path (Join-Path $wt1 'worker_clean.rs') -Value "/// Clean helper`npub fn ok_add(a: i32, b: i32) -> i32 { a + b }`n"
+    $longFnBody = (1..115 | ForEach-Object { "    sum += $_;" }) -join "`n"
+    Set-Content -Path (Join-Path $wt2 'worker_long.rs') -Value "/// Oversized fn`npub fn too_long() -> i32 {`n    let mut sum = 0;`n$longFnBody`n    sum`n}`n"
+    $mainDirty = (git -C $oldProj status --porcelain | Out-String).Trim()
+    Assert-Check 'Main checkout stays clean while separate workers edit inside .incord/worktrees/' `
+        ([string]::IsNullOrWhiteSpace($mainDirty)) "main_status='$mainDirty'"
+
+    $v1 = Invoke-RestMethod -Method Post -Uri "$baseUrl/v1/memory/verify/worktree" -Headers $hdr -ContentType 'application/json' `
+        -Body (@{ cwd = $oldProj; worktree = $wt1; run_audit = $false; run_insi = $false } | ConvertTo-Json -Compress)
+    Assert-Check 'Pre-commit verify/worktree passes on clean uncommitted worker 1 worktree' `
+        ($v1.ok -and $v1.passed -and $v1.files_checked -ge 1) "passed=$($v1.passed) files=$($v1.files_checked)"
+
+    $v2 = Invoke-RestMethod -Method Post -Uri "$baseUrl/v1/memory/verify/worktree" -Headers $hdr -ContentType 'application/json' `
+        -Body (@{ cwd = $oldProj; worktree = $wt2; run_audit = $false; run_insi = $false } | ConvertTo-Json -Compress)
+    Assert-Check 'Pre-commit verify/worktree catches static-auditor defect on uncommitted worker 2 worktree' `
+        ($v2.ok -and $v2.files_checked -ge 1 -and $v2.static_violations.Count -ge 1) "files=$($v2.files_checked) violations=$($v2.static_violations.Count)"
+
+    git -C $oldProj worktree remove --force $wt1 2>$null | Out-Null
+    git -C $oldProj worktree remove --force $wt2 2>$null | Out-Null
+    git -C $oldProj worktree prune 2>$null | Out-Null
 }
 finally {
     if ($newProjId) {

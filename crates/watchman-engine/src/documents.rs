@@ -93,9 +93,14 @@ pub fn csv_to_markdown_table(csv: &str) -> String {
         return String::new();
     }
     let cols = rows.iter().map(Vec::len).max().unwrap_or(1);
+    // Escape pipe characters and convert embedded quoted newlines to `<br>` so Markdown rows never split.
     let fmt_row = |r: &[String]| {
         let cells: Vec<String> = (0..cols)
-            .map(|c| r.get(c).map(|s| s.replace('|', "\\|")).unwrap_or_default())
+            .map(|c| {
+                r.get(c)
+                    .map(|s| s.replace('|', "\\|").replace('\n', "<br>"))
+                    .unwrap_or_default()
+            })
             .collect();
         format!("| {} |", cells.join(" | "))
     };
@@ -115,7 +120,17 @@ fn read_u32_le(b: &[u8], off: usize) -> u32 {
     u32::from_le_bytes([b[off], b[off + 1], b[off + 2], b[off + 3]])
 }
 
-/// Minimal pure-Rust ZIP reader for OOXML (`.docx`, `.pptx`, `.xlsx`) using `flate2`.
+/// Per-entry uncompressed limit (4 MiB) preventing OOXML ZIP decompression bombs.
+/// Topic: documents
+const MAX_ZIP_ENTRY_UNCOMPRESSED: usize = 4 * 1024 * 1024;
+
+/// Total uncompressed limit (16 MiB) across all selected entries of one OOXML archive.
+/// Topic: documents
+const MAX_ZIP_TOTAL_UNCOMPRESSED: usize = 16 * 1024 * 1024;
+
+/// Minimal pure-Rust ZIP reader for OOXML (`.docx`, `.pptx`, `.xlsx`) using `flate2`,
+/// bounded by per-entry and total uncompressed size caps to block decompression bombs.
+/// Topic: documents
 fn unzip_text_entries(bytes: &[u8], predicate: impl Fn(&str) -> bool) -> BTreeMap<String, String> {
     let mut entries = BTreeMap::new();
     if bytes.len() < 22 {
@@ -134,6 +149,7 @@ fn unzip_text_entries(bytes: &[u8], predicate: impl Fn(&str) -> bool) -> BTreeMa
     };
     let cd_count = read_u16_le(bytes, eocd_pos + 10) as usize;
     let mut ptr = read_u32_le(bytes, eocd_pos + 16) as usize;
+    let mut total_bytes = 0usize;
 
     for _ in 0..cd_count {
         if ptr + 46 > bytes.len() || read_u32_le(bytes, ptr) != 0x0201_4b50 {
@@ -151,7 +167,7 @@ fn unzip_text_entries(bytes: &[u8], predicate: impl Fn(&str) -> bool) -> BTreeMa
         let name = String::from_utf8_lossy(&bytes[ptr + 46..ptr + 46 + name_len]).to_string();
         ptr = ptr.saturating_add(46 + name_len + extra_len + comment_len);
 
-        if !predicate(&name) {
+        if !predicate(&name) || total_bytes >= MAX_ZIP_TOTAL_UNCOMPRESSED {
             continue;
         }
         if local_off + 30 > bytes.len() || read_u32_le(bytes, local_off) != 0x0403_4b50 {
@@ -163,14 +179,21 @@ fn unzip_text_entries(bytes: &[u8], predicate: impl Fn(&str) -> bool) -> BTreeMa
         if data_start + comp_size > bytes.len() {
             continue;
         }
+        let remaining = MAX_ZIP_TOTAL_UNCOMPRESSED.saturating_sub(total_bytes);
+        let cap = MAX_ZIP_ENTRY_UNCOMPRESSED.min(remaining);
         let slice = &bytes[data_start..data_start + comp_size];
         if method == 0 {
+            if slice.len() > cap {
+                continue;
+            }
+            total_bytes = total_bytes.saturating_add(slice.len());
             entries.insert(name, String::from_utf8_lossy(slice).to_string());
         } else if method == 8 {
-            let mut dec = DeflateDecoder::new(slice);
-            let mut buf = String::new();
-            if dec.read_to_string(&mut buf).is_ok() {
-                entries.insert(name, buf);
+            let mut dec = DeflateDecoder::new(slice).take((cap + 1) as u64);
+            let mut raw = Vec::new();
+            if dec.read_to_end(&mut raw).is_ok() && raw.len() <= cap {
+                total_bytes = total_bytes.saturating_add(raw.len());
+                entries.insert(name, String::from_utf8_lossy(&raw).to_string());
             }
         }
     }
@@ -267,6 +290,30 @@ fn extract_pptx_markdown(entries: &BTreeMap<String, String>) -> String {
     sections.join("\n\n")
 }
 
+/// Parses an XLSX cell coordinate (`r="C12"`) into a 0-based column index (`A`->0, `C`->2, `AA`->26).
+/// Topic: documents
+fn parse_xlsx_col_index(c_xml: &str) -> Option<usize> {
+    let open_end = c_xml.find('>').unwrap_or(c_xml.len());
+    let header = &c_xml[..open_end];
+    let pos = header.find("r=\"")?;
+    let rest = &header[pos + 3..];
+    let end = rest.find('"')?;
+    let coord = &rest[..end];
+    let mut col = 0usize;
+    let mut saw_letter = false;
+    for b in coord.bytes() {
+        if b.is_ascii_alphabetic() {
+            saw_letter = true;
+            col = col.checked_mul(26)?.checked_add((b.to_ascii_uppercase() - b'A') as usize + 1)?;
+        } else {
+            break;
+        }
+    }
+    saw_letter.then(|| col.saturating_sub(1))
+}
+
+/// Extracts XLSX worksheet rows into Markdown tables, honoring sparse `r` cell coordinates and `inlineStr`.
+/// Topic: documents
 fn extract_xlsx_markdown(entries: &BTreeMap<String, String>) -> String {
     let shared: Vec<String> = entries
         .get("xl/sharedStrings.xml")
@@ -298,26 +345,39 @@ fn extract_xlsx_markdown(entries: &BTreeMap<String, String>) -> String {
             let after = &rest[r_start..];
             let Some(r_end) = after.find("</row>") else { break };
             let r_xml = &after[..r_end];
-            let mut cells = Vec::new();
+            let mut cells: Vec<String> = Vec::new();
             let mut c_rest = r_xml;
             while let Some(c_start) = c_rest.find("<c ") {
                 let c_after = &c_rest[c_start..];
                 let Some(c_end) = c_after.find("</c>") else { break };
                 let c_xml = &c_after[..c_end];
                 let is_shared = c_xml.contains("t=\"s\"");
-                let raw_v = extract_tag_texts(c_xml, "<v", "</v>").join("");
-                let val = if is_shared {
-                    raw_v
-                        .trim()
-                        .parse::<usize>()
-                        .ok()
-                        .and_then(|i| shared.get(i))
-                        .cloned()
-                        .unwrap_or(raw_v)
+                let is_inline = c_xml.contains("t=\"inlineStr\"");
+                let val = if is_inline {
+                    extract_tag_texts(c_xml, "<t", "</t>").join("")
                 } else {
-                    raw_v
+                    let raw_v = extract_tag_texts(c_xml, "<v", "</v>").join("");
+                    if is_shared {
+                        raw_v
+                            .trim()
+                            .parse::<usize>()
+                            .ok()
+                            .and_then(|i| shared.get(i))
+                            .cloned()
+                            .unwrap_or(raw_v)
+                    } else {
+                        raw_v
+                    }
                 };
-                cells.push(val.trim().to_string());
+                let trimmed = val.trim().to_string();
+                if let Some(col_idx) = parse_xlsx_col_index(c_xml).filter(|&i| i < 128) {
+                    if cells.len() <= col_idx {
+                        cells.resize(col_idx + 1, String::new());
+                    }
+                    cells[col_idx] = trimmed;
+                } else {
+                    cells.push(trimmed);
+                }
                 c_rest = &c_after[c_end + 4..];
             }
             if cells.iter().any(|c| !c.is_empty()) {
@@ -1227,7 +1287,33 @@ pub fn slice_document_sections(body: &str) -> Vec<DocumentSection> {
     sections
 }
 
-/// Splices a replacement strictly into `section_id`, proving 0 bytes changed outside that section.
+/// Computes byte `(start, end_without_eol)` spans for every line in `body` without altering line endings.
+/// Topic: documents
+fn raw_line_spans(body: &str) -> Vec<(usize, usize)> {
+    let bytes = body.as_bytes();
+    let mut spans = Vec::new();
+    let mut line_start = 0usize;
+    let mut i = 0usize;
+    while i < bytes.len() {
+        if bytes[i] == b'\r' {
+            spans.push((line_start, i));
+            i += if i + 1 < bytes.len() && bytes[i + 1] == b'\n' { 2 } else { 1 };
+            line_start = i;
+        } else if bytes[i] == b'\n' {
+            spans.push((line_start, i));
+            i += 1;
+            line_start = i;
+        } else {
+            i += 1;
+        }
+    }
+    spans.push((line_start, bytes.len()));
+    spans
+}
+
+/// Splices a replacement strictly into `section_id`, proving 0 bytes changed outside that section
+/// (preserving original CRLF/CR/LF bytes on all untouched sections).
+/// Topic: documents
 pub fn apply_surgical_section_edit(
     body: &str,
     section_id: &str,
@@ -1242,21 +1328,24 @@ pub fn apply_surgical_section_edit(
     if clean_rep.trim().is_empty() {
         return Err("Replacement section is empty.".into());
     }
-    let norm = body.replace("\r\n", "\n").replace('\r', "\n");
-    let lines: Vec<&str> = norm.split('\n').collect();
-    let mut next_lines: Vec<String> = Vec::new();
-    for line in &lines[..target.start_line] {
-        next_lines.push((*line).to_string());
-    }
-    for line in clean_rep.lines() {
-        next_lines.push(line.to_string());
-    }
-    if target.end_line + 1 < lines.len() {
-        for line in &lines[target.end_line + 1..] {
-            next_lines.push((*line).to_string());
-        }
-    }
-    let next_body = next_lines.join("\n");
+    let spans = raw_line_spans(body);
+    let start_byte = spans.get(target.start_line).map(|(s, _)| *s).unwrap_or(0);
+    let end_byte = spans
+        .get(target.end_line)
+        .map(|(_, e)| *e)
+        .unwrap_or(body.len());
+    let eol = if body.contains("\r\n") {
+        "\r\n"
+    } else if body.contains('\r') {
+        "\r"
+    } else {
+        "\n"
+    };
+    let rep_joined = clean_rep.lines().collect::<Vec<_>>().join(eol);
+    let mut next_body = String::with_capacity(body.len() + rep_joined.len());
+    next_body.push_str(&body[..start_byte]);
+    next_body.push_str(&rep_joined);
+    next_body.push_str(&body[end_byte..]);
     let old_cnt = target.raw.lines().count();
     let new_cnt = clean_rep.lines().count();
     let untouched = sections.len().saturating_sub(1);
@@ -1377,30 +1466,52 @@ fn revisions_path() -> std::path::PathBuf {
         .join("note_revisions.json")
 }
 
-/// Loads note revisions from `watchman.redb` (auto-migrating legacy `note_revisions.json`).
+/// Maps note revisions to canonical `(topic_id, revision_id)` links for `watchman_topic_index`.
+///
+/// Topic: redb graph migration
+fn revision_topic_links(rows: &[NoteRevision]) -> Vec<(String, String)> {
+    rows.iter()
+        .take(50)
+        .map(|r| (crate::topic_id_for(&r.title), r.id.clone()))
+        .collect()
+}
+
+/// Loads note revisions from `watchman.redb` (auto-migrating legacy `note_revisions.json` with topic links).
 ///
 /// Topic: redb graph migration
 pub fn load_note_revisions(note_id: &str) -> Vec<NoteRevision> {
     let dir = crate::providers::watchman_data_dir().unwrap_or_else(std::env::temp_dir);
     let legacy = revisions_path();
-    let all: Vec<NoteRevision> =
-        crate::local_db_load_or_migrate(&dir, "note_revisions", Some(&legacy)).unwrap_or_default();
+    let all: Vec<NoteRevision> = crate::local_db_load_or_migrate_with_links::<Vec<NoteRevision>>(
+        &dir,
+        "note_revisions",
+        Some(&legacy),
+        |rows| revision_topic_links(rows),
+    )
+    .unwrap_or_default();
     all.into_iter().filter(|r| r.note_id == note_id).collect()
 }
 
-/// Records a note revision inside `watchman.redb` indexed by canonical `topic_id`.
+/// Fallibly records a note revision inside `watchman.redb` indexed by canonical `topic_id`,
+/// propagating persistence errors to callers.
 ///
 /// Topic: redb graph migration
-pub fn record_note_revision(
+pub fn try_record_note_revision(
     note_id: &str,
     title: &str,
     body: &str,
     label: &str,
-) -> Vec<NoteRevision> {
+) -> Result<Vec<NoteRevision>, String> {
     let dir = crate::providers::watchman_data_dir().unwrap_or_else(std::env::temp_dir);
     let legacy = revisions_path();
     let mut all: Vec<NoteRevision> =
-        crate::local_db_load_or_migrate(&dir, "note_revisions", Some(&legacy)).unwrap_or_default();
+        crate::local_db_load_or_migrate_with_links::<Vec<NoteRevision>>(
+            &dir,
+            "note_revisions",
+            Some(&legacy),
+            |rows| revision_topic_links(rows),
+        )
+        .unwrap_or_default();
     let now = current_unix_ms();
     let rev = NoteRevision {
         id: format!("rev-{now}"),
@@ -1422,13 +1533,28 @@ pub fn record_note_revision(
         *c += 1;
         *c <= 25
     });
-    let links: Vec<(String, String)> = all
-        .iter()
-        .take(50)
-        .map(|r| (crate::topic_id_for(&r.title), r.id.clone()))
-        .collect();
-    let _ = crate::local_db_save_and_index(&dir, "note_revisions", &all, &links);
-    all.into_iter().filter(|r| r.note_id == note_id).collect()
+    let links = revision_topic_links(&all);
+    crate::local_db_save_and_index(&dir, "note_revisions", &all, &links)?;
+    Ok(all.into_iter().filter(|r| r.note_id == note_id).collect())
+}
+
+/// Records a note revision inside `watchman.redb`, logging any persistence failure and returning
+/// only persisted revisions so callers never observe an unsaved revision.
+///
+/// Topic: redb graph migration
+pub fn record_note_revision(
+    note_id: &str,
+    title: &str,
+    body: &str,
+    label: &str,
+) -> Vec<NoteRevision> {
+    match try_record_note_revision(note_id, title, body, label) {
+        Ok(revs) => revs,
+        Err(err) => {
+            crate::app_log_line("documents.revision.save_err", &err);
+            load_note_revisions(note_id)
+        }
+    }
 }
 
 #[cfg(test)]
@@ -1474,5 +1600,30 @@ mod tests {
         let extracted = extract_pdf_text(raw_pdf);
         assert!(extracted.contains("Hello (Watchman)\nLine 2"));
         assert!(extracted.contains("Test OK"));
+    }
+
+    /// Verifies CSV quoted newlines, sparse XLSX cell coordinates/inlineStr, and CRLF-preserving surgical edits.
+    /// Topic: tests
+    #[test]
+    fn csv_newlines_sparse_xlsx_and_crlf_surgical_edit_preserve_integrity() {
+        let md = csv_to_markdown_table("Name,Bio\n\"Alice\",\"Line1\nLine2\"\n");
+        assert!(md.contains("Line1<br>Line2"));
+
+        let mut entries = BTreeMap::new();
+        entries.insert(
+            "xl/worksheets/sheet1.xml".into(),
+            "<worksheet><sheetData><row r=\"1\"><c r=\"A1\" t=\"inlineStr\"><is><t>ColA</t></is></c><c r=\"C1\" t=\"inlineStr\"><is><t>ColC</t></is></c></row></sheetData></worksheet>".into(),
+        );
+        let xlsx_md = extract_xlsx_markdown(&entries);
+        assert!(xlsx_md.contains("| ColA |  | ColC |"));
+
+        let crlf_doc = "# Top\r\n\r\nIntro.\r\n\r\n## Sec1\r\n\r\nKeep me.\r\n\r\n## Sec2\r\n\r\nOld.\r\n";
+        let secs = slice_document_sections(crlf_doc);
+        let target = secs.iter().find(|s| s.title.contains("Sec2")).expect("Sec2");
+        let (edited, _) =
+            apply_surgical_section_edit(crlf_doc, &target.id, "## Sec2\r\n\r\nNew.")
+                .expect("crlf splice");
+        assert!(edited.starts_with("# Top\r\n\r\nIntro.\r\n\r\n## Sec1\r\n\r\nKeep me.\r\n"));
+        assert!(edited.contains("New."));
     }
 }

@@ -617,7 +617,9 @@ pub struct ComposerAttachment {
     pub path: String,
 }
 
-#[derive(Clone, Debug)]
+/// One prompt-and-reply turn recorded inside a coding session transcript.
+/// Topic: session state
+#[derive(Clone, Debug, Default)]
 pub struct SessionTurn {
     pub id: u64,
     pub agent: String,
@@ -651,7 +653,9 @@ pub struct SessionPlanPreview {
     pub approved: bool,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// Orchestration proposal card state awaiting owner approval, retry, or discard.
+/// Topic: session state
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SessionOrchProposal {
     pub proposal_id: String,
     pub status: String,
@@ -752,6 +756,27 @@ pub struct NewProjectDialogState {
     pub place: String,
     pub summary: String,
     pub place_problem: Option<String>,
+    pub busy: bool,
+}
+
+/// Active tab inside the Add Project modal (open an existing local folder or clone from GitHub).
+/// Topic: add project dialog
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AddProjectMode {
+    Local,
+    GitHub,
+}
+
+/// State for the Add Project modal opened from the `+` button in the Projects rail.
+/// Topic: add project dialog
+#[derive(Clone, Debug)]
+pub struct AddProjectDialogState {
+    pub mode: AddProjectMode,
+    pub assign_to_group: Option<String>,
+    pub repo_url_input: rune::TextEdit,
+    pub folder_name_input: rune::TextEdit,
+    pub place: String,
+    pub error: Option<String>,
     pub busy: bool,
 }
 

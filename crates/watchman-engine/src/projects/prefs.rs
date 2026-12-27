@@ -24,6 +24,8 @@ pub const PROJECT_COLOR_HSL: [(f32, f32, f32); 9] = [
     (25.0, 85.0, 58.0),  // 8: Tangerine orange
 ];
 
+/// Persisted per-project appearance, sidebar organization, and workspace model/mode defaults.
+/// Topic: project prefs
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 pub struct ProjectAppearance {
     #[serde(default)]
@@ -57,6 +59,19 @@ pub struct ProjectAppearance {
     /// `Some(0)` = muted until resumed; `Some(epoch_ms)` = muted until timestamp.
     #[serde(default)]
     pub muted_until_ms: Option<i64>,
+    // Persisted per-project workspace composer defaults (agent, model, effort, fast mode, modes)
+    // so every project maintains its own independent state across project switches, page changes,
+    // and app restarts instead of sharing one global setting across all projects.
+    #[serde(default)]
+    pub preferred_agent: Option<String>,
+    #[serde(default)]
+    pub preferred_model: Option<String>,
+    #[serde(default)]
+    pub preferred_effort: Option<String>,
+    #[serde(default)]
+    pub preferred_fast_mode: Option<bool>,
+    #[serde(default)]
+    pub preferred_modes: Option<Vec<String>>,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]

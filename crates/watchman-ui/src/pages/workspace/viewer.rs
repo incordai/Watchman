@@ -423,6 +423,8 @@ fn binary_file_view(rel_path: &str, full_path: &str, t: &WatchmanTheme) -> El {
         }))
 }
 
+/// Renders the workspace file preview, editor, or hunk-stageable Git diff viewer surface.
+/// Topic: workspace viewer ui
 fn viewer_content(
     tab_id: &str,
     file: &EditorFileTab,
@@ -705,11 +707,15 @@ fn viewer_content(
                 } else {
                     (t.content_secondary, Color::TRANSPARENT)
                 };
+                // Wrap diff lines inside a vertical container so long lines never clip horizontally.
                 diff_col = diff_col.child(
-                    el().w_full().px(6.0).py(1.0).fill(bg).child(
+                    col().w_full().min_w(0.0).px(6.0).py(1.0).fill(bg).child(
                         text((*line).to_string())
                             .font(typo::mono())
                             .color(fg)
+                            .w_full()
+                            .min_w(0.0)
+                            .shrink()
                             .wrap(),
                     ),
                 );

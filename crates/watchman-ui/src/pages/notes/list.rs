@@ -187,6 +187,8 @@ fn note_card_el(note: &NoteRecord, active: bool, s: &WatchmanState, t: &Watchman
     card
 }
 
+/// Renders the searchable, project-grouped Notes list pane with a resizable drag handle.
+/// Topic: notes list ui
 pub fn view(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit) -> El {
     let q = s.mem.notes_search.text.trim().to_ascii_lowercase();
     let tag_needle = q.trim_start_matches('#');
@@ -296,11 +298,15 @@ pub fn view(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit) -> El {
         } else {
             "No pages yet. Create a note, Explainer Page, or import a document."
         };
+        // Wrap empty-state guidance inside a vertical container so narrow list panes never clip.
         list_body = list_body.child(
-            el().w_full().px(8.0).py(8.0).child(
+            col().w_full().min_w(0.0).px(8.0).py(8.0).child(
                 text(empty_msg)
                     .font(typo::small())
                     .color(t.content_muted)
+                    .w_full()
+                    .min_w(0.0)
+                    .shrink()
                     .wrap(),
             ),
         );

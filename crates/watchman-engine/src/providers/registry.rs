@@ -165,10 +165,50 @@ pub fn api_pool_provider_hint(id: &str) -> &'static str {
         .unwrap_or("Paste API key")
 }
 
+/// Reads an environment variable as a non-empty absolute path, rejecting empty or relative values
+/// so `USERPROFILE=""`, `HOME=""`, or `APPDATA=""` never resolve sensitive paths relative to CWD.
+/// Topic: notes spam isolation
+fn non_empty_abs_env_path(key: &str) -> Option<PathBuf> {
+    let raw = std::env::var_os(key)?;
+    if raw.is_empty() {
+        return None;
+    }
+    let p = PathBuf::from(raw);
+    p.is_absolute().then_some(p)
+}
+
+/// Returns the current user's absolute home directory from `USERPROFILE` or `HOME`.
+/// Topic: notes spam isolation
 pub(crate) fn user_home() -> Option<PathBuf> {
-    std::env::var_os("USERPROFILE")
-        .or_else(|| std::env::var_os("HOME"))
-        .map(PathBuf::from)
+    non_empty_abs_env_path("USERPROFILE").or_else(|| non_empty_abs_env_path("HOME"))
+}
+
+/// Inspects an executable path's components to detect Cargo test / doctest / build-script binaries
+/// regardless of custom `CARGO_TARGET_DIR` names, target triples, or build profiles.
+/// Topic: notes spam isolation
+pub(crate) fn is_cargo_test_exe_path(exe: &std::path::Path) -> bool {
+    let Some(parent) = exe.parent() else {
+        return false;
+    };
+    let parent_name = parent
+        .file_name()
+        .and_then(|n| n.to_str())
+        .map(|s| s.to_ascii_lowercase());
+    if matches!(parent_name.as_deref(), Some("deps" | "doctestbins")) {
+        return true;
+    }
+    // Build-script executables live under `<target-dir>/[<triple>/]<profile>/build/<pkg-hash>/build-script-*`.
+    let comps: Vec<String> = parent
+        .components()
+        .filter_map(|c| c.as_os_str().to_str().map(|s| s.to_ascii_lowercase()))
+        .collect();
+    if let Some(build_pos) = comps.iter().rposition(|c| c == "build")
+        && build_pos + 1 < comps.len()
+        && build_pos >= 1
+    {
+        return true;
+    }
+    false
 }
 
 /// Returns true when the current process is a Cargo test harness binary so unit/integration
@@ -176,26 +216,45 @@ pub(crate) fn user_home() -> Option<PathBuf> {
 ///
 /// Topic: notes spam isolation
 fn is_cargo_test_binary() -> bool {
-    if cfg!(test) || std::env::var_os("CARGO_TEST_TARGET").is_some() {
+    if cfg!(test)
+        || std::env::var_os("CARGO_TEST_TARGET").is_some()
+        || std::env::var_os("NEXTEST").is_some()
+        || std::env::var_os("NEXTEST_RUN_ID").is_some()
+    {
         return true;
     }
-    if let Ok(exe) = std::env::current_exe() {
-        let s = exe.to_string_lossy().to_ascii_lowercase();
-        let in_deps = s.contains("\\target\\debug\\deps\\")
-            || s.contains("/target/debug/deps/")
-            || s.contains("\\target\\debug\\build\\")
-            || s.contains("/target/debug/build/")
-            || s.contains("\\target\\release\\deps\\")
-            || s.contains("/target/release/deps/");
-        if in_deps {
-            return true;
-        }
-    }
-    false
+    std::env::current_exe()
+        .map(|exe| is_cargo_test_exe_path(&exe))
+        .unwrap_or(false)
 }
 
-/// Resolves Watchman's persistent data directory, isolating Cargo test runs into a per-process
-/// temporary directory so automated tests never spam the owner's live Notes or `watchman.redb`.
+/// Allocates one collision-free, process-scoped temporary data directory for Cargo test runs
+/// so recycled Windows PIDs never inherit stale state from earlier test binaries.
+/// Topic: notes spam isolation
+fn isolated_test_data_dir() -> PathBuf {
+    static TEST_DATA_DIR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+    TEST_DATA_DIR
+        .get_or_init(|| {
+            let pid = std::process::id();
+            let base = std::env::temp_dir();
+            let nanos = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0);
+            for attempt in 0u32..32 {
+                let candidate =
+                    base.join(format!("watchman-test-data-{pid}-{nanos}-{attempt}"));
+                if std::fs::create_dir(&candidate).is_ok() {
+                    return candidate;
+                }
+            }
+            base.join(format!("watchman-test-data-{pid}-{nanos}"))
+        })
+        .clone()
+}
+
+/// Resolves Watchman's persistent data directory, isolating Cargo test runs into a unique
+/// per-process temporary directory so automated tests never spam live Notes or `watchman.redb`.
 ///
 /// Topic: notes spam isolation
 pub(crate) fn watchman_data_dir() -> Option<PathBuf> {
@@ -206,13 +265,10 @@ pub(crate) fn watchman_data_dir() -> Option<PathBuf> {
         }
     }
     if is_cargo_test_binary() {
-        return Some(std::env::temp_dir().join(format!(
-            "watchman-test-data-{}",
-            std::process::id()
-        )));
+        return Some(isolated_test_data_dir());
     }
     #[cfg(windows)]
-    if let Some(appdata) = std::env::var_os("APPDATA").map(PathBuf::from) {
+    if let Some(appdata) = non_empty_abs_env_path("APPDATA") {
         for name in ["ai.incord.watchman", "com.incord.watchman", "Watchman"] {
             let candidate = appdata.join(name);
             if candidate.join("provider-accounts.json").is_file()
@@ -246,6 +302,25 @@ mod tests {
             !s.contains("ai.incord.watchman"),
             "tests must never write to live ai.incord.watchman: {s}"
         );
+    }
+
+    /// Verifies component-based Cargo test binary detection across custom target dirs, triples, and build scripts.
+    ///
+    /// Topic: tests
+    #[test]
+    fn detects_cargo_test_exe_paths_across_custom_target_dirs() {
+        assert!(is_cargo_test_exe_path(std::path::Path::new(
+            r"D:\insi\cargo-target\debug\deps\watchman_engine-abc.exe"
+        )));
+        assert!(is_cargo_test_exe_path(std::path::Path::new(
+            "/tmp/custom-target/x86_64-unknown-linux-gnu/release/deps/integration_test"
+        )));
+        assert!(is_cargo_test_exe_path(std::path::Path::new(
+            "/tmp/target/release/build/watchman-engine-1234/build-script-build"
+        )));
+        assert!(!is_cargo_test_exe_path(std::path::Path::new(
+            r"D:\Projects\Watchman-RUST\dist\Watchman-RUST\watchman.exe"
+        )));
     }
 }
 

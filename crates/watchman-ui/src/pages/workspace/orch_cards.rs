@@ -167,9 +167,13 @@ pub(super) fn orch_proposal_card(
         )
         .child(action_row);
 
+    // Constrain card and every wrapped text section via `col().w_full().min_w(0.0)` plus
+    // `text(...).w_full().min_w(0.0).shrink().wrap()` instead of `el()` (which is a horizontal
+    // Row and gives non-shrinking wrapped text its full unwrapped single-line width, clipping it).
     let mut card = col()
         .key("orch-proposal-card")
         .w_full()
+        .min_w(0.0)
         .radius(12.0)
         .clip_rounded(12.0)
         .fill(t.content.alpha(0.03))
@@ -180,19 +184,25 @@ pub(super) fn orch_proposal_card(
         && !expl.trim().is_empty()
     {
         card = card.child(
-            el().w_full().px(12.0).pb(10.0).child(
+            col().w_full().min_w(0.0).px(12.0).pb(10.0).child(
                 text(expl.trim().to_string())
                     .font(typo::small())
                     .color(t.content_secondary)
+                    .w_full()
+                    .min_w(0.0)
+                    .shrink()
                     .wrap(),
             ),
         );
     } else if !prop.summary.trim().is_empty() {
         card = card.child(
-            el().w_full().px(12.0).pb(10.0).child(
+            col().w_full().min_w(0.0).px(12.0).pb(10.0).child(
                 text(prop.summary.trim().to_string())
                     .font(typo::small())
                     .color(t.content_secondary)
+                    .w_full()
+                    .min_w(0.0)
+                    .shrink()
                     .wrap(),
             ),
         );
@@ -200,19 +210,25 @@ pub(super) fn orch_proposal_card(
 
     if prop.status == "replaced" {
         card = card.child(
-            el().w_full().px(12.0).pb(10.0).child(
+            col().w_full().min_w(0.0).px(12.0).pb(10.0).child(
                 text("Replaced by a newer plan after Research more. Use the newest card.")
                     .font(typo::small())
                     .color(t.content_muted)
+                    .w_full()
+                    .min_w(0.0)
+                    .shrink()
                     .wrap(),
             ),
         );
     } else if starting {
         card = card.child(
-            el().w_full().px(12.0).pb(10.0).child(
+            col().w_full().min_w(0.0).px(12.0).pb(10.0).child(
                 text("Go confirmed — starting work now…")
                     .font(typo::small())
                     .color(t.content_secondary)
+                    .w_full()
+                    .min_w(0.0)
+                    .shrink()
                     .wrap(),
             ),
         );
@@ -421,13 +437,18 @@ pub(super) fn orch_proposal_card(
         }
     }
 
+    // Use vertical flex containers with `min_w(0.0)` so rating updates and long CLI error
+    // strings wrap cleanly inside the card instead of clipping past the right border.
     if !prop.rating_changes.is_empty() {
         let rc_text = prop.rating_changes.join(" · ");
         card = card.child(
-            el().w_full().px(12.0).py(6.0).child(
+            col().w_full().min_w(0.0).px(12.0).py(6.0).child(
                 text(format!("Model ratings updated: {rc_text}"))
                     .font(typo::badge())
                     .color(t.content_faint)
+                    .w_full()
+                    .min_w(0.0)
+                    .shrink()
                     .wrap(),
             ),
         );
@@ -435,10 +456,13 @@ pub(super) fn orch_proposal_card(
 
     if let Some(ref err) = prop.error {
         card = card.child(
-            el().w_full().px(12.0).py(8.0).child(
+            col().w_full().min_w(0.0).px(12.0).py(8.0).child(
                 text(err.clone())
                     .font(typo::small())
                     .color(t.danger)
+                    .w_full()
+                    .min_w(0.0)
+                    .shrink()
                     .wrap(),
             ),
         );
@@ -512,9 +536,11 @@ pub(super) fn orch_proposal_card(
     };
     card = card
         .child(el().w_full().h(t.hair).fill(t.stroke))
+        // Allow the right-side footer status label to shrink and truncate cleanly on narrow viewports.
         .child(
             row()
                 .w_full()
+                .min_w(0.0)
                 .px(12.0)
                 .py(8.0)
                 .center_y()
@@ -524,7 +550,10 @@ pub(super) fn orch_proposal_card(
                 .child(
                     text(footer_right)
                         .font(typo::badge())
-                        .color(t.content_faint),
+                        .color(t.content_faint)
+                        .min_w(0.0)
+                        .shrink()
+                        .truncate(),
                 ),
         );
 
@@ -598,10 +627,15 @@ pub(super) fn lead_run_notice(
                             .center_y()
                             .gap(8.0)
                             .child(status_dot(dot_col, 7.0, None))
+                            // Constrain notice detail text inside the horizontal row so long worker
+                            // errors wrap cleanly instead of pushing past the right edge.
                             .child(
                                 text(detail)
                                     .font(typo::small())
                                     .color(t.content)
+                                    .grow(1.0)
+                                    .min_w(0.0)
+                                    .shrink()
                                     .wrap(),
                             ),
                     )

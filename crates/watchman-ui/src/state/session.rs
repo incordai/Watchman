@@ -189,6 +189,8 @@ impl WatchmanState {
         model.to_string()
     }
 
+    /// Selects an agent/model for the active session and persists it on the active project.
+    /// Topic: session model selection
     pub fn select_model(&mut self, agent: String, model: String) {
         if self.model_disabled_reason(&agent, Some(&model)).is_some() {
             return;
@@ -196,6 +198,14 @@ impl WatchmanState {
         self.selected_agent = agent.clone();
         self.selected_model = model.clone();
         self.clamp_effort_to(&agent, Some(&model));
+        // Bind the chosen agent, model, and effort to the active session AND persist it on the
+        // active project so every project remembers its own model independently across switches.
+        if let Some(sess) = self.sessions.get_mut(self.active_session) {
+            sess.agent = agent.clone();
+            sess.model = model.clone();
+            self.session_efforts.insert(sess.id.clone(), self.reasoning_effort);
+        }
+        self.save_active_project_settings();
         self.active_popover = None;
         if self.page == super::Page::Automations
             && matches!(self.auto.selection, Some(super::BuiltinSelection::Proxy(_)))
@@ -290,6 +300,8 @@ impl WatchmanState {
         let proj_path = self.engine.projects[idx].path.clone();
         let proj_name = self.project_display_name(&self.engine.projects[idx]);
         self.focus_or_open_project_tab(proj_path, proj_name);
+        // Swap composer draft and model selection to the newly focused project's session.
+        self.sync_active_session_context();
         self.refresh_engines();
         self.refresh_workspace_sidebar();
         self.sync_voice_surface();
@@ -359,6 +371,8 @@ impl WatchmanState {
         proj_name: String,
     ) {
         self.active_session = spos;
+        // Restore this existing session's own composer draft and model selection.
+        self.sync_active_session_context();
         let sid = self.sessions[spos].id.clone();
         let current_is_blank = self
             .active_workspace_tab()
@@ -477,9 +491,14 @@ impl WatchmanState {
             self.refresh_account();
             return;
         }
+        // Sync composer ownership before reading/clearing so drafts stay isolated per session.
+        self.sync_active_session_context();
         let raw_prompt = self.session_input.text.trim().to_string();
         if raw_prompt.is_empty() && self.session_attachments.is_empty() {
             return;
+        }
+        if let Some(sess) = self.sessions.get(self.active_session) {
+            self.session_draft_inputs.remove(&sess.id);
         }
         // Standalone `/compact` (`compact.ts`): saves handoff to `inmem` & resets primed memory so next turn continues cleanly.
         if watchman_engine::is_compact_command(&raw_prompt) {
@@ -594,15 +613,17 @@ impl WatchmanState {
                 watchman_engine::VoiceAckKind::Plan,
             );
             let docs_only = orch_stage == Some(OrchStageJob::Drafting);
-            self.dispatch_orch_proposal_turn(
+            // Pass the proposal payload via `OrchProposalDispatch` to avoid 8-argument sprawl.
+            self.dispatch_orch_proposal_turn(super::session_orch::OrchProposalDispatch {
                 sess_idx,
                 display_prompt,
                 agent_prompt,
-                attached,
+                attachments: attached,
                 agent,
                 model,
                 docs_only,
-            );
+                reuse_last_turn: false,
+            });
             return;
         }
 

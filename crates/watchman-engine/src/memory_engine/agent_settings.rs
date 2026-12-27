@@ -272,6 +272,8 @@ pub fn fetch_mcp_sources_list() -> Vec<String> {
 // 2. SETTINGS › CHAT
 // ═══════════════════════════════════════════════════════════════════════════
 
+/// Persisted Settings > Chat preferences including UMA Chat's isolated default agent/model.
+/// Topic: chat prefs
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ChatPrefs {
     /// `"full"` | `"chat"`
@@ -307,6 +309,11 @@ pub struct ChatPrefs {
     pub capture_enabled: bool,
     pub capture_send: bool,
     pub capture_keep_days: u32,
+    // Persisted UMA Chat-page-only agent & model so Chat never shares or overwrites Workspace project models.
+    #[serde(default)]
+    pub uma_chat_agent: String,
+    #[serde(default)]
+    pub uma_chat_model: String,
 }
 
 fn default_true() -> bool {
@@ -318,6 +325,8 @@ fn default_browser_ui_kinds() -> String {
 }
 
 impl Default for ChatPrefs {
+    /// Returns the baseline Settings > Chat preferences with isolated empty UMA Chat model overrides.
+    /// Topic: chat prefs
     fn default() -> Self {
         Self {
             transcript_layout: "full".into(),
@@ -342,6 +351,9 @@ impl Default for ChatPrefs {
             capture_enabled: true,
             capture_send: true,
             capture_keep_days: 7,
+            // Default UMA Chat page agent/model starts empty until the user picks one for Chat.
+            uma_chat_agent: String::new(),
+            uma_chat_model: String::new(),
         }
     }
 }

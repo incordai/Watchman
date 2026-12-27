@@ -179,11 +179,15 @@ fn is_internal_chat_workspace(id: &str, name: &str) -> bool {
         || id.to_ascii_lowercase().starts_with("chat-workspace-")
 }
 
+/// Fetches registered projects and personal spaces from `inmem`, returning `Err` when both
+/// endpoints fail so offline/auth errors are never silently masked as an empty registry.
+/// Topic: watchman adaptive
 pub fn fetch_registry_projects_live() -> Result<Vec<RegistryProjectItem>, String> {
     let client = client_with_timeout(6_000);
     let tok = read_owner_token();
     let mut out = Vec::new();
-    if let Ok(v) = get_json(&client, &engine_api::registry::projects(), tok.as_deref())
+    let proj_res = get_json(&client, &engine_api::registry::projects(), tok.as_deref());
+    if let Ok(ref v) = proj_res
         && let Some(arr) = v.get("projects").and_then(Value::as_array)
     {
         let mut projs: Vec<RegistryProjectItem> = arr
@@ -211,7 +215,8 @@ pub fn fetch_registry_projects_live() -> Result<Vec<RegistryProjectItem>, String
         out.extend(projs);
     }
     let spaces_url = format!("{}?personal=1", engine_api::registry::spaces());
-    if let Ok(v) = get_json(&client, &spaces_url, tok.as_deref())
+    let spaces_res = get_json(&client, &spaces_url, tok.as_deref());
+    if let Ok(ref v) = spaces_res
         && let Some(arr) = v.get("spaces").and_then(Value::as_array)
     {
         for s in arr {
@@ -226,6 +231,9 @@ pub fn fetch_registry_projects_live() -> Result<Vec<RegistryProjectItem>, String
                 last_activity_ms: 0,
             });
         }
+    }
+    if let (Err(proj_err), Err(_)) = (proj_res, spaces_res) {
+        return Err(proj_err);
     }
     Ok(out)
 }
@@ -620,6 +628,174 @@ pub fn time_ago_ms(ms: i64, now_ms: i64) -> String {
     }
 }
 
+/// Per-tool token savings row returned by `GET /v1/memory/watchman/gain`.
+/// Topic: watchman adaptive
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct WatchmanToolGainRow {
+    pub tool_key: String,
+    pub calls_total: u64,
+    pub cache_skips: u64,
+    pub delta_hits: u64,
+    pub filter_hits: u64,
+    pub est_raw_tokens: u64,
+    pub est_saved_tokens: u64,
+    pub raw_audit_fetches: u64,
+}
+
+/// Aggregate adaptive tool-output optimization telemetry for a project or machine.
+/// Topic: watchman adaptive
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct WatchmanGainSummary {
+    pub days: u64,
+    pub total_calls: u64,
+    pub cache_skips: u64,
+    pub delta_hits: u64,
+    pub filter_hits: u64,
+    pub est_raw_tokens: u64,
+    pub est_emitted_tokens: u64,
+    pub est_saved_tokens: u64,
+    pub savings_pct: f64,
+    pub avg_latency_us: u64,
+    pub discovered_tools: u64,
+    pub active_filters: u64,
+    pub by_tool: Vec<WatchmanToolGainRow>,
+}
+
+/// Parses the JSON payload returned by `GET /v1/memory/watchman/gain`.
+/// Topic: watchman adaptive
+pub fn parse_watchman_gain_json(v: &Value) -> WatchmanGainSummary {
+    let g = v.get("gain").unwrap_or(v);
+    let by_tool = g
+        .get("by_tool")
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|r| {
+                    let tool_key = s_val(r, "tool_key");
+                    if tool_key.is_empty() {
+                        return None;
+                    }
+                    // Parse per-tool adaptive gain counters using existing `u_val` helper.
+                    Some(WatchmanToolGainRow {
+                        tool_key,
+                        calls_total: u_val(r, "calls_total"),
+                        cache_skips: u_val(r, "cache_skips"),
+                        delta_hits: u_val(r, "delta_hits"),
+                        filter_hits: u_val(r, "filter_hits"),
+                        est_raw_tokens: u_val(r, "est_raw_tokens"),
+                        est_saved_tokens: u_val(r, "est_saved_tokens"),
+                        raw_audit_fetches: u_val(r, "raw_audit_fetches"),
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+
+    // Parse top-level aggregate gain metrics using `u_val` and `f_val`.
+    WatchmanGainSummary {
+        days: u_val(g, "days").max(1),
+        total_calls: u_val(g, "total_calls"),
+        cache_skips: u_val(g, "cache_skips"),
+        delta_hits: u_val(g, "delta_hits"),
+        filter_hits: u_val(g, "filter_hits"),
+        est_raw_tokens: u_val(g, "est_raw_tokens"),
+        est_emitted_tokens: u_val(g, "est_emitted_tokens"),
+        est_saved_tokens: u_val(g, "est_saved_tokens"),
+        savings_pct: f_val(g, "savings_pct"),
+        avg_latency_us: u_val(g, "avg_latency_us"),
+        discovered_tools: u_val(g, "discovered_tools"),
+        active_filters: u_val(g, "active_filters"),
+        by_tool,
+    }
+}
+
+/// Fetches live adaptive token-savings telemetry from `GET /v1/memory/watchman/gain`.
+/// Topic: watchman adaptive
+pub fn fetch_watchman_gain_live(task: &str, days: u64) -> Result<WatchmanGainSummary, String> {
+    let client = client_with_timeout(4_000);
+    let tok = read_owner_token();
+    let v = get_json(
+        &client,
+        &engine_api::watchman_recorder::gain(task, days),
+        tok.as_deref(),
+    )?;
+    Ok(parse_watchman_gain_json(&v))
+}
+
+/// Fetches auto-discovered tools and replay-validated filter specs from `GET /v1/memory/watchman/filters`.
+/// Topic: watchman adaptive
+pub fn fetch_watchman_filters_live(task: &str) -> Result<Value, String> {
+    let client = client_with_timeout(4_000);
+    let tok = read_owner_token();
+    get_json(
+        &client,
+        &engine_api::watchman_recorder::filters(task),
+        tok.as_deref(),
+    )
+}
+
+/// Retrieves lossless secret-redacted original tool output by SHA-256 or prefix (`GET /v1/memory/watchman/blob/{sha}`).
+/// Topic: watchman adaptive
+pub fn fetch_watchman_raw_blob_live(sha: &str) -> Result<Value, String> {
+    let client = client_with_timeout(4_000);
+    let tok = read_owner_token();
+    get_json(
+        &client,
+        &engine_api::watchman_recorder::raw_blob(sha),
+        tok.as_deref(),
+    )
+}
+
+/// Sends a tool output through Inmem's adaptive optimizer (`POST /v1/memory/watchman/optimize`).
+/// Topic: watchman adaptive
+pub fn optimize_watchman_tool_output_live(
+    task: &str,
+    session_id: Option<&str>,
+    tool: &str,
+    input: Value,
+    output: &str,
+    is_error: bool,
+) -> Result<Value, String> {
+    let client = client_with_timeout(4_000);
+    let tok = read_owner_token();
+    post_json(
+        &client,
+        &engine_api::watchman_recorder::optimize(),
+        json!({
+            "task": task,
+            "session_id": session_id,
+            "tool": tool,
+            "input": input,
+            "output": output,
+            "is_error": is_error,
+        }),
+        tok.as_deref(),
+    )
+}
+
+/// Formats top token-saving tools as `CountRow` bars for Watchman UI charts, sorted descending
+/// by `est_saved_tokens` (tie-breaking deterministically by `tool_key`) before applying `limit`.
+/// Topic: watchman adaptive
+pub fn saved_tokens_by_tool(gain: &WatchmanGainSummary, limit: usize) -> Vec<CountRow> {
+    let mut rows: Vec<&WatchmanToolGainRow> = gain
+        .by_tool
+        .iter()
+        .filter(|r| r.est_saved_tokens > 0)
+        .collect();
+    rows.sort_by(|a, b| {
+        b.est_saved_tokens
+            .cmp(&a.est_saved_tokens)
+            .then_with(|| a.tool_key.cmp(&b.tool_key))
+    });
+    rows.into_iter()
+        .take(limit)
+        .map(|r| CountRow {
+            label: r.tool_key.clone(),
+            value: r.est_saved_tokens as usize,
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -690,5 +866,47 @@ mod tests {
         let atlas = compute_atlas_3d_layout(&sv.model);
         assert!(atlas.trunk_id.is_some());
         assert_eq!(atlas.positions.len(), 4);
+    }
+
+    /// Verifies parsing of Watchman adaptive token-gain payloads and top-tool chart rows.
+    /// Topic: tests
+    #[test]
+    fn parses_watchman_adaptive_gain_summary_and_chart_rows() {
+        let payload = json!({
+            "ok": true,
+            "gain": {
+                "days": 7,
+                "total_calls": 42,
+                "cache_skips": 12,
+                "delta_hits": 8,
+                "filter_hits": 19,
+                "est_raw_tokens": 50000,
+                "est_emitted_tokens": 11000,
+                "est_saved_tokens": 39000,
+                "savings_pct": 78.0,
+                "avg_latency_us": 420,
+                "discovered_tools": 9,
+                "active_filters": 5,
+                "by_tool": [
+                    {
+                        "tool_key": "shell:cargo:test",
+                        "calls_total": 18,
+                        "cache_skips": 0,
+                        "delta_hits": 6,
+                        "filter_hits": 12,
+                        "est_raw_tokens": 30000,
+                        "est_saved_tokens": 24500,
+                        "raw_audit_fetches": 0
+                    }
+                ]
+            }
+        });
+        let parsed = parse_watchman_gain_json(&payload);
+        assert_eq!(parsed.est_saved_tokens, 39_000);
+        assert_eq!(parsed.active_filters, 5);
+        let bars = saved_tokens_by_tool(&parsed, 5);
+        assert_eq!(bars.len(), 1);
+        assert_eq!(bars[0].label, "shell:cargo:test");
+        assert_eq!(bars[0].value, 24_500);
     }
 }

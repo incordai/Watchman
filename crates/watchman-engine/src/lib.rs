@@ -290,11 +290,11 @@ pub use app::{
     mark_voice_command_checked, normalise_voice_phrase, save_personal_phrases_store,
     voice_command_def, wake_word_preset, watchman_activity_presets,
 };
-// Re-export topic-linked `watchman.redb` local relational store helpers.
+// Re-export topic-linked `watchman.redb` local relational store helpers including lock eviction and linked migration.
 pub use local_db::{
-    AskedDnaHistoryStore, load_asked_dna_history, local_db_load_or_migrate,
-    local_db_save_and_index, query_local_records_by_topic, save_asked_dna_history,
-    watchman_local_db_dir,
+    AskedDnaHistoryStore, close_local_db, load_asked_dna_history, local_db_load_or_migrate,
+    local_db_load_or_migrate_with_links, local_db_save_and_index, query_local_records_by_topic,
+    save_asked_dna_history, watchman_local_db_dir,
 };
 pub use permissions::{
     PermissionCheck, enable_all_permission_plan, enable_required_permission_plan,
@@ -452,7 +452,11 @@ pub use memory_engine::{
     fetch_topic_merges_full_live, fetch_topic_view_live, fetch_topics_full_live,
     filter_graph_model, find_shortest_path, graph_edge_key, move_graph_conversation_live,
     parse_raw_memory_graph, parse_recorder_report, parse_topics_full, pretty_space,
-    proven_by_tool, rename_topic_full_live, search_graph_nodes, space_graph, time_ago_ms,
+    // Export adaptive tool-record gain, filter, and raw-blob APIs for `watchman-ui`.
+    WatchmanGainSummary, WatchmanToolGainRow, fetch_watchman_filters_live,
+    fetch_watchman_gain_live, fetch_watchman_raw_blob_live, optimize_watchman_tool_output_live,
+    proven_by_tool, rename_topic_full_live, saved_tokens_by_tool, search_graph_nodes, space_graph,
+    time_ago_ms,
     topic_store_label, undo_topic_merge_full_live, DnaFieldItem, fetch_dna_fields, save_dna_field, AutomationsSnapshot, BackgroundJobItem, GithubConnectionStatus,
     InsiReportSummary, disconnect_github_account, fetch_automations_snapshot,
     poll_github_device_login, run_background_job_now, set_auditor_enabled,
@@ -586,12 +590,14 @@ pub use projects::{
     open_in_terminal, pick_project_background_dialog, pick_project_logo_dialog, read_file_text,
     remove_git_worktree, remove_project_background_file, remove_project_logo_file,
     rename_fs_entry, save_project_background_file, save_project_logo_file, save_project_prefs,
-    search_project_files, watchman_data_dir, DetectedProjectSite, ProjectCreateProposal, ProjectFolderKind,
-    ProjectSiteConfig, RefusedPlace, SoftwareProbeItem, create_project_folder,
-    default_projects_place, ensure_default_projects_place, extract_project_create_proposal,
-    new_project_session_instructions, project_folder_kind, refused_project_place,
-    resolve_project_subfolder, strip_project_create_directives, suggest_project_folder_name,
-    valid_project_name,
+    // Re-export GitHub/Git clone URL parser and safe project cloner alongside folder helpers.
+    search_project_files, watchman_data_dir, DetectedProjectSite, ParsedGitCloneUrl,
+    ProjectCreateProposal, ProjectFolderKind, ProjectSiteConfig, RefusedPlace, SoftwareProbeItem,
+    clone_project_from_git, create_project_folder, default_projects_place,
+    ensure_default_projects_place, extract_project_create_proposal,
+    new_project_session_instructions, parse_github_clone_url, project_folder_kind,
+    refused_project_place, resolve_project_subfolder, strip_project_create_directives,
+    suggest_project_folder_name, valid_project_name,
     backup_and_clean_watchman_project_bundle, copy_worktree_includes, detect_project_site_info,
     download_https_to_file, link_worktree_dependencies, load_project_sites,
     probe_installed_software, project_site_lan_url, read_worktree_include_list,

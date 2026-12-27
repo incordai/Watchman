@@ -570,12 +570,15 @@ impl WatchmanState {
         0
     }
 
+    /// Resolves the UMA Chat page's own agent independently of whichever Workspace project is open,
+    /// reading live Chat state -> persisted `chat_prefs.uma_chat_agent` -> first installed agent.
+    /// Topic: chat settings isolation
     pub fn uma_effective_agent(&self) -> String {
         if !self.uma.chat_agent.is_empty() {
             return self.uma.chat_agent.clone();
         }
-        if !self.selected_agent.is_empty() {
-            return self.selected_agent.clone();
+        if !self.agent_sec.chat_prefs.uma_chat_agent.trim().is_empty() {
+            return self.agent_sec.chat_prefs.uma_chat_agent.clone();
         }
         self.engine
             .agents
@@ -585,12 +588,17 @@ impl WatchmanState {
             .unwrap_or_else(|| "incode".into())
     }
 
+    /// Resolves the UMA Chat page's own model independently of Workspace project model choices.
+    /// Topic: chat settings isolation
     pub fn uma_effective_model(&self) -> String {
         if !self.uma.chat_model.is_empty() {
             return self.uma.chat_model.clone();
         }
-        if !self.selected_model.is_empty() && self.uma.chat_agent.is_empty() {
-            return self.selected_model.clone();
+        if !self.agent_sec.chat_prefs.uma_chat_model.trim().is_empty()
+            && (self.uma.chat_agent.is_empty()
+                || self.uma.chat_agent == self.agent_sec.chat_prefs.uma_chat_agent)
+        {
+            return self.agent_sec.chat_prefs.uma_chat_model.clone();
         }
         let agent = self.uma_effective_agent();
         self.models_for_agent(&agent)
@@ -619,13 +627,18 @@ impl WatchmanState {
         }
     }
 
-    /// Chat-isolated model selection — updates ONLY UMA Chat, never changes Session active CLI.
+    /// Chat-isolated model selection — updates and persists ONLY UMA Chat's own model,
+    /// never overwriting any Workspace project's model selection.
+    /// Topic: chat settings isolation
     pub fn uma_select_model(&mut self, agent: String, model: String) {
         if self.model_disabled_reason(&agent, Some(&model)).is_some() {
             return;
         }
-        self.uma.chat_agent = agent;
-        self.uma.chat_model = model;
+        self.uma.chat_agent = agent.clone();
+        self.uma.chat_model = model.clone();
+        self.agent_sec.chat_prefs.uma_chat_agent = agent;
+        self.agent_sec.chat_prefs.uma_chat_model = model;
+        let _ = watchman_engine::save_chat_prefs(&self.agent_sec.chat_prefs);
         self.uma.active_popover = None;
     }
 

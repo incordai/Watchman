@@ -4,6 +4,8 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, OnceLock};
 
 use serde::{Deserialize, Serialize};
 
@@ -31,16 +33,37 @@ fn notes_path() -> Option<PathBuf> {
     Some(watchman_data_dir()?.join(FILE))
 }
 
-/// Loads all workspace notes from `watchman.redb` (auto-migrating legacy `notes.json` once
+/// Maps notes to canonical `(topic_id, note_id)` links for `watchman_topic_index`.
+///
+/// Topic: redb graph migration
+fn note_topic_links(rows: &[NoteRecord]) -> Vec<(String, String)> {
+    rows.iter()
+        .map(|n| {
+            let label = if !n.title.trim().is_empty() {
+                n.title.as_str()
+            } else if !n.project.trim().is_empty() {
+                n.project.as_str()
+            } else {
+                "notes"
+            };
+            (crate::topic_id_for(label), n.id.clone())
+        })
+        .collect()
+}
+
+/// Loads all local notes from `watchman.redb` (auto-migrating legacy `notes.json` with topic links
 /// on first read so zero notes are lost).
 ///
 /// Topic: redb graph migration
 pub fn load_notes() -> Vec<NoteRecord> {
     if let Some(dir) = watchman_data_dir() {
         let legacy = dir.join(FILE);
-        if let Some(mut rows) =
-            crate::local_db_load_or_migrate::<Vec<NoteRecord>>(&dir, "notes", Some(&legacy))
-        {
+        if let Some(mut rows) = crate::local_db_load_or_migrate_with_links::<Vec<NoteRecord>>(
+            &dir,
+            "notes",
+            Some(&legacy),
+            |items| note_topic_links(items),
+        ) {
             rows.sort_by(|a, b| {
                 b.pinned
                     .cmp(&a.pinned)
@@ -61,8 +84,31 @@ pub(crate) fn load_notes_in(path: &Path) -> Result<Vec<NoteRecord>, String> {
     Ok(rows)
 }
 
+/// Process-wide lock serializing read-modify-write note mutations against `watchman.redb`.
+/// Topic: redb graph migration
+fn notes_mutex() -> &'static Mutex<()> {
+    static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+    LOCK.get_or_init(|| Mutex::new(()))
+}
+
+/// Generates a collision-free note identifier using timestamp plus an atomic sequence counter.
+/// Topic: redb graph migration
+fn next_note_id(existing: &[NoteRecord], now: i64) -> String {
+    static SEQ: AtomicU64 = AtomicU64::new(1);
+    loop {
+        let seq = SEQ.fetch_add(1, Ordering::Relaxed);
+        let candidate = format!("note-{now}-{seq}");
+        if !existing.iter().any(|n| n.id == candidate) {
+            return candidate;
+        }
+    }
+}
+
+/// Saves or updates a note while preserving existing `project`, `tags`, and `archived`
+/// metadata when updating an existing note by `id`.
+/// Topic: redb graph migration
 pub fn save_note(id: Option<&str>, title: &str, body: &str, pinned: bool) -> Result<NoteRecord, String> {
-    save_note_full(id, title, body, pinned, "", &[], false)
+    upsert_note_inner(id, title, body, pinned, None)
 }
 
 /// Saves a note into `watchman.redb` and indexes its canonical `t-<24hex>` topic ID in
@@ -78,45 +124,64 @@ pub fn save_note_full(
     tags: &[String],
     archived: bool,
 ) -> Result<NoteRecord, String> {
+    upsert_note_inner(id, title, body, pinned, Some((project, tags, archived)))
+}
+
+/// Serialized read-modify-write upsert helper shared by `save_note` and `save_note_full`.
+/// Topic: redb graph migration
+fn upsert_note_inner(
+    id: Option<&str>,
+    title: &str,
+    body: &str,
+    pinned: bool,
+    extended: Option<(&str, &[String], bool)>,
+) -> Result<NoteRecord, String> {
+    let _guard = notes_mutex().lock().unwrap_or_else(|e| e.into_inner());
     let dir = watchman_data_dir().ok_or("Watchman data directory unavailable")?;
     let mut rows = load_notes();
     let now = current_unix_ms();
-    let clean_tags: Vec<String> = tags
-        .iter()
-        .map(|t| t.trim().to_string())
-        .filter(|t| !t.is_empty())
-        .collect();
+    let explicit_id = id.map(str::trim).filter(|s| !s.is_empty());
+
+    let (rec_id, prev_meta) = if let Some(eid) = explicit_id {
+        let prev = rows
+            .iter()
+            .find(|n| n.id == eid)
+            .map(|n| (n.project.clone(), n.tags.clone(), n.archived));
+        (eid.to_string(), prev)
+    } else {
+        (next_note_id(&rows, now), None)
+    };
+
+    let (project, tags, archived) = match extended {
+        Some((p, t, a)) => (
+            p.trim().to_string(),
+            t.iter()
+                .map(|x| x.trim().to_string())
+                .filter(|x| !x.is_empty())
+                .collect(),
+            a,
+        ),
+        None => prev_meta.unwrap_or_default(),
+    };
+
     let rec = NoteRecord {
-        id: id
-            .filter(|s| !s.trim().is_empty())
-            .map(String::from)
-            .unwrap_or_else(|| format!("note-{now}")),
+        id: rec_id,
         title: title.trim().to_string(),
         body: body.to_string(),
         pinned,
-        project: project.trim().to_string(),
-        tags: clean_tags,
+        project,
+        tags,
         archived,
         updated_at_ms: now,
     };
-    if let Some(existing) = rows.iter_mut().find(|n| n.id == rec.id) {
+    if explicit_id.is_some()
+        && let Some(existing) = rows.iter_mut().find(|n| n.id == rec.id)
+    {
         *existing = rec.clone();
     } else {
         rows.push(rec.clone());
     }
-    let links: Vec<(String, String)> = rows
-        .iter()
-        .map(|n| {
-            let label = if !n.title.trim().is_empty() {
-                n.title.as_str()
-            } else if !n.project.trim().is_empty() {
-                n.project.as_str()
-            } else {
-                "notes"
-            };
-            (crate::topic_id_for(label), n.id.clone())
-        })
-        .collect();
+    let links = note_topic_links(&rows);
     crate::local_db_save_and_index(&dir, "notes", &rows, &links)?;
     Ok(rec)
 }
@@ -167,10 +232,11 @@ pub(crate) fn save_note_in(
     Ok(rec)
 }
 
-/// Deletes a note from `watchman.redb` and refreshes the topic index.
+/// Deletes a note from `watchman.redb` and refreshes the topic index using the shared fallback helper.
 ///
 /// Topic: redb graph migration
 pub fn delete_note(id: &str) -> Result<bool, String> {
+    let _guard = notes_mutex().lock().unwrap_or_else(|e| e.into_inner());
     let dir = watchman_data_dir().ok_or("Watchman data directory unavailable")?;
     let mut rows = load_notes();
     let before = rows.len();
@@ -178,26 +244,25 @@ pub fn delete_note(id: &str) -> Result<bool, String> {
     if rows.len() == before {
         return Ok(false);
     }
-    let links: Vec<(String, String)> = rows
-        .iter()
-        .map(|n| (crate::topic_id_for(&n.title), n.id.clone()))
-        .collect();
+    let links = note_topic_links(&rows);
     crate::local_db_save_and_index(&dir, "notes", &rows, &links)?;
     Ok(true)
 }
 
+/// Case-insensitively searches notes across Unicode title, body, project, and tags.
+/// Topic: redb graph migration
 pub fn search_notes<'a>(notes: &'a [NoteRecord], query: &str) -> Vec<&'a NoteRecord> {
-    let q = query.trim().to_ascii_lowercase();
+    let q = query.trim().to_lowercase();
     if q.is_empty() {
         return notes.iter().collect();
     }
     notes
         .iter()
         .filter(|n| {
-            n.title.to_ascii_lowercase().contains(&q)
-                || n.body.to_ascii_lowercase().contains(&q)
-                || n.project.to_ascii_lowercase().contains(&q)
-                || n.tags.iter().any(|t| t.to_ascii_lowercase().contains(&q))
+            n.title.to_lowercase().contains(&q)
+                || n.body.to_lowercase().contains(&q)
+                || n.project.to_lowercase().contains(&q)
+                || n.tags.iter().any(|t| t.to_lowercase().contains(&q))
         })
         .collect()
 }

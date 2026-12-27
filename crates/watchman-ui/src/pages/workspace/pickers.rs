@@ -833,7 +833,8 @@ fn inline_effort_bar(
             .clip_rounded(5.0)
             .fill(if active { t.selection } else { Color::TRANSPARENT })
             .hover(t.selection_subtle)
-            .on_press(move |s: &mut WatchmanState| s.reasoning_effort = eff)
+            // Store reasoning effort per session so changing it in one project never alters others.
+            .on_press(move |s: &mut WatchmanState| s.set_session_reasoning_effort(eff))
             .child(
                 text(eff.short_label())
                     .font(typo::small())

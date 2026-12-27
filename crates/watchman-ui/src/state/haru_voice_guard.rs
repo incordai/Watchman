@@ -68,6 +68,8 @@ const EXPLICIT_REQUEST_PREFIXES: &[&str] = &[
     "option d",
 ];
 
+/// Keywords indicating the owner asked Uma to run a personal assistant tool rather than chatter.
+/// Topic: haru voice guard
 const PERSONAL_TOOL_CUES: &[&str] = &[
     "weather",
     "forecast",
@@ -75,35 +77,48 @@ const PERSONAL_TOOL_CUES: &[&str] = &[
     "calendar",
     "schedule",
     "meeting",
+    "meetings",
     "email",
+    "emails",
     "inbox",
     "mail",
     "whatsapp",
     "github",
     "pull request",
+    "pull requests",
     "issue",
+    "issues",
     "commit",
+    "commits",
     "tweet",
+    "tweets",
     "linkedin",
     "instagram",
     "facebook",
     "stock",
+    "stocks",
     "market",
+    "markets",
     "crypto",
     "bitcoin",
     "news",
     "headline",
-    "headline",
+    "headlines",
     "joke",
+    "jokes",
     "research",
     "document",
+    "documents",
     "report",
+    "reports",
     "summary",
     "briefing",
 ];
 
+/// Conversational phrases treated as ambient room chatter and ignored in hands-free mode.
+/// Topic: haru voice guard
 const AMBIENT_CHATTER_FRAGMENTS: &[&str] = &[
-    "more like ",
+    "more like",
     "coffee with",
     "lunch with",
     "dinner with",
@@ -138,15 +153,35 @@ const AMBIENT_CHATTER_FRAGMENTS: &[&str] = &[
     "bless you",
 ];
 
-fn normalize_lower(text: &str) -> String {
-    text.trim()
-        .to_ascii_lowercase()
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ")
+/// Normalizes spoken STT text to lowercase space-separated words, unifying curly apostrophes
+/// and stripping surrounding punctuation so prefixes and cues match on whole-word boundaries.
+/// Topic: haru voice guard
+fn normalize_voice_words(text: &str) -> Vec<String> {
+    let unified = text.replace(['\u{2019}', '\u{2018}', '\u{02BC}'], "'");
+    unified
+        .split(|c: char| !(c.is_alphanumeric() || c == '\''))
+        .filter_map(|w| {
+            let trimmed = w.trim_matches('\'').to_lowercase();
+            (!trimmed.is_empty()).then_some(trimmed)
+        })
+        .collect()
 }
 
-/// True when the spoken utterance is clearly an explicit question, request, or command for AI.
+/// Returns true when `tokens` contains all words of `phrase` consecutively on whole-word boundaries.
+/// Topic: haru voice guard
+fn contains_whole_phrase(tokens: &[String], phrase: &str) -> bool {
+    let needle: Vec<&str> = phrase.split_whitespace().collect();
+    if needle.is_empty() || needle.len() > tokens.len() {
+        return false;
+    }
+    tokens
+        .windows(needle.len())
+        .any(|win| win.iter().zip(needle.iter()).all(|(a, b)| a == b))
+}
+
+/// True when the spoken utterance is clearly an explicit question, request, or command for AI,
+/// tolerating STT punctuation/curly apostrophes while matching prefixes on word boundaries.
+/// Topic: haru voice guard
 pub fn has_explicit_ai_request_cue(draft: &str) -> bool {
     let trimmed = draft.trim();
     if trimmed.is_empty() {
@@ -155,36 +190,54 @@ pub fn has_explicit_ai_request_cue(draft: &str) -> bool {
     if trimmed.ends_with('?') {
         return true;
     }
-    let low = normalize_lower(trimmed);
-    let stripped = low
-        .strip_prefix("also ")
-        .or_else(|| low.strip_prefix("then "))
-        .or_else(|| low.strip_prefix("now "))
-        .or_else(|| low.strip_prefix("next "))
-        .or_else(|| low.strip_prefix("so "))
-        .or_else(|| low.strip_prefix("and "))
-        .unwrap_or(&low);
-    EXPLICIT_REQUEST_PREFIXES
-        .iter()
-        .any(|p| stripped.starts_with(p) || stripped == p.trim())
+    let words = normalize_voice_words(trimmed);
+    if words.is_empty() {
+        return false;
+    }
+    let start_idx = if matches!(
+        words[0].as_str(),
+        "also" | "then" | "now" | "next" | "so" | "and"
+    ) && words.len() > 1
+    {
+        1
+    } else {
+        0
+    };
+    let tail = &words[start_idx..];
+    EXPLICIT_REQUEST_PREFIXES.iter().any(|p| {
+        let p_words: Vec<&str> = p.split_whitespace().collect();
+        !p_words.is_empty()
+            && tail.len() >= p_words.len()
+            && tail
+                .iter()
+                .zip(p_words.iter())
+                .all(|(a, b)| a == b)
+    })
 }
 
-/// True when the spoken utterance invokes a live Watchman personal tool (weather, mail, calendar,
-/// stocks, news, social, GitHub, research, jokes, docs).
+/// True when the spoken utterance invokes a live Watchman personal tool on whole-word boundaries.
+/// Topic: haru voice guard
 pub fn has_personal_tool_cue(draft: &str) -> bool {
-    let low = normalize_lower(draft);
-    PERSONAL_TOOL_CUES.iter().any(|c| low.contains(c))
+    let tokens = normalize_voice_words(draft);
+    PERSONAL_TOOL_CUES
+        .iter()
+        .any(|c| contains_whole_phrase(&tokens, c))
 }
 
-/// True when the utterance resembles overheard room chatter or a casual off-mic fragment.
+/// True when the utterance resembles overheard room chatter or a casual off-mic fragment
+/// on whole-word boundaries.
+/// Topic: haru voice guard
 pub fn has_ambient_chatter_fragment(draft: &str) -> bool {
-    let low = normalize_lower(draft);
-    AMBIENT_CHATTER_FRAGMENTS.iter().any(|p| low.contains(p))
+    let tokens = normalize_voice_words(draft);
+    AMBIENT_CHATTER_FRAGMENTS
+        .iter()
+        .any(|p| contains_whole_phrase(&tokens, p))
 }
 
 /// Evaluates whether an utterance should be HELD in the composer when Stage 3 Haru LLM is
 /// unavailable, skipped, or timed out (instead of blindly blasting garbage voice to an agent!).
-/// Returns `Some(hold_label)` when the draft should stay held, or `None` when safe to dispatch.
+/// Checks ambient chatter before loose overlap/tool fallbacks so overheard remarks stay held.
+/// Topic: haru voice guard
 pub fn fallback_hold_label_when_stage3_unavailable(
     draft: &str,
     is_workspace_session: bool,
@@ -200,17 +253,23 @@ pub fn fallback_hold_label_when_stage3_unavailable(
         return Some("Held — sounds like a side conversation");
     }
     let has_explicit = has_explicit_ai_request_cue(draft);
-    let has_tool = has_personal_tool_cue(draft);
-    if has_work || has_tool || overlap >= 1 {
-        return None;
-    }
-    if has_ambient_chatter_fragment(draft) {
+    let has_ambient = has_ambient_chatter_fragment(draft);
+    if has_ambient && !has_work && !has_explicit {
         return Some("Held — sounds like a side conversation");
     }
-    // On coding/orchestrator sessions, never auto-send unrelated non-request fragments when
-    // Stage 3 could not verify them: keep them safely in the composer so the agent is not disturbed.
-    if is_workspace_session && !has_explicit {
+    if has_work {
+        return None;
+    }
+    // On coding/orchestrator sessions, require an explicit request or non-ambient topic overlap
+    // when Stage 3 could not verify the draft (tool nouns in casual remarks must not bypass hold).
+    if is_workspace_session {
+        if has_explicit || (overlap >= 1 && !has_ambient) {
+            return None;
+        }
         return Some("Held — ambient or unclear voice (say 'send' or 'clear')");
+    }
+    if has_ambient {
+        return Some("Held — sounds like a side conversation");
     }
     None
 }
@@ -431,5 +490,33 @@ mod tests {
         assert_eq!(strip_send_phrase("Fix the build. Go."), ("Fix the build.".into(), true));
         assert_eq!(strip_send_phrase("fix the build send"), ("fix the build".into(), true));
         assert_eq!(strip_send_phrase("Sand."), ("".into(), true));
+    }
+
+    /// Verifies whole-word cue matching, STT punctuation/curly apostrophes, and ambient hold precedence.
+    /// Topic: tests
+    #[test]
+    fn voice_guard_enforces_word_boundaries_punctuation_and_ambient_precedence() {
+        assert!(!has_personal_tool_cue("Grab a tissue at the supermarket"));
+        assert!(!has_personal_tool_cue("The committee watched a documentary"));
+        assert!(has_personal_tool_cue("Check my emails and pull requests"));
+        assert!(!has_ambient_chatter_fragment("Update the said struct and task her"));
+        assert!(has_ambient_chatter_fragment("He said the migration failed"));
+
+        assert!(has_explicit_ai_request_cue("Also, fix the build."));
+        assert!(has_explicit_ai_request_cue("What\u{2019}s broken."));
+        assert!(has_explicit_ai_request_cue("Summarize."));
+        assert!(!has_explicit_ai_request_cue("Newspaper on the desk"));
+
+        assert!(
+            fallback_hold_label_when_stage3_unavailable(
+                "He said the migration failed",
+                true,
+                false,
+                false,
+                false,
+                1,
+            )
+            .is_some()
+        );
     }
 }

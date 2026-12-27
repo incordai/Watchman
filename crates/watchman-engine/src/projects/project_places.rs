@@ -468,6 +468,240 @@ pub fn create_project_folder(place: &str, name: &str) -> Result<String, String> 
     Ok(target.to_string_lossy().into_owned())
 }
 
+/// Parsed remote Git/GitHub URL ready for cloning into a project folder.
+/// Topic: add project dialog
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ParsedGitCloneUrl {
+    /// Canonical clone URL passed to `git clone -- <clone_url> <target>`.
+    pub clone_url: String,
+    /// Clean folder name derived from the repository name.
+    pub suggested_folder_name: String,
+}
+
+/// Parses GitHub `owner/repo` shorthand (with optional `.git`) into a canonical HTTPS clone URL.
+/// Topic: add project dialog
+fn parse_github_shorthand(input: &str) -> Result<ParsedGitCloneUrl, String> {
+    let trimmed = input.trim_matches('/');
+    let parts: Vec<&str> = trimmed.split('/').collect();
+    let valid_segments = parts.len() == 2
+        && parts.iter().all(|seg| {
+            !seg.is_empty()
+                && !matches!(*seg, "." | "..")
+                && seg
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+        });
+    if !valid_segments {
+        return Err(
+            "Enter a GitHub link like https://github.com/owner/repo, git@github.com:owner/repo.git, or owner/repo."
+                .into(),
+        );
+    }
+    let owner = parts[0];
+    let repo_raw = parts[1].strip_suffix(".git").unwrap_or(parts[1]);
+    let folder = valid_project_name(repo_raw)?;
+    Ok(ParsedGitCloneUrl {
+        clone_url: format!("https://github.com/{owner}/{repo_raw}.git"),
+        suggested_folder_name: folder,
+    })
+}
+
+/// Parses an SCP-style SSH Git URL (`git@host:owner/repo.git`) and derives its folder name.
+/// Topic: add project dialog
+fn parse_scp_ssh_clone_url(input: &str) -> Result<ParsedGitCloneUrl, String> {
+    let Some((user_host, path_part)) = input.split_once(':') else {
+        return Err("Invalid SSH Git URL (expected git@host:owner/repo.git).".into());
+    };
+    if user_host.is_empty() || path_part.trim_matches('/').is_empty() {
+        return Err("Invalid SSH Git URL (expected git@host:owner/repo.git).".into());
+    }
+    let repo_seg = path_part
+        .trim_end_matches('/')
+        .rsplit('/')
+        .next()
+        .unwrap_or("");
+    let repo_name = repo_seg.strip_suffix(".git").unwrap_or(repo_seg);
+    let folder = valid_project_name(repo_name)?;
+    Ok(ParsedGitCloneUrl {
+        clone_url: input.to_string(),
+        suggested_folder_name: folder,
+    })
+}
+
+/// Parses a standard `https://`, `http://`, or `ssh://` Git URL and normalizes GitHub web links.
+/// Topic: add project dialog
+fn parse_standard_clone_url(input: &str) -> Result<ParsedGitCloneUrl, String> {
+    let (scheme, after_scheme) = input
+        .split_once("://")
+        .ok_or_else(|| "Enter a valid https://, ssh://, or git@ repository URL.".to_string())?;
+    let scheme_lc = scheme.to_ascii_lowercase();
+    if !matches!(scheme_lc.as_str(), "https" | "http" | "ssh") {
+        return Err(format!(
+            "Unsupported URL scheme '{scheme}'. Use https://, ssh://, or git@."
+        ));
+    }
+    let clean_after = after_scheme
+        .split(['?', '#'])
+        .next()
+        .unwrap_or(after_scheme)
+        .trim_end_matches('/');
+    let Some((host, path_part)) = clean_after.split_once('/') else {
+        return Err("Repository URL is missing the owner and repository name.".into());
+    };
+    if host.is_empty() || path_part.is_empty() {
+        return Err("Repository URL is missing the owner and repository name.".into());
+    }
+
+    let host_lc = host.to_ascii_lowercase();
+    let segments: Vec<&str> = path_part.split('/').filter(|s| !s.is_empty()).collect();
+    if segments.is_empty() {
+        return Err("Repository URL is missing the repository name.".into());
+    }
+
+    // Normalize GitHub web URLs (including `/tree/...`, `/blob/...`, `/issues`, `/pull/...`).
+    if (host_lc == "github.com" || host_lc == "www.github.com") && segments.len() >= 2 {
+        let owner = segments[0];
+        let repo_raw = segments[1].strip_suffix(".git").unwrap_or(segments[1]);
+        let folder = valid_project_name(repo_raw)?;
+        return Ok(ParsedGitCloneUrl {
+            clone_url: format!("https://github.com/{owner}/{repo_raw}.git"),
+            suggested_folder_name: folder,
+        });
+    }
+
+    let last = segments.last().copied().unwrap_or("");
+    let repo_name = last.strip_suffix(".git").unwrap_or(last);
+    let folder = valid_project_name(repo_name)?;
+    Ok(ParsedGitCloneUrl {
+        clone_url: format!("{scheme_lc}://{host}/{path_part}"),
+        suggested_folder_name: folder,
+    })
+}
+
+/// Validates and normalizes a GitHub or Git repository URL (or `owner/repo` shorthand)
+/// into a safe clone URL and suggested folder name, rejecting option injection and local paths.
+/// Topic: add project dialog
+pub fn parse_github_clone_url(raw: &str) -> Result<ParsedGitCloneUrl, String> {
+    let input = raw.trim();
+    if input.is_empty() {
+        return Err("Paste a GitHub or Git repository link.".into());
+    }
+    if input.starts_with('-') {
+        return Err("Repository URL cannot start with '-'.".into());
+    }
+    if input.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return Err("Repository URL cannot contain spaces or line breaks.".into());
+    }
+    let lower = input.to_ascii_lowercase();
+    if lower.starts_with("file:") || lower.starts_with("ext::") {
+        return Err("Only remote GitHub / HTTPS / SSH Git URLs are allowed.".into());
+    }
+    if !input.contains("://") && !input.contains('@') && !input.contains(':') && !input.contains('\\')
+    {
+        return parse_github_shorthand(input);
+    }
+    if !input.contains("://") && input.contains('@') {
+        return parse_scp_ssh_clone_url(input);
+    }
+    parse_standard_clone_url(input)
+}
+
+/// Runs `git clone -- <clone_url> <target>` non-interactively, optionally authenticating HTTPS GitHub clones via `gh`.
+/// Topic: add project dialog
+fn run_git_clone(clone_url: &str, target: &Path, use_gh_credential: bool) -> Result<(), String> {
+    let mut command = Command::new("git");
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(0x0800_0000);
+    }
+    if use_gh_credential {
+        command
+            .arg("-c")
+            .arg("credential.helper=")
+            .arg("-c")
+            .arg("credential.helper=!gh auth git-credential");
+    }
+    let output = command
+        .arg("clone")
+        .arg("--")
+        .arg(clone_url)
+        .arg(target)
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .output()
+        .map_err(|error| format!("Could not run git to clone the repository: {error}"))?;
+    if output.status.success() {
+        Ok(())
+    } else {
+        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
+        let detail = if !stderr.is_empty() { stderr } else { stdout };
+        Err(if detail.is_empty() {
+            "git clone failed.".into()
+        } else {
+            format!("git clone failed: {detail}")
+        })
+    }
+}
+
+/// Clones a remote GitHub / Git repository into `<place>/<folder_name>` safely,
+/// enforcing the same folder rules as [`create_project_folder`], and returns the cloned path.
+/// Topic: add project dialog
+pub fn clone_project_from_git(
+    raw_url: &str,
+    place: &str,
+    folder_name_override: Option<&str>,
+) -> Result<String, String> {
+    let parsed = parse_github_clone_url(raw_url)?;
+    let chosen_name = folder_name_override
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(&parsed.suggested_folder_name);
+    let name = valid_project_name(chosen_name)?;
+    if let Some(refused) = refused_project_place(place) {
+        return Err(format!(
+            "Projects can't go in {refused}. Pick another folder for them."
+        ));
+    }
+    let expanded = resolve(Path::new(place));
+    if in_watchman_install_dir(&expanded) {
+        return Err("Projects can't go in Watchman's own install folder.".into());
+    }
+    std::fs::create_dir_all(&expanded)
+        .map_err(|error| format!("Could not make the folder {}: {error}", expanded.display()))?;
+    let target = resolve(&expanded).join(&name);
+    if target.exists() {
+        let empty = target.is_dir()
+            && std::fs::read_dir(&target)
+                .map(|mut entries| entries.next().is_none())
+                .unwrap_or(false);
+        if !empty {
+            return Err(format!(
+                "A folder named {name} already holds files in {}. Pick another folder name.",
+                expanded.display()
+            ));
+        }
+    }
+
+    if let Err(first_err) = run_git_clone(&parsed.clone_url, &target, false) {
+        let is_https_github = parsed.clone_url.starts_with("https://github.com/");
+        let cloned_via_gh =
+            is_https_github && run_git_clone(&parsed.clone_url, &target, true).is_ok();
+        if !cloned_via_gh {
+            if target.is_dir()
+                && std::fs::read_dir(&target)
+                    .map(|mut e| e.next().is_none())
+                    .unwrap_or(false)
+            {
+                let _ = std::fs::remove_dir(&target);
+            }
+            return Err(first_err);
+        }
+    }
+
+    Ok(target.to_string_lossy().into_owned())
+}
+
 /// Verifies that `folder` is an existing subfolder inside `start` and not a refused place.
 pub fn resolve_project_subfolder(start: &str, folder: &str) -> Result<String, String> {
     let start_p = resolve(Path::new(start));
@@ -626,5 +860,32 @@ mod tests {
         let created = create_project_folder(&base.to_string_lossy(), "pool-game").expect("created");
         assert!(Path::new(&created).join(".git").exists());
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// Verifies GitHub HTTPS, web subpath, SSH, and shorthand URL parsing plus safety rejections.
+    /// Topic: tests
+    #[test]
+    fn parses_github_urls_and_rejects_option_injection() {
+        let https = parse_github_clone_url("https://github.com/incordai/Watchman").expect("https");
+        assert_eq!(https.clone_url, "https://github.com/incordai/Watchman.git");
+        assert_eq!(https.suggested_folder_name, "Watchman");
+
+        let tree = parse_github_clone_url("https://github.com/incordai/Watchman/tree/main")
+            .expect("tree url");
+        assert_eq!(tree.clone_url, "https://github.com/incordai/Watchman.git");
+        assert_eq!(tree.suggested_folder_name, "Watchman");
+
+        let ssh = parse_github_clone_url("git@github.com:incordai/Watchman.git").expect("ssh");
+        assert_eq!(ssh.clone_url, "git@github.com:incordai/Watchman.git");
+        assert_eq!(ssh.suggested_folder_name, "Watchman");
+
+        let short = parse_github_clone_url("incordai/Watchman").expect("shorthand");
+        assert_eq!(short.clone_url, "https://github.com/incordai/Watchman.git");
+        assert_eq!(short.suggested_folder_name, "Watchman");
+
+        assert!(parse_github_clone_url("").is_err());
+        assert!(parse_github_clone_url("--upload-pack=evil").is_err());
+        assert!(parse_github_clone_url("file:///C:/secret").is_err());
+        assert!(parse_github_clone_url("https://github.com/incordai/Watchman bad").is_err());
     }
 }

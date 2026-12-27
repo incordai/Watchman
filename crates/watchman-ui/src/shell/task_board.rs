@@ -350,14 +350,25 @@ pub fn overlay(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit, overlays: &mut V
             )
             .child(glass_divider(t));
     }
+    // Use `col().w_full().min_w(0.0)` with `.w_full().min_w(0.0).shrink().wrap()` instead of
+    // horizontal `el()` so notice banners wrap cleanly inside the task board drawer.
     if let Some(ref note) = tb.notice {
         drawer_col = drawer_col
             .child(
-                el().w_full()
+                col().w_full()
+                    .min_w(0.0)
                     .px(14.0)
                     .py(7.0)
                     .fill(t.sage.alpha(0.10))
-                    .child(text(note.clone()).font(typo::small()).color(t.sage).wrap()),
+                    .child(
+                        text(note.clone())
+                            .font(typo::small())
+                            .color(t.sage)
+                            .w_full()
+                            .min_w(0.0)
+                            .shrink()
+                            .wrap(),
+                    ),
             )
             .child(glass_divider(t));
     }
@@ -1044,6 +1055,8 @@ fn scratchpad_tab(
     out
 }
 
+/// Renders the Task Board Handoffs tab with wrapped next-action cards and evidence groups.
+/// Topic: task board ui
 fn handoffs_tab(t: &WatchmanTheme, handoffs: &[TaskHandoff]) -> El {
     if handoffs.is_empty() {
         return el().w_full().py(24.0).center().child(
@@ -1080,12 +1093,16 @@ fn handoffs_tab(t: &WatchmanTheme, handoffs: &[TaskHandoff]) -> El {
                         text(ts.clone()).font(typo::mono()).color(t.content_faint)
                     })),
             );
+        // Wrap handoff next-action text inside a vertical container so long lines never clip.
         if !ho.requested_next_action.is_empty() {
             card = card.child(neu_inset(
-                el().w_full().px(10.0).py(7.0).child(
+                col().w_full().min_w(0.0).px(10.0).py(7.0).child(
                     text(format!("Next: {}", ho.requested_next_action))
                         .font(typo::small())
                         .color(t.content)
+                        .w_full()
+                        .min_w(0.0)
+                        .shrink()
                         .wrap(),
                 ),
                 t,
@@ -1102,6 +1119,8 @@ fn handoffs_tab(t: &WatchmanTheme, handoffs: &[TaskHandoff]) -> El {
     out
 }
 
+/// Renders the Task Board Reviews & Gates tab with wrapped test commands and review cards.
+/// Topic: task board ui
 fn reviews_and_gates_tab(
     t: &WatchmanTheme,
     real_tests: &[RealTestSpec],
@@ -1158,11 +1177,15 @@ fn reviews_and_gates_tab(
                             badge(t, spec.target_component.clone(), t.content_muted)
                         })),
                 )
+                // Wrap verification commands inside a vertical box so long shell lines never clip.
                 .child(neu_inset(
-                    el().w_full().px(8.0).py(5.0).child(
+                    col().w_full().min_w(0.0).px(8.0).py(5.0).child(
                         text(spec.command.clone())
                             .font(typo::mono())
                             .color(t.content_secondary)
+                            .w_full()
+                            .min_w(0.0)
+                            .shrink()
                             .wrap(),
                     ),
                     t,

@@ -451,6 +451,8 @@ fn receipt_card(s: &WatchmanState, t: &WatchmanTheme, card: &ActivityCardRecord)
     )
 }
 
+/// Renders a draft approval card inside UMA Chat with inline edit, rewrite, and wrapped preview.
+/// Topic: chat cards ui
 fn draft_approval_card(
     s: &WatchmanState,
     t: &WatchmanTheme,
@@ -544,11 +546,15 @@ fn draft_approval_card(
                     8.0,
                 )
             } else {
+                // Use a vertical container with `min_w(0.0)` so draft bodies wrap instead of clipping.
                 neu_inset(
-                    el().w_full().px(10.0).py(8.0).child(
+                    col().w_full().min_w(0.0).px(10.0).py(8.0).child(
                         text(card.body.clone())
                             .font(typo::small())
                             .color(t.content_secondary)
+                            .w_full()
+                            .min_w(0.0)
+                            .shrink()
                             .wrap(),
                     ),
                     t,

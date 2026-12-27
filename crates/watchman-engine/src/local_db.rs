@@ -39,7 +39,31 @@ pub fn watchman_local_db_dir() -> Option<PathBuf> {
     crate::providers::watchman_data_dir()
 }
 
-/// Opens (or returns the cached handle for) `<dir>/watchman.redb`, initializing tables on first open.
+/// Global handle cache for open `watchman.redb` databases, keyed by canonical db path.
+///
+/// Topic: redb graph migration
+fn local_db_cache() -> &'static Mutex<HashMap<PathBuf, Arc<Database>>> {
+    static CACHE: OnceLock<Mutex<HashMap<PathBuf, Arc<Database>>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// Evicts `<dir>/watchman.redb` from the handle cache so OS file locks can be released cleanly.
+///
+/// Topic: redb graph migration
+pub fn close_local_db(dir: &Path) {
+    if dir.as_os_str().is_empty() {
+        return;
+    }
+    let key = std::fs::canonicalize(dir)
+        .unwrap_or_else(|_| dir.to_path_buf())
+        .join(DB_FILENAME);
+    if let Ok(mut guard) = local_db_cache().lock() {
+        guard.remove(&key);
+    }
+}
+
+/// Opens (or returns the cached handle for) `<dir>/watchman.redb`, initializing tables on first open
+/// without holding the global cache lock during disk I/O.
 ///
 /// Topic: redb graph migration
 fn open_local_db(dir: &Path) -> Result<Arc<Database>, String> {
@@ -52,11 +76,16 @@ fn open_local_db(dir: &Path) -> Result<Arc<Database>, String> {
         .unwrap_or_else(|_| dir.to_path_buf())
         .join(DB_FILENAME);
 
-    static CACHE: OnceLock<Mutex<HashMap<PathBuf, Arc<Database>>>> = OnceLock::new();
-    let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
-    let mut guard = cache.lock().map_err(|_| "local_db cache poisoned".to_string())?;
-    if let Some(existing) = guard.get(&key) {
-        return Ok(Arc::clone(existing));
+    {
+        let mut guard = local_db_cache()
+            .lock()
+            .map_err(|_| "local_db cache poisoned".to_string())?;
+        if let Some(existing) = guard.get(&key) {
+            if db_path.exists() {
+                return Ok(Arc::clone(existing));
+            }
+            guard.remove(&key);
+        }
     }
 
     let db = Database::create(&db_path).map_err(|e| format!("open watchman.redb: {e}"))?;
@@ -68,8 +97,54 @@ fn open_local_db(dir: &Path) -> Result<Arc<Database>, String> {
     w.commit().map_err(|e| e.to_string())?;
 
     let arc = Arc::new(db);
-    guard.insert(key, Arc::clone(&arc));
-    Ok(arc)
+    let mut guard = local_db_cache()
+        .lock()
+        .map_err(|_| "local_db cache poisoned".to_string())?;
+    let entry = guard.entry(key).or_insert_with(|| Arc::clone(&arc));
+    Ok(Arc::clone(entry))
+}
+
+/// Retires a migrated legacy JSON file to a non-colliding `.json.migrated.bak` path.
+///
+/// Topic: redb graph migration
+fn retire_legacy_json(legacy: &Path) {
+    let mut backup = legacy.with_extension("json.migrated.bak");
+    if backup.exists() {
+        backup = legacy.with_extension(format!("json.migrated.{}.bak", crate::current_unix_ms()));
+    }
+    let _ = std::fs::rename(legacy, &backup);
+}
+
+/// Loads a typed collection from `watchman.redb` (`blob_key`), migrating `legacy_json_path`
+/// only when `redb` opens cleanly and explicitly reports `None` for `blob_key`, indexing its
+/// topic links, and retiring the legacy file only after the `redb` commit succeeds.
+///
+/// Topic: redb graph migration
+pub fn local_db_load_or_migrate_with_links<T: DeserializeOwned + Serialize>(
+    dir: &Path,
+    blob_key: &str,
+    legacy_json_path: Option<&Path>,
+    topic_links_for: impl FnOnce(&T) -> Vec<(String, String)>,
+) -> Option<T> {
+    let db = open_local_db(dir).ok()?;
+    let r = db.begin_read().ok()?;
+    let tbl = r.open_table(T_KV_BLOBS).ok()?;
+    match tbl.get(blob_key) {
+        Ok(Some(val)) => return serde_json::from_slice::<T>(val.value()).ok(),
+        Ok(None) => {}
+        Err(_) => return None,
+    }
+    drop(tbl);
+    drop(r);
+
+    let legacy = legacy_json_path?;
+    let raw = std::fs::read_to_string(legacy).ok()?;
+    let parsed = serde_json::from_str::<T>(&raw).ok()?;
+    let links = topic_links_for(&parsed);
+    if local_db_save_and_index(dir, blob_key, &parsed, &links).is_ok() {
+        retire_legacy_json(legacy);
+    }
+    Some(parsed)
 }
 
 /// Loads a typed collection from `watchman.redb` (`blob_key`), transparently migrating
@@ -82,28 +157,11 @@ pub fn local_db_load_or_migrate<T: DeserializeOwned + Serialize>(
     blob_key: &str,
     legacy_json_path: Option<&Path>,
 ) -> Option<T> {
-    if let Ok(db) = open_local_db(dir)
-        && let Ok(r) = db.begin_read()
-        && let Ok(tbl) = r.open_table(T_KV_BLOBS)
-        && let Ok(Some(val)) = tbl.get(blob_key)
-        && let Ok(parsed) = serde_json::from_slice::<T>(val.value())
-    {
-        return Some(parsed);
-    }
-
-    let legacy = legacy_json_path?;
-    let raw = std::fs::read_to_string(legacy).ok()?;
-    let parsed = serde_json::from_str::<T>(&raw).ok()?;
-    let _ = local_db_save_and_index(dir, blob_key, &parsed, &[]);
-    let backup = legacy.with_extension("json.migrated.bak");
-    if !backup.exists() {
-        let _ = std::fs::rename(legacy, &backup);
-    }
-    Some(parsed)
+    local_db_load_or_migrate_with_links(dir, blob_key, legacy_json_path, |_| Vec::new())
 }
 
-/// Persists a typed collection into `watchman.redb` and writes canonical
-/// `(topic_id, blob_key, row_id)` edges into `watchman_topic_index`.
+/// Persists a typed collection into `watchman.redb` and replaces all canonical
+/// `(topic_id, blob_key, row_id)` edges for `blob_key` in `watchman_topic_index`.
 ///
 /// Topic: redb graph migration
 pub fn local_db_save_and_index<T: Serialize>(
@@ -121,8 +179,22 @@ pub fn local_db_save_and_index<T: Serialize>(
             .insert(blob_key, bytes.as_slice())
             .map_err(|e| e.to_string())?;
     }
-    if !topic_links.is_empty() {
+    {
         let mut idx = w.open_table(T_TOPIC_INDEX).map_err(|e| e.to_string())?;
+        let stale: Vec<(String, String)> = idx
+            .iter()
+            .map_err(|e| e.to_string())?
+            .flatten()
+            .filter_map(|(k, _)| {
+                let (tid, table, row_id) = k.value();
+                (table == blob_key).then(|| (tid.to_string(), row_id.to_string()))
+            })
+            .collect();
+        for (tid, row_id) in stale {
+            let _ = idx
+                .remove((tid.as_str(), blob_key, row_id.as_str()))
+                .map_err(|e| e.to_string())?;
+        }
         for (tid, row_id) in topic_links {
             if !tid.is_empty() && !row_id.is_empty() {
                 idx.insert((tid.as_str(), blob_key, row_id.as_str()), ())
@@ -134,7 +206,7 @@ pub fn local_db_save_and_index<T: Serialize>(
 }
 
 /// Persisted Uma asked-DNA-field & recent-user-questions history stored in `watchman.redb`
-/// (auto-migrating any legacy `~/.incord/watchman/asked-dna-questions.json` once on read).
+/// (auto-migrating any legacy `asked-dna-questions.json` inside the active data directory once on read).
 ///
 /// Topic: redb graph migration
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -145,33 +217,23 @@ pub struct AskedDnaHistoryStore {
     pub recent_user_questions: Vec<String>,
 }
 
-/// Returns the legacy `asked-dna-questions.json` path used for one-time migration into `watchman.redb`.
-///
-/// Topic: redb graph migration
-fn legacy_asked_dna_history_path() -> PathBuf {
-    let home = std::env::var_os("USERPROFILE")
-        .or_else(|| std::env::var_os("HOME"))
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("."));
-    home.join(".incord")
-        .join("watchman")
-        .join("asked-dna-questions.json")
-}
-
 /// Loads Uma's asked-DNA question history from test-isolated `watchman.redb` (auto-importing
-/// any legacy `asked-dna-questions.json` once on first read).
+/// any legacy `asked-dna-questions.json` from the same data dir once on first read).
 ///
 /// Topic: redb graph migration
 pub fn load_asked_dna_history() -> AskedDnaHistoryStore {
-    let legacy = legacy_asked_dna_history_path();
-    let db_dir = watchman_local_db_dir().or_else(|| legacy.parent().map(PathBuf::from));
-    if let Some(dir) = db_dir
-        && let Some(store) =
-            local_db_load_or_migrate::<AskedDnaHistoryStore>(&dir, "asked_dna_history", Some(&legacy))
-    {
-        return store;
-    }
-    AskedDnaHistoryStore::default()
+    let Some(dir) = watchman_local_db_dir() else {
+        return AskedDnaHistoryStore::default();
+    };
+    let legacy = dir.join("asked-dna-questions.json");
+    let tid = crate::topic_id_for("owner dna profile questions");
+    local_db_load_or_migrate_with_links::<AskedDnaHistoryStore>(
+        &dir,
+        "asked_dna_history",
+        Some(&legacy),
+        move |_| vec![(tid, "asked_dna_history".into())],
+    )
+    .unwrap_or_default()
 }
 
 /// Saves Uma's asked-DNA question history into test-isolated `watchman.redb` indexed by
@@ -179,24 +241,26 @@ pub fn load_asked_dna_history() -> AskedDnaHistoryStore {
 ///
 /// Topic: redb graph migration
 pub fn save_asked_dna_history(store: &AskedDnaHistoryStore) {
-    let legacy = legacy_asked_dna_history_path();
-    let db_dir = watchman_local_db_dir().or_else(|| legacy.parent().map(PathBuf::from));
-    if let Some(dir) = db_dir {
-        let tid = crate::topic_id_for("owner dna profile questions");
-        let _ = local_db_save_and_index(
-            &dir,
-            "asked_dna_history",
-            store,
-            &[(tid, "asked_dna_history".into())],
-        );
-    }
+    let Some(dir) = watchman_local_db_dir() else {
+        return;
+    };
+    let tid = crate::topic_id_for("owner dna profile questions");
+    let _ = local_db_save_and_index(
+        &dir,
+        "asked_dna_history",
+        store,
+        &[(tid, "asked_dna_history".into())],
+    );
 }
 
 /// Queries `watchman_topic_index` for all `(table_name, row_id)` records linked to
-/// a canonical `t-<24hex>` `topic_id`.
+/// a canonical `t-<24hex>` `topic_id` via an O(log N + K) B-tree prefix range scan.
 ///
 /// Topic: redb graph migration
 pub fn query_local_records_by_topic(dir: &Path, topic_id: &str) -> Vec<(String, String)> {
+    if topic_id.is_empty() || !dir.join(DB_FILENAME).exists() {
+        return Vec::new();
+    }
     let Ok(db) = open_local_db(dir) else {
         return Vec::new();
     };
@@ -207,12 +271,13 @@ pub fn query_local_records_by_topic(dir: &Path, topic_id: &str) -> Vec<(String, 
         return Vec::new();
     };
     let mut out = Vec::new();
-    if let Ok(iter) = idx.iter() {
+    if let Ok(iter) = idx.range((topic_id, "", "")..) {
         for entry in iter.flatten() {
             let (tid, table, row_id) = entry.0.value();
-            if tid == topic_id {
-                out.push((table.to_string(), row_id.to_string()));
+            if tid != topic_id {
+                break;
             }
+            out.push((table.to_string(), row_id.to_string()));
         }
     }
     out
@@ -237,17 +302,25 @@ mod tests {
         let payload = vec!["first".to_string(), "second".to_string()];
         std::fs::write(&legacy, serde_json::to_string(&payload).unwrap()).unwrap();
 
-        let loaded: Vec<String> =
-            local_db_load_or_migrate(&base, "sample", Some(&legacy)).expect("migrated");
+        let loaded: Vec<String> = local_db_load_or_migrate_with_links(
+            &base,
+            "sample",
+            Some(&legacy),
+            |_| vec![(crate::topic_id_for("Watchman Local Graph"), "row-1".into())],
+        )
+        .expect("migrated");
         assert_eq!(loaded, payload);
         assert!(!legacy.exists());
 
         let tid = crate::topic_id_for("Watchman Local Graph");
-        local_db_save_and_index(&base, "sample", &loaded, &[(tid.clone(), "row-1".into())])
-            .expect("indexed save");
         let hits = query_local_records_by_topic(&base, &tid);
         assert!(hits.contains(&("sample".into(), "row-1".into())));
 
+        // Clearing links on save must purge stale edges for this blob_key.
+        local_db_save_and_index(&base, "sample", &loaded, &[]).expect("cleared save");
+        assert!(query_local_records_by_topic(&base, &tid).is_empty());
+
+        close_local_db(&base);
         let _ = std::fs::remove_dir_all(&base);
     }
 }

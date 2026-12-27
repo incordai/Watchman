@@ -4,6 +4,7 @@
 #![forbid(unsafe_code)]
 
 pub mod account;
+pub mod add_project;
 pub mod agent_sections;
 pub mod agents_company;
 pub mod agents_settings;
@@ -133,6 +134,8 @@ use watchman_engine::{EngineSnapshot, FooterUsageSnapshot, ProjectItem, SystemRe
 use watchman_kit::{NoticeItem, NoticeKind};
 use watchman_theme::AppearanceParams;
 
+/// Root reactive UI state for Watchman desktop including isolated per-project and per-session state.
+/// Topic: app state
 pub struct WatchmanState {
     pub app_handle: Option<AppHandle<WatchmanState>>,
     // Exact Watchman Appearance state (`SettingsAppearancePage.tsx`)
@@ -189,6 +192,11 @@ pub struct WatchmanState {
     pub sessions: Vec<SessionRecord>,
     pub active_session: usize,
     pub session_input: TextEdit,
+    // Tracks which session owns `session_input` and isolates drafts & reasoning effort per session
+    // so typing or picking a model in one project window never leaks into another window.
+    pub session_input_owner_id: String,
+    pub session_draft_inputs: std::collections::HashMap<String, String>,
+    pub session_efforts: std::collections::HashMap<String, ReasoningEffort>,
     pub session_attachments: Vec<ComposerAttachment>,
     pub preview_image: Option<ComposerAttachment>,
     pub active_popover: Option<SessionPopover>,
@@ -272,6 +280,8 @@ pub struct WatchmanState {
 }
 
 impl Default for WatchmanState {
+    /// Initializes default Watchman UI state and loads persisted general and appearance preferences.
+    /// Topic: app state
     fn default() -> Self {
         let mut st = Self {
             app_handle: None,
@@ -325,6 +335,10 @@ impl Default for WatchmanState {
             sessions: Vec::new(),
             active_session: 0,
             session_input: TextEdit::default(),
+            // Start with empty per-session composer ownership, drafts, and effort overrides.
+            session_input_owner_id: String::new(),
+            session_draft_inputs: std::collections::HashMap::new(),
+            session_efforts: std::collections::HashMap::new(),
             session_attachments: Vec::new(),
             preview_image: None,
             active_popover: None,
@@ -711,6 +725,8 @@ impl WatchmanState {
                 }
             }
         }
+        // Persist this project's active composer modes so switching projects or pages preserves them.
+        self.save_active_project_settings();
     }
 
     pub fn has_mode(&self, mode: MessageMode) -> bool {
@@ -840,6 +856,8 @@ impl WatchmanState {
         self.sync_voice_surface();
     }
 
+    /// Navigates between top-level Watchman pages while preserving per-project workspace state.
+    /// Topic: app navigation
     pub fn navigate(&mut self, next: Page) {
         self.settings_open = false;
         self.active_popover = None;
@@ -882,10 +900,17 @@ impl WatchmanState {
             }
         }
         if self.page == next {
+            if next == Page::Workspace {
+                // Re-sync the active project's saved settings and draft when re-entering Workspace.
+                self.sync_active_session_context();
+            }
             self.sync_voice_surface();
             return;
         }
         self.page = next;
+        if next == Page::Workspace {
+            self.sync_active_session_context();
+        }
         self.history.truncate(self.history_idx + 1);
         self.history.push(next);
         self.history_idx = self.history.len() - 1;

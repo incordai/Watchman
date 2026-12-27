@@ -18,6 +18,8 @@ use watchman_theme::{WatchmanTheme, dim, typo};
 
 use crate::state::WatchmanState;
 
+/// Renders the Account & Cloud Sync settings tab with wrapped status and server banners.
+/// Topic: account sync ui
 pub(super) fn view(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit) -> El {
     let snap = &s.account.snapshot;
     let sync = snap.sync_status.as_ref();
@@ -627,21 +629,31 @@ pub(super) fn view(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit) -> El {
                     .color(t.content_faint),
             ),
         );
+    // Wrap server error and confirmation lines inside vertical containers so long URLs never clip.
     } else if let Some(ref prob) = s.account.server_problem {
         srv_rows = srv_rows.child(glass_divider(t)).child(
-            el().w_full().px(14.0).py(8.0).child(
-                text(prob.clone()).font(typo::small()).color(t.danger).wrap(),
+            col().w_full().min_w(0.0).px(14.0).py(8.0).child(
+                text(prob.clone())
+                    .font(typo::small())
+                    .color(t.danger)
+                    .w_full()
+                    .min_w(0.0)
+                    .shrink()
+                    .wrap(),
             ),
         );
     } else if s.account.server_saved {
         srv_rows = srv_rows.child(glass_divider(t)).child(
-            el().w_full().px(14.0).py(8.0).child(
+            col().w_full().min_w(0.0).px(14.0).py(8.0).child(
                 text(format!(
                     "Using {}. Sign in above, then turn on cloud sync.",
                     snap.server.gateway
                 ))
                 .font(typo::small())
                 .color(t.sage)
+                .w_full()
+                .min_w(0.0)
+                .shrink()
                 .wrap(),
             ),
         );
