@@ -427,6 +427,8 @@ impl WatchmanState {
             .unwrap_or_default()
     }
 
+    /// Topic: automations polling
+    /// Refreshes live Proxy, Auditor, Background Jobs, engine models, and GitHub status.
     pub fn refresh_automations(&mut self) {
         if self.auto.loading {
             return;
@@ -434,119 +436,92 @@ impl WatchmanState {
         let Some(handle) = self.app_handle.clone() else {
             return;
         };
-        let sel = self.auto.selection.clone();
+        let audit_cwd = match &self.auto.selection {
+            Some(BuiltinSelection::Auditor(Some(f))) => Some(f.clone()),
+            _ => None,
+        };
         self.auto.loading = true;
         std::thread::spawn(move || {
-            let proxy = match watchman_engine::fetch_proxy_config_live() {
-                Ok(v) => Some(v),
-                Err(e) => {
-                    watchman_engine::app_log_line("automations.err", &format!("proxy fetch failed: {e}"));
-                    None
-                }
-            };
-            let fwd = match watchman_engine::fetch_forward_all_live() {
-                Ok(v) => v,
-                Err(e) => {
-                    watchman_engine::app_log_line("automations.err", &format!("forward_all fetch failed: {e}"));
-                    Vec::new()
-                }
-            };
-            let audit_cwd = match &sel {
-                Some(BuiltinSelection::Auditor(Some(f))) => Some(f.as_str()),
-                _ => None,
-            };
-            let audit = match watchman_engine::fetch_audit_state_live(audit_cwd) {
-                Ok(v) => Some(v),
-                Err(e) => {
-                    watchman_engine::app_log_line("automations.err", &format!("audit fetch failed: {e}"));
-                    None
-                }
-            };
-            let jobs = match watchman_engine::fetch_jobs_state_live() {
-                Ok(v) => Some(v),
-                Err(e) => {
-                    watchman_engine::app_log_line("automations.err", &format!("jobs fetch failed: {e}"));
-                    None
-                }
-            };
-            let eng_models = match watchman_engine::fetch_engine_agent_models() {
-                Ok(v) => Some(v),
-                Err(e) => {
-                    watchman_engine::app_log_line("automations.err", &format!("agent-models fetch failed: {e}"));
-                    None
-                }
-            };
-            let gh_acc = watchman_engine::fetch_inbox_github_status_live();
+            let poll = fetch_automations_poll(audit_cwd.as_deref());
             handle.update(move |s, _| {
-                s.auto.loading = false;
-                s.auto.loaded = true;
-                if let Some(em) = eng_models {
-                    s.agents_full.engine_models = em;
-                }
-                let mut orphan_archived: Vec<String> = Vec::new();
-                if let Some(mut p) = proxy {
-                    p.briefs.retain(|b| {
-                        if s.is_project_archived_ref(&b.project) {
-                            orphan_archived.push(b.project.clone());
-                            false
-                        } else {
-                            true
-                        }
-                    });
-                    s.auto.proxy_config = p;
-                }
-                s.auto.forward_all = fwd;
-                if let Some(mut a) = audit {
-                    a.settings.folders.retain(|f| {
-                        if s.is_project_archived_ref(f) {
-                            if !orphan_archived
-                                .iter()
-                                .any(|x| watchman_engine::same_project_ref(x, f))
-                            {
-                                orphan_archived.push(f.clone());
-                            }
-                            false
-                        } else {
-                            true
-                        }
-                    });
-                    if let Some(ref mut paused) = a.settings.paused_folders {
-                        paused.retain(|f| !s.is_project_archived_ref(f));
-                    }
-                    if a.settings.folders.is_empty() {
-                        a.settings.enabled = false;
-                    }
-                    s.auto.audit_state = a;
-                }
-                if !orphan_archived.is_empty() {
-                    std::thread::spawn(move || {
-                        for proj in orphan_archived {
-                            let _ = watchman_engine::remove_project_automations_live(&proj);
-                        }
-                    });
-                }
-                if let Some(j) = jobs {
-                    s.auto.jobs_state = j;
-                }
-                s.wp_pages.github_account = gh_acc;
-                s.wp_pages.github_checked = true;
-                // Re-sync currently open draft if not dirty
-                match s.auto.selection.clone() {
-                    Some(BuiltinSelection::Proxy(Some(proj))) if !s.auto.proxy_draft.dirty => {
-                        s.load_proxy_draft(&proj);
-                    }
-                    Some(BuiltinSelection::Auditor(Some(folder)))
-                        if !s.auto.auditor_draft.dirty =>
-                    {
-                        s.load_auditor_draft(&folder);
-                    }
-                    Some(BuiltinSelection::Jobs) if !s.auto.jobs_draft.dirty => {
-                        s.load_jobs_draft();
-                    }
-                    _ => {}
-                }
+                s.apply_automations_poll(poll);
             });
         });
+    }
+
+    /// Topic: automations polling
+    /// Applies fetched automation snapshots, prunes archived project orphans, and re-syncs clean drafts.
+    fn apply_automations_poll(&mut self, poll: AutomationsPollResult) {
+        self.auto.loading = false;
+        self.auto.loaded = true;
+        if let Some(em) = poll.eng_models {
+            self.agents_full.engine_models = em;
+        }
+        let mut orphan_archived: Vec<String> = Vec::new();
+        if let Some(mut p) = poll.proxy {
+            p.briefs.retain(|b| {
+                if self.is_project_archived_ref(&b.project) {
+                    orphan_archived.push(b.project.clone());
+                    false
+                } else {
+                    true
+                }
+            });
+            self.auto.proxy_config = p;
+        }
+        self.auto.forward_all = poll.fwd;
+        if let Some(mut a) = poll.audit {
+            a.settings.folders.retain(|f| {
+                if self.is_project_archived_ref(f) {
+                    if !orphan_archived
+                        .iter()
+                        .any(|x| watchman_engine::same_project_ref(x, f))
+                    {
+                        orphan_archived.push(f.clone());
+                    }
+                    false
+                } else {
+                    true
+                }
+            });
+            if let Some(ref mut paused) = a.settings.paused_folders {
+                paused.retain(|f| !self.is_project_archived_ref(f));
+            }
+            if a.settings.folders.is_empty() {
+                a.settings.enabled = false;
+            }
+            self.auto.audit_state = a;
+        }
+        if !orphan_archived.is_empty() {
+            std::thread::spawn(move || {
+                for proj in orphan_archived {
+                    let _ = watchman_engine::remove_project_automations_live(&proj);
+                }
+            });
+        }
+        if let Some(j) = poll.jobs {
+            self.auto.jobs_state = j;
+        }
+        self.wp_pages.github_account = poll.gh_acc;
+        self.wp_pages.github_checked = true;
+        self.resync_clean_automation_draft();
+    }
+
+    /// Topic: automations polling
+    /// Re-syncs the currently open automation editor draft when it has no unsaved edits.
+    fn resync_clean_automation_draft(&mut self) {
+        match self.auto.selection.clone() {
+            Some(BuiltinSelection::Proxy(Some(proj))) if !self.auto.proxy_draft.dirty => {
+                self.load_proxy_draft(&proj);
+            }
+            Some(BuiltinSelection::Auditor(Some(folder))) if !self.auto.auditor_draft.dirty => {
+                self.load_auditor_draft(&folder);
+            }
+            Some(BuiltinSelection::Jobs) if !self.auto.jobs_draft.dirty => {
+                self.load_jobs_draft();
+            }
+            _ => {}
+        }
     }
 
     pub fn open_builtin_selection(&mut self, sel: Option<BuiltinSelection>) {
@@ -918,150 +893,65 @@ impl WatchmanState {
     /// Topic: proxy authority sync
     /// Persists Proxy draft settings to inmem and synchronizes the active Session Window Proxy level pill.
     pub fn save_proxy_draft_action(&mut self) {
-        let project = self.auto.proxy_draft.project.trim().to_string();
-        if project.is_empty() {
-            self.push_notice(
-                NoticeKind::Warning,
-                "Choose a project",
-                Some("Select a project before saving the proxy.".into()),
-                Some("proxy"),
-            );
-            return;
-        }
-        let prd_text = self.auto.proxy_draft.prd.text.clone();
-        if prd_text.len() > PRD_MAX_CHARS {
-            self.push_notice(
-                NoticeKind::Error,
-                "PRD too long",
-                Some(format!("PRD is capped at {PRD_MAX_CHARS} characters.")),
-                Some("proxy"),
-            );
-            return;
-        }
-        let is_new = self.auto.proxy_draft.is_new;
-        let about = self.auto.proxy_draft.about.text.trim().to_string();
-        let goals = self.auto.proxy_draft.goals.text.trim().to_string();
-        let synopsis = self.auto.proxy_draft.synopsis.text.trim().to_string();
-        let rules: Vec<String> = self
-            .auto
-            .proxy_draft
-            .rules
-            .iter()
-            .map(|r| r.text.trim().to_string())
-            .filter(|s| !s.is_empty())
-            .collect();
-        let roadmap: Vec<RoadmapItem> = self
-            .auto
-            .proxy_draft
-            .roadmap
-            .iter()
-            .map(|(it, ed)| RoadmapItem {
-                title: ed.text.trim().to_string(),
-                ..it.clone()
-            })
-            .filter(|it| !it.title.is_empty())
-            .collect();
-        let mode = self.auto.proxy_draft.mode.clone();
-        let auto_max_severity = self.auto.proxy_draft.auto_max_severity;
-        let paused = self.auto.proxy_draft.paused;
-        let handoff = self.auto.proxy_draft.handoff;
-        let watch_agent = self.auto.proxy_draft.watch_agent;
-        let approve_everything = self.auto.proxy_draft.approve_everything;
-        let init_approve = self.auto.proxy_draft.initial_approve_everything;
-        let harness = self.auto.proxy_draft.harness.clone();
-        let model = self.auto.proxy_draft.model.clone();
-        let effort = self.auto.proxy_draft.effort.clone();
-        let prd_at = if !prd_text.is_empty() {
-            (watchman_engine::current_unix_ms() / 1000) as i64
-        } else {
-            0
+        let payload = match ProxySavePayload::from_draft(&self.auto.proxy_draft) {
+            Ok(p) => p,
+            Err((kind, title, detail)) => {
+                self.push_notice(kind, title, Some(detail), Some("proxy"));
+                return;
+            }
         };
-
         let Some(handle) = self.app_handle.clone() else {
             return;
         };
         self.auto.saving = true;
         self.auto.save_note = None;
         std::thread::spawn(move || {
-            let res: Result<(ProxyConfig, u8), String> = (|| {
-                let fresh = watchman_engine::fetch_proxy_config_live()?;
-                if is_new && fresh.briefs.iter().any(|b| same_project_ref(&b.project, &project)) {
-                    return Err("The proxy already watches this project.".into());
-                }
-                let per_proj = fresh.briefs.is_empty() || proxy_per_project(&fresh);
-                let existing = fresh.briefs.iter().find(|b| b.project == project).cloned();
-                let mut dec = existing
-                    .as_ref()
-                    .and_then(|b| b.decision.clone())
-                    .unwrap_or_else(ProxyDecision::default);
-                dec.mode = mode.clone();
-                dec.auto_max_severity = auto_max_severity;
-                dec.rules = rules;
-                if !harness.is_empty() {
-                    dec.agent = harness;
-                }
-                if !model.is_empty() {
-                    dec.model = model;
-                }
-                dec.effort = effort;
-                let brief = ProxyBrief {
-                    project: project.clone(),
-                    about,
-                    goals,
-                    synopsis,
-                    prd: prd_text,
-                    prd_at,
-                    docs_read: existing.as_ref().map(|b| b.docs_read.clone()).unwrap_or_default(),
-                    roadmap,
-                    handoff,
-                    watch_agent,
-                    paused: if per_proj { Some(paused) } else { None },
-                    decision: Some(dec),
-                    extra: existing.map(|b| b.extra).unwrap_or_default(),
-                };
-                let mut next = fresh.clone();
-                if let Some(pos) = next.briefs.iter().position(|b| b.project == project) {
-                    next.briefs[pos] = brief;
-                } else {
-                    next.briefs.push(brief);
-                }
-                watchman_engine::save_proxy_config_live(&fresh, &next)?;
-                let lvl = authority_from_decision(&mode, auto_max_severity, Some(paused));
-                let _ = watchman_engine::set_proxy_authority(&project, lvl);
-                if approve_everything != init_approve {
-                    let _ = watchman_engine::set_forward_all_live(approve_everything, &project);
-                }
-                Ok((next, lvl))
-            })();
+            let res = save_proxy_payload_live(&payload);
             handle.update(move |s, _| {
-                s.auto.saving = false;
-                match res {
-                    Ok((next, lvl)) => {
-                        // Sync Session Window bottom-bar Proxy pill immediately when saving the active project.
-                        if s.current_project().is_some_and(|p| same_project_ref(&p.path, &project)) {
-                            s.proxy_level = super::ProxyLevel::from_u8(lvl);
-                        }
-                        s.auto.proxy_config = next;
-                        s.auto.proxy_draft.is_new = false;
-                        s.auto.proxy_draft.dirty = false;
-                        s.auto.proxy_draft.initial_approve_everything = approve_everything;
-                        s.auto.selection = Some(BuiltinSelection::Proxy(Some(project.clone())));
-                        s.auto.save_note = Some(if is_new {
-                            "Proxy created.".into()
-                        } else {
-                            "Saved.".into()
-                        });
-                        s.refresh_automations();
-                    }
-                    Err(e) => s.push_notice(
-                        NoticeKind::Error,
-                        "Couldn't save proxy",
-                        Some(e),
-                        Some("proxy"),
-                    ),
-                }
+                s.apply_saved_proxy_result(
+                    payload.project,
+                    payload.is_new,
+                    payload.approve_everything,
+                    res,
+                );
             });
         });
+    }
+
+    /// Topic: proxy authority sync
+    /// Reconciles UI state and the Session Window Proxy pill after saving a Proxy draft.
+    fn apply_saved_proxy_result(
+        &mut self,
+        project: String,
+        is_new: bool,
+        approve_everything: bool,
+        res: Result<(ProxyConfig, u8), String>,
+    ) {
+        self.auto.saving = false;
+        match res {
+            Ok((next, lvl)) => {
+                if self.current_project().is_some_and(|p| same_project_ref(&p.path, &project)) {
+                    self.proxy_level = super::ProxyLevel::from_u8(lvl);
+                }
+                self.auto.proxy_config = next;
+                self.auto.proxy_draft.is_new = false;
+                self.auto.proxy_draft.dirty = false;
+                self.auto.proxy_draft.initial_approve_everything = approve_everything;
+                self.auto.selection = Some(BuiltinSelection::Proxy(Some(project)));
+                self.auto.save_note = Some(if is_new {
+                    "Proxy created.".into()
+                } else {
+                    "Saved.".into()
+                });
+                self.refresh_automations();
+            }
+            Err(e) => self.push_notice(
+                NoticeKind::Error,
+                "Couldn't save proxy",
+                Some(e),
+                Some("proxy"),
+            ),
+        }
     }
 
     pub fn remove_proxy_project_action(&mut self, project: String) {
@@ -1103,80 +993,31 @@ impl WatchmanState {
     }
 
     /// Topic: proxy toggle authority preservation
-    /// Toggles a project's Proxy on/off while preserving high authority instead of downgrading to Proxy 1.
+    /// Toggles a project's Proxy on/off while preserving high authority via one shared pure path.
     pub fn toggle_proxy_card_action(&mut self, project: String, enabled: bool) {
-        // Optimistically sync BOTH sidebar (`proxy_config.briefs`) AND open editor (`proxy_draft`) immediately.
-        // Default to `"decide"` (not `"recommend"` / Proxy 1) so toggling Proxy back on never silently downgrades Proxy 3 to Proxy 1.
-        let fallback_mode = if self.auto.proxy_draft.last_active_mode.is_empty()
-            || self.auto.proxy_draft.last_active_mode == "off"
-            || self.auto.proxy_draft.last_active_mode == "recommend"
-        {
-            "decide".to_string()
-        } else {
-            self.auto.proxy_draft.last_active_mode.clone()
-        };
-        let fallback_sev = if self.auto.proxy_draft.auto_max_severity >= 4 {
-            self.auto.proxy_draft.auto_max_severity
-        } else {
-            5
-        };
-        for b in &mut self.auto.proxy_config.briefs {
-            if same_project_ref(&b.project, &project) {
-                b.paused = Some(!enabled);
-                if enabled {
-                    let d = b.decision.get_or_insert_with(ProxyDecision::default);
-                    if d.mode == "off" || d.mode.is_empty() {
-                        d.mode = fallback_mode.clone();
-                    }
-                    if d.auto_max_severity == 0 {
-                        d.auto_max_severity = fallback_sev;
-                    }
-                }
-            }
-        }
+        let (fallback_mode, fallback_sev) = resolve_proxy_toggle_fallback(&self.auto.proxy_draft);
+        apply_proxy_toggle_to_briefs(
+            &mut self.auto.proxy_config.briefs,
+            &project,
+            enabled,
+            &fallback_mode,
+            fallback_sev,
+        );
         if same_project_ref(&self.auto.proxy_draft.project, &project) {
-            self.auto.proxy_draft.paused = !enabled;
-            if enabled && (self.auto.proxy_draft.mode == "off" || self.auto.proxy_draft.mode.is_empty()) {
-                self.auto.proxy_draft.mode = fallback_mode.clone();
-                if self.auto.proxy_draft.auto_max_severity == 0 {
-                    self.auto.proxy_draft.auto_max_severity = fallback_sev;
-                }
-            }
+            apply_proxy_toggle_to_draft(
+                &mut self.auto.proxy_draft,
+                enabled,
+                &fallback_mode,
+                fallback_sev,
+            );
         }
         let Some(handle) = self.app_handle.clone() else {
             return;
         };
         std::thread::spawn(move || {
-            let res: Result<u8, String> = (|| {
-                let fresh = watchman_engine::fetch_proxy_config_live()?;
-                if !proxy_per_project(&fresh) {
-                    return Err("Engine cannot switch proxy per project.".into());
-                }
-                let mut next = fresh.clone();
-                let mut saved_lvl = 0u8;
-                for b in &mut next.briefs {
-                    if same_project_ref(&b.project, &project) {
-                        b.paused = Some(!enabled);
-                        let d = b.decision.get_or_insert_with(ProxyDecision::default);
-                        if enabled {
-                            if d.mode == "off" || d.mode.is_empty() {
-                                d.mode = fallback_mode.clone();
-                            }
-                            if d.auto_max_severity == 0 {
-                                d.auto_max_severity = fallback_sev;
-                            }
-                        }
-                        saved_lvl =
-                            authority_from_decision(&d.mode, d.auto_max_severity, b.paused);
-                    }
-                }
-                watchman_engine::save_proxy_config_live(&fresh, &next)?;
-                let _ = watchman_engine::set_proxy_authority(&project, saved_lvl);
-                Ok(saved_lvl)
-            })();
+            let res = persist_proxy_toggle_live(&project, enabled, &fallback_mode, fallback_sev);
             handle.update(move |s, _| match res {
                 Ok(saved_lvl) => {
-                    // Keep the Session Window bottom-bar Proxy pill synchronized with the toggled project.
                     if s.current_project().is_some_and(|p| same_project_ref(&p.path, &project)) {
                         s.proxy_level = super::ProxyLevel::from_u8(saved_lvl);
                     }
@@ -1441,6 +1282,8 @@ impl WatchmanState {
         });
     }
 
+    /// Topic: auditor settings persistence
+    /// Validates, merges, and persists Code Auditor draft settings for a project folder.
     pub fn save_auditor_draft_action(&mut self) {
         let raw_project = self.auto.auditor_draft.project.trim().to_string();
         if raw_project.is_empty() {
@@ -1452,77 +1295,23 @@ impl WatchmanState {
             );
             return;
         }
-        let project = if cfg!(windows) && self.auto.auditor_draft.is_new {
+        let is_new = self.auto.auditor_draft.is_new;
+        let project = if cfg!(windows) && is_new {
             raw_project.replace('/', "\\")
         } else {
             raw_project
         };
-        let is_new = self.auto.auditor_draft.is_new;
         let on = self.auto.auditor_draft.on;
-        let mut settings = self.auto.auditor_draft.settings.clone();
-        if let Ok(v) = self.auto.auditor_draft.budget_in.text.trim().parse::<u32>() {
-            settings.budget = v.clamp(1, 200);
-        }
-        if let Ok(v) = self.auto.auditor_draft.settle_in.text.trim().parse::<u32>() {
-            settings.settle_minutes = v.clamp(0, 1440);
-        }
-        if let Ok(v) = self.auto.auditor_draft.rounds_in.text.trim().parse::<u32>() {
-            settings.max_rounds = v.clamp(1, 20);
-        }
-        if let Ok(v) = self.auto.auditor_draft.insi_mins_in.text.trim().parse::<u32>() {
-            settings.insi_daily_minutes = Some(v.clamp(0, 1440));
-        }
-
+        let settings = parse_auditor_draft_settings(&self.auto.auditor_draft);
         let Some(handle) = self.app_handle.clone() else {
             return;
         };
         self.auto.saving = true;
         self.auto.save_note = None;
         std::thread::spawn(move || {
-            let res: Result<AuditStateFull, String> = (|| {
+            let res = (|| {
                 let fresh = watchman_engine::fetch_audit_state_live(None)?.settings;
-                if is_new && fresh.folders.iter().any(|f| same_project_ref(f, &project)) {
-                    return Err("The auditor already reviews this project.".into());
-                }
-                let mut folders = fresh.folders.clone();
-                if !folders.iter().any(|f| f == &project) {
-                    folders.push(project.clone());
-                }
-                let per_folder = audit_per_folder(&fresh) || (is_new && fresh.folders.is_empty());
-                let enabled = if per_folder {
-                    fresh.enabled || on
-                } else {
-                    settings.enabled
-                };
-                let paused_folders = if per_folder {
-                    let mut p: Vec<String> = fresh
-                        .paused_folders
-                        .clone()
-                        .unwrap_or_default()
-                        .into_iter()
-                        .filter(|f| f != &project)
-                        .collect();
-                    if !fresh.enabled && on {
-                        for f in &folders {
-                            if f != &project && !p.contains(f) {
-                                p.push(f.clone());
-                            }
-                        }
-                    }
-                    if !on && !p.contains(&project) {
-                        p.push(project.clone());
-                    }
-                    Some(p)
-                } else {
-                    fresh.paused_folders
-                };
-                let payload = AuditSettingsFull {
-                    folders,
-                    enabled,
-                    paused_folders,
-                    extra: fresh.extra,
-                    ..settings
-                };
+                let payload = merge_auditor_settings(fresh, &project, is_new, on, settings)?;
                 watchman_engine::save_audit_settings_live(&payload)
             })();
             handle.update(move |s, _| {
@@ -1532,7 +1321,7 @@ impl WatchmanState {
                         s.auto.audit_state = next;
                         s.auto.auditor_draft.is_new = false;
                         s.auto.auditor_draft.dirty = false;
-                        s.auto.selection = Some(BuiltinSelection::Auditor(Some(project.clone())));
+                        s.auto.selection = Some(BuiltinSelection::Auditor(Some(project)));
                         s.auto.save_note = Some(if is_new {
                             "Auditor created.".into()
                         } else {
@@ -1750,5 +1539,402 @@ impl WatchmanState {
 
     pub fn is_proxy_on_for(&self, project: &str) -> bool {
         proxy_on_for(&self.auto.proxy_config, project)
+    }
+}
+
+/// Topic: automations polling
+/// Combined result of polling all live automation endpoints on a background thread.
+struct AutomationsPollResult {
+    proxy: Option<ProxyConfig>,
+    fwd: Vec<ForwardAllProject>,
+    audit: Option<AuditStateFull>,
+    jobs: Option<JobsStateFull>,
+    eng_models: Option<watchman_engine::EngineAgentModels>,
+    gh_acc: watchman_engine::InboxGithubAccountStatus,
+}
+
+/// Topic: automations polling
+/// Fetches live Proxy, forward-all, Auditor, Jobs, engine models, and GitHub status.
+fn fetch_automations_poll(audit_cwd: Option<&str>) -> AutomationsPollResult {
+    let log_err = |label: &str, err: String| {
+        watchman_engine::app_log_line("automations.err", &format!("{label} fetch failed: {err}"));
+    };
+    let proxy = watchman_engine::fetch_proxy_config_live()
+        .map_err(|e| log_err("proxy", e))
+        .ok();
+    let fwd = watchman_engine::fetch_forward_all_live()
+        .map_err(|e| log_err("forward_all", e))
+        .unwrap_or_default();
+    let audit = watchman_engine::fetch_audit_state_live(audit_cwd)
+        .map_err(|e| log_err("audit", e))
+        .ok();
+    let jobs = watchman_engine::fetch_jobs_state_live()
+        .map_err(|e| log_err("jobs", e))
+        .ok();
+    let eng_models = watchman_engine::fetch_engine_agent_models()
+        .map_err(|e| log_err("agent-models", e))
+        .ok();
+    let gh_acc = watchman_engine::fetch_inbox_github_status_live();
+    AutomationsPollResult {
+        proxy,
+        fwd,
+        audit,
+        jobs,
+        eng_models,
+        gh_acc,
+    }
+}
+
+/// Topic: proxy authority sync
+/// Validated, normalized snapshot of a Proxy draft ready for background persistence.
+struct ProxySavePayload {
+    project: String,
+    is_new: bool,
+    about: String,
+    goals: String,
+    synopsis: String,
+    prd_text: String,
+    prd_at: i64,
+    rules: Vec<String>,
+    roadmap: Vec<RoadmapItem>,
+    mode: String,
+    auto_max_severity: u8,
+    paused: bool,
+    handoff: bool,
+    watch_agent: bool,
+    approve_everything: bool,
+    init_approve: bool,
+    harness: String,
+    model: String,
+    effort: String,
+}
+
+impl ProxySavePayload {
+    /// Topic: proxy authority sync
+    /// Validates and extracts an owned persistence payload from `ProxyDraftState`.
+    fn from_draft(draft: &ProxyDraftState) -> Result<Self, (NoticeKind, &'static str, String)> {
+        let project = draft.project.trim().to_string();
+        if project.is_empty() {
+            return Err((
+                NoticeKind::Warning,
+                "Choose a project",
+                "Select a project before saving the proxy.".into(),
+            ));
+        }
+        let prd_text = draft.prd.text.clone();
+        if prd_text.len() > PRD_MAX_CHARS {
+            return Err((
+                NoticeKind::Error,
+                "PRD too long",
+                format!("PRD is capped at {PRD_MAX_CHARS} characters."),
+            ));
+        }
+        let rules = draft
+            .rules
+            .iter()
+            .map(|r| r.text.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .collect();
+        let roadmap = draft
+            .roadmap
+            .iter()
+            .map(|(it, ed)| RoadmapItem {
+                title: ed.text.trim().to_string(),
+                ..it.clone()
+            })
+            .filter(|it| !it.title.is_empty())
+            .collect();
+        let prd_at = if !prd_text.is_empty() {
+            (watchman_engine::current_unix_ms() / 1000) as i64
+        } else {
+            0
+        };
+        Ok(Self {
+            project,
+            is_new: draft.is_new,
+            about: draft.about.text.trim().to_string(),
+            goals: draft.goals.text.trim().to_string(),
+            synopsis: draft.synopsis.text.trim().to_string(),
+            prd_text,
+            prd_at,
+            rules,
+            roadmap,
+            mode: draft.mode.clone(),
+            auto_max_severity: draft.auto_max_severity,
+            paused: draft.paused,
+            handoff: draft.handoff,
+            watch_agent: draft.watch_agent,
+            approve_everything: draft.approve_everything,
+            init_approve: draft.initial_approve_everything,
+            harness: draft.harness.clone(),
+            model: draft.model.clone(),
+            effort: draft.effort.clone(),
+        })
+    }
+}
+
+/// Topic: proxy authority sync
+/// Merges a validated Proxy save payload into the fresh engine config and persists it.
+fn save_proxy_payload_live(payload: &ProxySavePayload) -> Result<(ProxyConfig, u8), String> {
+    let fresh = watchman_engine::fetch_proxy_config_live()?;
+    if payload.is_new
+        && fresh
+            .briefs
+            .iter()
+            .any(|b| same_project_ref(&b.project, &payload.project))
+    {
+        return Err("The proxy already watches this project.".into());
+    }
+    let per_proj = fresh.briefs.is_empty() || proxy_per_project(&fresh);
+    let existing = fresh.briefs.iter().find(|b| b.project == payload.project).cloned();
+    let mut dec = existing
+        .as_ref()
+        .and_then(|b| b.decision.clone())
+        .unwrap_or_else(ProxyDecision::default);
+    dec.mode = payload.mode.clone();
+    dec.auto_max_severity = payload.auto_max_severity;
+    dec.rules = payload.rules.clone();
+    if !payload.harness.is_empty() {
+        dec.agent = payload.harness.clone();
+    }
+    if !payload.model.is_empty() {
+        dec.model = payload.model.clone();
+    }
+    dec.effort = payload.effort.clone();
+    let brief = ProxyBrief {
+        project: payload.project.clone(),
+        about: payload.about.clone(),
+        goals: payload.goals.clone(),
+        synopsis: payload.synopsis.clone(),
+        prd: payload.prd_text.clone(),
+        prd_at: payload.prd_at,
+        docs_read: existing.as_ref().map(|b| b.docs_read.clone()).unwrap_or_default(),
+        roadmap: payload.roadmap.clone(),
+        handoff: payload.handoff,
+        watch_agent: payload.watch_agent,
+        paused: if per_proj { Some(payload.paused) } else { None },
+        decision: Some(dec),
+        extra: existing.map(|b| b.extra).unwrap_or_default(),
+    };
+    let mut next = fresh.clone();
+    if let Some(pos) = next.briefs.iter().position(|b| b.project == payload.project) {
+        next.briefs[pos] = brief;
+    } else {
+        next.briefs.push(brief);
+    }
+    watchman_engine::save_proxy_config_live(&fresh, &next)?;
+    let lvl = authority_from_decision(&payload.mode, payload.auto_max_severity, Some(payload.paused));
+    let _ = watchman_engine::set_proxy_authority(&payload.project, lvl);
+    if payload.approve_everything != payload.init_approve {
+        let _ = watchman_engine::set_forward_all_live(payload.approve_everything, &payload.project);
+    }
+    Ok((next, lvl))
+}
+
+/// Topic: proxy toggle authority preservation
+/// Computes `(fallback_mode, fallback_sev)` so toggling Proxy back on never downgrades to Proxy 1.
+pub(crate) fn resolve_proxy_toggle_fallback(draft: &ProxyDraftState) -> (String, u8) {
+    let fallback_mode = if draft.last_active_mode.is_empty()
+        || draft.last_active_mode == "off"
+        || draft.last_active_mode == "recommend"
+    {
+        "decide".to_string()
+    } else {
+        draft.last_active_mode.clone()
+    };
+    let fallback_sev = if draft.auto_max_severity >= 4 {
+        draft.auto_max_severity
+    } else {
+        5
+    };
+    (fallback_mode, fallback_sev)
+}
+
+/// Topic: proxy toggle authority preservation
+/// Applies an authority-preserving on/off toggle to matching project briefs and returns the saved level.
+pub(crate) fn apply_proxy_toggle_to_briefs(
+    briefs: &mut [ProxyBrief],
+    project: &str,
+    enabled: bool,
+    fallback_mode: &str,
+    fallback_sev: u8,
+) -> u8 {
+    let mut saved_lvl = 0u8;
+    for b in briefs {
+        if same_project_ref(&b.project, project) {
+            b.paused = Some(!enabled);
+            let d = b.decision.get_or_insert_with(ProxyDecision::default);
+            if enabled {
+                if d.mode == "off" || d.mode.is_empty() {
+                    d.mode = fallback_mode.to_string();
+                }
+                if d.auto_max_severity == 0 {
+                    d.auto_max_severity = fallback_sev;
+                }
+            }
+            saved_lvl = authority_from_decision(&d.mode, d.auto_max_severity, b.paused);
+        }
+    }
+    saved_lvl
+}
+
+/// Topic: proxy toggle authority preservation
+/// Applies the exact same authority-preserving toggle rules to the open `ProxyDraftState`.
+pub(crate) fn apply_proxy_toggle_to_draft(
+    draft: &mut ProxyDraftState,
+    enabled: bool,
+    fallback_mode: &str,
+    fallback_sev: u8,
+) {
+    draft.paused = !enabled;
+    if enabled {
+        if draft.mode == "off" || draft.mode.is_empty() {
+            draft.mode = fallback_mode.to_string();
+        }
+        if draft.auto_max_severity == 0 {
+            draft.auto_max_severity = fallback_sev;
+        }
+    }
+}
+
+/// Topic: proxy toggle authority preservation
+/// Persists a per-project Proxy on/off toggle to `inmem` using `apply_proxy_toggle_to_briefs`.
+fn persist_proxy_toggle_live(
+    project: &str,
+    enabled: bool,
+    fallback_mode: &str,
+    fallback_sev: u8,
+) -> Result<u8, String> {
+    let fresh = watchman_engine::fetch_proxy_config_live()?;
+    if !proxy_per_project(&fresh) {
+        return Err("Engine cannot switch proxy per project.".into());
+    }
+    let mut next = fresh.clone();
+    let saved_lvl =
+        apply_proxy_toggle_to_briefs(&mut next.briefs, project, enabled, fallback_mode, fallback_sev);
+    watchman_engine::save_proxy_config_live(&fresh, &next)?;
+    let _ = watchman_engine::set_proxy_authority(project, saved_lvl);
+    Ok(saved_lvl)
+}
+
+/// Topic: auditor settings persistence
+/// Parses and clamps numeric `TextEdit` fields from `AuditorDraftState`.
+fn parse_auditor_draft_settings(draft: &AuditorDraftState) -> AuditSettingsFull {
+    let mut settings = draft.settings.clone();
+    if let Ok(v) = draft.budget_in.text.trim().parse::<u32>() {
+        settings.budget = v.clamp(1, 200);
+    }
+    if let Ok(v) = draft.settle_in.text.trim().parse::<u32>() {
+        settings.settle_minutes = v.clamp(0, 1440);
+    }
+    if let Ok(v) = draft.rounds_in.text.trim().parse::<u32>() {
+        settings.max_rounds = v.clamp(1, 20);
+    }
+    if let Ok(v) = draft.insi_mins_in.text.trim().parse::<u32>() {
+        settings.insi_daily_minutes = Some(v.clamp(0, 1440));
+    }
+    settings
+}
+
+/// Topic: auditor settings persistence
+/// Merges an auditor draft into fresh engine settings while preserving per-folder pause state.
+fn merge_auditor_settings(
+    fresh: AuditSettingsFull,
+    project: &str,
+    is_new: bool,
+    on: bool,
+    settings: AuditSettingsFull,
+) -> Result<AuditSettingsFull, String> {
+    if is_new && fresh.folders.iter().any(|f| same_project_ref(f, project)) {
+        return Err("The auditor already reviews this project.".into());
+    }
+    let mut folders = fresh.folders.clone();
+    if !folders.iter().any(|f| f == project) {
+        folders.push(project.to_string());
+    }
+    let per_folder = audit_per_folder(&fresh) || (is_new && fresh.folders.is_empty());
+    let enabled = if per_folder {
+        fresh.enabled || on
+    } else {
+        settings.enabled
+    };
+    let paused_folders = if per_folder {
+        let mut p: Vec<String> = fresh
+            .paused_folders
+            .clone()
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|f| f != project)
+            .collect();
+        if !fresh.enabled && on {
+            for f in &folders {
+                if f != project && !p.contains(f) {
+                    p.push(f.clone());
+                }
+            }
+        }
+        if !on && !p.contains(&project.to_string()) {
+            p.push(project.to_string());
+        }
+        Some(p)
+    } else {
+        fresh.paused_folders
+    };
+    Ok(AuditSettingsFull {
+        folders,
+        enabled,
+        paused_folders,
+        extra: fresh.extra,
+        ..settings
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Verifies toggling Proxy off and back on preserves Proxy 3 and keeps brief/draft severity in sync.
+    /// Topic: tests
+    #[test]
+    fn proxy_toggle_preserves_proxy_3_and_avoids_draft_severity_drift() {
+        let mut draft = ProxyDraftState {
+            project: "D:/Projects/Watchman-RUST".into(),
+            mode: "decide".into(),
+            last_active_mode: "recommend".into(),
+            auto_max_severity: 0,
+            paused: true,
+            ..Default::default()
+        };
+        let (fallback_mode, fallback_sev) = resolve_proxy_toggle_fallback(&draft);
+        assert_eq!(fallback_mode, "decide");
+        assert_eq!(fallback_sev, 5);
+
+        let mut briefs = vec![ProxyBrief {
+            project: "D:/Projects/Watchman-RUST".into(),
+            paused: Some(true),
+            decision: Some(ProxyDecision {
+                mode: "decide".into(),
+                auto_max_severity: 0,
+                ..Default::default()
+            }),
+            ..Default::default()
+        }];
+        let lvl = apply_proxy_toggle_to_briefs(
+            &mut briefs,
+            "D:/Projects/Watchman-RUST",
+            true,
+            &fallback_mode,
+            fallback_sev,
+        );
+        apply_proxy_toggle_to_draft(&mut draft, true, &fallback_mode, fallback_sev);
+
+        assert_eq!(lvl, 3);
+        assert!(!draft.paused);
+        assert_eq!(draft.mode, "decide");
+        assert_eq!(draft.auto_max_severity, 5);
+        assert_eq!(
+            briefs[0].decision.as_ref().map(|d| d.auto_max_severity),
+            Some(5)
+        );
     }
 }

@@ -144,7 +144,21 @@ impl WatchmanState {
                 list.push(c);
             }
         }
-        list.sort_by_key(|c| c.created_at);
+        // Order "Your call" cards ahead of "Proxy is on it" / exchange cards (oldest first within
+        // each group), matching `IncordCardToasts.tsx:221-225` so owner escalations surface first.
+        list.sort_by_key(|c| {
+            let mv = crate::shell::notices::owner_card_move(
+                c,
+                self.is_proxy_on_for(&c.project),
+                crate::shell::notices::proxy_authority_level_for(self, &c.project),
+            );
+            let rank: u8 = match mv {
+                crate::shell::notices::OwnerCardMove::Owner => 0,
+                crate::shell::notices::OwnerCardMove::Exchange => 1,
+                crate::shell::notices::OwnerCardMove::Proxy => 2,
+            };
+            (rank, c.created_at)
+        });
         list
     }
 
@@ -476,6 +490,10 @@ impl WatchmanState {
                         });
                     }
 
+                    // Match `IncordCardToasts.tsx`: only alert/speak "Approval needed" when a card
+                    // is actually the owner's call (`OwnerCardMove::Owner`). While Proxy is still
+                    // reviewing ("Proxy is on it") or negotiating ("Proxy ↔ agent · N/4"), wait so
+                    // the owner is only paged if Proxy escalates the card to them.
                     let new_notify: Vec<(String, String, String, String)> = live_cards
                         .iter()
                         .filter(|c| {
@@ -483,6 +501,11 @@ impl WatchmanState {
                                 && !c.token.is_empty()
                                 && !owner_card_past_deadline(c, now)
                                 && !st.notices_ui.os_notified_keys.contains(&format!("card:{}", c.token))
+                                && crate::shell::notices::owner_card_move(
+                                    c,
+                                    st.is_proxy_on_for(&c.project),
+                                    crate::shell::notices::proxy_authority_level_for(st, &c.project),
+                                ) == crate::shell::notices::OwnerCardMove::Owner
                         })
                         .map(|c| {
                             (

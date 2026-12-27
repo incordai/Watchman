@@ -863,6 +863,8 @@ fn runtime_errors_view(s: &WatchmanState, t: &WatchmanTheme) -> El {
 
 /* ── Tabs 3-5: Insi Checks, Research, Issues (`InsiReport.tsx` 1:1) ─────── */
 
+/// Topic: insi checks view
+/// Renders the Insi checks report tab with live Board-resolved status awareness.
 fn insi_checks_view(s: &WatchmanState, t: &WatchmanTheme) -> El {
     if let Some(ref err) = s.auto.insi_problem {
         return empty_card(t, format!("Couldn't read Insi's report: {err}"));
@@ -916,9 +918,29 @@ fn insi_checks_view(s: &WatchmanState, t: &WatchmanTheme) -> El {
         );
     }
 
+    // Topic: insi checks banner
+    // Reflect when a previous Insi failure was already resolved on this project's Board so stale red banners don't confuse the user.
+    let active_bid = watchman_engine::project_board_id(&s.auto.auditor_draft.project);
+    let resolved_on_board = !active_bid.is_empty()
+        && s.auto.proxy_chat.feed.iter().any(|p| {
+            p.kind == "completed"
+                && p.reply_to.starts_with("insi-")
+                && !p.project.trim().is_empty()
+                && watchman_engine::project_board_id(&p.project) == active_bid
+                && (rep.last_at <= 0 || p.at >= rep.last_at)
+        });
     let outcome_banner = (!rep.last_outcome.trim().is_empty()).then(|| {
         let low = rep.last_outcome.to_ascii_lowercase();
-        let is_err = low.contains("fail") || low.contains("error") || low.contains("could not");
+        let raw_err = low.contains("fail") || low.contains("error") || low.contains("could not");
+        let is_err = raw_err && !resolved_on_board;
+        let banner_text = if raw_err && resolved_on_board {
+            format!(
+                "Resolved on Project Board (previous run: {}) — click Run Insi now for a fresh report.",
+                rep.last_outcome.trim().trim_end_matches(':').trim()
+            )
+        } else {
+            rep.last_outcome.trim().to_string()
+        };
         glass_card(
             t,
             row()
@@ -931,15 +953,33 @@ fn insi_checks_view(s: &WatchmanState, t: &WatchmanTheme) -> El {
                 .child(
                     el().mt(2.0).shrink_by(0.0).child(glass_icon(
                         t,
-                        if is_err { &ic::ALERT_TRIANGLE } else { &ic::INFO },
+                        if is_err {
+                            &ic::ALERT_TRIANGLE
+                        } else if raw_err && resolved_on_board {
+                            &ic::CHECK
+                        } else {
+                            &ic::INFO
+                        },
                         14.0,
-                        if is_err { t.danger } else { t.accent },
+                        if is_err {
+                            t.danger
+                        } else if raw_err && resolved_on_board {
+                            t.sage
+                        } else {
+                            t.accent
+                        },
                     )),
                 )
                 .child(
-                    text(rep.last_outcome.trim().to_string())
+                    text(banner_text)
                         .font(typo::small())
-                        .color(if is_err { t.danger } else { t.content_secondary })
+                        .color(if is_err {
+                            t.danger
+                        } else if raw_err && resolved_on_board {
+                            t.sage
+                        } else {
+                            t.content_secondary
+                        })
                         .grow(1.0)
                         .min_w(0.0)
                         .wrap(),

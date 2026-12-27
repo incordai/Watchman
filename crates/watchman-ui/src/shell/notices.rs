@@ -624,6 +624,85 @@ fn error_toast_card_bounded(item: &NoticeItem, t: &WatchmanTheme, detail_max_h: 
         .child(opaque_popup_surface(t, 12.0, card_inner))
 }
 
+/// Whose move a decision card is on, matching `decisionCards.ts::cardMove` 1:1.
+/// Topic: notifications
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum OwnerCardMove {
+    Proxy,
+    Exchange,
+    Owner,
+}
+
+/// Sources the engine's proxy (`guard/proxy.rs`) intentionally never reviews because only the
+/// owner may decide them (`decisionCards.ts::OWNER_ONLY_SOURCES`).
+const OWNER_ONLY_SOURCES: &[&str] = &[
+    "proxy",
+    "proxy-ask",
+    "commit-adopt",
+    "commit-integration",
+    "commit-hooks",
+    "privacy_vault",
+    "crypto_payment",
+];
+
+/// Returns the configured Proxy authority level (`0..=3`) for a card's project.
+/// Topic: notifications
+pub(crate) fn proxy_authority_level_for(s: &WatchmanState, project: &str) -> u8 {
+    if let Some(brief) = s.auto.proxy_config.briefs.iter().find(|b| {
+        b.project == project || watchman_engine::same_project_ref(&b.project, project)
+    }) {
+        let dec = brief.decision.as_ref();
+        let mode = dec.map(|d| d.mode.as_str()).unwrap_or("off");
+        let sev = dec.map(|d| d.auto_max_severity).unwrap_or(0);
+        return watchman_engine::authority_from_decision(mode, sev, brief.paused);
+    }
+    if s.current_project()
+        .is_some_and(|p| watchman_engine::same_project_ref(&p.path, project))
+    {
+        return s.proxy_level.as_u8();
+    }
+    0
+}
+
+/// Computes whose move a decision card is on (`decisionCards.ts::cardMove` 1:1):
+/// - `Proxy` ("Proxy is on it") while Proxy watches the project and has not reviewed it yet
+///   (except owner-only sources, with `commit-integration` handled by Proxy at Level 3).
+/// - `Exchange` ("Proxy ↔ agent · N/4") while Proxy and the agent are in a revision exchange.
+/// - `Owner` ("Your call") once Proxy escalated it, on owner-only cards, or when no Proxy watches.
+///
+/// Topic: notifications
+pub(crate) fn owner_card_move(
+    card: &OwnerCard,
+    proxy_watching: bool,
+    proxy_level: u8,
+) -> OwnerCardMove {
+    let owner_only = OWNER_ONLY_SOURCES.contains(&card.source.as_str())
+        && !(proxy_level >= 3 && card.source == "commit-integration");
+    if !card.proxy_reviewed && !owner_only && proxy_watching {
+        return OwnerCardMove::Proxy;
+    }
+    if card.proxy_reviewed && card.round > 0 {
+        return OwnerCardMove::Exchange;
+    }
+    OwnerCardMove::Owner
+}
+
+/// Formats the decision-card move badge matching `decisionCards.ts::moveLabel` 1:1.
+/// Topic: notifications
+pub(crate) fn owner_card_move_label(
+    card: &OwnerCard,
+    proxy_watching: bool,
+    proxy_level: u8,
+) -> (OwnerCardMove, String) {
+    let mv = owner_card_move(card, proxy_watching, proxy_level);
+    let label = match mv {
+        OwnerCardMove::Proxy => "Proxy is on it".to_string(),
+        OwnerCardMove::Exchange => format!("Proxy ↔ agent · {}/4", card.round),
+        OwnerCardMove::Owner => "Your call".to_string(),
+    };
+    (mv, label)
+}
+
 /* ── 4. Engine Decision / Approval Card (`DecisionCard.tsx` 1:1) ─────────── */
 
 /// Renders an interactive single-row owner approval or proxy decision card.
@@ -676,16 +755,16 @@ pub fn decision_card_view(
 
     let proxy_ask = card.source == "proxy-ask";
     let in_words = proxy_ask && card.questions.is_empty();
-    let proxy_reviewing = card.held && !card.proxy_reviewed;
-    let move_lbl = if proxy_reviewing {
-        "Proxy reviewing"
-    } else {
-        "Your call"
-    };
-    let move_col = if proxy_reviewing {
-        t.content_muted
-    } else {
-        t.skill
+    // Compute 1:1 `decisionCards.ts::cardMove` badge ("Proxy is on it" / "Proxy ↔ agent · N/4" /
+    // "Your call"). Replacing the old `card.held && !card.proxy_reviewed` check, which was dead
+    // code because `active_owner_cards()` filters out `held` cards, causing every popup to show
+    // "Your call" even while Proxy was watching and reviewing the card first.
+    let proxy_watching = s.is_proxy_on_for(&card.project);
+    let proxy_lvl = proxy_authority_level_for(s, &card.project);
+    let (card_mv, move_lbl) = owner_card_move_label(card, proxy_watching, proxy_lvl);
+    let move_col = match card_mv {
+        OwnerCardMove::Owner => t.accent,
+        OwnerCardMove::Proxy | OwnerCardMove::Exchange => t.content_muted,
     };
     let origin_session: Option<(String, String)> = (!card.session_id.trim().is_empty())
         .then(|| {
@@ -1308,5 +1387,61 @@ mod tests {
                 "expanded detail height ({detail_h}) must fit within body ({body_h})"
             );
         }
+    }
+
+    /// Verifies 1:1 `decisionCards.ts::cardMove` / `moveLabel` transitions across Proxy review,
+    /// Proxy ↔ agent exchange, owner escalation, owner-only sources, and Level 3 commit-integration.
+    /// Topic: tests
+    #[test]
+    fn owner_card_move_matches_old_proxy_first_lifecycle() {
+        let mut guard_card = OwnerCard {
+            token: "t1".into(),
+            source: "guard".into(),
+            project: "D:/Projects/Watchman-RUST".into(),
+            proxy_reviewed: false,
+            round: 0,
+            ..Default::default()
+        };
+        assert_eq!(
+            owner_card_move_label(&guard_card, true, 3),
+            (OwnerCardMove::Proxy, "Proxy is on it".into())
+        );
+        guard_card.proxy_reviewed = true;
+        guard_card.round = 2;
+        assert_eq!(
+            owner_card_move_label(&guard_card, true, 3),
+            (OwnerCardMove::Exchange, "Proxy ↔ agent · 2/4".into())
+        );
+        guard_card.round = 0;
+        assert_eq!(
+            owner_card_move_label(&guard_card, true, 3),
+            (OwnerCardMove::Owner, "Your call".into())
+        );
+
+        let proxy_ask = OwnerCard {
+            token: "t2".into(),
+            source: "proxy-ask".into(),
+            proxy_reviewed: false,
+            ..Default::default()
+        };
+        assert_eq!(
+            owner_card_move_label(&proxy_ask, true, 3),
+            (OwnerCardMove::Owner, "Your call".into())
+        );
+
+        let commit_int = OwnerCard {
+            token: "t3".into(),
+            source: "commit-integration".into(),
+            proxy_reviewed: false,
+            ..Default::default()
+        };
+        assert_eq!(
+            owner_card_move_label(&commit_int, true, 3),
+            (OwnerCardMove::Proxy, "Proxy is on it".into())
+        );
+        assert_eq!(
+            owner_card_move_label(&commit_int, true, 2),
+            (OwnerCardMove::Owner, "Your call".into())
+        );
     }
 }

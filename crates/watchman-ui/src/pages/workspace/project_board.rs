@@ -37,6 +37,8 @@ struct BoardEntry {
     post_id: Option<String>,
 }
 
+/// Renders the centralized per-project board combining approvals, auditor rounds, Insi runs, and feed posts.
+/// Topic: project board
 pub fn view(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit, overlays: &mut Vec<El>) -> El {
     let proj_name = s
         .current_project()
@@ -50,6 +52,7 @@ pub fn view(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit, overlays: &mut Vec<
     let entries = collect_project_entries(s, &proj_path);
     let compact = s.session_composer_width() < 580.0;
     let header = header_bar(s, t, kit, overlays, &proj_name, &proj_path, &entries, compact);
+    let tabs_bar = status_tabs_bar(s, t, &proj_path, &entries, compact);
 
     let active_filter = s.project_board.filter.as_str();
     let status_filter = s.project_board.status_filter.as_str();
@@ -75,7 +78,26 @@ pub fn view(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit, overlays: &mut Vec<
         .min_w(0.0)
         .gap(10.0);
 
+    // Tailor the empty-state guidance to the active Pending/Completed tab so completed history stays discoverable.
+    let pending_total = entries.iter().filter(|e| e.pending).count();
+    let done_total = entries.len().saturating_sub(pending_total);
     if visible.is_empty() {
+        let (empty_title, empty_desc) = match status_filter {
+            "pending" if done_total > 0 => (
+                "All caught up — no pending items on this board.".to_string(),
+                format!(
+                    "{done_total} completed item(s) are archived in the Completed tab (you can review or clear them there)."
+                ),
+            ),
+            "completed" => (
+                "No completed items on this board.".to_string(),
+                "Completed agent pings, resolved findings, and finished checks appear here and can be cleared anytime.".to_string(),
+            ),
+            _ => (
+                "No agent communication on this board yet.".to_string(),
+                "Auditor findings, Proxy decisions, Insi checks, Orchestrator & Subagent updates, and @tagged messages for this project appear here automatically.".to_string(),
+            ),
+        };
         feed = feed.child(glass_card(
             t,
             col()
@@ -83,13 +105,9 @@ pub fn view(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit, overlays: &mut Vec<
                 .min_w(0.0)
                 .padding(18.0)
                 .gap(6.0)
+                .child(text(empty_title).font(typo::label()).color(t.content))
                 .child(
-                    text("No agent communication on this board yet.")
-                        .font(typo::label())
-                        .color(t.content),
-                )
-                .child(
-                    text("Auditor findings, Proxy decisions, Insi checks, Orchestrator & Subagent updates, and @tagged messages for this project appear here automatically.")
+                    text(empty_desc)
                         .font(typo::small())
                         .color(t.content_muted)
                         .w_full()
@@ -114,6 +132,8 @@ pub fn view(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit, overlays: &mut Vec<
         .h_full()
         .clip_x()
         .child(header)
+        .child(glass_divider(t))
+        .child(tabs_bar)
         .child(glass_divider(t))
         .child(
             col()
@@ -333,7 +353,16 @@ fn header_bar(
         .filter(|sess| !proj_path.is_empty() && same_project_ref(&sess.project_path, proj_path))
         .map(|sess| sess.subagents.len())
         .sum();
-    // Surface live running Insi runs in the Board controls summary instead of stale prior failures.
+    // Surface live running or already-completed Insi runs in the Board controls summary instead of stale failures.
+    let insi_completed_on_board = s.auto.insi_report.as_ref().is_some_and(|rep| {
+        s.auto.proxy_chat.feed.iter().any(|p| {
+            p.kind == "completed"
+                && p.reply_to.starts_with("insi-")
+                && !p.project.trim().is_empty()
+                && project_board_id(&p.project) == board_id
+                && (rep.last_at <= 0 || p.at >= rep.last_at)
+        })
+    });
     let insi_lbl = if s.auto.insi_busy {
         "Running checks…".into()
     } else {
@@ -346,7 +375,11 @@ fn header_bar(
                 } else {
                     let low = r.last_outcome.to_ascii_lowercase();
                     if low.contains("fail") || low.contains("could not") {
-                        "Needs commit / check".into()
+                        if insi_completed_on_board {
+                            "Completed".into()
+                        } else {
+                            "Needs commit / check".into()
+                        }
                     } else if !r.checks.is_empty() {
                         let pass = r.checks.iter().filter(|c| c.passed).count();
                         format!("{pass}/{} checks passed", r.checks.len())
@@ -601,6 +634,103 @@ fn header_bar(
                     false,
                     |st: &mut WatchmanState| st.refresh_project_board_live(),
                 )),
+        )
+}
+
+/// Topic: project board status tab bar
+/// Dedicated Pending / Completed tab strip with one-click Clear Completed action so the main
+/// header never overflows narrow viewports while keeping completed messages cleanly separated.
+fn status_tabs_bar(
+    s: &WatchmanState,
+    t: &WatchmanTheme,
+    proj_path: &str,
+    entries: &[BoardEntry],
+    compact: bool,
+) -> El {
+    let pending_cnt = entries.iter().filter(|e| e.pending).count();
+    let completed_ids: Vec<String> = entries
+        .iter()
+        .filter(|e| !e.pending)
+        .map(|e| e.id.clone())
+        .collect();
+    let done_cnt = completed_ids.len();
+    let proj_clear = proj_path.to_string();
+
+    row()
+        .key("proj-board-status-tabs")
+        .w_full()
+        .min_w(0.0)
+        .h(34.0)
+        .px(if compact { 10.0 } else { 14.0 })
+        .center_y()
+        .justify_between()
+        .gap(8.0)
+        .child(
+            row()
+                .shrink_by(0.0)
+                .center_y()
+                .gap(4.0)
+                .child(board_status_tab(
+                    t,
+                    "proj-board-tab-pending",
+                    format!("Pending ({pending_cnt})"),
+                    "Show active pending items",
+                    s.project_board.status_filter == "pending",
+                    |st: &mut WatchmanState| st.project_board.status_filter = "pending".into(),
+                ))
+                .child(board_status_tab(
+                    t,
+                    "proj-board-tab-completed",
+                    format!("Completed ({done_cnt})"),
+                    "Show completed board items",
+                    s.project_board.status_filter == "completed",
+                    |st: &mut WatchmanState| st.project_board.status_filter = "completed".into(),
+                )),
+        )
+        .children((done_cnt > 0).then(|| {
+            let ids_clear = completed_ids.clone();
+            button(
+                t,
+                "proj-board-clear-done",
+                if compact { "Clear" } else { "Clear completed" },
+                ButtonKind::Ghost,
+                ButtonSize::Xs,
+                Some(&ic::TRASH2),
+                None,
+                Some("Clear completed messages from this board"),
+                move |st: &mut WatchmanState| {
+                    st.clear_completed_board_entries(&proj_clear, ids_clear.clone());
+                },
+            )
+        }))
+}
+
+/// Topic: project board header tabs
+/// Renders one rectangular segmented tab button (`Pending` / `Completed`) inside the board tab bar.
+fn board_status_tab(
+    t: &WatchmanTheme,
+    key: &'static str,
+    label: String,
+    tip: &'static str,
+    active: bool,
+    on_press: impl Fn(&mut WatchmanState) + 'static,
+) -> El {
+    row()
+        .key(key)
+        .role("button")
+        .label(label.clone())
+        .help(tip)
+        .h(22.0)
+        .px(8.0)
+        .center_y()
+        .radius(dim::RADIUS_CHIP)
+        .fill(if active { t.selection } else { Color::TRANSPARENT })
+        .hover(t.selection_subtle)
+        .on_press(on_press)
+        .child(
+            text(label)
+                .font(typo::badge())
+                .color(if active { t.content } else { t.content_muted }),
         )
 }
 
@@ -1012,19 +1142,22 @@ fn collect_project_entries(s: &WatchmanState, proj_path: &str) -> Vec<BoardEntry
         } else {
             c.detail.clone()
         };
+        // Mirror `IncordCardToasts.tsx` / `decisionCards.ts::cardMove` so Project Board status
+        // shows "Proxy is on it" or "Proxy ↔ agent · N/4" while Proxy handles the card and only
+        // switches to "Your call" once Proxy escalates it (replacing the old dead `held` check).
+        let proxy_watching = s.is_proxy_on_for(&c.project);
+        let proxy_lvl = crate::shell::notices::proxy_authority_level_for(s, &c.project);
+        let (mv, move_lbl) =
+            crate::shell::notices::owner_card_move_label(c, proxy_watching, proxy_lvl);
         out.push(BoardEntry {
             id: format!("pb-card-{}", c.token),
             at: c.created_at.max(1),
             from_id: "proxy",
             from_label: "Proxy".into(),
             to_label: "Owner & Coder".into(),
-            status: if c.held && !c.proxy_reviewed {
-                "Proxy reviewing".into()
-            } else {
-                "Needs call".into()
-            },
+            status: move_lbl,
             pending: true,
-            status_urgent: true,
+            status_urgent: mv == crate::shell::notices::OwnerCardMove::Owner,
             status_ok: false,
             title: c.title.clone(),
             body,
@@ -1354,6 +1487,11 @@ fn collect_project_entries(s: &WatchmanState, proj_path: &str) -> Vec<BoardEntry
             card_token: None,
             post_id: Some(post.id.clone()),
         });
+    }
+
+    // Drop completed entries the owner explicitly cleared on THIS isolated board (never hides pending items).
+    if let Some(cleared) = s.project_board.cleared_completed_ids.get(&active_board_id) {
+        out.retain(|e| e.pending || !cleared.contains(&e.id));
     }
 
     out.sort_by_key(|a| std::cmp::Reverse(a.at));
@@ -1760,5 +1898,72 @@ mod project_board_view_tests {
         assert_eq!(insi_done.status, "Completed");
         assert!(!insi_done.pending);
         assert!(insi_done.status_ok);
+    }
+
+    /// Topic: tests
+    /// Verifies the board defaults to Pending (hiding completed items from the active view)
+    /// and Clear Completed removes completed entries strictly for the active isolated board.
+    #[test]
+    fn pending_default_hides_completed_and_clear_completed_is_isolated() {
+        let mut s = WatchmanState::default();
+        assert_eq!(s.project_board.status_filter, "pending");
+        let proj_a = r"D:\Projects\Alpha";
+        let proj_b = r"D:\Projects\Beta";
+        s.auto.proxy_chat.feed = vec![
+            FeedPost {
+                id: "ask-open".into(),
+                at: 200,
+                by: "insi".into(),
+                kind: "ask".into(),
+                project: proj_a.into(),
+                text: "@coder open task".into(),
+                reply_to: String::new(),
+            },
+            FeedPost {
+                id: "ask-done".into(),
+                at: 100,
+                by: "insi".into(),
+                kind: "ask".into(),
+                project: proj_a.into(),
+                text: "@coder finished task".into(),
+                reply_to: String::new(),
+            },
+            FeedPost {
+                id: "done-reply".into(),
+                at: 110,
+                by: "coder".into(),
+                kind: "completed".into(),
+                project: proj_a.into(),
+                text: "done".into(),
+                reply_to: "ask-done".into(),
+            },
+            FeedPost {
+                id: "beta-done".into(),
+                at: 120,
+                by: "proxy".into(),
+                kind: "status".into(),
+                project: proj_b.into(),
+                text: "beta status".into(),
+                reply_to: String::new(),
+            },
+        ];
+
+        let before_a = collect_project_entries(&s, proj_a);
+        assert_eq!(before_a.iter().filter(|e| e.pending).count(), 1);
+        assert_eq!(before_a.iter().filter(|e| !e.pending).count(), 1);
+
+        let completed_a_ids: Vec<String> = before_a
+            .iter()
+            .filter(|e| !e.pending)
+            .map(|e| e.id.clone())
+            .collect();
+        s.clear_completed_board_entries(proj_a, completed_a_ids);
+
+        let after_a = collect_project_entries(&s, proj_a);
+        assert_eq!(after_a.iter().filter(|e| e.pending).count(), 1, "pending item stays visible");
+        assert_eq!(after_a.iter().filter(|e| !e.pending).count(), 0, "cleared completed item removed");
+
+        let after_b = collect_project_entries(&s, proj_b);
+        assert_eq!(after_b.len(), 1, "clearing Alpha must never affect Beta board");
     }
 }

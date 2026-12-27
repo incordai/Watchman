@@ -275,102 +275,116 @@ impl WatchmanState {
         }
     }
 
+    /// Topic: project selection
+    /// Switches the active project and focuses, reuses, or opens the matching workspace tab.
     pub fn select_project(&mut self, idx: usize) {
-        if idx < self.engine.projects.len() {
-            self.active_project = idx;
-            self.active_popover = None;
-            self.ws.reset_for_project();
-            if self.project_board.open {
-                self.refresh_project_board_live();
-            }
-            let proj_path = self.engine.projects[idx].path.clone();
-            let proj_name = self.project_display_name(&self.engine.projects[idx]);
-            // 1:1 `projectReturn.ts::planProjectReturn`:
-            // 1. Focus an existing Top-Bar tab belonging to this project.
-            // 2. Else open an existing session belonging to this project in its own tab
-            //    (NEVER overwrite another project's live tab!).
-            // 3. Else reuse a single blank unbound startup tab.
-            // 4. Else open a clean `New session` tab bound to this project so another
-            //    project's conversation never stays on screen under the new project.
-            if let Some(tid) = self
-                .ws_tabs
-                .tabs
-                .iter()
-                .find(|t| {
-                    !t.project_path.trim().is_empty()
-                        && watchman_engine::same_project_ref(&t.project_path, &proj_path)
-                })
-                .map(|t| t.id.clone())
-            {
-                self.select_workspace_tab(&tid);
-            } else if let Some(spos) = self.sessions.iter().position(|s| {
-                !s.is_new_project
-                    && !self.ws.archived_session_ids.contains(&s.id)
-                    && !s.project_path.trim().is_empty()
-                    && watchman_engine::same_project_ref(&s.project_path, &proj_path)
-            }) {
-                self.active_session = spos;
-                let sid = self.sessions[spos].id.clone();
-                let current_tab_is_blank = self
-                    .active_workspace_tab()
-                    .is_some_and(|t| {
-                        t.editor_files.is_empty()
-                            && t.terminal_id.is_none()
-                            && t.browser_tab_id.is_none()
-                            && t.session_id
-                                .as_deref()
-                                .and_then(|cur_sid| self.sessions.iter().find(|s| s.id == cur_sid))
-                                .is_none_or(|s| s.turns.is_empty() && !s.busy && !s.is_new_project)
-                    });
-                if current_tab_is_blank
-                    && let Some(tab) = self.active_workspace_tab_mut()
-                {
-                    tab.session_id = Some(sid);
-                    tab.project_path = proj_path;
-                    tab.project_name = proj_name;
-                    tab.browser_tab_id = None;
-                } else {
-                    let tab_id = format!("wtab-{}", self.ws_tabs.next_tab_seq);
-                    self.ws_tabs.next_tab_seq += 1;
-                    self.ws_tabs.tabs.push(super::WorkspaceTabEntry {
-                        id: tab_id.clone(),
-                        project_path: proj_path,
-                        project_name: proj_name,
-                        session_id: Some(sid),
-                        terminal_id: None,
-                        browser_tab_id: None,
-                        group_id: None,
-                        editor_files: Vec::new(),
-                        active_file_id: None,
-                        split_ratio: 0.5,
-                    });
-                    self.ws_tabs.active_tab_id = tab_id;
-                }
-            } else if self.ws_tabs.tabs.len() == 1
-                && self.ws_tabs.tabs[0].project_path.trim().is_empty()
-                && self.ws_tabs.tabs[0].editor_files.is_empty()
-                && self.ws_tabs.tabs[0].terminal_id.is_none()
-                && self.ws_tabs.tabs[0].browser_tab_id.is_none()
-                && self.ws_tabs.tabs[0]
-                    .session_id
-                    .as_deref()
-                    .and_then(|sid| self.sessions.iter().find(|s| s.id == sid))
-                    .is_some_and(|s| s.turns.is_empty() && !s.busy && !s.is_new_project)
-            {
-                self.ws_tabs.tabs[0].project_path = proj_path.clone();
-                self.ws_tabs.tabs[0].project_name = proj_name;
-                if let Some(sid) = self.ws_tabs.tabs[0].session_id.clone()
-                    && let Some(sess) = self.sessions.iter_mut().find(|s| s.id == sid)
-                {
-                    sess.project_path = proj_path;
-                }
-            } else {
-                self.new_workspace_session_tab();
-            }
-            self.refresh_engines();
-            self.refresh_workspace_sidebar();
-            self.sync_voice_surface();
+        if idx >= self.engine.projects.len() {
+            return;
         }
+        self.active_project = idx;
+        self.active_popover = None;
+        self.ws.reset_for_project();
+        if self.project_board.open {
+            self.refresh_project_board_live();
+        }
+        let proj_path = self.engine.projects[idx].path.clone();
+        let proj_name = self.project_display_name(&self.engine.projects[idx]);
+        self.focus_or_open_project_tab(proj_path, proj_name);
+        self.refresh_engines();
+        self.refresh_workspace_sidebar();
+        self.sync_voice_surface();
+    }
+
+    /// Topic: project selection
+    /// Returns true when `tab` is a clean, empty, idle session tab that can safely adopt a project.
+    pub(crate) fn is_blank_session_tab(&self, tab: &super::WorkspaceTabEntry) -> bool {
+        tab.editor_files.is_empty()
+            && tab.terminal_id.is_none()
+            && tab.browser_tab_id.is_none()
+            && tab
+                .session_id
+                .as_deref()
+                .and_then(|sid| self.sessions.iter().find(|s| s.id == sid))
+                .is_none_or(|s| s.turns.is_empty() && !s.busy && !s.is_new_project)
+    }
+
+    /// Topic: project selection
+    /// Implements `projectReturn.ts::planProjectReturn`: focus existing tab, open existing project
+    /// session, reuse an unbound blank startup tab, or create a clean `New session` tab.
+    fn focus_or_open_project_tab(&mut self, proj_path: String, proj_name: String) {
+        if let Some(tid) = self
+            .ws_tabs
+            .tabs
+            .iter()
+            .find(|t| {
+                !t.project_path.trim().is_empty()
+                    && watchman_engine::same_project_ref(&t.project_path, &proj_path)
+            })
+            .map(|t| t.id.clone())
+        {
+            self.select_workspace_tab(&tid);
+            return;
+        }
+        if let Some(spos) = self.sessions.iter().position(|s| {
+            !s.is_new_project
+                && !self.ws.archived_session_ids.contains(&s.id)
+                && !s.project_path.trim().is_empty()
+                && watchman_engine::same_project_ref(&s.project_path, &proj_path)
+        }) {
+            self.open_existing_session_for_project(spos, proj_path, proj_name);
+            return;
+        }
+        if self.ws_tabs.tabs.len() == 1
+            && self.ws_tabs.tabs[0].project_path.trim().is_empty()
+            && self.is_blank_session_tab(&self.ws_tabs.tabs[0])
+        {
+            self.ws_tabs.tabs[0].project_path = proj_path.clone();
+            self.ws_tabs.tabs[0].project_name = proj_name;
+            if let Some(sid) = self.ws_tabs.tabs[0].session_id.clone()
+                && let Some(sess) = self.sessions.iter_mut().find(|s| s.id == sid)
+            {
+                sess.project_path = proj_path;
+            }
+            return;
+        }
+        self.new_workspace_session_tab();
+    }
+
+    /// Topic: project selection
+    /// Activates an existing project session either in the current blank tab or in a fresh tab.
+    fn open_existing_session_for_project(
+        &mut self,
+        spos: usize,
+        proj_path: String,
+        proj_name: String,
+    ) {
+        self.active_session = spos;
+        let sid = self.sessions[spos].id.clone();
+        let current_is_blank = self
+            .active_workspace_tab()
+            .is_some_and(|t| self.is_blank_session_tab(t));
+        if current_is_blank && let Some(tab) = self.active_workspace_tab_mut() {
+            tab.session_id = Some(sid);
+            tab.project_path = proj_path;
+            tab.project_name = proj_name;
+            tab.browser_tab_id = None;
+            return;
+        }
+        let tab_id = format!("wtab-{}", self.ws_tabs.next_tab_seq);
+        self.ws_tabs.next_tab_seq += 1;
+        self.ws_tabs.tabs.push(super::WorkspaceTabEntry {
+            id: tab_id.clone(),
+            project_path: proj_path,
+            project_name: proj_name,
+            session_id: Some(sid),
+            terminal_id: None,
+            browser_tab_id: None,
+            group_id: None,
+            editor_files: Vec::new(),
+            active_file_id: None,
+            split_ratio: 0.5,
+        });
+        self.ws_tabs.active_tab_id = tab_id;
     }
 
     pub fn start_inmem_engine(&mut self) {
@@ -1663,6 +1677,9 @@ impl WatchmanState {
         });
     }
 
+    /// Topic: engine snapshot polling
+    /// Polls live engine health, projects, providers, and pending approvals off-thread, then
+    /// delegates snapshot reconciliation to `apply_engine_snapshot_poll` in `session_hooks.rs`.
     pub fn refresh_engines(&mut self) {
         if self.engine_polling {
             return;
@@ -1675,146 +1692,7 @@ impl WatchmanState {
         let _ = rune::task::spawn("watchman-engine-poll", move || {
             let snap = watchman_engine::poll_snapshot(active_cwd.as_deref());
             handle.update_if(move |s, _| {
-                s.engine_polling = false;
-                let was_online = s.engine.inmem.online;
-                let prev_agents = std::mem::take(&mut s.engine.agents);
-                let prev_active = s.current_project().map(|p| p.path.clone());
-                s.engine = snap;
-                s.reconcile_live_projects(prev_active.as_deref());
-                if s.engine.inmem.online && s.engine.agents.is_empty() && !prev_agents.is_empty() {
-                    s.engine.agents = prev_agents;
-                }
-
-                if let Some(lv) = s.engine.proxy_level {
-                    s.proxy_level = ProxyLevel::from_u8(lv);
-                }
-
-                // Auto-select the user's configured default CLI first (never silently falling into
-                // `incode` or another CLI when the user's default CLI is installed & signed in).
-                let def_pref = s.providers.snapshot.prefs.default_harness.trim().to_string();
-                let should_auto_pick = s.selected_agent.is_empty()
-                    || s.provider_unavailable_reason(&s.selected_agent).is_some()
-                    || (Self::normalize_provider_id(&s.selected_agent) == "incode"
-                        && !def_pref.is_empty()
-                        && Self::normalize_provider_id(&def_pref) != "incode"
-                        && s.provider_unavailable_reason(&def_pref).is_none());
-                if should_auto_pick {
-                    if !def_pref.is_empty() && s.provider_unavailable_reason(&def_pref).is_none() {
-                        s.selected_agent = def_pref;
-                        s.selected_model.clear();
-                    } else if let Some(cli) = s.engine.active_cli.clone()
-                        && s.provider_unavailable_reason(&cli).is_none()
-                    {
-                        s.selected_agent = cli;
-                    } else if let Some(first) = s
-                        .engine
-                        .agents
-                        .iter()
-                        .find(|a| {
-                            a.installed
-                                && Self::normalize_provider_id(&a.name) != "incode"
-                                && s.provider_unavailable_reason(&a.name).is_none()
-                        })
-                        .or_else(|| {
-                            s.engine
-                                .agents
-                                .iter()
-                                .find(|a| a.installed && s.provider_unavailable_reason(&a.name).is_none())
-                        })
-                    {
-                        s.selected_agent = first.name.clone();
-                        s.selected_model.clear();
-                    }
-                }
-                if s.selected_model.is_empty()
-                    || s.model_disabled_reason(&s.selected_agent, Some(&s.selected_model))
-                        .is_some()
-                {
-                    let sel_norm = Self::normalize_provider_id(&s.selected_agent);
-                    if let Some(prov_name) = s
-                        .engine
-                        .agents
-                        .iter()
-                        .find(|a| {
-                            a.name == s.selected_agent
-                                || Self::normalize_provider_id(&a.name) == sel_norm
-                        })
-                        .filter(|a| s.provider_unavailable_reason(&a.name).is_none())
-                        .map(|a| a.name.clone())
-                        && let Some(m) = s.default_model_for_provider(&prov_name)
-                    {
-                        s.selected_model = m;
-                    }
-                    if s.is_orchestration_active() && !s.selected_agent.is_empty() {
-                        let ag = s.selected_agent.clone();
-                        s.apply_orch_planner_default_for_agent(&ag);
-                    }
-                }
-
-                // Note: Do NOT inject `s.engine.sessions` (`GET /v1/memory/sessions` background CLI /
-                // agent memory records) into `s.sessions`! Watchman's Workspace sidebar strictly
-                // owns Watchman chat sessions (`sessions/*.json` + created sessions), matching
-                // original `D:\Projects\watchman` 1:1. Injecting `inmem` memory-log sessions here
-                // resurrected deleted sessions on every poll and leaked external CLI sessions into
-                // the Workspace sidebar.
-
-                // Auto-bind an initial empty unbound startup tab/session (`session-0`) to the
-                // first live project once projects hydrate so it belongs to that project cleanly.
-                if let Some(proj) = s.current_project().cloned()
-                    && !proj.path.trim().is_empty()
-                    && s.ws_tabs.tabs.len() == 1
-                    && s.ws_tabs.tabs[0].project_path.trim().is_empty()
-                    && s.ws_tabs.tabs[0]
-                        .session_id
-                        .as_deref()
-                        .and_then(|sid| s.sessions.iter().find(|x| x.id == sid))
-                        .is_some_and(|x| x.turns.is_empty() && !x.busy && !x.is_new_project)
-                {
-                    let proj_name = s.project_display_name(&proj);
-                    s.ws_tabs.tabs[0].project_path = proj.path.clone();
-                    s.ws_tabs.tabs[0].project_name = proj_name;
-                    if let Some(sid) = s.ws_tabs.tabs[0].session_id.clone()
-                        && let Some(sess) = s.sessions.iter_mut().find(|x| x.id == sid)
-                    {
-                        sess.project_path = proj.path.clone();
-                        if sess.branch.is_empty() {
-                            sess.branch = proj.branch.clone();
-                        }
-                    }
-                }
-
-                // Surface single offline notification in unified NoticeStack (never inline text walls!)
-                if !s.engine.inmem.online && !s.offline_notified {
-                    s.offline_notified = true;
-                    s.push_notice(
-                        NoticeKind::Offline,
-                        "Local inmem engine offline",
-                        s.engine.inmem.error.clone(),
-                        Some("inmem :9180"),
-                    );
-                } else if s.engine.inmem.online && !was_online {
-                    s.offline_notified = false;
-                    s.notices.retain(|n| n.kind != NoticeKind::Offline);
-                }
-
-                // Surface any real pending owner approval cards in NoticeStack
-                for card in s.engine.pending_approvals.clone() {
-                    let already = s.notices.iter().any(|n| n.title == card.title);
-                    if !already {
-                        s.push_notice(
-                            NoticeKind::Approval,
-                            card.title,
-                            Some(card.detail),
-                            Some("guard"),
-                        );
-                    }
-                }
-
-                let target_cwd = s.active_workspace_cwd();
-                if !target_cwd.is_empty() && s.ws.loaded_cwd != target_cwd && !s.ws.loading {
-                    s.refresh_workspace_sidebar();
-                }
-
+                s.apply_engine_snapshot_poll(snap);
                 true
             });
         });

@@ -478,6 +478,149 @@ impl WatchmanState {
             self.compact_or_clear_session(idx, false);
         }
     }
+
+    /// Topic: engine snapshot polling
+    /// Reconciles a freshly polled engine snapshot into Watchman state, agent defaults, startup
+    /// tab binding, notices, and workspace sidebar in single-responsibility phases.
+    pub(crate) fn apply_engine_snapshot_poll(&mut self, snap: watchman_engine::EngineSnapshot) {
+        self.engine_polling = false;
+        let was_online = self.engine.inmem.online;
+        let prev_agents = std::mem::take(&mut self.engine.agents);
+        let prev_active = self.current_project().map(|p| p.path.clone());
+        self.engine = snap;
+        self.reconcile_live_projects(prev_active.as_deref());
+        if self.engine.inmem.online && self.engine.agents.is_empty() && !prev_agents.is_empty() {
+            self.engine.agents = prev_agents;
+        }
+        if let Some(lv) = self.engine.proxy_level {
+            self.proxy_level = super::ProxyLevel::from_u8(lv);
+        }
+        self.sync_default_agent_and_model();
+        self.autobind_initial_startup_tab();
+        self.sync_engine_notices(was_online);
+        let target_cwd = self.active_workspace_cwd();
+        if !target_cwd.is_empty() && self.ws.loaded_cwd != target_cwd && !self.ws.loading {
+            self.refresh_workspace_sidebar();
+        }
+    }
+
+    /// Topic: engine snapshot polling
+    /// Auto-selects the user's preferred available CLI/model when unset or unavailable.
+    fn sync_default_agent_and_model(&mut self) {
+        let def_pref = self.providers.snapshot.prefs.default_harness.trim().to_string();
+        let should_auto_pick = self.selected_agent.is_empty()
+            || self.provider_unavailable_reason(&self.selected_agent).is_some()
+            || (Self::normalize_provider_id(&self.selected_agent) == "incode"
+                && !def_pref.is_empty()
+                && Self::normalize_provider_id(&def_pref) != "incode"
+                && self.provider_unavailable_reason(&def_pref).is_none());
+        if should_auto_pick {
+            if !def_pref.is_empty() && self.provider_unavailable_reason(&def_pref).is_none() {
+                self.selected_agent = def_pref;
+                self.selected_model.clear();
+            } else if let Some(cli) = self.engine.active_cli.clone()
+                && self.provider_unavailable_reason(&cli).is_none()
+            {
+                self.selected_agent = cli;
+            } else if let Some(first) = self
+                .engine
+                .agents
+                .iter()
+                .find(|a| {
+                    a.installed
+                        && Self::normalize_provider_id(&a.name) != "incode"
+                        && self.provider_unavailable_reason(&a.name).is_none()
+                })
+                .or_else(|| {
+                    self.engine
+                        .agents
+                        .iter()
+                        .find(|a| a.installed && self.provider_unavailable_reason(&a.name).is_none())
+                })
+            {
+                self.selected_agent = first.name.clone();
+                self.selected_model.clear();
+            }
+        }
+        if self.selected_model.is_empty()
+            || self
+                .model_disabled_reason(&self.selected_agent, Some(&self.selected_model))
+                .is_some()
+        {
+            let sel_norm = Self::normalize_provider_id(&self.selected_agent);
+            if let Some(prov_name) = self
+                .engine
+                .agents
+                .iter()
+                .find(|a| {
+                    a.name == self.selected_agent
+                        || Self::normalize_provider_id(&a.name) == sel_norm
+                })
+                .filter(|a| self.provider_unavailable_reason(&a.name).is_none())
+                .map(|a| a.name.clone())
+                && let Some(m) = self.default_model_for_provider(&prov_name)
+            {
+                self.selected_model = m;
+            }
+            if self.is_orchestration_active() && !self.selected_agent.is_empty() {
+                let ag = self.selected_agent.clone();
+                self.apply_orch_planner_default_for_agent(&ag);
+            }
+        }
+    }
+
+    /// Topic: engine snapshot polling
+    /// Binds an initial empty unbound startup tab to the first live project once hydrated.
+    fn autobind_initial_startup_tab(&mut self) {
+        let Some(proj) = self.current_project().cloned() else {
+            return;
+        };
+        if proj.path.trim().is_empty()
+            || self.ws_tabs.tabs.len() != 1
+            || !self.ws_tabs.tabs[0].project_path.trim().is_empty()
+            || !self.is_blank_session_tab(&self.ws_tabs.tabs[0])
+        {
+            return;
+        }
+        let proj_name = self.project_display_name(&proj);
+        self.ws_tabs.tabs[0].project_path = proj.path.clone();
+        self.ws_tabs.tabs[0].project_name = proj_name;
+        if let Some(sid) = self.ws_tabs.tabs[0].session_id.clone()
+            && let Some(sess) = self.sessions.iter_mut().find(|x| x.id == sid)
+        {
+            sess.project_path = proj.path.clone();
+            if sess.branch.is_empty() {
+                sess.branch = proj.branch.clone();
+            }
+        }
+    }
+
+    /// Topic: engine snapshot polling
+    /// Reconciles offline transitions and deduplicated engine approval notices in `NoticeStack`.
+    fn sync_engine_notices(&mut self, was_online: bool) {
+        if !self.engine.inmem.online && !self.offline_notified {
+            self.offline_notified = true;
+            self.push_notice(
+                NoticeKind::Offline,
+                "Local inmem engine offline",
+                self.engine.inmem.error.clone(),
+                Some("inmem :9180"),
+            );
+        } else if self.engine.inmem.online && !was_online {
+            self.offline_notified = false;
+            self.notices.retain(|n| n.kind != NoticeKind::Offline);
+        }
+        for card in self.engine.pending_approvals.clone() {
+            if !self.notices.iter().any(|n| n.title == card.title) {
+                self.push_notice(
+                    NoticeKind::Approval,
+                    card.title,
+                    Some(card.detail),
+                    Some("guard"),
+                );
+            }
+        }
+    }
 }
 
 #[cfg(test)]

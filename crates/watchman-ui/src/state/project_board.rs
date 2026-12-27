@@ -6,7 +6,7 @@
 
 #![forbid(unsafe_code)]
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use rune::TextEdit;
 use watchman_engine::{
@@ -31,6 +31,8 @@ pub const BOARD_PARTICIPANTS: &[(&str, &str)] = &[
     ("heartbeat", "@heartbeat"),
 ];
 
+/// Reactive UI state for the per-project centralized agent board and its `Pending`/`Completed` tabs.
+/// Topic: project board
 pub struct ProjectBoardState {
     pub open: bool,
     pub filter: String,
@@ -50,14 +52,19 @@ pub struct ProjectBoardState {
     pub filter_dd_open: bool,
     pub status_pop_open: bool,
     pub tag_pop_open: bool,
+    /// Per-board (`project_board_id`) set of completed entry IDs cleared by the user.
+    pub cleared_completed_ids: HashMap<String, HashSet<String>>,
 }
 
 impl Default for ProjectBoardState {
+    /// Initializes Project Board state defaulting to the `pending` tab with empty per-board cleared sets.
+    /// Topic: project board
     fn default() -> Self {
         Self {
             open: false,
             filter: "all".into(),
-            status_filter: "all".into(),
+            // Default to `pending` so completed messages automatically move off the active board into Completed.
+            status_filter: "pending".into(),
             input: TextEdit::default(),
             sending: false,
             loading: false,
@@ -73,6 +80,7 @@ impl Default for ProjectBoardState {
             filter_dd_open: false,
             status_pop_open: false,
             tag_pop_open: false,
+            cleared_completed_ids: HashMap::new(),
         }
     }
 }
@@ -165,6 +173,30 @@ impl WatchmanState {
         self.settings_open = false;
         self.project_board.open = true;
         self.refresh_project_board_live();
+    }
+
+    /// Topic: project board completed cleanup
+    /// Clears completed board entry IDs strictly for `proj_path`'s isolated `board_id` so the
+    /// owner can wipe finished messages from the Completed tab without affecting other projects.
+    pub fn clear_completed_board_entries(&mut self, proj_path: &str, ids: Vec<String>) {
+        let bid = project_board_id(proj_path);
+        if bid.is_empty() || ids.is_empty() {
+            return;
+        }
+        let cleared = self.project_board.cleared_completed_ids.entry(bid).or_default();
+        let before = cleared.len();
+        for id in ids {
+            cleared.insert(id);
+        }
+        let added = cleared.len().saturating_sub(before);
+        if added > 0 {
+            self.push_notice(
+                NoticeKind::Info,
+                format!("Cleared {added} completed board item(s)"),
+                None,
+                None,
+            );
+        }
     }
 
     /// Closes the Project Board and returns to the active Workspace session/tab view.
