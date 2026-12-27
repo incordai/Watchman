@@ -1421,6 +1421,9 @@ impl WatchmanState {
 
     /* ── Background Jobs Actions (`BackgroundJobsPanel.tsx` 1:1) ────────── */
 
+    /// Saves background jobs settings (including clearing `max_calls_per_hour` when blank).
+    ///
+    /// Topic: background jobs settings
     pub fn save_jobs_draft_action(&mut self) {
         let mut settings = self.auto.jobs_draft.settings.clone();
         if let Ok(v) = self.auto.jobs_draft.max_calls_in.text.trim().parse::<u32>() {
@@ -1429,10 +1432,11 @@ impl WatchmanState {
         if let Ok(v) = self.auto.jobs_draft.interval_in.text.trim().parse::<u32>() {
             settings.interval_secs = v.clamp(0, 86400);
         }
+        // Clear persisted hourly cap when the user clears the input field (previously left stale Some(v)).
         let hour_raw = self.auto.jobs_draft.max_per_hour_in.text.trim();
-        if !hour_raw.is_empty()
-            && let Ok(v) = hour_raw.parse::<u32>()
-        {
+        if hour_raw.is_empty() {
+            settings.max_calls_per_hour = None;
+        } else if let Ok(v) = hour_raw.parse::<u32>() {
             settings.max_calls_per_hour = Some(v.clamp(1, watchman_engine::MAX_JOBS_CALLS_PER_HOUR));
         }
         let Some(handle) = self.app_handle.clone() else {

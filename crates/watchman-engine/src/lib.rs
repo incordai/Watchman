@@ -32,7 +32,9 @@ pub mod engine_api;
 pub mod harness;
 pub mod http;
 pub mod integrations;
+// Export topic-linked `watchman.redb` local relational database module.
 pub mod live;
+pub mod local_db;
 pub mod memory_engine;
 pub mod permissions;
 pub mod projects;
@@ -240,6 +242,10 @@ pub use agents::{
     run_insi_http_check, run_personal_email_cleanup,
     run_personal_judge, sync_incode_provider_keys, sync_project_secret_values,
     update_personal_x_growth_config,
+    // Re-export full Watchman Operator catalog & extended Uma tools at the crate root.
+    OPERATOR_ACTIONS, UMA_OPERATOR_TOOLS_PROMPT, build_proactive_uma_topic_context,
+    execute_uma_extra_tool, is_operator_action, is_uma_extra_tool, maybe_autosave_explainer_note,
+    normalize_spoken_uma_prompt, record_uma_topic_learning, resolve_option_disambiguation,
     OptionVisualSpec, PageBackgroundPreset, PaletteSwatches, ReplyJudgeInput, ReplyJudgeIssue,
     ReplyJudgeVerdict, cached_design_backgrounds, cached_design_palette, colour_of_name,
     design_visuals_version, format_background_picks,
@@ -283,6 +289,12 @@ pub use app::{
     clear_personal_voice_phrases, incu_shortcut_presets, load_personal_phrases_store,
     mark_voice_command_checked, normalise_voice_phrase, save_personal_phrases_store,
     voice_command_def, wake_word_preset, watchman_activity_presets,
+};
+// Re-export topic-linked `watchman.redb` local relational store helpers.
+pub use local_db::{
+    AskedDnaHistoryStore, load_asked_dna_history, local_db_load_or_migrate,
+    local_db_save_and_index, query_local_records_by_topic, save_asked_dna_history,
+    watchman_local_db_dir,
 };
 pub use permissions::{
     PermissionCheck, enable_all_permission_plan, enable_required_permission_plan,
@@ -500,6 +512,12 @@ pub use memory_engine::{
     set_dna_contact_tone_notes, set_dna_entry_locked, add_dna_holding_entry,
     add_dna_learning_entry, strip_structured_relationship_notes, suppress_outreach_lead,
     trigger_outreach_heartbeat, update_outreach_dna_config, upsert_chat_dna_interest,
+    // Re-export universal owner DNA observer helpers at the crate root.
+    DetectedChatRelationshipSignal, OwnerObserveOutcome, OwnerObserveRequest,
+    derive_owner_input_topic, detect_chat_relationship_and_media,
+    link_owner_input_to_personal_graph, observe_owner_input_live, query_ai_dna_guidance_block,
+    sanitize_owner_coding_input, spawn_owner_input_observe_bg,
+    sync_chat_detected_relationship_and_media,
     upsert_chat_dna_relationship, write_media_sharing_policy,
     AgentEngineStatus, AgentPrefs, ApprovedEditRecord, AuditFindingRecord, ChatPrefs, DesignPrefs,
     GuardCheckRecord, GuardsFullSnapshot, LocalModelSlotRecord, LocalModelsSnapshot,

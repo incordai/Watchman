@@ -474,6 +474,35 @@ try {
     $liveApiScript = Join-Path $RepoRoot 'scripts\verify_live_apis.ps1'
     powershell -NoProfile -ExecutionPolicy Bypass -File $liveApiScript
     Assert-Check 'scripts/verify_live_apis.ps1 (77 endpoints)' ($LASTEXITCODE -eq 0) "exit=$LASTEXITCODE"
+
+    Write-Host "`n=== 9. Universal Owner DNA Observer, Topic Graph & Spam-Free Notes ===" -ForegroundColor Cyan
+    $obsPayload = @{
+        observations = @(
+            @{
+                role        = 'user'
+                platform    = 'coding_station'
+                text        = "Owner E2E preference check $stamp — prefer fast minimalist Rust UI."
+                source_ref  = "coding-station:e2e-$stamp"
+                topic_label = 'watchman rust ui'
+            }
+        )
+    } | ConvertTo-Json -Depth 4 -Compress
+    $obsRes = Invoke-RestMethod -Method Post -Uri "$baseUrl/v1/memory/dna/observe/run" -Headers $hdr -ContentType 'application/json' -Body $obsPayload
+    Assert-Check 'Live coding_station owner observation accepted by DNA observer' `
+        ($obsRes.accepted_owner_turns -ge 1) "accepted=$($obsRes.accepted_owner_turns) episodic=$($obsRes.episodic_recorded)"
+
+    $profRes = Invoke-RestMethod -Method Get -Uri "$baseUrl/v1/memory/user/profile" -Headers $hdr
+    Assert-Check 'Live UserProfile API (dna.redb) responds cleanly' ($null -ne $profRes.profile) "saved=$($profRes.saved)"
+
+    $liveNotesPath = Join-Path $env:APPDATA 'ai.incord.watchman\notes.json'
+    $hasSpamNote = $false
+    if (Test-Path $liveNotesPath) {
+        $rawNotes = Get-Content $liveNotesPath -Raw -ErrorAction SilentlyContinue
+        if ($rawNotes -match 'We decided to launch Watchman Live v1 today') {
+            $hasSpamNote = $true
+        }
+    }
+    Assert-Check 'Live AppData notes.json has zero test-spam Uma Live notes' (-not $hasSpamNote) "path=$liveNotesPath"
 }
 finally {
     if ($newProjId) {

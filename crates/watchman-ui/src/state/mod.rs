@@ -25,7 +25,9 @@ pub mod inbox_ext;
 pub mod live;
 pub mod memory_notes;
 pub mod network;
+// Full Watchman Operator desktop dispatcher used by Uma and `watchman-cli app`.
 pub mod notices;
+pub mod operator_actions;
 pub mod orch_recovery;
 pub mod profile;
 pub mod project_board;

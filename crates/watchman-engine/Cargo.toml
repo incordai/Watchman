@@ -12,6 +12,7 @@ half = ">=2.3, <2.5"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
 nokhwa = { version = "0.10.11", features = ["input-native"] }
 quinn = { version = "0.11", default-features = false, features = ["runtime-tokio", "rustls-ring"] }
+redb = "5"
 ring = "0.17"
 rusqlite = { version = "0.40.2", features = ["bundled"], default-features = false }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }

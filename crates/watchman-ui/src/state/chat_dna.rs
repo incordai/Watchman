@@ -14,10 +14,9 @@
 
 #![forbid(unsafe_code)]
 
+// Remove unused `PathBuf`/`serde` imports after moving `AskedDnaHistoryStore` to `watchman_engine::local_db`.
 use std::collections::{BTreeMap, HashSet};
-use std::path::PathBuf;
 
-use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use watchman_engine::{
     DnaRelationshipRecord, DnaSnapshotRecord, PersonalAssistantSettings, USER_DNA_GROUPS,
@@ -88,43 +87,8 @@ pub enum WatchmanDnaAction {
     },
 }
 
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
-struct AskedDnaHistoryStore {
-    /// Map of `field_id` -> last unix ms when Uma asked about this missing DNA field.
-    #[serde(default)]
-    asked_fields: BTreeMap<String, i64>,
-    /// Recent user-asked questions across chats (newest last, capped at 30).
-    #[serde(default)]
-    recent_user_questions: Vec<String>,
-}
-
-fn asked_dna_history_path() -> PathBuf {
-    let home = std::env::var_os("USERPROFILE")
-        .or_else(|| std::env::var_os("HOME"))
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("."));
-    home.join(".incord")
-        .join("watchman")
-        .join("asked-dna-questions.json")
-}
-
-fn load_asked_dna_history() -> AskedDnaHistoryStore {
-    let path = asked_dna_history_path();
-    std::fs::read_to_string(&path)
-        .ok()
-        .and_then(|s| serde_json::from_str::<AskedDnaHistoryStore>(&s).ok())
-        .unwrap_or_default()
-}
-
-fn save_asked_dna_history(store: &AskedDnaHistoryStore) {
-    let path = asked_dna_history_path();
-    if let Some(parent) = path.parent() {
-        let _ = std::fs::create_dir_all(parent);
-    }
-    if let Ok(json) = serde_json::to_string_pretty(store) {
-        let _ = std::fs::write(&path, json);
-    }
-}
+// Persisted asked-DNA history lives in `watchman_engine::local_db` (`watchman.redb`, test-isolated).
+use watchman_engine::{load_asked_dna_history, save_asked_dna_history};
 
 /// Records the latest user question and (if chosen) the target DNA field asked this turn
 /// into `~/.incord/watchman/asked-dna-questions.json` so Uma remembers across chats & restarts.
@@ -1309,6 +1273,13 @@ pub fn extract_and_apply_watchman_dna_actions(raw_reply: &str) -> WatchmanDnaApp
                 lesson,
                 do_rule,
             } => {
+                // Persist across both existing DNA rule store AND the 3-store topic-indexed Uma learning bridge.
+                let _ = watchman_engine::record_uma_topic_learning(
+                    "lesson",
+                    &topic,
+                    &lesson,
+                    do_rule.as_deref(),
+                );
                 if record_uma_learning_entry("lesson", &topic, &lesson, do_rule.as_deref(), None)
                     .is_ok()
                 {
@@ -1345,32 +1316,41 @@ pub fn extract_and_apply_watchman_dna_actions(raw_reply: &str) -> WatchmanDnaApp
             if trimmed.is_empty() {
                 continue;
             }
+            // Allow explicit owner DNA updates to overwrite changed UserProfile fields
+            // (old code guarded with `is_empty()`, silently dropping corrections and new interests).
             match pk {
-                "name" if prof.name.trim().is_empty() => {
+                "name" if prof.name.trim() != trimmed => {
                     prof.name = trimmed.to_string();
                     changed = true;
                 }
-                "place" if prof.place.trim().is_empty() => {
+                "place" if prof.place.trim() != trimmed => {
                     prof.place = trimmed.to_string();
                     changed = true;
                 }
-                "country" if prof.country.trim().is_empty() => {
+                "country" if prof.country.trim() != trimmed => {
                     prof.country = trimmed.to_string();
                     changed = true;
                 }
-                "job" if prof.job.trim().is_empty() => {
+                "job" if prof.job.trim() != trimmed => {
                     prof.job = trimmed.to_string();
                     changed = true;
                 }
-                "dob" if prof.dob.trim().is_empty() => {
+                "dob" if prof.dob.trim() != trimmed => {
                     prof.dob = trimmed.to_string();
                     changed = true;
                 }
-                "interests" if prof.interests.is_empty() => {
+                "interests" => {
+                    // Merge newly stated interests without clobbering existing ones.
                     let parsed = parse_interests_csv(trimmed);
-                    if !parsed.is_empty() {
-                        prof.interests = parsed;
-                        changed = true;
+                    for item in parsed {
+                        if !prof
+                            .interests
+                            .iter()
+                            .any(|existing| existing.eq_ignore_ascii_case(&item))
+                        {
+                            prof.interests.push(item);
+                            changed = true;
+                        }
                     }
                 }
                 _ => {}

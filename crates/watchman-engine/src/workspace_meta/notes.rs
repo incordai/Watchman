@@ -31,7 +31,24 @@ fn notes_path() -> Option<PathBuf> {
     Some(watchman_data_dir()?.join(FILE))
 }
 
+/// Loads all workspace notes from `watchman.redb` (auto-migrating legacy `notes.json` once
+/// on first read so zero notes are lost).
+///
+/// Topic: redb graph migration
 pub fn load_notes() -> Vec<NoteRecord> {
+    if let Some(dir) = watchman_data_dir() {
+        let legacy = dir.join(FILE);
+        if let Some(mut rows) =
+            crate::local_db_load_or_migrate::<Vec<NoteRecord>>(&dir, "notes", Some(&legacy))
+        {
+            rows.sort_by(|a, b| {
+                b.pinned
+                    .cmp(&a.pinned)
+                    .then(b.updated_at_ms.cmp(&a.updated_at_ms))
+            });
+            return rows;
+        }
+    }
     notes_path()
         .and_then(|p| load_notes_in(&p).ok())
         .unwrap_or_default()
@@ -48,6 +65,10 @@ pub fn save_note(id: Option<&str>, title: &str, body: &str, pinned: bool) -> Res
     save_note_full(id, title, body, pinned, "", &[], false)
 }
 
+/// Saves a note into `watchman.redb` and indexes its canonical `t-<24hex>` topic ID in
+/// `watchman_topic_index` (replacing flat `notes.json`).
+///
+/// Topic: redb graph migration
 pub fn save_note_full(
     id: Option<&str>,
     title: &str,
@@ -57,10 +78,51 @@ pub fn save_note_full(
     tags: &[String],
     archived: bool,
 ) -> Result<NoteRecord, String> {
-    let p = notes_path().ok_or("Watchman data directory unavailable")?;
-    save_note_in(&p, id, title, body, pinned, project, tags, archived)
+    let dir = watchman_data_dir().ok_or("Watchman data directory unavailable")?;
+    let mut rows = load_notes();
+    let now = current_unix_ms();
+    let clean_tags: Vec<String> = tags
+        .iter()
+        .map(|t| t.trim().to_string())
+        .filter(|t| !t.is_empty())
+        .collect();
+    let rec = NoteRecord {
+        id: id
+            .filter(|s| !s.trim().is_empty())
+            .map(String::from)
+            .unwrap_or_else(|| format!("note-{now}")),
+        title: title.trim().to_string(),
+        body: body.to_string(),
+        pinned,
+        project: project.trim().to_string(),
+        tags: clean_tags,
+        archived,
+        updated_at_ms: now,
+    };
+    if let Some(existing) = rows.iter_mut().find(|n| n.id == rec.id) {
+        *existing = rec.clone();
+    } else {
+        rows.push(rec.clone());
+    }
+    let links: Vec<(String, String)> = rows
+        .iter()
+        .map(|n| {
+            let label = if !n.title.trim().is_empty() {
+                n.title.as_str()
+            } else if !n.project.trim().is_empty() {
+                n.project.as_str()
+            } else {
+                "notes"
+            };
+            (crate::topic_id_for(label), n.id.clone())
+        })
+        .collect();
+    crate::local_db_save_and_index(&dir, "notes", &rows, &links)?;
+    Ok(rec)
 }
 
+// Kept strictly for legacy JSON fixture unit tests now that live notes use `watchman.redb`.
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn save_note_in(
     path: &Path,
@@ -105,16 +167,22 @@ pub(crate) fn save_note_in(
     Ok(rec)
 }
 
+/// Deletes a note from `watchman.redb` and refreshes the topic index.
+///
+/// Topic: redb graph migration
 pub fn delete_note(id: &str) -> Result<bool, String> {
-    let p = notes_path().ok_or("Watchman data directory unavailable")?;
-    let mut rows = load_notes_in(&p).unwrap_or_default();
+    let dir = watchman_data_dir().ok_or("Watchman data directory unavailable")?;
+    let mut rows = load_notes();
     let before = rows.len();
     rows.retain(|n| n.id != id);
     if rows.len() == before {
         return Ok(false);
     }
-    let body_json = serde_json::to_string_pretty(&rows).map_err(|e| e.to_string())?;
-    fs::write(p, body_json).map_err(|e| e.to_string())?;
+    let links: Vec<(String, String)> = rows
+        .iter()
+        .map(|n| (crate::topic_id_for(&n.title), n.id.clone()))
+        .collect();
+    crate::local_db_save_and_index(&dir, "notes", &rows, &links)?;
     Ok(true)
 }
 

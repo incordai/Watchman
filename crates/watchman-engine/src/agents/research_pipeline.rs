@@ -932,6 +932,7 @@ pub fn parse_watchman_research_tool_blocks(
                         .to_ascii_lowercase();
                     let args = obj.get("args").or_else(|| obj.get("arguments")).unwrap_or(&val);
 
+                    // Allow both core research tools AND all extended Uma / Watchman Operator tools.
                     let wants = if is_tool_fence {
                         matches!(
                             tool_name.as_str(),
@@ -946,7 +947,7 @@ pub fn parse_watchman_research_tool_blocks(
                                 | "calendar_free_busy"
                                 | "track_interest"
                                 | "remove_interest"
-                        )
+                        ) || super::uma_tools::is_uma_extra_tool(&tool_name)
                     } else {
                         matches!(
                             tool_name.as_str(),
@@ -959,7 +960,7 @@ pub fn parse_watchman_research_tool_blocks(
                                 | "calendar_free_busy"
                                 | "track_interest"
                                 | "remove_interest"
-                        )
+                        ) || super::uma_tools::is_uma_extra_tool(&tool_name)
                     };
 
                     if wants {
@@ -972,6 +973,7 @@ pub fn parse_watchman_research_tool_blocks(
                             let c = str_of(args, &["category"]);
                             (!c.is_empty()).then_some(c)
                         };
+                        // Treat extended Uma/Watchman Operator tools as executable action tools too.
                         let is_action = matches!(
                             tool_name.as_str(),
                             "email_cleanup"
@@ -982,7 +984,7 @@ pub fn parse_watchman_research_tool_blocks(
                                 | "calendar_free_busy"
                                 | "track_interest"
                                 | "remove_interest"
-                        );
+                        ) || super::uma_tools::is_uma_extra_tool(&tool_name);
                         if is_action || !query.is_empty() || symbol.is_some() {
                             calls.push(ParsedResearchToolCall {
                                 tool: tool_name,
@@ -1240,6 +1242,17 @@ pub fn extract_and_run_watchman_tools(
                         }
                         Err(e) => sections.push(format!("### remove_interest\nError: {e}")),
                     }
+                }
+            }
+            // Execute extended Uma / Watchman Operator tools (`watchman_operator`, `outreach_*`,
+            // `inbrowse_*`, `coding_*`, `notes_*`, `worktrees_*`, `folders_*`, `computer_use`).
+            other if super::uma_tools::is_uma_extra_tool(other) => {
+                match super::uma_tools::execute_uma_extra_tool(other, &call.query, &call.args) {
+                    Ok(md) => {
+                        sections.push(md);
+                        executed.push(format!("{other}:{}", call.query));
+                    }
+                    Err(e) => sections.push(format!("### {other}\nError: {e}")),
                 }
             }
             _ => {}

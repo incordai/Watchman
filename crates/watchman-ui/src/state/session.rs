@@ -504,6 +504,32 @@ impl WatchmanState {
         // open `continuation`/`agent` decision card for this session immediately (`IncordCardToasts.tsx`).
         self.settle_session_owner_cards(sess_idx, &display_prompt);
 
+        // Owner-only ephemeral DNA + Personal Graph observation from Code Station user prompt:
+        // strips code blocks/secrets and NEVER duplicates coding sessions into `user_chat`.
+        if self.app_handle.is_some() && !display_prompt.trim().is_empty() {
+            let obs_sid = self
+                .sessions
+                .get(sess_idx)
+                .map(|s| s.id.clone())
+                .unwrap_or_else(|| "default".into());
+            // Resolve active project name via index into `self.engine.projects`.
+            let obs_topic = self
+                .engine
+                .projects
+                .get(self.active_project)
+                .map(|p| p.name.clone())
+                .filter(|n| !n.trim().is_empty());
+            watchman_engine::spawn_owner_input_observe_bg(watchman_engine::OwnerObserveRequest {
+                text: display_prompt.clone(),
+                platform: "coding_station",
+                source_ref: format!("coding-station:{obs_sid}"),
+                topic_hint: obs_topic,
+                has_media: false,
+                persist_user_chat_conv: None,
+                memory_space: None,
+            });
+        }
+
         // Resolve active Session modes (with leading slash command override)
         use watchman_engine::{LeadingSessionCommand, OrchStageJob};
         let orch_active = leading_cmd == Some(LeadingSessionCommand::Orchestrator)

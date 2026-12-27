@@ -215,6 +215,72 @@ pub fn fallback_hold_label_when_stage3_unavailable(
     None
 }
 
+/// Result of running off-thread Haru intake for a regular non-orchestrator Session turn.
+///
+/// Topic: session haru intake
+pub(crate) enum SessionIntakeOutcome {
+    DirectAnswer { text: String, model: String },
+    Envelope(Option<String>),
+}
+
+/// Runs off-thread Haru intake for a regular non-orchestrator Session turn,
+/// never letting Haru `DirectAnswer` bypass `research_on` or `planning`.
+///
+/// Topic: session haru intake
+pub(crate) fn run_session_haru_intake(
+    session_id: &str,
+    cwd: &str,
+    user_prompt: &str,
+    planning: bool,
+    research_on: bool,
+) -> SessionIntakeOutcome {
+    if planning {
+        return SessionIntakeOutcome::Envelope(None);
+    }
+    let Some(res) = watchman_engine::request_haru_intake(session_id, cwd, user_prompt, false) else {
+        return SessionIntakeOutcome::Envelope(None);
+    };
+    if !research_on
+        && res.route == "answer_directly"
+        && let Some(ans) = res
+            .direct_answer
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+    {
+        let model = res.model.unwrap_or_else(|| "Haru".into());
+        let formatted = watchman_engine::format_direct_answer_message(ans, &model);
+        watchman_engine::app_log_line(
+            "session.haru.direct",
+            &format!("sid={session_id} model={model} chars={}", formatted.len()),
+        );
+        return SessionIntakeOutcome::DirectAnswer {
+            text: formatted,
+            model,
+        };
+    }
+    if res.route != "passthrough"
+        && let Some(ref pkt) = res.packet
+    {
+        return SessionIntakeOutcome::Envelope(Some(watchman_engine::format_intake_envelope(
+            pkt,
+            user_prompt,
+        )));
+    }
+    SessionIntakeOutcome::Envelope(None)
+}
+
+/// Returns the last `Topic:` stated by the assistant in this Session (for Incode continuation hint).
+///
+/// Topic: session haru intake
+pub(crate) fn last_session_reply_topic(sess: &super::SessionRecord) -> Option<String> {
+    sess.turns
+        .iter()
+        .rev()
+        .filter(|t| !t.assistant_markdown.trim().is_empty())
+        .find_map(|t| watchman_engine::reply_topic(&t.assistant_markdown))
+}
+
 /// Syncs Haru compact state off-thread after a Session turn settles (`250ms` timeout, fail-soft).
 pub(crate) fn spawn_session_compact_state_sync(
     session_id: String,

@@ -384,8 +384,17 @@ pub mod conversations {
 pub mod graph {
     use super::*;
 
+    /// Topic: knowledge graph API
     pub fn export() -> String {
         inmem_api_url("memory/graph/export")
+    }
+    /// Topic: knowledge graph API
+    pub fn nodes() -> String {
+        inmem_api_url("memory/graph/nodes")
+    }
+    /// Topic: knowledge graph API
+    pub fn query() -> String {
+        inmem_api_url("memory/graph/query")
     }
 }
 

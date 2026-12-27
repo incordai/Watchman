@@ -52,8 +52,11 @@ pub const TOOL_ACTIONS: [&str; 35] = [
     "browser.view",
 ];
 
+/// Returns true when `action` is either a core coding-agent tool or a full Watchman Operator action.
+///
+/// Topic: agent tools
 pub fn is_agent_tool_action(action: &str) -> bool {
-    TOOL_ACTIONS.contains(&action)
+    TOOL_ACTIONS.contains(&action) || super::uma_tools::is_operator_action(action)
 }
 
 #[derive(Clone, Debug)]

@@ -1365,26 +1365,30 @@ fn revisions_path() -> std::path::PathBuf {
         .join("note_revisions.json")
 }
 
+/// Loads note revisions from `watchman.redb` (auto-migrating legacy `note_revisions.json`).
+///
+/// Topic: redb graph migration
 pub fn load_note_revisions(note_id: &str) -> Vec<NoteRevision> {
-    let path = revisions_path();
-    let Ok(raw) = std::fs::read_to_string(&path) else {
-        return Vec::new();
-    };
-    let all: Vec<NoteRevision> = serde_json::from_str(&raw).unwrap_or_default();
+    let dir = crate::providers::watchman_data_dir().unwrap_or_else(std::env::temp_dir);
+    let legacy = revisions_path();
+    let all: Vec<NoteRevision> =
+        crate::local_db_load_or_migrate(&dir, "note_revisions", Some(&legacy)).unwrap_or_default();
     all.into_iter().filter(|r| r.note_id == note_id).collect()
 }
 
+/// Records a note revision inside `watchman.redb` indexed by canonical `topic_id`.
+///
+/// Topic: redb graph migration
 pub fn record_note_revision(
     note_id: &str,
     title: &str,
     body: &str,
     label: &str,
 ) -> Vec<NoteRevision> {
-    let path = revisions_path();
-    let mut all: Vec<NoteRevision> = std::fs::read_to_string(&path)
-        .ok()
-        .and_then(|raw| serde_json::from_str(&raw).ok())
-        .unwrap_or_default();
+    let dir = crate::providers::watchman_data_dir().unwrap_or_else(std::env::temp_dir);
+    let legacy = revisions_path();
+    let mut all: Vec<NoteRevision> =
+        crate::local_db_load_or_migrate(&dir, "note_revisions", Some(&legacy)).unwrap_or_default();
     let now = current_unix_ms();
     let rev = NoteRevision {
         id: format!("rev-{now}"),
@@ -1406,12 +1410,12 @@ pub fn record_note_revision(
         *c += 1;
         *c <= 25
     });
-    if let Some(parent) = path.parent() {
-        let _ = std::fs::create_dir_all(parent);
-    }
-    if let Ok(json_str) = serde_json::to_string_pretty(&all) {
-        let _ = std::fs::write(&path, json_str);
-    }
+    let links: Vec<(String, String)> = all
+        .iter()
+        .take(50)
+        .map(|r| (crate::topic_id_for(&r.title), r.id.clone()))
+        .collect();
+    let _ = crate::local_db_save_and_index(&dir, "note_revisions", &all, &links);
     all.into_iter().filter(|r| r.note_id == note_id).collect()
 }
 

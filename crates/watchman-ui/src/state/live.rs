@@ -57,6 +57,9 @@ pub struct JellyDeform {
 }
 
 impl Default for JellyDeform {
+    /// Initializes default Watchman Live video/audio stage state (closed, zero active meeting).
+    ///
+    /// Topic: notes spam isolation
     fn default() -> Self {
         Self {
             drag_point_x: 0.5,
@@ -466,6 +469,9 @@ pub struct WatchmanLiveState {
 }
 
 impl Default for WatchmanLiveState {
+    /// Initializes default Watchman Live video/audio stage state (closed, zero active meeting).
+    ///
+    /// Topic: notes spam isolation
     fn default() -> Self {
         Self {
             open: false,
@@ -510,6 +516,7 @@ impl Default for WatchmanLiveState {
             decode_status: None,
             last_saved_recording: None,
             last_report: None,
+            // Restore `WatchmanLiveState::default().uma_voice_mode` field name.
             uma_voice_mode: UmaMeetingVoiceMode::Talk,
             meeting: None,
             meeting_notes_saved: 0,
@@ -778,21 +785,26 @@ impl WatchmanState {
         }
     }
 
+    /// Closes Watchman Live cleanly, saving meeting notes ONLY if Live was open with utterances
+    /// and clearing `self.live.meeting` so closed Live sessions never write notes later.
+    ///
+    /// Topic: notes spam isolation
     pub fn close_watchman_live(&mut self) {
         if let Some(mut tr) = self.live.transport.take() {
             tr.disconnect();
         }
-        // Auto-save Meeting Note & stop hardware captures cleanly
+        // Auto-save Meeting Note ONLY when Watchman Live was genuinely open with utterances,
+        // then clear `self.live.meeting` so closed Live sessions can NEVER write notes later.
         if self.live.recording {
             self.live_toggle_recording();
         }
-        if let Some(ref mut sess) = self.live.meeting
+        if self.live.open
+            && let Some(mut sess) = self.live.meeting.take()
             && !sess.utterances.is_empty()
         {
             sess.ended_at_ms = Some(current_unix_ms());
-            let snap = sess.clone();
             let proj = self.active_workspace_cwd();
-            if let Ok((saved, _)) = save_live_meeting_note(&snap, &proj, self.app_handle.is_some()) {
+            if let Ok((saved, _)) = save_live_meeting_note(&sess, &proj, self.app_handle.is_some()) {
                 self.host.notes = load_notes();
                 self.push_notice(
                     NoticeKind::Success,
@@ -801,6 +813,8 @@ impl WatchmanState {
                     Some("live"),
                 );
             }
+        } else {
+            self.live.meeting = None;
         }
         if let Some(vs) = self.live.voice_session.take() {
             vs.stop();
@@ -1143,7 +1157,14 @@ impl WatchmanState {
         });
     }
 
+    /// Records a live speech/chat utterance ONLY while Watchman Live (video/audio stage) is
+    /// actively open; never creates or updates Live notes when no Live session is running.
+    ///
+    /// Topic: notes spam isolation
     pub fn live_record_utterance(&mut self, speaker: &str, text: &str) {
+        if !self.live.open {
+            return;
+        }
         let clean = text.trim();
         if clean.is_empty() {
             return;
@@ -1755,5 +1776,40 @@ impl WatchmanState {
         }
 
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Verifies that Watchman Live never creates or updates notes while closed, and
+    /// closing a Live session clears `self.live.meeting` cleanly.
+    ///
+    /// Topic: tests
+    #[test]
+    fn closed_live_session_never_writes_spam_notes() {
+        let mut s = WatchmanState::default();
+        assert!(!s.live.open);
+        s.live.meeting = Some(LiveMeetingSession {
+            note_id: "uma-meeting-closed-guard".into(),
+            mode: WatchmanLiveMode::Uma,
+            room_id: "uma-closed".into(),
+            title: "Uma Live".into(),
+            started_at_ms: 1,
+            ended_at_ms: None,
+            participants: vec!["You".into()],
+            utterances: Vec::new(),
+            // Use exact `LiveMeetingSession` field types (`voice_mode`, `share_url`, `is_public`).
+            voice_mode: UmaMeetingVoiceMode::Talk,
+            share_url: None,
+            is_public: false,
+        });
+        s.live_record_utterance("Uma", "Should not save while live is closed");
+        assert_eq!(s.live.meeting_notes_saved, 0);
+        assert!(s.live.meeting.as_ref().unwrap().utterances.is_empty());
+
+        s.close_watchman_live();
+        assert!(s.live.meeting.is_none());
     }
 }

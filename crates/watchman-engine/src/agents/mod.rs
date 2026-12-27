@@ -26,7 +26,9 @@ pub mod sandbox_pool;
 pub mod service_bridges;
 pub mod services;
 pub mod skills_tasks;
+// Export extended Uma operator tools, topic-indexed learning, and disambiguation helpers.
 pub mod social_growth;
+pub mod uma_tools;
 pub mod wag_runtime;
 
 pub use agent_memory::*;
@@ -51,5 +53,7 @@ pub use sandbox_pool::*;
 pub use service_bridges::*;
 pub use services::*;
 pub use skills_tasks::*;
+// Re-export Uma operator catalog & tools at the crate root.
 pub use social_growth::*;
+pub use uma_tools::*;
 pub use wag_runtime::*;

@@ -1231,10 +1231,17 @@ pub fn install_desktop_app_tool_dispatcher(handle: rune::AppHandle<WatchmanState
                     true
                 });
             }
+            // Forward all extended Watchman Operator actions (app.*, board.*, roadmap.*,
+            // proxy.*, auditor.*, insi.*, jobs.*, notices.*, secrets.*, dna.*, profile.*,
+            // outreach.*, notes.*, worktrees.*, folders.*, tabs.*, minibar.*, voice.*, live.*).
             other => {
-                return Err(format!(
-                    "App tool `{other}` is recognized; check Watchman Browser/Terminal tab state."
-                ));
+                if !super::operator_actions::dispatch_operator_action_on_ui(
+                    &h, ctx, other, input, tx,
+                ) {
+                    return Err(format!(
+                        "App tool `{other}` is recognized; check Watchman Browser/Terminal tab state."
+                    ));
+                }
             }
         }
 

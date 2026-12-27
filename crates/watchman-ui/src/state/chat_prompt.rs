@@ -9,21 +9,20 @@ use rune::TextEdit;
 use watchman_engine::agents::computer_use::{WATCHMAN_LIVE_TOOL_RULES, is_fast_computer_use_prompt};
 use watchman_engine::sessions::attachments::read_attachment_info;
 use watchman_engine::sessions::haru::prewarm_chat_turn_with_context_bg;
+// Trim imports moved to `haru_voice_guard` while keeping all Chat prompt helpers wired.
 use watchman_engine::{
     CHAT_ID_PREFIX, HarnessStreamEvent, REPLY_TOPIC_RULE, USER_CHAT_HOME, UserProfileRecord,
     app_log_line, cancel_active_harness_turn, classify_busy_followup_local,
     consume_prewarmed_chat_turn, detokenize_local_typed, detokenize_streaming_local,
-    fetch_chat_request_block, fetch_user_profile_typed, format_direct_answer_message,
-    format_intake_envelope, query_ai_kb_full, recall_chat_topic_memory, reply_topic,
-    request_haru_busy_route, request_haru_intake, save_chat_turn_to_memory, session_topic_id,
-    tokenize_for_cloud_typed, watchman_chat_workspace_dir,
-    without_reply_topic,
+    fetch_chat_request_block, fetch_user_profile_typed, query_ai_kb_full, recall_chat_topic_memory,
+    reply_topic, request_haru_busy_route, save_chat_turn_to_memory, session_topic_id,
+    tokenize_for_cloud_typed, watchman_chat_workspace_dir, without_reply_topic,
 };
 use watchman_kit::NoticeKind;
 
 use super::chat_dna::{COMPUTER_USE_QUIET_MODE_RULE, apply_reply_dna_actions, prepare_personal_dna_prompt};
 use super::{
-    ChatMessage, ComposerAttachment, SessionRecord, UmaChatTarget, WatchmanState,
+    ChatMessage, ComposerAttachment, UmaChatTarget, WatchmanState,
 };
 
 /// How much prior Chat history goes back to the model (`chatPrompt.ts::HISTORY_CHARS`).
@@ -760,6 +759,20 @@ pub(crate) fn send_chat_impl(s: &mut WatchmanState) {
         });
     }
 
+    // Immediate owner-only DNA + user_chat + Personal Graph learning before any fast-path return.
+    if s.app_handle.is_some() {
+        let conv = chat_conv_id(&thread_id);
+        watchman_engine::spawn_owner_input_observe_bg(watchman_engine::OwnerObserveRequest {
+            text: content_for_cli.clone(),
+            platform: "watchman_chat",
+            source_ref: format!("chat:{conv}"),
+            topic_hint: last_reply_topic.clone(),
+            has_media: !attached.is_empty(),
+            persist_user_chat_conv: Some(conv),
+            memory_space: active_chat_memory_space(s),
+        });
+    }
+
     if s.try_handle_chat_watchman_browser(idx, msg_id, &content_for_cli) {
         return;
     }
@@ -803,6 +816,10 @@ pub(crate) fn send_chat_impl(s: &mut WatchmanState) {
     );
 }
 
+/// Dispatches one Uma Chat LLM turn with full operator catalog, proactive topic context,
+/// spoken normalization, DNA writeback, and optional explainer note save.
+///
+/// Topic: uma operator and tools
 #[allow(clippy::too_many_arguments)]
 fn dispatch_chat_llm_turn_inner(
     s: &mut WatchmanState,
@@ -1098,8 +1115,27 @@ fn dispatch_chat_llm_turn_inner(
 
             let attached_note = build_attachments_prompt_block(&attached);
 
-            // Combine Live Tool Rules + Live Coding Stations RAM Bridge + Personal DNA + Scoped DNA
-            let mut inst_blocks: Vec<String> = vec![WATCHMAN_LIVE_TOOL_RULES.to_string()];
+            // Normalize spoken ASR homophones and resolve terse "option A/B/C" selections
+            // against the previous assistant message before assembling Uma's prompt.
+            let mut prompt_for_cli = watchman_engine::normalize_spoken_uma_prompt(&prompt_for_cli);
+            if let Some((_, prev_ai)) = prior_history.iter().rev().find(|(from_u, _)| !*from_u)
+                && let Some(picked) =
+                    watchman_engine::resolve_option_disambiguation(&prompt_for_cli, prev_ai)
+            {
+                prompt_for_cli = format!("{prompt_for_cli} (selected option: {picked})");
+            }
+
+            // Combine Live Tool Rules + Unrestricted Uma Operator Catalog + Topic Context + DNA
+            let mut inst_blocks: Vec<String> = vec![
+                WATCHMAN_LIVE_TOOL_RULES.to_string(),
+                watchman_engine::UMA_OPERATOR_TOOLS_PROMPT.to_string(),
+            ];
+            if let Some(topic_ctx) = watchman_engine::build_proactive_uma_topic_context(
+                &prompt_for_cli,
+                last_reply_topic.as_deref(),
+            ) {
+                inst_blocks.push(topic_ctx);
+            }
             if !dna_inputs.cu_active {
                 let coding_snap =
                     watchman_engine::build_live_coding_snapshot(&open_coding_sessions);
@@ -1512,6 +1548,14 @@ fn dispatch_chat_llm_turn_inner(
                     reply_text = restored;
                 }
                 dna_outcome = apply_reply_dna_actions(dna_inputs.is_personal, &reply_text);
+                // Deterministically auto-save structured Explainer Page replies into Notes
+                // stamped with the canonical `topic:<t-24hex>` tag.
+                if let Some(note_id) = watchman_engine::maybe_autosave_explainer_note(
+                    &prompt_for_cli,
+                    &dna_outcome.clean_reply,
+                ) {
+                    trace_parts.push(format!("Explainer saved ({note_id})"));
+                }
                 let (wb_calls, cleaned) =
                     watchman_engine::extract_whiteboard_calls(&dna_outcome.clean_reply);
                 let final_raw = if !wb_calls.is_empty() {
@@ -1924,68 +1968,8 @@ pub(crate) fn drain_session_followup_queue(s: &mut WatchmanState, session_id: &s
     }
 }
 
-pub(crate) enum SessionIntakeOutcome {
-    DirectAnswer { text: String, model: String },
-    Envelope(Option<String>),
-}
-
-/// Runs off-thread Haru intake for a regular non-orchestrator Session turn.
-/// Never lets Haru `DirectAnswer` bypass `research_on` or `planning`!
-pub(crate) fn run_session_haru_intake(
-    session_id: &str,
-    cwd: &str,
-    user_prompt: &str,
-    planning: bool,
-    research_on: bool,
-) -> SessionIntakeOutcome {
-    if planning {
-        return SessionIntakeOutcome::Envelope(None);
-    }
-    let Some(res) = request_haru_intake(session_id, cwd, user_prompt, false) else {
-        return SessionIntakeOutcome::Envelope(None);
-    };
-    if !research_on
-        && res.route == "answer_directly"
-        && let Some(ans) = res
-            .direct_answer
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-    {
-        let model = res.model.unwrap_or_else(|| "Haru".into());
-        let formatted = format_direct_answer_message(ans, &model);
-        app_log_line(
-            "session.haru.direct",
-            &format!("sid={session_id} model={model} chars={}", formatted.len()),
-        );
-        return SessionIntakeOutcome::DirectAnswer {
-            text: formatted,
-            model,
-        };
-    }
-    if res.route != "passthrough"
-        && let Some(ref pkt) = res.packet
-    {
-        return SessionIntakeOutcome::Envelope(Some(format_intake_envelope(pkt, user_prompt)));
-    }
-    SessionIntakeOutcome::Envelope(None)
-}
-
-/// Returns the last `Topic:` stated by the assistant in this Session (for Incode continuation hint).
-pub(crate) fn last_session_reply_topic(sess: &SessionRecord) -> Option<String> {
-    sess.turns
-        .iter()
-        .rev()
-        .filter(|t| !t.assistant_markdown.trim().is_empty())
-        .find_map(|t| reply_topic(&t.assistant_markdown))
-}
-
-/// Syncs Haru compact state off-thread after a Session turn settles (`250ms` timeout, fail-soft).
-pub(crate) fn spawn_session_compact_state_sync(
-    session_id: String,
-    cwd: String,
-    reply_raw: String,
-    edited_files: Vec<String>,
-) {
-    super::haru_voice_guard::spawn_session_compact_state_sync(session_id, cwd, reply_raw, edited_files);
-}
+// Re-exported from `haru_voice_guard` to keep `chat_prompt.rs` safely below the 2,000-line ceiling.
+pub(crate) use super::haru_voice_guard::{
+    SessionIntakeOutcome, last_session_reply_topic, run_session_haru_intake,
+    spawn_session_compact_state_sync,
+};

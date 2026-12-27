@@ -249,6 +249,9 @@ pub struct DnaLearningRecord {
     pub updated_at: String,
 }
 
+/// Episodic User DNA event recorded by Inmem's passive observer with canonical `topic_id`.
+///
+/// Topic: universal owner DNA observer
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DnaEpisodicRecord {
     #[serde(default)]
@@ -263,6 +266,9 @@ pub struct DnaEpisodicRecord {
     pub contact_id: Option<String>,
     #[serde(default)]
     pub distilled_signal: String,
+    // Canonical `t-<24hex>` topic ID stamped by Inmem's DNA observer.
+    #[serde(default)]
+    pub topic_id: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

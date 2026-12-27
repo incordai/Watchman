@@ -171,7 +171,46 @@ pub(crate) fn user_home() -> Option<PathBuf> {
         .map(PathBuf::from)
 }
 
+/// Returns true when the current process is a Cargo test harness binary so unit/integration
+/// tests NEVER write fake notes, revisions, or reminders into the owner's real AppData folder.
+///
+/// Topic: notes spam isolation
+fn is_cargo_test_binary() -> bool {
+    if cfg!(test) || std::env::var_os("CARGO_TEST_TARGET").is_some() {
+        return true;
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        let s = exe.to_string_lossy().to_ascii_lowercase();
+        let in_deps = s.contains("\\target\\debug\\deps\\")
+            || s.contains("/target/debug/deps/")
+            || s.contains("\\target\\debug\\build\\")
+            || s.contains("/target/debug/build/")
+            || s.contains("\\target\\release\\deps\\")
+            || s.contains("/target/release/deps/");
+        if in_deps {
+            return true;
+        }
+    }
+    false
+}
+
+/// Resolves Watchman's persistent data directory, isolating Cargo test runs into a per-process
+/// temporary directory so automated tests never spam the owner's live Notes or `watchman.redb`.
+///
+/// Topic: notes spam isolation
 pub(crate) fn watchman_data_dir() -> Option<PathBuf> {
+    if let Some(override_dir) = std::env::var_os("WATCHMAN_TEST_DATA_DIR") {
+        let p = PathBuf::from(override_dir);
+        if !p.as_os_str().is_empty() {
+            return Some(p);
+        }
+    }
+    if is_cargo_test_binary() {
+        return Some(std::env::temp_dir().join(format!(
+            "watchman-test-data-{}",
+            std::process::id()
+        )));
+    }
     #[cfg(windows)]
     if let Some(appdata) = std::env::var_os("APPDATA").map(PathBuf::from) {
         for name in ["ai.incord.watchman", "com.incord.watchman", "Watchman"] {
@@ -185,5 +224,28 @@ pub(crate) fn watchman_data_dir() -> Option<PathBuf> {
         return Some(appdata.join("ai.incord.watchman"));
     }
     user_home().map(|h| h.join(".incord").join("watchman"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Verifies that Cargo test runs never resolve `watchman_data_dir()` to the owner's
+    /// real AppData folder (preventing test runs from spamming live Watchman Notes).
+    ///
+    /// Topic: tests
+    #[test]
+    fn cargo_tests_isolate_watchman_data_dir_from_real_appdata() {
+        let dir = watchman_data_dir().expect("isolated test data dir");
+        let s = dir.to_string_lossy().to_ascii_lowercase();
+        assert!(
+            s.contains("watchman-test-data-"),
+            "expected isolated temp dir in tests, got: {s}"
+        );
+        assert!(
+            !s.contains("ai.incord.watchman"),
+            "tests must never write to live ai.incord.watchman: {s}"
+        );
+    }
 }
 

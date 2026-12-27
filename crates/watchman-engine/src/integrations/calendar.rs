@@ -90,20 +90,32 @@ pub fn create_calendar_event(ev: &CalendarEvent) -> Result<Value, String> {
     Ok(serde_json::json!({ "ok": true, "stored": "reminders.json" }))
 }
 
-/// Lists reminders from Watchman's local JSON store (`reminders.json`).
+/// Lists reminders from `watchman.redb` (auto-migrating legacy `reminders.json` once).
+///
+/// Topic: redb graph migration
 pub fn list_reminders() -> Vec<ReminderItem> {
+    if let Some(dir) = crate::providers::watchman_data_dir() {
+        let legacy = dir.join("reminders.json");
+        if let Some(items) =
+            crate::local_db_load_or_migrate::<Vec<ReminderItem>>(&dir, "reminders", Some(&legacy))
+        {
+            return items;
+        }
+    }
     reminders_path()
         .and_then(|p| fs::read_to_string(p).ok())
         .and_then(|s| serde_json::from_str::<Vec<ReminderItem>>(&s).ok())
         .unwrap_or_default()
 }
 
-/// Persists reminders locally in `watchman_data_dir()/reminders.json`.
+/// Persists reminders in `watchman.redb` indexed by canonical `topic_id`.
+///
+/// Topic: redb graph migration
 pub fn save_reminders(items: &[ReminderItem]) -> Result<(), String> {
-    let p = reminders_path().ok_or("Watchman data directory unavailable")?;
-    if let Some(parent) = p.parent() {
-        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-    }
-    let body = serde_json::to_string_pretty(items).map_err(|e| e.to_string())?;
-    fs::write(p, body).map_err(|e| e.to_string())
+    let dir = crate::providers::watchman_data_dir().ok_or("Watchman data directory unavailable")?;
+    let links: Vec<(String, String)> = items
+        .iter()
+        .map(|r| (crate::topic_id_for(&r.title), r.id.clone()))
+        .collect();
+    crate::local_db_save_and_index(&dir, "reminders", &items, &links)
 }
