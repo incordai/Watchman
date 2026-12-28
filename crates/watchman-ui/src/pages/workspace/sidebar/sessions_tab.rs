@@ -746,8 +746,9 @@ fn worktree_card(s: &WatchmanState, t: &WatchmanTheme, idx: usize, wt: &Worktree
                 };
                 let sub_label = single_line_label(&sub.name, "Subagent");
                 let sub_id = sub.id.clone();
+                // Preserve the stable `wt-sub-{idx}-{a_idx}-{id}` key expected by sidebar navigation and UI tests.
                 let sub_row = row()
-                    .key(format!("wt-sub-btn-{idx}-{a_idx}-{}", sub.id))
+                    .key(format!("wt-sub-{idx}-{a_idx}-{}", sub.id))
                     .role("button")
                     .w_full()
                     .min_w(0.0)

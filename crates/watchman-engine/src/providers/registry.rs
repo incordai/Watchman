@@ -199,25 +199,34 @@ pub(crate) fn is_cargo_test_exe_path(exe: &std::path::Path) -> bool {
         .and_then(|n| n.to_str())
         .map(|s| s.to_ascii_lowercase())
         .unwrap_or_default();
-    // Cargo unit/integration tests live in `deps/`, doctests live in `doctestbins/` or run as `rust_out`.
+    // Cargo unit/integration tests live in `deps/`, doctests live in `doctestbins/` or run as `rust_out`,
+    // and Cargo's build-dir layout places compiled test binaries in `<target>/<profile>/build/<pkg>/<hex>/out/<bin>-<hex>`.
     if matches!(parent_name.as_deref(), Some("deps" | "doctestbins"))
         || file_stem == "rust_out"
         || file_stem.starts_with("rust_out-")
     {
         return true;
     }
-    // Build-script executables strictly match `<target-dir>/[<triple>/]<profile>/build/<pkg-hash>/build-script-*`.
     let comps: Vec<String> = parent
         .components()
         .filter_map(|c| c.as_os_str().to_str().map(|s| s.to_ascii_lowercase()))
         .collect();
     if let Some(build_pos) = comps.iter().rposition(|c| c == "build")
-        && build_pos + 1 < comps.len()
-        && comps.len() == build_pos + 2
         && build_pos >= 1
-        && file_stem.starts_with("build-script-")
     {
-        return true;
+        // Build-script executables: `<target>/<profile>/build/<pkg-hash>/build-script-*`.
+        if build_pos + 2 == comps.len() && file_stem.starts_with("build-script-") {
+            return true;
+        }
+        // Cargo artifact-dir test executables: `<target>/<profile>/build/<pkg>/<16-hex>/out/<bin>-<16-hex>`.
+        if build_pos + 4 == comps.len()
+            && comps[build_pos + 3] == "out"
+            && comps[build_pos + 2].len() == 16
+            && comps[build_pos + 2].bytes().all(|b| b.is_ascii_hexdigit())
+            && file_stem.ends_with(&format!("-{}", comps[build_pos + 2]))
+        {
+            return true;
+        }
     }
     false
 }
@@ -332,6 +341,9 @@ mod tests {
         )));
         assert!(is_cargo_test_exe_path(std::path::Path::new(
             "/tmp/doctest/rust_out.exe"
+        )));
+        assert!(is_cargo_test_exe_path(std::path::Path::new(
+            r"D:\Projects\Watchman-RUST\target\debug\build\watchman-desktop\63a020f66a22e9e3\out\watchman-63a020f66a22e9e3.exe"
         )));
         assert!(!is_cargo_test_exe_path(std::path::Path::new(
             "/tmp/build/my-app/watchman.exe"

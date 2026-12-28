@@ -21,7 +21,7 @@ use rune_kit::Kit;
 use watchman_engine::{pretty_space, space_graph};
 use watchman_icons as ic;
 use watchman_kit::{
-    glass_input, glass_vdivider, neu_outset, neu_raised, offline_badge,
+    glass_input, glass_vdivider, icon_button, neu_outset, neu_raised, offline_badge,
 };
 use watchman_theme::{WatchmanTheme, dim, typo};
 
@@ -130,9 +130,26 @@ pub fn view(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit, overlays: &mut Vec<
                         .child(icon(&ic::BRAIN, 14.0).color(t.content_muted))
                         .child(text("Memory").font(typo::label()).color(t.content)),
                 )
-                .children((!s.engine.inmem.online).then(|| {
-                    offline_badge(t, "mem-offline", "offline")
-                })),
+                .child(
+                    // Compact header shortcut to Workspace Notes (kept in the top rail header
+                    // so the Memory rail never puts a competing button bar above UsageFooter).
+                    row()
+                        .center_y()
+                        .gap(4.0)
+                        .children((!s.engine.inmem.online).then(|| {
+                            offline_badge(t, "mem-offline", "offline")
+                        }))
+                        .child(icon_button(
+                            t,
+                            "mem-open-notes",
+                            &ic::FILE_TEXT,
+                            "Open Workspace Notes",
+                            22.0,
+                            false,
+                            false,
+                            |st: &mut WatchmanState| st.open_notes_page(),
+                        )),
+                ),
         )
         .child(
             col()

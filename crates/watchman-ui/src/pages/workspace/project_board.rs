@@ -1168,8 +1168,18 @@ fn collect_project_entries(s: &WatchmanState, proj_path: &str) -> Vec<BoardEntry
     }
 
     // 2. Auditor ↔ Checker ↔ Coding Agent findings & rounds (gated to active board_id!)
+    // Filter out noisy low-severity `static_sensor` style metrics (`improvement` with sev <= 3)
+    // so the Project Board highlights real bugs, security findings, and AI Auditor issues.
     if cache_matches_project {
         for (idx, f) in s.auto.findings.iter().enumerate() {
+            let is_low_static_style = f.severity <= 3
+                && f.category.eq_ignore_ascii_case("improvement")
+                && f.rounds
+                    .first()
+                    .is_some_and(|r| r.author.eq_ignore_ascii_case("static_sensor"));
+            if is_low_static_style {
+                continue;
+            }
             let mut debate = String::new();
             for r in &f.rounds {
                 if !r.text.trim().is_empty() {
