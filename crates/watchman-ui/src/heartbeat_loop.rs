@@ -29,12 +29,17 @@ use crate::state::{AgentsFullTab, SessionRecord, SettingsSection, WatchmanState}
 const CONTINUE_PROMPT: &str = "Continue from where you left off.";
 const ORIGIN_HEARTBEAT: &str = "automated:heartbeat";
 const ORIGIN_IDLE_WATCH: &str = "automated:idle-watch";
+/// Auto-refresh cadence for provider AI usage / quota meters (matches old `useUsageLimits.ts` 10m timer).
+const USAGE_AUTO_REFRESH_SECS: f64 = 600.0;
 
+/// Process-local scheduler state for heartbeat, idle-watch, WAG identity, and provider usage refresh timers.
+/// Topic: heartbeat loop
 #[derive(Default)]
 struct LoopRuntime {
     last_hb_secs: Option<f64>,
     last_idle_secs: Option<f64>,
     last_wag_secs: Option<f64>,
+    last_usage_secs: Option<f64>,
     hb_in_flight: bool,
     idle_in_flight: bool,
     wag_in_flight: bool,
@@ -263,12 +268,35 @@ fn dispatch_automated_session_nudge(
     ok
 }
 
-/// Runs periodic Heartbeat (`heartbeat_mins`), 60s Idle Watch (`useIdleWatch`),
-/// and 15s live WAG Identity refresh when viewing Settings -> Agents -> Identity.
+/// Runs periodic Heartbeat (`heartbeat_mins`), automatic provider usage refresh,
+/// 60s Idle Watch (`useIdleWatch`), and 15s live WAG Identity refresh.
+/// Topic: heartbeat loop
 pub fn tick_heartbeat_and_idle_watch(s: &mut WatchmanState, now: f64) -> bool {
     let Some(handle) = s.app_handle.clone() else {
         return false;
     };
+
+    // 0. Periodic provider AI usage refresh (linked to heartbeat + 10m fallback cadence,
+    // matching old `useUsageLimits.ts` so usage bars stay live without manual Refresh clicks).
+    let usage_interval_secs = if s.agents_full.prefs.heartbeat_mins > 0 {
+        ((s.agents_full.prefs.heartbeat_mins as f64) * 60.0).min(USAGE_AUTO_REFRESH_SECS)
+    } else {
+        USAGE_AUTO_REFRESH_SECS
+    };
+    let due_usage = runtime().lock().ok().is_some_and(|mut rt| match rt.last_usage_secs {
+        None => {
+            rt.last_usage_secs = Some(now);
+            false
+        }
+        Some(prev) if now - prev >= usage_interval_secs => {
+            rt.last_usage_secs = Some(now);
+            true
+        }
+        _ => false,
+    });
+    if due_usage {
+        s.refresh_usage();
+    }
 
     // 1. 15-second live refresh of WAG Identity snapshot when viewing Settings › Agents › Identity
     let viewing_wag_identity = s.settings_open

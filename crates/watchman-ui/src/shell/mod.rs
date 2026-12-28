@@ -382,13 +382,26 @@ pub fn view_with_window_key(
         body
     };
 
+    // Constrain every page body inside a bounded flex slot (`h(0.0) + grow(1.0) + min_h(0.0)`)
+    // so pages using `h_full()` (like Memory) can never spill downward over the global footer bar.
+    let bounded_body = el()
+        .key("main-page-body-slot")
+        .h(0.0)
+        .grow(1.0)
+        .min_w(0.0)
+        .min_h(0.0)
+        .w_full()
+        .clip_rounded(0.0)
+        .child(body_with_dock);
+
     let main_pane = col()
         .key(main_col_key)
         .grow(1.0)
         .shrink()
         .min_w(0.0)
+        .min_h(0.0)
         .h_full()
-        .clip_x()
+        .clip_rounded(0.0)
         .fill(t.canvas_bg)
         .child(titlebar::view_for_window(
             s,
@@ -397,7 +410,7 @@ pub fn view_with_window_key(
             cx.is_maximized(),
             secondary_window_key,
         ))
-        .child(body_with_dock);
+        .child(bounded_body);
 
     let rail_el = rail::view(s, &t, &kit, &mut overlays);
     project_dialogs::push_modals(s, &t, &kit, &mut overlays);

@@ -1797,18 +1797,8 @@ mod tests {
             status_done: false,
             active_activity: "Read harness.rs".into(),
             provider_session_id: Some("conv-123".into()),
-            memory_primed_agent: None,
-            memory_project: None,
-            memory_topics: Vec::new(),
-            capture_seq: 0,
             context_pct: 12,
             context_tokens: 24_000,
-            cache_last_used_ms: 0,
-            cache_spell_acted: false,
-            cache_warm: false,
-            review_open: false,
-            edited_files: Vec::new(),
-            operator_enabled: false, saved_drafts: Vec::new(), pending_plan: None, orch_proposal: None, orch_run: None, turn_gen: 0, is_new_project: false,
             subagents: vec![watchman_ui::state::SubagentRun {
                 id: "sub-1".into(),
                 name: "API Auditor".into(),
@@ -1867,6 +1857,7 @@ mod tests {
                 metrics_tooltip: "agy".into(),
                 copied: false,
             }],
+            ..Default::default()
         });
 
         let mut rt = Runtime::new(st, view, (1360.0, 860.0), Env::new(true, 1.0));

@@ -324,11 +324,11 @@ pub(super) fn orch_proposal_card(
                             .color(t.content_faint)
                             .shrink_by(0.0)
                     }))
-                    // Editable Go card task rows expose the full Model Picker dropdown so the
-                    // owner can choose any provider/model per worker task before clicking Go.
+                    // Editable Go card task rows expose a wide non-shrinking Model Picker dropdown
+                    // so full names like `Antigravity · gemini-helium` stay readable without clipping.
                     .child({
                         if editable {
-                            orch_task_model_picker_popover(
+                            el().shrink_by(0.0).child(orch_task_model_picker_popover(
                                 s,
                                 sess_idx,
                                 task,
@@ -336,7 +336,7 @@ pub(super) fn orch_proposal_card(
                                 t,
                                 kit,
                                 overlays,
-                            )
+                            ))
                         } else {
                             el().key(format!("orch-task-harness-{}", task.id))
                                 .shrink_by(0.0)
@@ -348,7 +348,7 @@ pub(super) fn orch_proposal_card(
                                     text(model_lbl)
                                         .font(typo::badge())
                                         .color(t.content_muted)
-                                        .max_w(200.0)
+                                        .max_w(240.0)
                                         .truncate(),
                                 )
                         }
@@ -362,10 +362,12 @@ pub(super) fn orch_proposal_card(
                     .pb(8.0)
                     .gap(5.0);
                 if !task.prompt.trim().is_empty() {
+                    // Allow selecting and copying proposed task instructions.
                     details = details.child(
                         text(task.prompt.trim().to_string())
                             .font(typo::small())
                             .color(t.content_secondary)
+                            .selectable(true)
                             .wrap(),
                     );
                 }
@@ -484,6 +486,7 @@ pub(super) fn orch_proposal_card(
     }
 
     if let Some(ref err) = prop.error {
+        // Keep Go refusal errors selectable so the user can copy them directly.
         card = card.child(
             col().w_full().min_w(0.0).px(12.0).py(8.0).child(
                 text(err.clone())
@@ -492,6 +495,7 @@ pub(super) fn orch_proposal_card(
                     .w_full()
                     .min_w(0.0)
                     .shrink()
+                    .selectable(true)
                     .wrap(),
             ),
         );
@@ -1090,21 +1094,51 @@ pub(super) fn orch_run_card(
         );
     }
     if let Some(ref err) = run.error {
-        body = body.child(text(err.clone()).font(typo::small()).color(t.danger).wrap());
+        // Keep orchestration run error text selectable and copyable.
+        body = body.child(
+            text(err.clone())
+                .font(typo::small())
+                .color(t.danger)
+                .selectable(true)
+                .wrap(),
+        );
     }
 
-    // Render all orchestration worker tasks inside one unified Uiverse curved branched tree
-    // (`branched_tree_section`) right inside the Orchestration Run card so workers align cleanly
-    // with curved connectors instead of stacking disconnected boxes.
-    let mut expanded_details: Vec<El> = Vec::new();
+    // Render orchestration workers as clean, compact inline rows (matching old
+    // `LiveWorkersTerminalPanel.tsx`) with active running workers highlighted first and
+    // expandable selectable details inline directly below each worker (no curved SVG tree).
     if !run.tasks.is_empty() {
         let sess_subagents = s
             .sessions
             .get(sess_idx)
             .map(|x| x.subagents.as_slice())
             .unwrap_or(&[]);
-        let mut tree_rows: Vec<(String, bool, Option<rune::Color>, El)> = Vec::new();
-        let mut any_worker_active = false;
+        let active_count = run
+            .tasks
+            .iter()
+            .filter(|tk| {
+                matches!(
+                    tk.status.to_ascii_lowercase().as_str(),
+                    "running" | "starting" | "in_progress"
+                )
+            })
+            .count();
+        let header_lbl = if active_count > 0 {
+            format!("WORKERS ({} active · {} total)", active_count, run.tasks.len())
+        } else {
+            format!("WORKERS ({})", run.tasks.len())
+        };
+        let mut workers_box = col()
+            .key(format!("orch-run-workers-{}", run.run_id))
+            .w_full()
+            .min_w(0.0)
+            .gap(4.0)
+            .child(
+                text(header_lbl)
+                    .font(typo::section_title())
+                    .color(t.content_faint),
+            );
+
         for task in &run.tasks {
             let st_low = task.status.to_ascii_lowercase();
             let is_active = matches!(st_low.as_str(), "running" | "starting" | "in_progress");
@@ -1120,9 +1154,6 @@ pub(super) fn orch_run_card(
             } else {
                 t.content_muted
             };
-            if is_active || is_failed {
-                any_worker_active = true;
-            }
             let detail_open = sess_subagents
                 .iter()
                 .any(|sa| sa.id == task.task_id && sa.open)
@@ -1154,12 +1185,27 @@ pub(super) fn orch_run_card(
                 .role("button")
                 .w_full()
                 .min_w(0.0)
-                .h_full()
-                .px(6.0)
+                .px(8.0)
+                .py(6.0)
                 .center_y()
                 .justify_between()
                 .gap(8.0)
-                .radius(4.0)
+                .radius(dim::RADIUS_CHIP)
+                .fill(if is_active {
+                    t.content.alpha(0.06)
+                } else {
+                    t.content.alpha(0.025)
+                })
+                .border(
+                    t.hair,
+                    if is_active {
+                        t.accent.alpha(0.35)
+                    } else if is_failed {
+                        t.danger.alpha(0.35)
+                    } else {
+                        t.stroke
+                    },
+                )
                 .hover(t.selection_subtle)
                 .on_press(move |st: &mut WatchmanState, _: &mut rune::Tx| {
                     st.orch_run_toggle_worker_detail(sess_idx, tid_toggle.clone());
@@ -1221,12 +1267,7 @@ pub(super) fn orch_run_card(
                             )
                         })),
                 );
-            tree_rows.push((
-                format!("orch-worker-tree-{}", task.task_id),
-                is_active || is_failed,
-                Some(dot_col),
-                worker_row,
-            ));
+            workers_box = workers_box.child(worker_row);
 
             if detail_open {
                 let mut det = col()
@@ -1253,6 +1294,7 @@ pub(super) fn orch_run_card(
                             .color(t.content_faint)
                             .w_full()
                             .min_w(0.0)
+                            .selectable(true)
                             .wrap(),
                     );
                 }
@@ -1263,6 +1305,7 @@ pub(super) fn orch_run_card(
                             .color(t.content_faint)
                             .w_full()
                             .min_w(0.0)
+                            .selectable(true)
                             .wrap(),
                     );
                 }
@@ -1273,6 +1316,7 @@ pub(super) fn orch_run_card(
                             .color(t.content_secondary)
                             .w_full()
                             .min_w(0.0)
+                            .selectable(true)
                             .wrap(),
                     );
                 }
@@ -1285,23 +1329,14 @@ pub(super) fn orch_run_card(
                             .color(t.danger)
                             .w_full()
                             .min_w(0.0)
+                            .selectable(true)
                             .wrap(),
                     );
                 }
-                expanded_details.push(det);
+                workers_box = workers_box.child(det);
             }
         }
-        let tree_hdr = format!("WORKERS ({})", run.tasks.len());
-        body = body.child(watchman_kit::branched_tree_section(
-            t,
-            format!("orch-run-tree-{}", run.run_id),
-            Some(tree_hdr),
-            any_worker_active,
-            tree_rows,
-        ));
-        for det in expanded_details {
-            body = body.child(det);
-        }
+        body = body.child(workers_box);
     }
 
     col()

@@ -78,12 +78,13 @@ pub fn dropdown_trigger<S: 'static>(
             .press(Color::BLACK.alpha(0.28))
             .on_press(on_toggle)
     } else {
+        // Widen max_w to 260px so full provider+model labels (`Antigravity · gemini-helium`) stay unclipped.
         row()
             .key(key.into())
             .role("button")
             .label(label_str.clone())
             .shrink_by(0.0)
-            .max_w(210.0)
+            .max_w(260.0)
             .h(25.0)
             .px(7.5)
             .gap(5.0)

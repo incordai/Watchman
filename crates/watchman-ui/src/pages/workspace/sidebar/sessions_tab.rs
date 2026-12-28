@@ -11,8 +11,8 @@ use rune_kit::{Kit, Placement};
 use watchman_engine::WorktreeInfo;
 use watchman_icons as ic;
 use watchman_kit::{
-    badge, branched_tree_section, diff_stat, glass_divider, glass_icon, glass_input, glass_popover,
-    icon_button, menu_header, menu_item, neu_outset, neu_raised, single_line_label, status_dot,
+    badge, diff_stat, glass_divider, glass_icon, glass_input, glass_popover, icon_button,
+    menu_header, menu_item, neu_outset, neu_raised, single_line_label, status_dot,
 };
 use watchman_theme::{WatchmanTheme, dim, typo};
 
@@ -586,34 +586,77 @@ fn worktree_card(s: &WatchmanState, t: &WatchmanTheme, idx: usize, wt: &Worktree
         .child(top)
         .child(bottom);
 
-    // Render every agent and subagent inside this worktree as a compact curved branched tree
-    // (`branched_tree_section`) with strict single-line label sanitization (`single_line_label`)
-    // so multi-line activity strings can never inflate a row into an empty grey box.
+    // Render live agents inside this worktree in the clean old-app `WorktreesSection.tsx` card
+    // layout: subtle divider + `N agent` header + compact `[icon] Working  [age]` rows with
+    // indented edited files and subagents (no awkward curved SVG tree lines).
     if !wt_agents.is_empty() {
-        let mut tree_rows: Vec<(String, bool, Option<Color>, El)> = Vec::new();
-        let mut any_active = false;
         let agent_count = wt_agents.len();
+        let header_lbl = format!(
+            "{} {}",
+            agent_count,
+            if agent_count == 1 { "agent" } else { "agents" }
+        );
+        let mut agents_col = col()
+            .key(format!("wt-agents-box-{idx}"))
+            .w_full()
+            .min_w(0.0)
+            .mt(4.0)
+            .pt(5.0)
+            .gap(3.0)
+            .child(el().w_full().h(t.hair).fill(t.stroke))
+            .child(
+                row()
+                    .w_full()
+                    .px(4.0)
+                    .pt(2.0)
+                    .center_y()
+                    .justify_between()
+                    .child(
+                        text(header_lbl)
+                            .font(typo::badge())
+                            .color(t.content_faint),
+                    )
+                    .child(glass_icon(t, &ic::CHEVRON_DOWN, 10.5, t.content_faint)),
+            );
+
         for (a_idx, agent) in wt_agents {
-            let doing_raw = if !agent.active_activity.is_empty() {
-                agent.active_activity.as_str()
+            let doing_raw = if agent.busy {
+                if !agent.active_activity.is_empty() {
+                    agent.active_activity.as_str()
+                } else {
+                    "Working"
+                }
             } else {
                 agent.title.as_str()
             };
             let doing = single_line_label(doing_raw, "Working");
-            let is_agent_active = agent.busy || a_idx == s.active_session;
-            if is_agent_active {
-                any_active = true;
-            }
+            let age_lbl = if !agent.updated.is_empty() && agent.updated != "now" {
+                agent.updated.clone()
+            } else if let Some(last_t) = agent.turns.last()
+                && !last_t.duration.is_empty()
+                && last_t.duration != "…"
+            {
+                last_t.duration.clone()
+            } else {
+                String::new()
+            };
+            // Preserve the stable `wt-agent-{idx}-{a_idx}` key expected by sidebar navigation and UI tests.
             let agent_row = row()
-                .key(format!("wt-agent-btn-{idx}-{a_idx}"))
+                .key(format!("wt-agent-{idx}-{a_idx}"))
                 .role("button")
                 .w_full()
                 .min_w(0.0)
-                .h_full()
-                .px(4.0)
+                .px(6.0)
+                .py(4.0)
                 .gap(6.0)
                 .center_y()
-                .radius(4.0)
+                .justify_between()
+                .radius(6.0)
+                .fill(if a_idx == s.active_session {
+                    t.content.alpha(0.06)
+                } else {
+                    Color::TRANSPARENT
+                })
                 .hover(t.selection_subtle)
                 .on_press(move |s: &mut WatchmanState| {
                     s.active_session = a_idx;
@@ -622,28 +665,64 @@ fn worktree_card(s: &WatchmanState, t: &WatchmanTheme, idx: usize, wt: &Worktree
                     }
                     s.ws.active_viewer = None;
                 })
-                .child(project_mark_active(s, t, &proj_path, 12.0, agent.busy))
                 .child(
-                    text(doing)
-                        .font(typo::small())
-                        .color(if agent.busy {
-                            t.accent
-                        } else if a_idx == s.active_session {
-                            t.content
-                        } else {
-                            t.content_secondary
-                        })
-                        .truncate()
+                    row()
                         .grow(1.0)
-                        .min_w(0.0),
-                );
-            tree_rows.push((
-                format!("wt-agent-{idx}-{a_idx}"),
-                is_agent_active,
-                if agent.busy { Some(t.accent) } else { None },
-                agent_row,
-            ));
+                        .min_w(0.0)
+                        .center_y()
+                        .gap(6.0)
+                        .child(project_mark_active(s, t, &proj_path, 12.0, agent.busy))
+                        .child(
+                            text(doing)
+                                .font(typo::small())
+                                .color(if agent.busy || a_idx == s.active_session {
+                                    t.content
+                                } else {
+                                    t.content_secondary
+                                })
+                                .truncate()
+                                .grow(1.0)
+                                .min_w(0.0),
+                        ),
+                )
+                .children((!age_lbl.is_empty()).then(|| {
+                    text(age_lbl)
+                        .font(typo::badge())
+                        .color(t.content_faint)
+                        .shrink_by(0.0)
+                }));
+            agents_col = agents_col.child(agent_row);
 
+            // Show up to 4 recently edited files indented under the active agent row.
+            if !agent.edited_files.is_empty() {
+                let mut files_col = col().w_full().min_w(0.0).pl(20.0).gap(1.0);
+                for fpath in agent.edited_files.iter().take(4) {
+                    let fname = fpath
+                        .rsplit(['/', '\\'])
+                        .next()
+                        .unwrap_or(fpath.as_str())
+                        .to_string();
+                    files_col = files_col.child(
+                        row()
+                            .w_full()
+                            .min_w(0.0)
+                            .center_y()
+                            .gap(5.0)
+                            .child(glass_icon(t, &ic::FILE, 10.5, t.content_faint))
+                            .child(
+                                text(fname)
+                                    .font(typo::badge())
+                                    .color(t.content_faint)
+                                    .truncate()
+                                    .grow(1.0)
+                                    .min_w(0.0),
+                            ),
+                    );
+                }
+                agents_col = agents_col.child(files_col);
+            }
+
+            // Show live subagents indented cleanly under their parent agent inside the box.
             for sub in &agent.subagents {
                 let (_, sub_rest, _) = ic::resolve_project_mascot_pair(&sub.name, None);
                 let sub_accent = if sub.failed {
@@ -653,20 +732,17 @@ fn worktree_card(s: &WatchmanState, t: &WatchmanTheme, idx: usize, wt: &Worktree
                 } else {
                     t.content_faint
                 };
-                if sub.active || sub.failed {
-                    any_active = true;
-                }
                 let sub_icon = if sub.active {
                     crate::shell::project_menu::animated_mascot_icon(
                         s,
                         &sub.name,
                         None,
                         sub_accent,
-                        12.0,
+                        11.5,
                         true,
                     )
                 } else {
-                    rune::icon(sub_rest, 12.0).color(sub_accent)
+                    rune::icon(sub_rest, 11.5).color(sub_accent)
                 };
                 let sub_label = single_line_label(&sub.name, "Subagent");
                 let sub_id = sub.id.clone();
@@ -675,11 +751,12 @@ fn worktree_card(s: &WatchmanState, t: &WatchmanTheme, idx: usize, wt: &Worktree
                     .role("button")
                     .w_full()
                     .min_w(0.0)
-                    .h_full()
-                    .px(4.0)
+                    .pl(18.0)
+                    .pr(6.0)
+                    .py(3.0)
                     .gap(6.0)
                     .center_y()
-                    .radius(4.0)
+                    .radius(5.0)
                     .hover(t.selection_subtle)
                     .on_press(move |s: &mut WatchmanState| {
                         s.active_session = a_idx;
@@ -701,26 +778,10 @@ fn worktree_card(s: &WatchmanState, t: &WatchmanTheme, idx: usize, wt: &Worktree
                             .grow(1.0)
                             .min_w(0.0),
                     );
-                tree_rows.push((
-                    format!("wt-sub-{idx}-{a_idx}-{}", sub.id),
-                    sub.active || sub.failed,
-                    Some(sub_accent),
-                    sub_row,
-                ));
+                agents_col = agents_col.child(sub_row);
             }
         }
-        let header_lbl = format!(
-            "{} {}",
-            agent_count,
-            if agent_count == 1 { "agent" } else { "agents" }
-        );
-        card = card.child(branched_tree_section(
-            t,
-            format!("wt-tree-{idx}"),
-            Some(header_lbl),
-            any_active,
-            tree_rows,
-        ));
+        card = card.child(agents_col);
     }
 
     if focused {
@@ -863,6 +924,23 @@ fn session_card(
         } else {
             project_mark_active(s, t, &proj_path, 13.5, sess_working)
         };
+        // Show the compact Incord memory-link brain mark (1:1 old `SessionMemoryMark.tsx`)
+        // whenever this sidebar session is linked to an Incord engine session or project.
+        let has_mem_link = !sess.memory_session_ids.is_empty()
+            || sess.memory_project.as_deref().is_some_and(|p| !p.trim().is_empty());
+        let mem_tip = if !sess.memory_session_ids.is_empty() {
+            let rev: Vec<&str> = sess
+                .memory_session_ids
+                .iter()
+                .rev()
+                .map(String::as_str)
+                .collect();
+            format!("Linked to Incord memory · engine session {}", rev.join(", "))
+        } else if let Some(ref proj) = sess.memory_project {
+            format!("Linked to Incord memory · project {proj}")
+        } else {
+            String::new()
+        };
         row()
             .w_full()
             .center_y()
@@ -877,6 +955,11 @@ fn session_card(
                         .truncate(),
                 ),
             )
+            .children(has_mem_link.then(|| {
+                el().key(format!("sess-mem-link-{idx}"))
+                    .help(mem_tip)
+                    .child(glass_icon(t, &ic::BRAIN, 11.0, t.content_faint))
+            }))
     };
 
     // Row 3 (`SidebarSessionCard.tsx` `CardFooter`): GitBranch icon + branch (left) · actions & subagents (right)
@@ -1051,6 +1134,7 @@ mod project_scoping_tests {
             memory_primed_agent: None,
             memory_project: None,
             memory_topics: Vec::new(),
+            memory_session_ids: Vec::new(),
             capture_seq: 0,
             context_pct: 0,
             context_tokens: 0,

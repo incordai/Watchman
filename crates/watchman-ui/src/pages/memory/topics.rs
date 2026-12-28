@@ -21,6 +21,8 @@ use watchman_theme::{WatchmanTheme, dim, typo};
 use super::charts::{amber_color, format_compact, gauge_270, kind_color, tile};
 use crate::state::{TopicsKindFilter, WatchmanState};
 
+/// Renders the Memory › Topics page with searchable subject/session cards and selectable items.
+/// Topic: memory topics ui
 pub fn view(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit) -> El {
     let proj_name = s
         .mem
@@ -298,7 +300,8 @@ pub fn view(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit) -> El {
         neu_raised(el().w_full().padding(14.0).child(inner), t, dim::RADIUS_CARD)
     });
 
-    let mut rows_col = col().w_full().min_w(0.0).gap(8.0);
+    // Enable cross-row text selection across topic summaries and expanded memory items.
+    let mut rows_col = col().w_full().min_w(0.0).gap(8.0).selection_group(true);
     if let Some(ref err) = s.mem.topics_error {
         rows_col = rows_col.child(neu_inset(
             el().w_full()
@@ -408,10 +411,12 @@ pub fn view(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit) -> El {
                                         badge(t, format!("{:.0}%", sc * 100.0), t.accent)
                                     })),
                             )
+                            // Allow selecting and copying topic summaries directly.
                             .children((!row_item.summary.is_empty()).then(|| {
                                 text(row_item.summary.clone())
                                     .font(typo::small())
                                     .color(t.content_muted)
+                                    .selectable(true)
                                     .wrap()
                             })),
                     )
@@ -493,6 +498,7 @@ pub fn view(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit) -> El {
                                         } else {
                                             t.accent
                                         }))
+                                        // Make stored topic item text selectable and copyable.
                                         .child(
                                             text(it.line.clone())
                                                 .font(typo::small())
@@ -501,6 +507,7 @@ pub fn view(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit) -> El {
                                                 } else {
                                                     t.content_secondary
                                                 })
+                                                .selectable(true)
                                                 .wrap(),
                                         )
                                         .children(

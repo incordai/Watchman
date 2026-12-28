@@ -303,6 +303,8 @@ fn blocks_json_to_turns(blocks_json: &str, agent: &str, model: &str) -> Vec<Save
     turns
 }
 
+/// Imports legacy SQLite sessions into local JSON session records and preserves linked Incord engine IDs.
+/// Topic: session persistence
 fn import_sessions(conn: &Connection, data_dir: &Path) -> Result<usize, String> {
     if !has_table(conn, "sessions") {
         return Ok(0);
@@ -402,9 +404,15 @@ fn import_sessions(conn: &Connection, data_dir: &Path) -> Result<usize, String> 
             project_path: cwd,
             branch: branch.unwrap_or_default(),
             updated: String::new(),
-            provider_session_id,
+            provider_session_id: provider_session_id.clone(),
             memory_project: None,
             memory_topics: Vec::new(),
+            // Preserve the legacy engine session id in `memory_session_ids` so reopened sessions
+            // load their Incord memory packet instead of resuming bloated built-in transcripts.
+            memory_session_ids: provider_session_id
+                .into_iter()
+                .filter(|s| !s.trim().is_empty() && !s.starts_with("wsession-"))
+                .collect(),
             edited_files: Vec::new(),
             updated_at_secs: updated_secs,
             capture_seq: 0,

@@ -535,7 +535,15 @@ fn viewer_content(
                 let syn_theme = SyntaxTheme::from_kit(kit);
                 let needle = file.find_buf.text.as_str();
 
-                let mut lines_col = col().w_full().min_w(0.0).px(10.0).py(10.0).gap(2.0);
+                // Group code lines into one selection container while keeping line numbers unselectable
+                // so dragging across lines copies pure source code cleanly.
+                let mut lines_col = col()
+                    .w_full()
+                    .min_w(0.0)
+                    .px(10.0)
+                    .py(10.0)
+                    .gap(2.0)
+                    .selection_group(true);
                 for (i, line) in all_lines.iter().take(limit).enumerate() {
                     let line_no = i + 1;
                     let is_jump = file.highlight_line == Some(line_no);
@@ -552,11 +560,13 @@ fn viewer_content(
                             .font(typo::mono())
                             .color(t.content_secondary)
                             .w_full()
+                            .selectable(true)
                             .wrap(),
                         _ => text((*line).to_string())
                             .font(typo::mono())
                             .color(t.content_secondary)
                             .w_full()
+                            .selectable(true)
                             .wrap(),
                     };
                     lines_col = lines_col.child(

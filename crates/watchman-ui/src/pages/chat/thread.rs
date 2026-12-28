@@ -84,11 +84,13 @@ pub fn view(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit, overlays: &mut Vec<
 
     entries.sort_by_key(|(ts, order, _)| (*ts, *order));
 
+    // Enable cross-message drag selection across the UMA chat stream.
     let mut stream = col()
         .key("chat-messages")
         .w_full()
         .max_w(860.0)
-        .gap(12.0);
+        .gap(12.0)
+        .selection_group(true);
 
     // Top compact Today Channel Strip (`So far today · Email / WhatsApp / X / Calendar`) —
     // shown only when the personal daily feed has cards (matching old `AssistantActivityCards.tsx`).
@@ -279,7 +281,10 @@ pub fn view(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit, overlays: &mut Vec<
         };
         let stream_txt = s.uma.streaming_reply_text.trim();
         if !stream_txt.is_empty() {
+            // Allow selecting and copying streaming assistant markdown immediately.
             let live_md = Markdown::new(stream_txt)
+                .selectable(true)
+                .wrap_anywhere(true)
                 .on_link(|st: &mut WatchmanState, url| {
                     st.open_link_in_watchman_browser(url.to_string());
                 })
@@ -429,6 +434,8 @@ pub fn view(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit, overlays: &mut Vec<
         .child(composer::view(s, t, kit, overlays))
 }
 
+/// Renders a single selectable user or assistant message bubble in the UMA chat stream.
+/// Topic: chat thread
 fn message_bubble(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit, msg: &ChatMessage) -> El {
     if msg.from_user {
         row()
@@ -449,13 +456,23 @@ fn message_bubble(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit, msg: &ChatMes
                                 .map(|a| badge(t, a.label.clone(), t.accent)),
                         )
                     }))
-                    .child(text(msg.markdown.clone()).font(typo::body()).color(t.content).wrap()),
+                    // Allow selecting and copying user and assistant UMA chat messages.
+                    .child(
+                        text(msg.markdown.clone())
+                            .font(typo::body())
+                            .color(t.content)
+                            .selectable(true)
+                            .wrap(),
+                    ),
                 t,
                 12.0,
             ))
     } else {
         let visible_md = watchman_engine::without_reply_topic(&msg.markdown, false);
+        // Enable native selection and copy across Markdown blocks in settled UMA messages.
         let md_body = Markdown::new(&visible_md)
+            .selectable(true)
+            .wrap_anywhere(true)
             .on_link(|st: &mut WatchmanState, url| {
                 st.open_link_in_watchman_browser(url.to_string());
             })

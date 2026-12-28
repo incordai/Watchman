@@ -198,6 +198,16 @@ fn explain_tool_step(
         .next()
         .unwrap_or(target)
         .trim();
+    // Internal reasoning/thinking events stay in background history for voice narration only —
+    // never surface robotic strings like "Reading Reasoning to see how the parts connect".
+    if verb.trim().eq_ignore_ascii_case("think")
+        || verb.trim().eq_ignore_ascii_case("thinking")
+        || verb.trim().eq_ignore_ascii_case("reasoning")
+        || short_target.eq_ignore_ascii_case("reasoning")
+        || short_target.eq_ignore_ascii_case("thinking")
+    {
+        return "Working…".into();
+    }
     let low = format!("{target} {}", detail.unwrap_or("")).to_ascii_lowercase();
     if failed {
         return if short_target.is_empty() {
@@ -623,6 +633,59 @@ impl WatchmanState {
     }
 }
 
+/// Records a provider/engine session ID in a sidebar session's Incord memory link list
+/// (deduped, capped to the 8 newest, excluding synthetic `wsession-` IDs).
+/// Topic: session memory linking
+pub(crate) fn record_linked_memory_session(ids: &mut Vec<String>, engine_sid: &str) {
+    let trimmed = engine_sid.trim();
+    if trimmed.is_empty() || trimmed.starts_with("wsession-") {
+        return;
+    }
+    ids.retain(|x| x != trimmed);
+    ids.push(trimmed.to_string());
+    if ids.len() > 8 {
+        let drop_n = ids.len() - 8;
+        ids.drain(0..drop_n);
+    }
+}
+
+/// Persists a sidebar session locally along with its linked Incord engine session IDs.
+/// Topic: session persistence
+pub(crate) fn persist_session_local(sess: &super::SessionRecord) {
+    let rec = watchman_engine::SavedSessionRecord {
+        id: sess.id.clone(),
+        title: sess.title.clone(),
+        agent: sess.agent.clone(),
+        model: sess.model.clone(),
+        project_path: sess.project_path.clone(),
+        branch: sess.branch.clone(),
+        updated: sess.updated.clone(),
+        provider_session_id: sess.provider_session_id.clone(),
+        memory_project: sess.memory_project.clone(),
+        memory_topics: sess.memory_topics.clone(),
+        memory_session_ids: sess.memory_session_ids.clone(),
+        edited_files: sess.edited_files.clone(),
+        updated_at_secs: 0,
+        capture_seq: sess.capture_seq,
+        turns: sess
+            .turns
+            .iter()
+            .map(|t| watchman_engine::SavedSessionTurn {
+                id: t.id,
+                agent: t.agent.clone(),
+                model: t.model.clone(),
+                user_prompt: t.user_prompt.clone(),
+                work_summary: t.work_summary.clone(),
+                assistant_markdown: t.assistant_markdown.clone(),
+                timestamp: t.timestamp.clone(),
+                duration: t.duration.clone(),
+            })
+            .collect(),
+    };
+    let _ = watchman_engine::save_local_session(rec.clone());
+    super::session_fallback::index_persisted_session(&rec);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -677,5 +740,39 @@ mod tests {
         s.maybe_auto_compact_on_turn_end("s-test");
         assert_eq!(s.sessions[0].context_tokens, 0);
         assert!(!s.sessions[0].cache_warm);
+    }
+
+    /// Verifies compact/clear resets cache warmth and context counters so the next turn re-primes memory.
+    /// Topic: tests
+    #[test]
+    fn compact_or_clear_resets_cache_and_context_counters() {
+        let mut s = WatchmanState::default();
+        s.sessions.push(SessionRecord {
+            id: "s-cmp".into(),
+            cache_warm: true,
+            cache_last_used_ms: 123_456,
+            context_tokens: 120_000,
+            context_pct: 90,
+            ..SessionRecord::default()
+        });
+        s.compact_or_clear_session(0, false);
+        assert!(!s.sessions[0].cache_warm);
+        assert_eq!(s.sessions[0].context_tokens, 0);
+        assert_eq!(s.sessions[0].context_pct, 0);
+    }
+
+    /// Verifies engine session linking deduplicates IDs, ignores synthetic `wsession-` IDs, and caps at 8.
+    /// Topic: tests
+    #[test]
+    fn linked_memory_sessions_dedup_ignore_wsession_and_cap_eight() {
+        let mut sess = SessionRecord::default();
+        record_linked_memory_session(&mut sess.memory_session_ids, "wsession-fake");
+        assert!(sess.memory_session_ids.is_empty());
+        for i in 1..=10 {
+            record_linked_memory_session(&mut sess.memory_session_ids, &format!("eng-{i}"));
+        }
+        assert_eq!(sess.memory_session_ids.len(), 8);
+        assert_eq!(sess.memory_session_ids.first().map(String::as_str), Some("eng-3"));
+        assert_eq!(sess.memory_session_ids.last().map(String::as_str), Some("eng-10"));
     }
 }

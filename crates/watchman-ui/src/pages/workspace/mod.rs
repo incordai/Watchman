@@ -21,7 +21,7 @@ use rune::{El, PayloadHoverPhase, Phase, ScrollSpec, SurfaceFit, col, el, row, t
 use rune_kit::Kit;
 use watchman_icons as ic;
 use watchman_kit::{
-    ButtonKind, ButtonSize, badge, button, diff_stat, file_type_icon, icon_button, neu_raised,
+    ButtonKind, ButtonSize, badge, button, diff_stat, file_type_icon, icon_button,
     status_dot,
 };
 use watchman_theme::{WatchmanTheme, dim, typo};
@@ -232,13 +232,14 @@ fn session_pane(
                 || !sess.saved_drafts.is_empty() =>
         {
             // Enforce `min_w(0.0)` so markdown paragraphs and orchestration cards shrink inside
-            // narrow viewports instead of overflowing past the right edge of the scroll pane.
+            // narrow viewports, and enable `selection_group(true)` so drag-selection spans turns.
             let mut turns_col = col()
                 .key("session-turns")
                 .w_full()
                 .min_w(0.0)
                 .max_w(860.0)
-                .gap(22.0);
+                .gap(22.0)
+                .selection_group(true);
 
             for (turn_idx, turn) in sess.turns.iter().enumerate() {
                 turns_col = turns_col.child(transcript::turn_view(s, sess_idx, turn_idx, turn, t, kit));
@@ -418,6 +419,7 @@ fn session_pane(
                         })
                         .font(typo::small())
                         .color(t.content_secondary)
+                        .selectable(true)
                         .wrap(),
                     )
             });
@@ -738,15 +740,6 @@ fn prompt_outline_rail(s: &WatchmanState, sess: &SessionRecord, t: &WatchmanThem
             is_active
         };
 
-        let preview_short: String = turn
-            .user_prompt
-            .split_whitespace()
-            .collect::<Vec<_>>()
-            .join(" ")
-            .chars()
-            .take(88)
-            .collect();
-        let tip = format!("#{turn_num}: {preview_short}");
         let bar_w = if is_hovered || is_selected {
             24.0
         } else if is_active {
@@ -762,12 +755,13 @@ fn prompt_outline_rail(s: &WatchmanState, sess: &SessionRecord, t: &WatchmanThem
             t.content.alpha(0.22)
         };
 
+        // Omit `.help(...)` here because `prompt-outline-preview` renders the full hover card;
+        // keeping both caused a second overlapping tooltip right over the transcript text.
         markers = markers.child(
             row()
                 .key(format!("prompt-outline-bar-{tid}"))
                 .role("button")
                 .label(format!("Prompt #{turn_num}"))
-                .help(tip)
                 .h(14.0)
                 .px(3.0)
                 .center_y()
@@ -834,8 +828,9 @@ fn prompt_outline_rail(s: &WatchmanState, sess: &SessionRecord, t: &WatchmanThem
                 .take(110)
                 .collect();
             let mut card = col()
-                .w(248.0)
-                .padding(10.0)
+                .w_full()
+                .min_w(0.0)
+                .padding(11.0)
                 .gap(5.0)
                 .child(
                     row()
@@ -853,6 +848,7 @@ fn prompt_outline_rail(s: &WatchmanState, sess: &SessionRecord, t: &WatchmanThem
                     text(prompt_line)
                         .font(typo::small())
                         .color(t.content)
+                        .w_full()
                         .wrap(),
                 );
             if !reply_line.is_empty() {
@@ -860,11 +856,15 @@ fn prompt_outline_rail(s: &WatchmanState, sess: &SessionRecord, t: &WatchmanThem
                     text(reply_line)
                         .font(typo::badge())
                         .color(t.content_muted)
+                        .w_full()
                         .wrap(),
                 );
             }
+            // Use the exact same solid opaque card surface as notifications so transcript text
+            // behind the right-side prompt-outline hover card never bleeds through.
             el().key("prompt-outline-preview")
-                .child(neu_raised(card, t, dim::RADIUS_CHIP))
+                .w(268.0)
+                .child(crate::shell::notices::opaque_popup_surface(t, 12.0, card))
         })
     });
 

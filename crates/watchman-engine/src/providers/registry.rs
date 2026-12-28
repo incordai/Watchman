@@ -194,17 +194,28 @@ pub(crate) fn is_cargo_test_exe_path(exe: &std::path::Path) -> bool {
         .file_name()
         .and_then(|n| n.to_str())
         .map(|s| s.to_ascii_lowercase());
-    if matches!(parent_name.as_deref(), Some("deps" | "doctestbins")) {
+    let file_stem = exe
+        .file_stem()
+        .and_then(|n| n.to_str())
+        .map(|s| s.to_ascii_lowercase())
+        .unwrap_or_default();
+    // Cargo unit/integration tests live in `deps/`, doctests live in `doctestbins/` or run as `rust_out`.
+    if matches!(parent_name.as_deref(), Some("deps" | "doctestbins"))
+        || file_stem == "rust_out"
+        || file_stem.starts_with("rust_out-")
+    {
         return true;
     }
-    // Build-script executables live under `<target-dir>/[<triple>/]<profile>/build/<pkg-hash>/build-script-*`.
+    // Build-script executables strictly match `<target-dir>/[<triple>/]<profile>/build/<pkg-hash>/build-script-*`.
     let comps: Vec<String> = parent
         .components()
         .filter_map(|c| c.as_os_str().to_str().map(|s| s.to_ascii_lowercase()))
         .collect();
     if let Some(build_pos) = comps.iter().rposition(|c| c == "build")
         && build_pos + 1 < comps.len()
+        && comps.len() == build_pos + 2
         && build_pos >= 1
+        && file_stem.starts_with("build-script-")
     {
         return true;
     }
@@ -248,7 +259,10 @@ fn isolated_test_data_dir() -> PathBuf {
                     return candidate;
                 }
             }
-            base.join(format!("watchman-test-data-{pid}-{nanos}"))
+            // Ensure the fallback directory exists on disk even if all 32 exclusive probes collided.
+            let fallback = base.join(format!("watchman-test-data-{pid}-{nanos}"));
+            let _ = std::fs::create_dir_all(&fallback);
+            fallback
         })
         .clone()
 }
@@ -258,11 +272,9 @@ fn isolated_test_data_dir() -> PathBuf {
 ///
 /// Topic: notes spam isolation
 pub(crate) fn watchman_data_dir() -> Option<PathBuf> {
-    if let Some(override_dir) = std::env::var_os("WATCHMAN_TEST_DATA_DIR") {
-        let p = PathBuf::from(override_dir);
-        if !p.as_os_str().is_empty() {
-            return Some(p);
-        }
+    // Enforce absolute paths on WATCHMAN_TEST_DATA_DIR just like APPDATA/HOME env overrides.
+    if let Some(override_dir) = non_empty_abs_env_path("WATCHMAN_TEST_DATA_DIR") {
+        return Some(override_dir);
     }
     if is_cargo_test_binary() {
         return Some(isolated_test_data_dir());
@@ -317,6 +329,12 @@ mod tests {
         )));
         assert!(is_cargo_test_exe_path(std::path::Path::new(
             "/tmp/target/release/build/watchman-engine-1234/build-script-build"
+        )));
+        assert!(is_cargo_test_exe_path(std::path::Path::new(
+            "/tmp/doctest/rust_out.exe"
+        )));
+        assert!(!is_cargo_test_exe_path(std::path::Path::new(
+            "/tmp/build/my-app/watchman.exe"
         )));
         assert!(!is_cargo_test_exe_path(std::path::Path::new(
             r"D:\Projects\Watchman-RUST\dist\Watchman-RUST\watchman.exe"

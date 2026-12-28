@@ -100,10 +100,12 @@ pub(super) fn turn_view(
                 .py(10.0)
                 .gap(8.0)
                 .children(att_row)
+                // Make user prompt text natively selectable and copyable inside the transcript group.
                 .child(
                     text(turn.user_prompt.clone())
                         .font(typo::body())
                         .color(t.content)
+                        .selectable(true)
                         .wrap(),
                 ),
             t,
@@ -133,6 +135,12 @@ pub(super) fn turn_view(
         } else {
             "Worked".into()
         };
+        // Only show the expand chevron and phase list when non-thinking tool steps exist.
+        let has_visible_steps = turn.phases.iter().any(|p| {
+            p.steps
+                .iter()
+                .any(|st| !is_hidden_thinking_step(st))
+        });
         let fold_line = row()
             .key(format!("work-fold-{}", turn.id))
             .role("button")
@@ -174,7 +182,7 @@ pub(super) fn turn_view(
             .children(turn.pending.then(|| {
                 neu_thinking_dots_inline(t, s.thinking_anim_secs, t.content, 8.0)
             }))
-            .children((!turn.work_open && !turn.phases.is_empty()).then(|| {
+            .children((!turn.work_open && has_visible_steps).then(|| {
                 glass_icon(t, &ic::CHEVRON_RIGHT, 11.5, t.content_faint)
             }));
 
@@ -183,12 +191,15 @@ pub(super) fn turn_view(
             .w_full()
             .gap(2.0)
             .child(fold_line);
-        if turn.work_open && !turn.phases.is_empty() {
+        // Filter out internal Think/Reasoning phases while preserving them in state for voice narration.
+        if turn.work_open && has_visible_steps {
             let mut phases_list = col().w_full().pl(6.0).gap(4.0);
             for (phase_idx, phase) in turn.phases.iter().enumerate() {
-                phases_list = phases_list.child(activity_phase_view(
-                    sess_idx, turn_idx, phase_idx, phase, t, kit,
-                ));
+                if let Some(pv) =
+                    activity_phase_view(sess_idx, turn_idx, phase_idx, phase, t, kit)
+                {
+                    phases_list = phases_list.child(pv);
+                }
             }
             activity_col = activity_col.child(phases_list);
         }
@@ -249,7 +260,10 @@ pub(super) fn turn_view(
         &watchman_engine::without_reply_topic(&turn.assistant_markdown, turn.pending),
     );
     if !visible_md.is_empty() {
+        // Enable native drag-selection and copy on assistant Markdown answers.
         let answer = Markdown::new(&visible_md)
+            .selectable(true)
+            .wrap_anywhere(true)
             .on_link(|st: &mut WatchmanState, url| {
                 st.open_link_in_watchman_browser(url.to_string());
             })
@@ -919,6 +933,8 @@ fn is_auth_error_turn(turn: &SessionTurn) -> bool {
     .any(|needle| haystack.contains(needle))
 }
 
+/// Renders one expandable subagent row with live activity and selectable report preview.
+/// Topic: workspace transcript
 fn subagent_row_view(
     anim_secs: f64,
     sess_idx: usize,
@@ -1080,8 +1096,11 @@ fn subagent_row_view(
         if let Some(ref rep) = sub.report
             && !rep.trim().is_empty()
         {
+            // Enable native text selection and copy on subagent reports.
             inner = inner.child(
                 Markdown::new(rep)
+                    .selectable(true)
+                    .wrap_anywhere(true)
                     .build(kit)
                     .key(format!("sub-rep-{}", sub.id)),
             );
@@ -1101,6 +1120,21 @@ fn phase_icon(kind: ActivityKind) -> &'static Icon {
     }
 }
 
+/// Returns true when an activity step is raw AI internal reasoning/thinking, which stays in
+/// background state for voice narration but is hidden from the visible transcript UI.
+/// Topic: workspace transcript
+pub(crate) fn is_hidden_thinking_step(step: &ActivityStep) -> bool {
+    let v = step.verb.trim();
+    let t = step.target.trim();
+    v.eq_ignore_ascii_case("think")
+        || v.eq_ignore_ascii_case("thinking")
+        || v.eq_ignore_ascii_case("reasoning")
+        || t.eq_ignore_ascii_case("reasoning")
+        || t.eq_ignore_ascii_case("thinking")
+}
+
+/// Renders one collapsible activity phase, returning `None` if it only contains hidden thinking steps.
+/// Topic: workspace transcript
 fn activity_phase_view(
     sess_idx: usize,
     turn_idx: usize,
@@ -1108,7 +1142,18 @@ fn activity_phase_view(
     phase: &ActivityPhase,
     t: &WatchmanTheme,
     kit: &Kit,
-) -> El {
+) -> Option<El> {
+    // Exclude raw internal thinking steps from the visible transcript; keep real tool steps only.
+    let visible_steps: Vec<(usize, &ActivityStep)> = phase
+        .steps
+        .iter()
+        .enumerate()
+        .filter(|(_, st)| !is_hidden_thinking_step(st))
+        .collect();
+    if visible_steps.is_empty() {
+        return None;
+    }
+
     let header = row()
         .key(format!("phase-{}", phase.id))
         .role("button")
@@ -1154,9 +1199,9 @@ fn activity_phase_view(
 
     let mut group = col().w_full().child(header);
 
-    if phase.open && !phase.steps.is_empty() {
+    if phase.open {
         let mut steps_col = col().grow(1.0).min_w(0.0).pl(12.0).gap(2.0);
-        for (step_idx, step) in phase.steps.iter().enumerate() {
+        for (step_idx, step) in visible_steps {
             steps_col = steps_col.child(activity_step_row(
                 sess_idx, turn_idx, phase_idx, step_idx, step, t, kit,
             ));
@@ -1171,9 +1216,11 @@ fn activity_phase_view(
         );
     }
 
-    group
+    Some(group)
 }
 
+/// Renders one expandable tool activity step row with selectable markdown output preview.
+/// Topic: workspace transcript
 fn activity_step_row(
     sess_idx: usize,
     turn_idx: usize,
@@ -1266,9 +1313,15 @@ fn activity_step_row(
     if step.expanded
         && let Some(md) = &step.detail_markdown
     {
+        // Enable native text selection and copy inside expanded tool output markdown blocks.
         let body_el = super::session_polish::inline_tool_diff_preview(md, t).unwrap_or_else(|| {
-            el().padding(10.0)
-                .child(Markdown::new(md).build(kit).key(format!("step-md-{}", step.id)))
+            el().padding(10.0).child(
+                Markdown::new(md)
+                    .selectable(true)
+                    .wrap_anywhere(true)
+                    .build(kit)
+                    .key(format!("step-md-{}", step.id)),
+            )
         });
         out = out.child(
             el().w_full().mt(2.0).mb(4.0).child(glass_box(t, 8.0, body_el)),
@@ -1587,5 +1640,26 @@ mod explain_tool_tests {
         let capped = cap_explain_text(&long);
         assert_eq!(capped.chars().count(), 300);
         assert!(capped.ends_with('…'));
+    }
+
+    /// Raw Think/Reasoning steps must stay hidden from the visible transcript UI while real tool
+    /// steps remain visible when the user expands the work fold.
+    /// Topic: tests
+    #[test]
+    fn hidden_thinking_step_filter_hides_reasoning_and_keeps_tool_steps() {
+        let mk = |verb: &str, target: &str| ActivityStep {
+            id: 1,
+            kind: ActivityKind::Research,
+            verb: verb.into(),
+            target: target.into(),
+            stat: None,
+            detail_markdown: None,
+            expanded: false,
+            succeeded: true,
+        };
+        assert!(is_hidden_thinking_step(&mk("Think", "Reasoning")));
+        assert!(is_hidden_thinking_step(&mk("Thinking", "plan")));
+        assert!(!is_hidden_thinking_step(&mk("Read", "src/main.rs")));
+        assert!(!is_hidden_thinking_step(&mk("Edit", "src/lib.rs")));
     }
 }

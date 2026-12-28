@@ -21,8 +21,7 @@ use rune_kit::Kit;
 use watchman_engine::{pretty_space, space_graph};
 use watchman_icons as ic;
 use watchman_kit::{
-    ButtonKind, ButtonSize, button, glass_input, glass_vdivider, neu_outset, neu_raised,
-    offline_badge,
+    glass_input, glass_vdivider, neu_outset, neu_raised, offline_badge,
 };
 use watchman_theme::{WatchmanTheme, dim, typo};
 
@@ -38,6 +37,8 @@ fn tab_icon(tab: MemoryTab) -> &'static Icon {
     }
 }
 
+/// Renders the Memory page left navigation rail and active subpage bounded cleanly above the global footer.
+/// Topic: memory workspace layout
 pub fn view(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit, overlays: &mut Vec<El>) -> El {
     let mut nav = col().w_full().min_w(0.0).gap(4.0);
 
@@ -140,55 +141,6 @@ pub fn view(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit, overlays: &mut Vec<
                 .w_full()
                 .scroll(ScrollSpec::default())
                 .child(nav),
-        )
-        .child(
-            row()
-                .w_full()
-                .min_w(0.0)
-                .gap(6.0)
-                .child(button(
-                    t,
-                    "mem-open-notes",
-                    if compact { "" } else { "Notes" },
-                    ButtonKind::Secondary,
-                    ButtonSize::Sm,
-                    Some(&ic::FILE_TEXT),
-                    None,
-                    Some("Open Workspace Notes"),
-                    |st: &mut WatchmanState| st.open_notes_page(),
-                ))
-                .child(button(
-                    t,
-                    "mem-refresh",
-                    if compact {
-                        ""
-                    } else if s.engine.inmem.online {
-                        if s.mem.graph_loading || s.mem.topics_loading || s.mem.records_loading {
-                            "Syncing…"
-                        } else {
-                            "Refresh"
-                        }
-                    } else {
-                        "Start"
-                    },
-                    ButtonKind::Primary,
-                    ButtonSize::Sm,
-                    Some(if s.engine.inmem.online {
-                        &ic::REFRESH
-                    } else {
-                        &ic::ZAP
-                    }),
-                    None,
-                    Some("Refresh live memory data from inmem :9180"),
-                    |st: &mut WatchmanState| {
-                        if st.engine.inmem.online {
-                            st.refresh_engines();
-                            st.refresh_memory_dashboard();
-                        } else {
-                            st.start_inmem_engine();
-                        }
-                    },
-                )),
         );
 
     let right_body = match s.mem.memory_tab {
@@ -199,13 +151,16 @@ pub fn view(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit, overlays: &mut Vec<
         MemoryTab::ToolRecords => records::view(s, t),
     };
 
+    // Match old `MemoryView.tsx` 1:1: keep the left rail strictly for Memory subpages (no
+    // duplicate Notes/Refresh bar at the bottom) and clip cleanly inside the global shell above UsageFooter.
     row()
         .key("page-memory")
+        .grow(1.0)
         .w_full()
         .h_full()
         .min_w(0.0)
         .min_h(0.0)
-        .clip_x()
+        .clip_rounded(0.0)
         .child(left_rail)
         .child(glass_vdivider(t))
         .child(
@@ -213,7 +168,7 @@ pub fn view(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit, overlays: &mut Vec<
                 .grow(1.0)
                 .min_w(0.0)
                 .min_h(0.0)
-                .clip_x()
+                .clip_rounded(0.0)
                 .h_full()
                 .child(right_body),
         )

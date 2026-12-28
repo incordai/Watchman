@@ -141,7 +141,26 @@ pub fn local_db_load_or_migrate_with_links<T: DeserializeOwned + Serialize>(
     let raw = std::fs::read_to_string(legacy).ok()?;
     let parsed = serde_json::from_str::<T>(&raw).ok()?;
     let links = topic_links_for(&parsed);
-    if local_db_save_and_index(dir, blob_key, &parsed, &links).is_ok() {
+    let bytes = serde_json::to_vec(&parsed).ok()?;
+    // Perform legacy migration inside one write transaction and re-check `blob_key` before
+    // inserting so a concurrent writer's committed value is never overwritten by stale JSON.
+    let w = db.begin_write().ok()?;
+    {
+        let mut blobs = w.open_table(T_KV_BLOBS).ok()?;
+        if let Ok(Some(existing)) = blobs.get(blob_key) {
+            return serde_json::from_slice::<T>(existing.value()).ok();
+        }
+        blobs.insert(blob_key, bytes.as_slice()).ok()?;
+    }
+    {
+        let mut idx = w.open_table(T_TOPIC_INDEX).ok()?;
+        for (tid, row_id) in &links {
+            if !tid.is_empty() && !row_id.is_empty() {
+                idx.insert((tid.as_str(), blob_key, row_id.as_str()), ()).ok()?;
+            }
+        }
+    }
+    if w.commit().is_ok() {
         retire_legacy_json(legacy);
     }
     Some(parsed)
@@ -181,15 +200,15 @@ pub fn local_db_save_and_index<T: Serialize>(
     }
     {
         let mut idx = w.open_table(T_TOPIC_INDEX).map_err(|e| e.to_string())?;
-        let stale: Vec<(String, String)> = idx
-            .iter()
-            .map_err(|e| e.to_string())?
-            .flatten()
-            .filter_map(|(k, _)| {
-                let (tid, table, row_id) = k.value();
-                (table == blob_key).then(|| (tid.to_string(), row_id.to_string()))
-            })
-            .collect();
+        // Propagate redb iterator errors instead of discarding them via `.flatten()`.
+        let mut stale: Vec<(String, String)> = Vec::new();
+        for entry in idx.iter().map_err(|e| e.to_string())? {
+            let (k, _) = entry.map_err(|e| e.to_string())?;
+            let (tid, table, row_id) = k.value();
+            if table == blob_key {
+                stale.push((tid.to_string(), row_id.to_string()));
+            }
+        }
         for (tid, row_id) in stale {
             let _ = idx
                 .remove((tid.as_str(), blob_key, row_id.as_str()))

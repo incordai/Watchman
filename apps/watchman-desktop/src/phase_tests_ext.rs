@@ -977,6 +977,7 @@ fn phase24_session_turn_actions_chat_growth_and_settings_apis() {
             memory_primed_agent: None,
             memory_project: None,
             memory_topics: Vec::new(),
+            memory_session_ids: Vec::new(),
             capture_seq: 0,
             context_pct: 0,
             context_tokens: 0,

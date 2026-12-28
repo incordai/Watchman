@@ -206,11 +206,12 @@ pub(crate) fn save_note_in(
         .map(|t| t.trim().to_string())
         .filter(|t| !t.is_empty())
         .collect();
+    // Reuse `next_note_id` so repeated no-ID test calls in the same millisecond never overwrite.
     let rec = NoteRecord {
         id: id
             .filter(|s| !s.trim().is_empty())
             .map(String::from)
-            .unwrap_or_else(|| format!("note-{now}")),
+            .unwrap_or_else(|| next_note_id(&rows, now)),
         title: title.trim().to_string(),
         body: body.to_string(),
         pinned,

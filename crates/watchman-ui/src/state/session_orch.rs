@@ -1869,7 +1869,14 @@ impl WatchmanState {
                 }
                 Err(err) => {
                     watchman_engine::revoke_lead_control_grant(&sess_id);
-                    let is_refusal = err.contains("400") || err.contains("409") || err.contains("422");
+                    // Only ask the lead to rewrite the proposal on genuine validation refusals —
+                    // never bounce a run-state conflict ("Stop the current run before starting another proposal")
+                    // back to Codex as a huge automated prompt.
+                    let is_run_conflict = err
+                        .to_ascii_lowercase()
+                        .contains("stop the current run before starting another proposal");
+                    let is_refusal = !is_run_conflict
+                        && (err.contains("400") || err.contains("409") || err.contains("422"));
                     let sid_err = sess_id.clone();
                     handle.update_if(move |s, _| {
                         if let Some(sess) = s.sessions.iter_mut().find(|x| x.id == sid_err)
@@ -1878,7 +1885,7 @@ impl WatchmanState {
                             prop.approving = false;
                             prop.error = Some(err.clone());
                         }
-                        // M10 (`goRefusal.ts`): on 400/409/422 Go refusal, hand back to lead to repair!
+                        // M10 (`goRefusal.ts`): on proposal validation refusal, hand back to lead to repair.
                         if is_refusal {
                             let fix_prompt = watchman_engine::go_refused_prompt(&err);
                             s.submit_automated_session_prompt(&sid_err, fix_prompt);

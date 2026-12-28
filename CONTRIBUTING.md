@@ -65,10 +65,11 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 ```
 
-On Windows, also run the docs, scratchpad, zero-unsafe, and 2,000-line ceiling check:
+On Windows, also run the docs, scratchpad, zero-unsafe, and 2,000-line ceiling check (plus the isolated real `inmem` API & hook proof suite before deploy):
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts/checks/scratchpad_and_docs.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/checks/verify_real_api_proofs.ps1
 ```
 
 ## New providers

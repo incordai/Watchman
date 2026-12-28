@@ -65,12 +65,107 @@ fn reminders_path() -> Option<PathBuf> {
     Some(watchman_data_dir()?.join(REMINDERS_FILE))
 }
 
-/// Lists calendar cards from `inagent :9186` (`GET personal/feed?date=...`), honoring `end_iso` bounds when set.
-/// Topic: redb graph migration
+/// Converts a civil calendar date `(year, month, day)` to days since Unix epoch (1970-01-01).
+/// Topic: calendar timestamps
+fn days_from_civil(year: i64, month: u32, day: u32) -> Option<i64> {
+    if !(1..=12).contains(&month) || !(1..=31).contains(&day) {
+        return None;
+    }
+    let leap = (year % 4 == 0 && year % 100 != 0) || (year % 400 == 0);
+    let max_day = match month {
+        2 => if leap { 29 } else { 28 },
+        4 | 6 | 9 | 11 => 30,
+        _ => 31,
+    };
+    if day > max_day {
+        return None;
+    }
+    let y = year - i64::from(month <= 2);
+    let era = if y >= 0 { y } else { y - 399 } / 400;
+    let yoe = y - era * 400;
+    let m = i64::from(month);
+    let doy = (153 * (m + if m > 2 { -3 } else { 9 }) + 2) / 5 + i64::from(day) - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    Some(era * 146_097 + doe - 719_468)
+}
+
+/// Parses an ISO 8601 date (`YYYY-MM-DD`) or offset-aware RFC 3339 timestamp into UTC epoch
+/// milliseconds so bounds and events compare true chronological instants across UTC offsets.
+/// Topic: calendar timestamps
+pub(crate) fn parse_iso_instant_ms(raw: &str, end_of_day: bool) -> Result<i64, String> {
+    let s = raw.trim();
+    if s.len() < 10 || &s[4..5] != "-" || &s[7..8] != "-" {
+        return Err(format!("invalid ISO date/timestamp: {raw}"));
+    }
+    let year: i64 = s[0..4].parse().map_err(|_| format!("invalid year in {raw}"))?;
+    let month: u32 = s[5..7].parse().map_err(|_| format!("invalid month in {raw}"))?;
+    let day: u32 = s[8..10].parse().map_err(|_| format!("invalid day in {raw}"))?;
+    let days = days_from_civil(year, month, day).ok_or_else(|| format!("invalid date in {raw}"))?;
+    if s.len() == 10 {
+        let day_ms = days * 86_400_000;
+        return Ok(if end_of_day { day_ms + 86_399_999 } else { day_ms });
+    }
+    let sep = s.as_bytes()[10];
+    if sep != b'T' && sep != b't' && sep != b' ' {
+        return Err(format!("invalid datetime separator in {raw}"));
+    }
+    let rest = &s[11..];
+    if rest.len() < 8 || &rest[2..3] != ":" || &rest[5..6] != ":" {
+        return Err(format!("invalid time in {raw}"));
+    }
+    let hour: i64 = rest[0..2].parse().map_err(|_| format!("invalid hour in {raw}"))?;
+    let min: i64 = rest[3..5].parse().map_err(|_| format!("invalid minute in {raw}"))?;
+    let sec: i64 = rest[6..8].parse().map_err(|_| format!("invalid second in {raw}"))?;
+    if !(0..=23).contains(&hour) || !(0..=59).contains(&min) || !(0..=60).contains(&sec) {
+        return Err(format!("out-of-range time in {raw}"));
+    }
+    let mut tail = &rest[8..];
+    let mut millis: i64 = 0;
+    if let Some(after_dot) = tail.strip_prefix('.') {
+        let frac_len = after_dot.bytes().take_while(u8::is_ascii_digit).count();
+        if frac_len == 0 {
+            return Err(format!("invalid fractional seconds in {raw}"));
+        }
+        let frac = &after_dot[..frac_len];
+        let mut scale = 100i64;
+        for b in frac.bytes().take(3) {
+            millis += i64::from(b - b'0') * scale;
+            scale /= 10;
+        }
+        tail = &after_dot[frac_len..];
+    }
+    let offset_secs: i64 = if tail.is_empty() || tail.eq_ignore_ascii_case("z") {
+        0
+    } else if (tail.starts_with('+') || tail.starts_with('-')) && tail.len() == 6 && &tail[3..4] == ":" {
+        let sign = if tail.starts_with('-') { -1 } else { 1 };
+        let oh: i64 = tail[1..3].parse().map_err(|_| format!("invalid offset hour in {raw}"))?;
+        let om: i64 = tail[4..6].parse().map_err(|_| format!("invalid offset minute in {raw}"))?;
+        if !(0..=23).contains(&oh) || !(0..=59).contains(&om) {
+            return Err(format!("out-of-range offset in {raw}"));
+        }
+        sign * (oh * 3600 + om * 60)
+    } else {
+        return Err(format!("invalid timezone offset in {raw}"));
+    };
+    let utc_secs = days * 86_400 + hour * 3600 + min * 60 + sec - offset_secs;
+    Ok(utc_secs * 1000 + millis)
+}
+
+/// Lists calendar cards from `inagent :9186` (`GET personal/feed?date=...`), honoring offset-aware
+/// RFC 3339 / ISO 8601 `date_iso` and `end_iso` instant bounds when set.
+/// Topic: calendar timestamps
 pub fn list_calendar_events(date_iso: &str, end_iso: &str) -> Result<Vec<CalendarEvent>, String> {
     let start_bound = date_iso.trim();
     let end_bound = end_iso.trim();
-    if !start_bound.is_empty() && !end_bound.is_empty() && end_bound < start_bound {
+    let start_ms = (!start_bound.is_empty())
+        .then(|| parse_iso_instant_ms(start_bound, false))
+        .transpose()?;
+    let end_ms = (!end_bound.is_empty())
+        .then(|| parse_iso_instant_ms(end_bound, true))
+        .transpose()?;
+    if let (Some(s_ms), Some(e_ms)) = (start_ms, end_ms)
+        && e_ms < s_ms
+    {
         return Err("end_iso cannot be earlier than date_iso".into());
     }
     let client = client_with_timeout(5_000);
@@ -91,7 +186,18 @@ pub fn list_calendar_events(date_iso: &str, end_iso: &str) -> Result<Vec<Calenda
                 .and_then(Value::as_str)
                 .unwrap_or("")
                 .to_string();
-            if !end_bound.is_empty() && !ts.is_empty() && ts.as_str() > end_bound {
+            if let Some(e_ms) = end_ms
+                && !ts.is_empty()
+                && let Ok(ts_ms) = parse_iso_instant_ms(&ts, false)
+                && ts_ms > e_ms
+            {
+                continue;
+            }
+            if let Some(s_ms) = start_ms
+                && !ts.is_empty()
+                && let Ok(ts_ms) = parse_iso_instant_ms(&ts, false)
+                && ts_ms < s_ms
+            {
                 continue;
             }
             out.push(CalendarEvent {
@@ -208,4 +314,22 @@ fn save_reminders_unlocked(items: &[ReminderItem]) -> Result<(), String> {
 pub fn save_reminders(items: &[ReminderItem]) -> Result<(), String> {
     let _guard = reminders_mutex().lock().unwrap_or_else(|e| e.into_inner());
     save_reminders_unlocked(items)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Offset-aware RFC 3339 timestamps must compare true UTC instants rather than raw strings.
+    /// Topic: tests
+    #[test]
+    fn parse_iso_instant_compares_offset_aware_timestamps_chronologically() {
+        // 2026-12-28T10:00:00+05:00 == 05:00Z, which is EARLIER than 2026-12-28T06:00:00Z
+        // even though lexicographically "10:00" > "06:00".
+        let earlier = parse_iso_instant_ms("2026-12-28T10:00:00+05:00", false).unwrap();
+        let later = parse_iso_instant_ms("2026-12-28T06:00:00Z", false).unwrap();
+        assert!(earlier < later);
+        assert!(parse_iso_instant_ms("not-a-date", false).is_err());
+        assert!(list_calendar_events("2026-12-28T06:00:00Z", "2026-12-28T10:00:00+05:00").is_err());
+    }
 }

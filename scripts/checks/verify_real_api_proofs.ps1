@@ -648,6 +648,91 @@ try {
     }
     Record-Proof "33.watchman.lookup_http" ($wl.StatusCode -eq 200) "http=$($wl.StatusCode) preview=$(($wl.Content -replace "`r|`n",' ').Substring(0, [Math]::Min(100, ($wl.Content -replace "`r|`n",' ').Length)))"
 
+    # 34. Hook PermissionRequest Auto-Allow for Safe Read-Only Git & Local Memory Calls (0 owner popups)
+    $prGit = @{
+        hook_event_name = "PermissionRequest"
+        session_id      = "proof-perm-$ts"
+        cwd             = $tmpRepo
+        tool_name       = "Bash"
+        tool_input      = @{ command = "git status --short" }
+    } | ConvertTo-Json -Depth 6 -Compress
+    $prMem = @{
+        hook_event_name = "PermissionRequest"
+        session_id      = "proof-perm-$ts"
+        cwd             = $tmpRepo
+        tool_name       = "Bash"
+        tool_input      = @{ command = "Invoke-RestMethod -Method Post -Uri http://127.0.0.1:9180/v1/memory/tools/lesson_write -Body '{}'" }
+    } | ConvertTo-Json -Depth 6 -Compress
+    $prGitRes = Run-InmemHook "hook permission-request" $prGit
+    $prMemRes = Run-InmemHook "hook permission-request" $prMem
+    $pendAfter = Invoke-ApiRaw -Method "GET" -Url "$base/v1/owner/pending" -Headers $hdr
+    $prOk = ($prGitRes.ExitCode -eq 0) -and ($prGitRes.Stdout -match '"behavior"\s*:\s*"allow"') -and
+            ($prMemRes.ExitCode -eq 0) -and ($prMemRes.Stdout -match '"behavior"\s*:\s*"allow"') -and
+            ($pendAfter.StatusCode -eq 200) -and ($pendAfter.Content -notmatch "git status --short")
+    Record-Proof "34.hook.permission_request_auto_allows_safe_git_and_local_memory" $prOk "git_allow=$($prGitRes.Stdout -match 'allow') mem_allow=$($prMemRes.Stdout -match 'allow')"
+
+    # 35. Saved-Session Garbage Filter: Go refusal automated prompt dropped & <watchman_proposal> stripped
+    $garbSid = "garbage-filter-proof-$ts"
+    $garbBatch = Invoke-ApiRaw -Method "POST" -Url "$base/v1/memory/messages/batch" -Headers $hdr -Body @{
+        cwd      = $tmpRepo
+        conv_id  = $garbSid
+        messages = @(
+            @{ client_msg_id = "garb-u-$ts"; role = "user"; content = "Watchman could not start this orchestration plan when the owner clicked Go: HTTP 400 unique-$ts"; timestamp = $ts },
+            @{ client_msg_id = "garb-a-$ts"; role = "assistant"; content = "<thinking>internal-$ts</thinking>`nClean summary $ts`n<watchman_proposal>{`"tasks`":[]}</watchman_proposal>"; timestamp = $ts }
+        )
+    }
+    $garbSearch = Invoke-ApiRaw -Method "POST" -Url "$base/v1/memory/search" -Headers $hdr -Body @{
+        cwd   = $tmpRepo
+        query = "orchestration plan when the owner clicked Go unique-$ts"
+        limit = 5
+    }
+    $garbOk = ($garbBatch.StatusCode -eq 200) -and ($garbSearch.StatusCode -eq 200) -and ($garbSearch.Content -notmatch "unique-$ts") -and ($garbSearch.Content -notmatch "watchman_proposal")
+    Record-Proof "35.memory.worth_keeping_filters_go_refusal_and_strips_proposal_xml" $garbOk "batch=$($garbBatch.StatusCode) filtered_go_refusal=$($garbSearch.Content -notmatch "unique-$ts")"
+
+    # 36. Option B Topic Filter: Orchestration proposal prompt must NOT create a `Session: Prepare an orchestration proposal` topic
+    $propSid = "proposal-topic-proof-$ts"
+    $propBatch = Invoke-ApiRaw -Method "POST" -Url "$base/v1/memory/messages/batch" -Headers $hdr -Body @{
+        cwd      = $tmpRepo
+        conv_id  = $propSid
+        messages = @(
+            @{ client_msg_id = "prop-u-$ts"; role = "user"; content = "Prepare an orchestration proposal for the project roadmap $ts"; timestamp = $ts },
+            @{ client_msg_id = "prop-a-$ts"; role = "assistant"; content = "Ready."; timestamp = $ts }
+        )
+    }
+    $tCheck2 = Invoke-ApiRaw -Method "GET" -Url "$base/v1/memory/topics?cwd=$encRepo" -Headers $hdr
+    $noPropTopic = ($propBatch.StatusCode -eq 200) -and ($tCheck2.StatusCode -eq 200) -and ($tCheck2.Content -notmatch "Prepare an orchestration proposal")
+    Record-Proof "36.topics.option_b_blocks_orchestration_proposal_session_topic" $noPropTopic "batch=$($propBatch.StatusCode) no_prop_topic=$noPropTopic"
+
+    # 37. Antigravity PostToolUse `toolCall.result` capture + `read_file` (`Path`) deterministic replay
+    # Verifies hook capture extracts Antigravity nested `toolCall.result` (non-null output) and
+    # after 2 identical runs `watchman/lookup` returns a real cached hit for `read_file`.
+    $agyFile = Join-Path $tmpRepo "README.md"
+    Set-Content -Path $agyFile -Value "# Proof Repo $ts`n" -Encoding UTF8
+    $agyEvent = @{
+        hook_event_name = "PostToolUse"
+        session_id      = "proof-agy-replay-$ts"
+        cwd             = $tmpRepo
+        toolCall        = @{
+            name   = "read_file"
+            args   = @{ Path = $agyFile }
+            result = "Showing lines 1-1: # Proof Repo $ts"
+        }
+    } | ConvertTo-Json -Depth 6 -Compress
+    $agyPost1 = Run-InmemHook "hook capture-session" $agyEvent
+    $agyPost2 = Run-InmemHook "hook capture-session" $agyEvent
+    $wTasksAgy = Invoke-ApiRaw -Method "GET" -Url "$base/v1/memory/watchman/tasks" -Headers $hdr
+    $agyTaskKey = ($wTasksAgy.Content | ConvertFrom-Json).tasks | Where-Object { $_.task -match "proof-repo" } | Select-Object -First 1 -ExpandProperty task
+    $agyHit = $false
+    if ($agyTaskKey) {
+        $agyLookup = Invoke-ApiRaw -Method "POST" -Url "$base/v1/memory/watchman/lookup" -Headers $hdr -Body @{
+            task  = $agyTaskKey
+            tool  = "read_file"
+            input = @{ Path = $agyFile }
+        }
+        $agyHit = ($agyLookup.StatusCode -eq 200) -and ($agyLookup.Content -match '"hit"\s*:\s*true') -and ($agyLookup.Content -match "Proof Repo $ts")
+    }
+    Record-Proof "37.watchman.agy_toolcall_result_capture_and_read_file_replay" ($agyPost1.ExitCode -eq 0 -and $agyPost2.ExitCode -eq 0 -and $agyHit) "task=$agyTaskKey hit=$agyHit"
+
 } finally {
     if ($proc -and -not $proc.HasExited) {
         try {

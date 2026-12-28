@@ -216,6 +216,8 @@ fn note_source_view(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit) -> El {
         )
 }
 
+/// Renders the Notes editor pane supporting source editing, explainer page view, and selectable markdown preview.
+/// Topic: notes editor ui
 pub fn view(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit) -> El {
     if s.mem.selected_note_id.is_none() {
         return col()
@@ -294,7 +296,14 @@ pub fn view(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit) -> El {
                     }
                 }
                 if !cleaned.is_empty() {
-                    pcol = pcol.child(Markdown::new(&cleaned).build(kit).key("note-md-preview"));
+                    // Enable native drag selection and copy in Note Markdown previews.
+                    pcol = pcol.child(
+                        Markdown::new(&cleaned)
+                            .selectable(true)
+                            .wrap_anywhere(true)
+                            .build(kit)
+                            .key("note-md-preview"),
+                    );
                 }
                 for (idx, (alt, img_path)) in extract_local_markdown_images(body_text)
                     .into_iter()

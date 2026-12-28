@@ -857,6 +857,7 @@ pub fn decision_card_view(
                                 .font(typo::small())
                                 .color(t.content_secondary)
                                 .w_full()
+                                .selectable(true)
                                 .wrap(),
                         ),
                     t,
@@ -932,6 +933,7 @@ pub fn decision_card_view(
             .font(typo::body_medium())
             .color(t.content)
             .w_full()
+            .selectable(true)
             .wrap()
     };
 

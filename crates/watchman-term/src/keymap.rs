@@ -27,9 +27,12 @@ pub fn is_smart_copy_shortcut(ev: &KeyEvent, has_selection: bool) -> bool {
     if !has_selection || ev.mods.alt {
         return false;
     }
+    // Match ASCII ETX (`\u{3}`) alongside `'c'` because Windows winit can emit control-C as ETX.
     match &ev.key {
-        Key::Command('c') => !ev.mods.shift,
-        Key::Text(t) if t.eq_ignore_ascii_case("c") => ev.mods.ctrl && !ev.mods.shift,
+        Key::Command('c') | Key::Command('\u{3}') => !ev.mods.shift,
+        Key::Text(t) if t.eq_ignore_ascii_case("c") || t == "\u{3}" => {
+            ev.mods.ctrl && !ev.mods.shift
+        }
         _ => false,
     }
 }
@@ -299,11 +302,13 @@ mod tests {
         ctrl_shift.shift = true;
         let cmd = Mods { cmd: true, ..Default::default() };
 
-        // Plain Ctrl+C copies when text is selected, falls through to SIGINT when nothing is selected.
+        // Plain Ctrl+C (including Windows ETX `\u{3}`) copies when text is selected, falls through to SIGINT when nothing is selected.
         assert!(is_smart_copy_shortcut(&ev(Key::Command('c'), ctrl), true));
         assert!(!is_smart_copy_shortcut(&ev(Key::Command('c'), ctrl), false));
         assert!(is_smart_copy_shortcut(&ev(Key::Text("c".into()), ctrl), true));
         assert!(!is_smart_copy_shortcut(&ev(Key::Text("c".into()), ctrl), false));
+        assert!(is_smart_copy_shortcut(&ev(Key::Text("\u{3}".into()), ctrl), true));
+        assert!(!is_smart_copy_shortcut(&ev(Key::Text("\u{3}".into()), ctrl), false));
 
         // Ctrl+Shift+C, Cmd+C, and Ctrl+Insert always copy.
         assert!(is_smart_copy_shortcut(&ev(Key::Command('c'), ctrl_shift), false));

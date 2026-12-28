@@ -417,6 +417,50 @@ fn sanitize_session_id(session_id: &str) -> String {
     }
 }
 
+/// Creates and registers a worker scratch directory inside `<project_root>/.incord/temp/scratchpad/<sid>`
+/// (ensuring `.incord/temp/.gitignore` exists so Git never sees temp scratchpad files as untracked),
+/// falling back to the OS temp directory when no valid project root is supplied.
+/// Topic: worker scratchpad
+pub fn prepare_worker_scratch_dir_in_project(
+    session_id: &str,
+    project_root: &str,
+) -> Option<PathBuf> {
+    let trimmed = session_id.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let root = project_root.trim();
+    if !root.is_empty() {
+        let proj = Path::new(root);
+        if proj.is_dir() {
+            let temp_root = proj.join(".incord").join("temp");
+            let scratch_dir = temp_root
+                .join("scratchpad")
+                .join(sanitize_session_id(trimmed));
+            if fs::create_dir_all(&scratch_dir).is_ok() {
+                let gi = temp_root.join(".gitignore");
+                if !gi.exists() {
+                    let _ = fs::write(&gi, "*\n!.gitignore\n");
+                }
+                let sp = scratch_dir.join("scratchpad.md");
+                if !sp.exists() {
+                    let _ = fs::write(&sp, format!("# Worker Scratchpad — {trimmed}\n\n"));
+                }
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    let _ = fs::set_permissions(&scratch_dir, fs::Permissions::from_mode(0o700));
+                }
+                if let Ok(mut g) = worker_scratch_dirs().lock() {
+                    g.insert(trimmed.to_string(), scratch_dir.clone());
+                }
+                return Some(scratch_dir);
+            }
+        }
+    }
+    prepare_worker_scratch_dir(session_id)
+}
+
 /// Creates and registers an isolated scratch temp directory `<temp>/watchman-worker-<sanitized_sid>`
 /// (mode `0700` on Unix) so worker `TMPDIR`/`TMP`/`TEMP` stay isolated from other processes.
 pub fn prepare_worker_scratch_dir(session_id: &str) -> Option<PathBuf> {
@@ -525,6 +569,26 @@ mod tests {
         cleanup_worker_scratch_dir(&sid);
         assert!(get_worker_scratch_dir(&sid).is_none());
         assert!(!dir.exists());
+    }
+
+    /// Project-scoped worker scratchpads must live inside `<project>/.incord/temp/scratchpad/<sid>`
+    /// with a seeded `scratchpad.md` and `.incord/temp/.gitignore` so Git stays clean.
+    /// Topic: tests
+    #[test]
+    fn prepares_worker_scratch_dir_inside_project_incord_folder() {
+        let proj = std::env::temp_dir().join(format!("watchman-proj-sp-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&proj);
+        fs::create_dir_all(&proj).expect("create temp proj");
+        let sid = format!("w-sp-{}", std::process::id());
+        let dir = prepare_worker_scratch_dir_in_project(&sid, &proj.to_string_lossy())
+            .expect("project scratch dir created");
+        let norm = dir.to_string_lossy().replace('\\', "/");
+        assert!(norm.contains("/.incord/temp/scratchpad/"));
+        assert!(dir.join("scratchpad.md").is_file());
+        assert!(proj.join(".incord/temp/.gitignore").is_file());
+        cleanup_worker_scratch_dir(&sid);
+        assert!(!dir.exists());
+        let _ = fs::remove_dir_all(&proj);
     }
 
     #[test]

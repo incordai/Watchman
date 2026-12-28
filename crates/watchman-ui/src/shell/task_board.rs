@@ -101,11 +101,14 @@ pub fn overlay(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit, overlays: &mut V
         })
         .unwrap_or_else(|| "No tasks yet".into());
 
+    // Constrain picker trigger width and clip X so long task titles truncate cleanly instead of
+    // spilling right over `+ New task` and `Repo map` inside the 540px drawer header.
     let picker_trigger = row()
         .key("task-board-selector")
         .role("button")
-        .grow(1.0)
+        .w_full()
         .min_w(0.0)
+        .clip_x()
         .h(28.0)
         .px(8.0)
         .center_y()
@@ -126,7 +129,10 @@ pub fn overlay(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit, overlays: &mut V
                     .truncate(),
             ),
         )
-        .child(glass_icon(t, &ic::CHEVRON_DOWN, 12.0, t.content_muted));
+        .child(
+            el().shrink_by(0.0)
+                .child(glass_icon(t, &ic::CHEVRON_DOWN, 12.0, t.content_muted)),
+        );
 
     let mut picker_menu = col()
         .w_full()
@@ -174,14 +180,23 @@ pub fn overlay(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit, overlays: &mut V
     );
 
     // ── Top Bar (1:1 TaskBoardDrawer.tsx) ─────────────────────────────────
+    // Clip the growing task picker container on X and keep every right-side action button
+    // non-shrinking so long task titles never overlap `+ New task` or `Repo map`.
     let top_bar = row()
         .w_full()
+        .min_w(0.0)
         .px(14.0)
         .py(10.0)
         .center_y()
         .gap(6.0)
-        .child(glass_icon(t, &ic::LIST_BULLET, 15.0, t.accent))
-        .child(el().grow(1.0).min_w(0.0).child(task_picker))
+        .child(el().shrink_by(0.0).child(glass_icon(t, &ic::LIST_BULLET, 15.0, t.accent)))
+        // Bound the popover anchor wrapper itself to the growing header column so it can never overflow.
+        .child(
+            el().grow(1.0)
+                .min_w(0.0)
+                .clip_x()
+                .child(task_picker.w_full().min_w(0.0).clip_x()),
+        )
         .child(button(
             t,
             "task-board-new-btn",
@@ -229,11 +244,13 @@ pub fn overlay(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit, overlays: &mut V
             |st: &mut WatchmanState| st.close_tasks_drawer(),
         ));
 
+    // Enable drag-selection across task board alerts, notices, and detail cards.
     let mut drawer_col = col()
         .key("task-board-drawer")
         .w(540.0)
         .max_w(540.0)
         .h_full()
+        .selection_group(true)
         .child(top_bar)
         .child(glass_divider(t));
 
@@ -323,10 +340,12 @@ pub fn overlay(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit, overlays: &mut V
 
     // ── Alerts ────────────────────────────────────────────────────────────
     if let Some(ref err) = tb.error {
+        // Keep task board error banners selectable so users can copy failure details.
         let mut err_col = col().grow(1.0).min_w(0.0).gap(3.0).child(
             text(err.clone())
                 .font(typo::small())
                 .color(t.danger)
+                .selectable(true)
                 .wrap(),
         );
         if let Some(ref guide) = tb.error_guide {
@@ -334,6 +353,7 @@ pub fn overlay(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit, overlays: &mut V
                 text(format!("Next step: {guide}"))
                     .font(typo::small())
                     .color(t.content_secondary)
+                    .selectable(true)
                     .wrap(),
             );
         }
@@ -1553,5 +1573,50 @@ mod tests {
         let found = active_project_orch_run(&s).expect("finds active project orch run");
         assert_eq!(found.0, 0);
         assert_eq!(found.1.tasks.len(), 1);
+    }
+
+    /// A very long task title in the Task Board selector must truncate inside its flex slot and
+    /// never overlap the `+ New task` or `Repo map` buttons.
+    /// Topic: tests
+    #[test]
+    fn task_board_long_title_selector_never_overlaps_header_buttons() {
+        // Initialize the drawer open inside the struct literal to satisfy clippy::field_reassign_with_default.
+        let mut s = WatchmanState {
+            tasks_drawer_open: true,
+            ..WatchmanState::default()
+        };
+        s.task_board.selected_id = Some("t-long".into());
+        s.task_board.tasks = vec![watchman_engine::TaskBoardSummary {
+            task_id: "t-long".into(),
+            title: "Continue and complete the current development plan for this project with many extra words".into(),
+            stage: "discover".into(),
+            status: "active".into(),
+            iteration: 1,
+            ..Default::default()
+        }];
+        let mut rt = rune::Runtime::new(
+            s,
+            crate::shell::view,
+            (1280.0, 800.0),
+            rune::Env::new(true, 1.0),
+        );
+        rt.frame(0.0);
+        let (sel_x, sel_y) = rt.find("task-board-selector").expect("selector center");
+        let (new_x, new_y) = rt.find("task-board-new-btn").expect("new task button center");
+        let (repo_x, repo_y) = rt.find("task-board-repomap-btn").expect("repo map button center");
+        assert!(
+            sel_x + 20.0 < new_x && new_x + 20.0 < repo_x,
+            "header controls must stay cleanly separated left-to-right: sel={sel_x} new={new_x} repo={repo_x}"
+        );
+        assert!(
+            (sel_y - new_y).abs() < 6.0 && (new_y - repo_y).abs() < 6.0,
+            "header controls must align on one row: sel_y={sel_y} new_y={new_y} repo_y={repo_y}"
+        );
+        // Clicking `+ New task` must toggle creating without being intercepted by the task selector.
+        rt.pointer_down(new_x, new_y);
+        rt.pointer_up(new_x, new_y);
+        rt.frame(0.016);
+        assert!(rt.state.task_board.creating);
+        assert!(!rt.state.task_board.task_picker_open);
     }
 }

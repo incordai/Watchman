@@ -723,6 +723,9 @@ pub struct SessionRecord {
     pub memory_primed_agent: Option<String>,
     pub memory_project: Option<String>,
     pub memory_topics: Vec<String>,
+    /// Linked Incord engine session IDs (`SessionMemoryLink.sessions`, oldest first) so
+    /// reopening or restarting a sidebar session loads its Incord memory packet directly.
+    pub memory_session_ids: Vec<String>,
     pub capture_seq: u64,
     pub context_pct: u8,
     pub context_tokens: u64,

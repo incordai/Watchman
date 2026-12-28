@@ -736,12 +736,15 @@ impl WatchmanState {
         let mut history_msgs: Vec<(String, String)> = Vec::new();
         let mut session_id = String::new();
         let mut provider_session_id: Option<String> = None;
+        let mut linked_memory_sid: Option<String> = None;
         let mut needs_memory_prime = false;
         let mut linked_topics: Vec<String> = Vec::new();
         let mut capture_seq = 0u64;
         let mut turn_gen = 0u64;
         #[allow(clippy::type_complexity)]
-        let mut switch_handoff: Option<(String, Option<String>, String, String, String, Vec<String>, Vec<String>)> = None;
+        let mut switch_handoff: Option<(&'static str, String, Option<String>, String, String, String, Vec<String>, Vec<String>)> = None;
+        let now_ms_send = watchman_engine::current_unix_ms();
+        let cache_guard_on = self.cache_expiry_setting != watchman_engine::CacheExpirySetting::Off;
         if let Some(sess) = self.sessions.get_mut(sess_idx) {
             if operator_now {
                 sess.operator_enabled = true;
@@ -755,12 +758,42 @@ impl WatchmanState {
             {
                 agent_prompt = format!("{agent_prompt}\n\n{env}");
             }
-            // Write & verify handoff BEFORE clearing provider_session_id when switching CLI providers.
-            if !sess.agent.is_empty() && Self::normalize_provider_id(&sess.agent) != norm_agent {
+            // Detect either a CLI provider switch OR a cold session (cache expired >= 1h / restored
+            // cold with prior settled turns) so Watchman writes a verified handoff and starts fresh
+            // with a newly fetched `<incord_memory>` session packet (matching old `useCacheGuard.ts`).
+            let switching_agent =
+                !sess.agent.is_empty() && Self::normalize_provider_id(&sess.agent) != norm_agent;
+            let cache_expired = sess.cache_last_used_ms > 0
+                && now_ms_send.saturating_sub(sess.cache_last_used_ms) >= 3_600_000;
+            let has_settled_turn = sess
+                .turns
+                .iter()
+                .any(|t| !t.assistant_markdown.trim().is_empty());
+            let cold_restart = !switching_agent
+                && cache_guard_on
+                && has_settled_turn
+                && (sess.provider_session_id.is_some() || !sess.memory_session_ids.is_empty())
+                && (!sess.cache_warm || cache_expired);
+            if switching_agent || cold_restart {
+                // Preserve the outgoing engine session ID inside `memory_session_ids` BEFORE
+                // clearing `provider_session_id`, so the fresh thread fetches THAT exact Incord
+                // session packet (`GET /v1/memory/session/packet?session_id=...`) instead of
+                // resuming a bloated built-in provider transcript.
+                if let Some(prev_psid) = sess.provider_session_id.clone() {
+                    record_linked_memory_session(&mut sess.memory_session_ids, &prev_psid);
+                }
+                let occasion = if switching_agent {
+                    "switched to another agent"
+                } else {
+                    "cold session restart"
+                };
                 if let Some(last_t) = sess.turns.iter().rev().find(|t| !t.assistant_markdown.trim().is_empty()) {
                     switch_handoff = Some((
+                        occasion,
                         sess.id.clone(),
-                        sess.provider_session_id.clone(),
+                        sess.provider_session_id
+                            .clone()
+                            .or_else(|| sess.memory_session_ids.last().cloned()),
                         sess.title.clone(),
                         last_t.user_prompt.clone(),
                         last_t.assistant_markdown.clone(),
@@ -770,12 +803,23 @@ impl WatchmanState {
                 }
                 sess.provider_session_id = None;
                 sess.memory_primed_agent = None;
+                sess.cache_warm = false;
+                sess.cache_last_used_ms = 0;
+                sess.context_tokens = 0;
+                sess.context_pct = 0;
             }
             sess.turn_gen = sess.turn_gen.wrapping_add(1);
             turn_gen = sess.turn_gen;
             session_id = sess.id.clone();
             watchman_engine::clear_session_cancelled(&session_id);
             provider_session_id = sess.provider_session_id.clone();
+            // Always resolve the linked Incord engine session ID (`packetSessionId` parity) so
+            // reopened or restarted sessions pull their exact Incord session memory packet.
+            linked_memory_sid = sess
+                .provider_session_id
+                .clone()
+                .filter(|s| !s.trim().is_empty() && !s.starts_with("wsession-"))
+                .or_else(|| sess.memory_session_ids.last().cloned());
             needs_memory_prime = !is_blank_new_project
                 && !planning
                 && sess.memory_primed_agent.as_deref() != Some(norm_agent.as_str());
@@ -789,29 +833,43 @@ impl WatchmanState {
             if matches!(sess.title.as_str(), "New session" | "New project") {
                 sess.title = display_prompt.chars().take(44).collect();
             }
-            for t in &sess.turns {
-                history_msgs.push(("user".into(), t.user_prompt.clone()));
-                if !t.assistant_markdown.is_empty() {
-                    history_msgs.push(("assistant".into(), t.assistant_markdown.clone()));
+            // When priming a fresh/reopened/cold thread with `<incord_memory>`, let Incord's
+            // compact session packet carry prior context instead of re-stuffing the entire raw
+            // chat transcript into the model prompt.
+            if !needs_memory_prime {
+                for t in &sess.turns {
+                    history_msgs.push(("user".into(), t.user_prompt.clone()));
+                    if !t.assistant_markdown.is_empty() {
+                        history_msgs.push(("assistant".into(), t.assistant_markdown.clone()));
+                    }
                 }
             }
             history_msgs.push(("user".into(), agent_prompt.clone()));
             sess.busy = true;
             sess.status_done = false;
             sess.updated = "now".into();
-            sess.active_activity = format!("Running via {}...", watchman_engine::harness_title(&norm_agent));
+            // Surface explicit "Preparing handoff…" status on cold-session or provider-switch restarts.
+            sess.active_activity = if cold_restart || switch_handoff.is_some() {
+                "Preparing handoff & loading session memory packet…".into()
+            } else {
+                format!("Running via {}...", watchman_engine::harness_title(&norm_agent))
+            };
             sess.turns.push(SessionTurn {
                 id: turn_id,
                 agent: agent.clone(),
                 model: model.clone(),
                 user_prompt: display_prompt.clone(),
                 attachments: attached.clone(),
-                work_summary: if use_incode_chat {
+                work_summary: if cold_restart || switch_handoff.is_some() {
+                    "Preparing handoff & loading session memory packet…".into()
+                } else if use_incode_chat {
                     "Thinking via Incode API...".into()
                 } else {
                     format!("Working via {}...", watchman_engine::harness_title(&norm_agent))
                 },
-                work_open: true,
+                // Keep activity steps collapsed by default (1:1 old `AgentTranscript.tsx`) so the
+                // chat shows one clean readable status line instead of flooding with raw tool/thinking dumps.
+                work_open: false,
                 phases: Vec::new(),
                 subagents: Vec::new(),
                 assistant_markdown: String::new(),
@@ -825,9 +883,9 @@ impl WatchmanState {
 
         let roadmap_on = self.agents_full.roadmap_on;
         if let Some(handle) = self.app_handle.clone() {
-            if let Some((h_sid, h_psid, h_title, h_prompt, h_reply, h_files, h_topics)) = switch_handoff {
+            if let Some((occasion, h_sid, h_psid, h_title, h_prompt, h_reply, h_files, h_topics)) = switch_handoff {
                 super::session_fallback::spawn_verified_handoff_for_session(
-                    handle.clone(), cwd.clone(), h_sid, h_psid, "switched to another agent",
+                    handle.clone(), cwd.clone(), h_sid, h_psid, occasion,
                     h_title, h_prompt, h_reply, h_files, h_topics,
                 );
             }
@@ -844,7 +902,8 @@ impl WatchmanState {
             let cwd_for_mem = cwd.clone();
             let prompt_for_mem = agent_prompt.clone();
             if use_incode_chat {
-                let psid_for_mem = provider_session_id.clone();
+                // Pass the linked Incord engine session ID so reopened threads fetch their own session packet.
+                let psid_for_mem = linked_memory_sid.clone();
                 let _ = rune::task::spawn("watchman-session-incode-chat", move || {
                     let is_new_project_setup = is_blank_new_project
                         || (watchman_engine::orch_folder_kind(&cwd_for_mem) == "new"
@@ -1130,6 +1189,8 @@ impl WatchmanState {
                         }
                         super::chat_prompt::drain_session_followup_queue(s, &sid_for_save);
                         s.maybe_auto_compact_on_turn_end(&sid_for_save);
+                        // Auto-refresh footer provider usage after settled turns so quota meters move live.
+                        s.refresh_usage();
                         true
                     });
                 });
@@ -1150,6 +1211,9 @@ impl WatchmanState {
                     skip_memory_record: is_blank_new_project,
                 };
                 let src_label = norm_agent.clone();
+                // Carry the linked Incord engine session ID even when `req.provider_session_id` is None
+                // (fresh/reopened/cold thread) so `fetch_session_memory_with_context` loads that session's packet.
+                let mem_sid_for_cli = linked_memory_sid.clone();
                 let _ = rune::task::spawn("watchman-session-cli", move || {
                     let is_new_project_setup = is_blank_new_project
                         || (watchman_engine::orch_folder_kind(&cwd_for_mem) == "new"
@@ -1226,7 +1290,7 @@ impl WatchmanState {
                             &cwd_for_mem,
                             &prompt_for_mem,
                             Some(&sid_for_save),
-                            req.provider_session_id.as_deref(),
+                            mem_sid_for_cli.as_deref(),
                             &linked_topics,
                             &src_label,
                         )
@@ -1385,6 +1449,9 @@ impl WatchmanState {
                                         if !crossed_provider
                                             && let Some(cid) = out.conversation_id
                                         {
+                                            // Link this engine session ID to the sidebar session so reopening
+                                            // later restores its Incord memory packet directly.
+                                            record_linked_memory_session(&mut sess.memory_session_ids, &cid);
                                             sess.provider_session_id = Some(cid);
                                         }
                                         if wb_stripped || (turn.assistant_markdown.is_empty() && !out.text.is_empty()) {
@@ -1456,6 +1523,8 @@ impl WatchmanState {
                         }
                         super::chat_prompt::drain_session_followup_queue(s, &sid_for_save);
                         s.maybe_auto_compact_on_turn_end(&sid_for_save);
+                        // Auto-refresh footer provider usage after settled turns so quota meters move live.
+                        s.refresh_usage();
                         true
                     });
                 });
@@ -1650,6 +1719,21 @@ impl WatchmanState {
                     copied: false,
                 })
                 .collect();
+            // Link restored sidebar sessions to Incord memory (`memory_session_ids`) and clear
+            // `provider_session_id` so reopening a session starts a fresh lightweight provider
+            // thread seeded by its Incord memory packet instead of resuming a huge built-in session.
+            let mut linked_ids = saved.memory_session_ids;
+            if let Some(psid) = saved
+                .provider_session_id
+                .filter(|s| !s.trim().is_empty() && !s.starts_with("wsession-"))
+                && !linked_ids.iter().any(|x| x == &psid)
+            {
+                linked_ids.push(psid);
+            }
+            if linked_ids.len() > 8 {
+                let drop_n = linked_ids.len() - 8;
+                linked_ids.drain(0..drop_n);
+            }
             self.sessions.push(SessionRecord {
                 id: saved.id,
                 title: saved.title,
@@ -1661,10 +1745,11 @@ impl WatchmanState {
                 busy: false,
                 status_done: false,
                 active_activity: String::new(),
-                provider_session_id: saved.provider_session_id,
+                provider_session_id: None,
                 memory_primed_agent: None,
                 memory_project: saved.memory_project,
                 memory_topics: saved.memory_topics,
+                memory_session_ids: linked_ids,
                 capture_seq: saved.capture_seq,
                 context_pct: 0,
                 context_tokens: 0,
@@ -1866,60 +1951,6 @@ impl WatchmanState {
     }
 }
 
-pub(crate) fn persist_session_local(sess: &SessionRecord) {
-    let rec = watchman_engine::SavedSessionRecord {
-        id: sess.id.clone(),
-        title: sess.title.clone(),
-        agent: sess.agent.clone(),
-        model: sess.model.clone(),
-        project_path: sess.project_path.clone(),
-        branch: sess.branch.clone(),
-        updated: sess.updated.clone(),
-        provider_session_id: sess.provider_session_id.clone(),
-        memory_project: sess.memory_project.clone(),
-        memory_topics: sess.memory_topics.clone(),
-        edited_files: sess.edited_files.clone(),
-        updated_at_secs: 0,
-        capture_seq: sess.capture_seq,
-        turns: sess
-            .turns
-            .iter()
-            .map(|t| watchman_engine::SavedSessionTurn {
-                id: t.id,
-                agent: t.agent.clone(),
-                model: t.model.clone(),
-                user_prompt: t.user_prompt.clone(),
-                work_summary: t.work_summary.clone(),
-                assistant_markdown: t.assistant_markdown.clone(),
-                timestamp: t.timestamp.clone(),
-                duration: t.duration.clone(),
-            })
-            .collect(),
-    };
-    let _ = watchman_engine::save_local_session(rec.clone());
-    super::session_fallback::index_persisted_session(&rec);
-}
-
-pub(crate) use super::session_hooks::apply_harness_event;
-
-#[cfg(test)]
-mod compact_reset_tests {
-    use super::*;
-
-    #[test]
-    fn compact_or_clear_resets_cache_and_context_counters() {
-        let mut s = WatchmanState::default();
-        s.sessions.push(SessionRecord {
-            id: "s-cmp".into(),
-            cache_warm: true,
-            cache_last_used_ms: 123_456,
-            context_tokens: 120_000,
-            context_pct: 90,
-            ..SessionRecord::default()
-        });
-        s.compact_or_clear_session(0, false);
-        assert!(!s.sessions[0].cache_warm);
-        assert_eq!(s.sessions[0].context_tokens, 0);
-        assert_eq!(s.sessions[0].context_pct, 0);
-    }
-}
+pub(crate) use super::session_hooks::{
+    apply_harness_event, persist_session_local, record_linked_memory_session,
+};

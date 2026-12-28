@@ -105,12 +105,71 @@ pub fn is_filler_message(text: &str) -> bool {
     )
 }
 
+/// Returns true for Watchman's own automated internal prompts (orchestration planner, Go
+/// refusal retries, heartbeat wakes, silent auditor) so they are never saved as owner turns.
+/// Topic: session memory filter
+pub fn is_automated_watchman_prompt(text: &str) -> bool {
+    let low = text.trim_start().to_ascii_lowercase();
+    const PREFIXES: &[&str] = &[
+        "watchman could not start this orchestration plan",
+        "prepare an orchestration proposal",
+        "[watchman heartbeat]",
+        "[watchman idle-watch]",
+        "you are the auditor",
+        "you are the silent reviewer",
+        "the owner clicked go",
+        "system reminder:",
+    ];
+    PREFIXES.iter().any(|p| low.starts_with(p))
+}
+
+/// Strips injected memory packets, raw orchestration proposal XML/JSON envelopes, and model
+/// thinking blocks so saved session memory keeps only clean human-meaningful conversation text.
+/// Topic: session memory filter
+pub fn strip_internal_memory_blocks(text: &str) -> String {
+    const TAGS: &[&str] = &[
+        "incord_memory",
+        "watchman_proposal",
+        "watchman_orchestration_plan",
+        "thinking",
+        "reasoning",
+        "thought",
+    ];
+    let mut cur = text.to_string();
+    for tag in TAGS {
+        let open_needle = format!("<{tag}");
+        let close_needle = format!("</{tag}>");
+        loop {
+            let low = cur.to_ascii_lowercase();
+            let Some(start) = low.find(&open_needle) else {
+                break;
+            };
+            if let Some(rel_end) = low[start..].find(&close_needle) {
+                let end = start + rel_end + close_needle.len();
+                cur.replace_range(start..end, "");
+            } else {
+                // Drop unclosed trailing internal envelope from opening tag onward.
+                cur.truncate(start);
+                break;
+            }
+        }
+    }
+    cur.trim().to_string()
+}
+
+/// Decides whether a turn message carries meaningful conversation content worth saving to memory.
+/// Topic: session memory filter
 pub fn worth_saving_message(role: &str, text: &str) -> bool {
-    if text.trim().is_empty() {
+    let cleaned = strip_internal_memory_blocks(text);
+    if cleaned.is_empty() {
         return false;
     }
     match role {
-        "user" => !is_meta_message(text) && !is_filler_message(text),
+        "user" => {
+            !is_meta_message(&cleaned)
+                && !is_filler_message(&cleaned)
+                && !is_automated_watchman_prompt(&cleaned)
+        }
         "assistant" => true,
         _ => false,
     }
@@ -639,9 +698,17 @@ pub fn save_session_messages_batch(
     messages: &[BatchMessage],
 ) -> Result<u64, String> {
     let conv_id = wsession_conv_id(session_id);
-    let worth: Vec<&BatchMessage> = messages
+    // Strip internal proposal/thinking/memory XML envelopes before chunking and saving.
+    let worth: Vec<(String, String, String, i64)> = messages
         .iter()
-        .filter(|m| worth_saving_message(&m.role, &m.content))
+        .filter_map(|m| {
+            let cleaned = strip_internal_memory_blocks(&m.content);
+            if worth_saving_message(&m.role, &cleaned) {
+                Some((m.id.clone(), m.role.clone(), cleaned, m.timestamp))
+            } else {
+                None
+            }
+        })
         .collect();
     if worth.is_empty() {
         return Ok(0);
@@ -670,17 +737,17 @@ pub fn save_session_messages_batch(
         Ok(resp.get("ingested").and_then(Value::as_u64).unwrap_or(0))
     };
 
-    for m in worth {
-        if chunk.len() >= SAVE_CHUNK || chars + m.content.len() > SAVE_CHUNK_CHARS {
+    for (id, role, content, timestamp) in worth {
+        if chunk.len() >= SAVE_CHUNK || chars + content.len() > SAVE_CHUNK_CHARS {
             ingested += flush(&mut chunk)?;
             chars = 0;
         }
-        chars += m.content.len();
+        chars += content.len();
         chunk.push(json!({
-            "role": m.role,
-            "content": m.content,
-            "client_msg_id": format!("{conv_id}:{}", m.id),
-            "timestamp": m.timestamp,
+            "role": role,
+            "content": content,
+            "client_msg_id": format!("{conv_id}:{id}"),
+            "timestamp": timestamp,
         }));
     }
     ingested += flush(&mut chunk)?;
@@ -861,32 +928,54 @@ pub fn settle_cli_turn_memory_engine(
 ) -> Option<u64> {
     let now_ms = crate::current_unix_ms();
     let now_s = now_ms / 1000;
-    run_events.insert(
-        0,
-        RunEvent::Request {
-            id: format!("{turn_id}-u"),
+    // Strip raw proposal/thinking/memory envelopes and drop automated internal prompts before
+    // recording to either the run log, batch memory, or full-log Watchman capture ledger.
+    let clean_prompt = strip_internal_memory_blocks(prompt);
+    let keep_prompt = worth_saving_message("user", &clean_prompt);
+    let clean_reply = strip_internal_memory_blocks(reply_text);
+    let keep_reply = worth_saving_message("assistant", &clean_reply);
+
+    if keep_prompt {
+        run_events.insert(
+            0,
+            RunEvent::Request {
+                id: format!("{turn_id}-u"),
+                at: now_s,
+                text: clean_prompt.clone(),
+            },
+        );
+    }
+    if keep_reply {
+        run_events.push(RunEvent::Said {
+            id: format!("{turn_id}-a"),
             at: now_s,
-            text: prompt.to_string(),
-        },
-    );
-    run_events.push(RunEvent::Said {
-        id: format!("{turn_id}-a"),
-        at: now_s,
-        text: reply_text.to_string(),
-    });
+            text: clean_reply.clone(),
+        });
+    }
     let _ = inmem_run_close(sid, agent, &run_events);
 
     let full_log = super::events::is_full_log_agent(agent);
     if !full_log {
-        let _ = save_session_messages_batch(
-            sid,
-            cwd,
-            mem_proj,
-            &[
-                BatchMessage { id: format!("{turn_id}-u"), role: "user".into(), content: prompt.to_string(), timestamp: now_s },
-                BatchMessage { id: format!("{turn_id}-a"), role: "assistant".into(), content: reply_text.to_string(), timestamp: now_s },
-            ],
-        );
+        let mut batch = Vec::new();
+        if keep_prompt {
+            batch.push(BatchMessage {
+                id: format!("{turn_id}-u"),
+                role: "user".into(),
+                content: clean_prompt.clone(),
+                timestamp: now_s,
+            });
+        }
+        if keep_reply {
+            batch.push(BatchMessage {
+                id: format!("{turn_id}-a"),
+                role: "assistant".into(),
+                content: clean_reply.clone(),
+                timestamp: now_s,
+            });
+        }
+        if !batch.is_empty() {
+            let _ = save_session_messages_batch(sid, cwd, mem_proj, &batch);
+        }
     }
     let psid = conv_id
         .or(prev_psid)
@@ -897,31 +986,38 @@ pub fn settle_cli_turn_memory_engine(
     }
     let mut seq = capture_seq;
     let mut cap_events = Vec::with_capacity(tool_caps.len() + 2);
-    seq += 1;
-    cap_events.push(WatchmanCaptureEvent {
-        seq,
-        at_ms: now_ms,
-        kind: "user_prompt".into(),
-        origin: Some("owner".into()),
-        text: Some(prompt.to_string()),
-        model: Some(model.to_string()),
-        payload: String::new(),
-    });
+    if keep_prompt {
+        seq += 1;
+        cap_events.push(WatchmanCaptureEvent {
+            seq,
+            at_ms: now_ms,
+            kind: "user_prompt".into(),
+            origin: Some("owner".into()),
+            text: Some(clean_prompt),
+            model: Some(model.to_string()),
+            payload: String::new(),
+        });
+    }
     for mut ev in tool_caps {
         seq += 1;
         ev.seq = seq;
         cap_events.push(ev);
     }
-    seq += 1;
-    cap_events.push(WatchmanCaptureEvent {
-        seq,
-        at_ms: now_ms,
-        kind: "assistant_text".into(),
-        origin: None,
-        text: Some(reply_text.to_string()),
-        model: Some(model.to_string()),
-        payload: String::new(),
-    });
+    if keep_reply {
+        seq += 1;
+        cap_events.push(WatchmanCaptureEvent {
+            seq,
+            at_ms: now_ms,
+            kind: "assistant_text".into(),
+            origin: None,
+            text: Some(clean_reply),
+            model: Some(model.to_string()),
+            payload: String::new(),
+        });
+    }
+    if cap_events.is_empty() {
+        return Some(seq);
+    }
     match capture_watchman_events(sid, agent, psid, cwd, mem_proj, &cap_events, false) {
         Ok(acc) => Some(acc.max(seq)),
         Err(_) => {
@@ -1083,6 +1179,8 @@ pub struct SavedSessionTurn {
     pub duration: String,
 }
 
+/// Persisted local workspace session record with turns, edited files, and linked Incord memory IDs.
+/// Topic: session persistence
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct SavedSessionRecord {
     pub id: String,
@@ -1095,6 +1193,10 @@ pub struct SavedSessionRecord {
     pub provider_session_id: Option<String>,
     pub memory_project: Option<String>,
     pub memory_topics: Vec<String>,
+    /// Linked Incord engine session IDs (oldest first) so reopened sidebar sessions restore
+    /// their compact Incord memory packet instead of resuming huge native provider transcripts.
+    #[serde(default)]
+    pub memory_session_ids: Vec<String>,
     pub edited_files: Vec<String>,
     pub updated_at_secs: i64,
     #[serde(default)]
@@ -1257,6 +1359,27 @@ mod tests {
         assert!(!worth_saving_message("user", "<task-notification>x"));
         assert!(worth_saving_message("user", "Wire session memory on startup"));
         assert!(worth_saving_message("assistant", "Done."));
+        // Automated Watchman prompts and raw proposal/thinking blocks must be filtered out.
+        assert!(!worth_saving_message(
+            "user",
+            "Watchman could not start this orchestration plan when the owner clicked Go: HTTP 400"
+        ));
+        assert!(!worth_saving_message(
+            "user",
+            "Prepare an orchestration proposal for the project roadmap."
+        ));
+        assert!(!worth_saving_message(
+            "user",
+            "[Watchman Heartbeat] Wake up and continue."
+        ));
+        let cleaned = strip_internal_memory_blocks(
+            "<thinking>secret scratch</thinking>\nReal answer here.\n<watchman_proposal>{\"tasks\":[]}</watchman_proposal>",
+        );
+        assert_eq!(cleaned, "Real answer here.");
+        assert!(!worth_saving_message(
+            "assistant",
+            "<watchman_orchestration_plan>{\"tasks\":[]}</watchman_orchestration_plan>"
+        ));
     }
 
     #[test]
@@ -1295,6 +1418,7 @@ mod tests {
             provider_session_id: Some("conv-99".into()),
             memory_project: Some("repo".into()),
             memory_topics: vec!["t-1".into()],
+            memory_session_ids: vec!["conv-99".into()],
             edited_files: vec!["src/main.rs".into()],
             updated_at_secs: 1234,
             capture_seq: 0,

@@ -23,7 +23,7 @@ use watchman_engine::{
 };
 use watchman_kit::NoticeKind;
 use watchman_engine::agents::os_sandbox::{
-    cleanup_worker_scratch_dir, prepare_worker_scratch_dir,
+    cleanup_worker_scratch_dir, prepare_worker_scratch_dir_in_project,
 };
 use watchman_engine::agents::wag_runtime::{mint_and_bind_worker_wag, revoke_worker_wag};
 use watchman_engine::harness::runner::set_worker_sandbox_required;
@@ -302,7 +302,9 @@ pub(crate) fn spawn_orch_host_loops(
                         if sandbox_req {
                             set_worker_sandbox_required(&sid, true);
                         }
-                        let scratch_dir_str = match prepare_worker_scratch_dir(&sid) {
+                        // Place worker scratchpads inside `<project>/.incord/temp/scratchpad/<sid>`
+                        // so every project's `.incord/` holds its workers' scratchpads cleanly.
+                        let scratch_dir_str = match prepare_worker_scratch_dir_in_project(&sid, &cwd) {
                             Some(p) => Some(p.to_string_lossy().into_owned()),
                             None => {
                                 let msg = "Failed to prepare worker scratch dir.".to_string();
