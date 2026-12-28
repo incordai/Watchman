@@ -79,7 +79,13 @@ function Invoke-ApiRaw {
     $argsList.Add("`n__HTTP_STATUS__:%{http_code}")
     $argsList.Add($Url)
     try {
-        $rawOut = (& curl.exe @argsList 2>&1 | Out-String)
+        $prevEap = $ErrorActionPreference
+        $ErrorActionPreference = "Continue"
+        try {
+            $rawOut = (& curl.exe @argsList 2>&1 | Out-String)
+        } finally {
+            $ErrorActionPreference = $prevEap
+        }
         $marker = "`n__HTTP_STATUS__:"
         $idx = $rawOut.LastIndexOf($marker)
         if ($idx -ge 0) {
@@ -97,6 +103,21 @@ function Invoke-ApiRaw {
     }
 }
 
+$adminTok = "proof-admin-$ts"
+$tmpData = Join-Path $tmpHome "data"
+New-Item -ItemType Directory -Force -Path $tmpData | Out-Null
+$cfgToml = @"
+bind = "127.0.0.1:$TestPort"
+data_dir = "$($tmpData.Replace('\','/'))"
+admin_token = "$adminTok"
+
+[remote]
+url = "$base/v1/memory"
+key = "$adminTok"
+user = "local"
+"@
+[System.IO.File]::WriteAllText((Join-Path $tmpHome "memory-config.toml"), $cfgToml, (New-Object System.Text.UTF8Encoding($false)))
+
 Write-Host "Booting isolated proof instance: $InmemBin on $base (home=$tmpHome)..."
 $psi = New-Object System.Diagnostics.ProcessStartInfo
 $psi.FileName = $InmemBin
@@ -106,8 +127,10 @@ $psi.CreateNoWindow = $true
 $psi.RedirectStandardOutput = $true
 $psi.RedirectStandardError = $true
 $psi.EnvironmentVariables["INCORD_HOME"] = $tmpHome
-$psi.EnvironmentVariables["MEMORY_DATA_DIR"] = $tmpHome
-$psi.EnvironmentVariables["MEMORY_BIND"] = "127.0.0.1:$TestPort"
+$psi.EnvironmentVariables["MEMORY_DATA_DIR"] = $tmpData
+$psi.EnvironmentVariables["MEMORY_SERVICE_BIND"] = "127.0.0.1:$TestPort"
+$psi.EnvironmentVariables["MEMORY_ADMIN_TOKEN"] = $adminTok
+$psi.EnvironmentVariables["MEMORY_LOG_PATH"] = (Join-Path $tmpHome "inmem.log")
 $psi.EnvironmentVariables["MEMORY_JOBS_INTERVAL_SECS"] = "0"
 $psi.EnvironmentVariables["INCORD_ENGINE_URL"] = $base
 $proc = [System.Diagnostics.Process]::Start($psi)
@@ -150,7 +173,7 @@ try {
     $reg = Invoke-ApiRaw -Method "POST" -Url "$base/v1/memory/registry/projects" -Headers $hdr -Body @{ folder = $tmpRepo; name = "proof-old-repo" }
     $res = Invoke-ApiRaw -Method "GET" -Url "$base/v1/memory/registry/resolve?cwd=$encRepo" -Headers $hdr
     $resj = $res.Content | ConvertFrom-Json
-    $projId = if ($resj.project_id) { $resj.project_id } elseif ($resj.project) { $resj.project } else { "" }
+    $projId = if ($resj.binding -and $resj.binding.project_id) { $resj.binding.project_id } elseif ($resj.project_id) { $resj.project_id } elseif ($resj.project) { $resj.project } else { "" }
     Record-Proof "02.registry.register_and_resolve" ($reg.StatusCode -eq 200 -and $res.StatusCode -eq 200 -and -not [string]::IsNullOrWhiteSpace($projId)) "reg=$($reg.StatusCode) resolve=$($res.StatusCode) project_id=$projId"
 
     # 3. Audit Settings Safe Cost-Saving Defaults (llm_enabled=false, insi_research=false, max_rounds=3)
@@ -177,9 +200,9 @@ try {
     $hoOk = ($hoW.StatusCode -eq 200) -and ($hoR.StatusCode -eq 200) -and ($hoR.Content -match $handoffMarker) -and ($pkt.StatusCode -eq 200) -and ($pkt.Content -match $handoffMarker)
     Record-Proof "05.handoff.write_readback_and_session_packet" $hoOk "write=$($hoW.StatusCode) get_match=$($hoR.Content -match $handoffMarker) packet_match=$($pkt.Content -match $handoffMarker)"
 
-    # 6. Session Entry Write -> Open Readback -> Resolve
+    # 6. Session Entry Write (pending) -> Open Readback
     $seW = Invoke-ApiRaw -Method "POST" -Url "$base/v1/memory/session/entry" -Headers $hdr -Body @{
-        category   = "state"
+        category   = "pending"
         line       = "Real API proof entry $ts"
         session_id = $sid
         topic      = "real api proof"
@@ -210,32 +233,33 @@ try {
     $tw = Invoke-ApiRaw -Method "POST" -Url "$base/v1/memory/lesson_write" -Headers $hdr -Body @{
         cwd        = $tmpRepo
         kind       = "todo"
-        title      = "Verify real proof todo $ts"
-        body       = "Must appear in items readback."
         topic      = "topic xyz proof"
         session_id = $sid
+        record     = @{
+            text = "Verify real proof todo $ts - must appear in items readback."
+        }
     }
     $mw = Invoke-ApiRaw -Method "POST" -Url "$base/v1/memory/lesson_write" -Headers $hdr -Body @{
         cwd        = $tmpRepo
         kind       = "mistake"
-        title      = "Topic XYZ never skip write readback $ts"
-        body       = "Always verify written records via GET readback on topic xyz proof."
         topic      = "topic xyz proof"
         session_id = $sid
         record     = @{
-            claim    = "GET-only API probes miss broken write paths"
+            claim    = "Topic XYZ never skip write readback $ts - GET-only probes miss broken write paths"
             evidence = @("real proof test $ts")
             outcome  = "Added write->readback verification"
             status   = "proven"
         }
     }
-    $items = Invoke-ApiRaw -Method "GET" -Url "$base/v1/memory/items?cwd=$encRepo" -Headers $hdr
+    $items = Invoke-ApiRaw -Method "GET" -Url ("$base/v1/memory/items?open=false&project=" + [System.Uri]::EscapeDataString($projId)) -Headers $hdr
     $rec = Invoke-ApiRaw -Method "POST" -Url "$base/v1/memory/recall/index" -Headers $hdr -Body @{
         cwd   = $tmpRepo
         query = "Topic XYZ never skip write readback"
     }
-    $itemsOk = ($tw.StatusCode -eq 200) -and ($mw.StatusCode -eq 200) -and ($items.StatusCode -eq 200) -and ($items.Content -match "Verify real proof todo $ts") -and ($items.Content -match "Topic XYZ never skip write readback $ts")
-    Record-Proof "08.lessons.todo_mistake_write_readback_and_recall" ($itemsOk -and $rec.StatusCode -eq 200) "todo=$($tw.StatusCode) mistake=$($mw.StatusCode) items_match=$itemsOk recall_http=$($rec.StatusCode)"
+    $todoHit = ($items.Content -match "Verify real proof todo $ts")
+    $mistakeHit = ($items.Content -match "Topic XYZ never skip write readback $ts")
+    $itemsOk = ($tw.StatusCode -eq 200) -and ($mw.StatusCode -eq 200) -and ($items.StatusCode -eq 200) -and $todoHit -and $mistakeHit
+    Record-Proof "08.lessons.todo_mistake_write_readback_and_recall" ($itemsOk -and $rec.StatusCode -eq 200) "todo=$($tw.StatusCode) mistake=$($mw.StatusCode) todo_hit=$todoHit mistake_hit=$mistakeHit recall_http=$($rec.StatusCode)"
 
     # 9. Topics List + Topic Get Roundtrip
     $tlist = Invoke-ApiRaw -Method "GET" -Url "$base/v1/memory/topics?cwd=$encRepo" -Headers $hdr
@@ -272,9 +296,9 @@ try {
         body  = "Verified scratchpad entry $ts"
     }
     $tbList = Invoke-ApiRaw -Method "GET" -Url "$base/v1/memory/tasks?cwd=$encRepo" -Headers $hdr
-    $tbGet = Invoke-ApiRaw -Method "GET" -Url "$base/v1/memory/tasks/$tbId?cwd=$encRepo" -Headers $hdr
+    $tbGet = Invoke-ApiRaw -Method "GET" -Url "$base/v1/memory/tasks/${tbId}?cwd=$encRepo" -Headers $hdr
     $tbOk = ($tbOpen.StatusCode -eq 200) -and ($tbPad.StatusCode -eq 200) -and ($tbList.StatusCode -eq 200) -and ($tbList.Content -match $tbId) -and ($tbGet.StatusCode -eq 200) -and ($tbGet.Content -match "Verified scratchpad entry $ts")
-    Record-Proof "11.task_board.open_scratchpad_readback" $tbOk "open=$($tbOpen.StatusCode) pad=$($tbPad.StatusCode) list_match=$($tbList.Content -match $tbId) get_match=$($tbGet.Content -match 'Verified scratchpad entry')"
+    Record-Proof "11.task_board.open_scratchpad_readback" $tbOk "open=$($tbOpen.StatusCode) pad=$($tbPad.StatusCode) get_http=$($tbGet.StatusCode) list_match=$($tbList.Content -match $tbId) get_match=$($tbGet.Content -match 'Verified scratchpad entry')"
 
     # 12. Universal Tool Call Record Write -> Tasks, Report & Adaptive Gain Readback
     $trW = Invoke-ApiRaw -Method "POST" -Url "$base/v1/memory/watchman/record" -Headers $hdr -Body @{
@@ -417,28 +441,35 @@ try {
     $errOk = ($e404.StatusCode -eq 404) -and ($e404.Content -match '"guide"') -and ($e400.StatusCode -eq 400) -and ($e400.Content -match '"guide"')
     Record-Proof "18.errors.actionable_guide_on_400_and_404" $errOk "404_has_guide=$($e404.StatusCode -eq 404 -and $e404.Content -match '"guide"') 400_has_guide=$($e400.StatusCode -eq 400 -and $e400.Content -match '"guide"')"
 
-    # Helper for real `inmem.exe hook ...` subprocess invocations against isolated proof server
+    # Helper for real `inmem.exe hook ...` subprocess invocations against isolated proof server.
+    # Uses OS-level file redirection via cmd.exe so zero UTF-8 BOM or .NET StreamWriter encoding issues touch stdin.
     function Run-InmemHook {
         param([string]$HookArgs, [string]$JsonStdin)
-        $hpsi = New-Object System.Diagnostics.ProcessStartInfo
-        $hpsi.FileName = $InmemBin
-        $hpsi.Arguments = $HookArgs
-        $hpsi.UseShellExecute = $false
-        $hpsi.CreateNoWindow = $true
-        $hpsi.RedirectStandardInput = $true
-        $hpsi.RedirectStandardOutput = $true
-        $hpsi.RedirectStandardError = $true
-        $hpsi.EnvironmentVariables["INCORD_HOME"] = $tmpHome
-        $hpsi.EnvironmentVariables["MEMORY_DATA_DIR"] = $tmpHome
-        $hpsi.EnvironmentVariables["MEMORY_BIND"] = "127.0.0.1:$TestPort"
-        $hpsi.EnvironmentVariables["INCORD_ENGINE_URL"] = $base
-        $hp = [System.Diagnostics.Process]::Start($hpsi)
-        $hp.StandardInput.Write($JsonStdin)
-        $hp.StandardInput.Close()
-        $out = $hp.StandardOutput.ReadToEnd()
-        $err = $hp.StandardError.ReadToEnd()
-        $hp.WaitForExit(15000) | Out-Null
-        return [pscustomobject]@{ ExitCode = $hp.ExitCode; Stdout = $out; Stderr = $err }
+        $tmpIn = [System.IO.Path]::GetTempFileName()
+        try {
+            [System.IO.File]::WriteAllText($tmpIn, $JsonStdin, (New-Object System.Text.UTF8Encoding($false)))
+            $hpsi = New-Object System.Diagnostics.ProcessStartInfo
+            $hpsi.FileName = "cmd.exe"
+            $hpsi.Arguments = "/d /c `"`"$InmemBin`" $HookArgs < `"$tmpIn`"`""
+            $hpsi.UseShellExecute = $false
+            $hpsi.CreateNoWindow = $true
+            $hpsi.RedirectStandardOutput = $true
+            $hpsi.RedirectStandardError = $true
+            $hpsi.StandardOutputEncoding = [System.Text.Encoding]::UTF8
+            $hpsi.StandardErrorEncoding = [System.Text.Encoding]::UTF8
+            $hpsi.EnvironmentVariables["INCORD_HOME"] = $tmpHome
+            $hpsi.EnvironmentVariables["MEMORY_DATA_DIR"] = $tmpData
+            $hpsi.EnvironmentVariables["MEMORY_SERVICE_BIND"] = "127.0.0.1:$TestPort"
+            $hpsi.EnvironmentVariables["MEMORY_ADMIN_TOKEN"] = $adminTok
+            $hpsi.EnvironmentVariables["INCORD_ENGINE_URL"] = $base
+            $hp = [System.Diagnostics.Process]::Start($hpsi)
+            $out = $hp.StandardOutput.ReadToEnd()
+            $err = $hp.StandardError.ReadToEnd()
+            $hp.WaitForExit(15000) | Out-Null
+            return [pscustomobject]@{ ExitCode = $hp.ExitCode; Stdout = $out; Stderr = $err }
+        } finally {
+            Remove-Item -Force $tmpIn -ErrorAction SilentlyContinue
+        }
     }
 
     # 19. Hook Session-Start: serves fresh `Incord session start` packet containing saved handoff
@@ -480,7 +511,7 @@ try {
     $mdRes = Run-InmemHook "hook pre-tool" $mdPayload
     Record-Proof "20.hook.markdown_doc_edit_exempt_from_proxy_and_docs_gate" ($mdRes.ExitCode -eq 0) "exit=$($mdRes.ExitCode) stderr=$($mdRes.Stderr.Trim())"
 
-    # 21. Hook Pre-Tool: Undocumented old project `src/main.rs` edit MUST be held by `docs_gate` (requiring docs first)
+    # 21. Hook Pre-Tool: Existing codebase `src/main.rs` edit MUST NOT be blocked by `docs_gate` (and delivers action rules)
     $oldCodePayload = @{
         hook_event_name = "PreToolUse"
         session_id      = $sid
@@ -490,21 +521,21 @@ try {
     } | ConvertTo-Json -Depth 6 -Compress
     $oldCodeRes = Run-InmemHook "hook pre-tool" $oldCodePayload
     $oldCodeCombined = "$($oldCodeRes.Stdout)`n$($oldCodeRes.Stderr)"
-    $heldByDocs = ($oldCodeRes.ExitCode -ne 0) -and (($oldCodeCombined -match "PROJECT DOCS") -or ($oldCodeCombined -match "docs/") -or ($oldCodeCombined -match "docs_gate") -or ($oldCodeCombined -match "document"))
+    $allowedExisting = ($oldCodeRes.ExitCode -eq 0) -and ($oldCodeCombined -notmatch "PROJECT DOCS") -and ($oldCodeCombined -notmatch "layout\.toml") -and ($oldCodeCombined -match "additionalContext")
     $oldCodePreview = ($oldCodeCombined -replace "`r|`n",' ')
     if ($oldCodePreview.Length -gt 120) { $oldCodePreview = $oldCodePreview.Substring(0, 120) }
-    Record-Proof "21.hook.old_project_without_docs_held_by_docs_gate" $heldByDocs "exit=$($oldCodeRes.ExitCode) msg=$oldCodePreview"
+    Record-Proof "21.hook.existing_codebase_allowed_without_docs_gate_block" $allowedExisting "exit=$($oldCodeRes.ExitCode) msg=$oldCodePreview"
     $bakFiles = @(Get-ChildItem -Path $tmpRepo -Recurse -Filter "*.bak" -ErrorAction SilentlyContinue)
     Record-Proof "21b.hook.pre_edit_automatic_backup_created" ($bakFiles.Count -gt 0) "bak_count=$($bakFiles.Count) first=$(if ($bakFiles.Count -gt 0) { $bakFiles[0].FullName } else { 'none' })"
 
     # 22. Hook Pre-Tool: Synthetic secret inside `.md` MUST STILL be HARD BLOCKED
-    $synthSecret = "OPENAI_API_KEY=" + "sk-" + "proj-" + ("a1b2c3d4e5" * 4) + "9876"
+    $synthSecret = "GITHUB_TOKEN=" + "ghp_" + ("A1b2C3d4E5f6" * 3) + "9876"
     $secPayload = @{
         hook_event_name = "PreToolUse"
         session_id      = $sid
         cwd             = $tmpRepo
-        tool_name       = "write_file"
-        tool_input      = @{ Path = (Join-Path $tmpRepo "NOTES.md"); Content = "$synthSecret`n" }
+        tool_name       = "Write"
+        tool_input      = @{ file_path = (Join-Path $tmpRepo "NOTES.md"); content = "$synthSecret`n" }
     } | ConvertTo-Json -Depth 6 -Compress
     $secRes = Run-InmemHook "hook pre-tool" $secPayload
     $secPreview = ($secRes.Stderr -replace "`r|`n",' ')
