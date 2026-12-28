@@ -705,12 +705,12 @@ try {
 
     # 37. Antigravity PostToolUse `toolCall.result` capture + `read_file` (`Path`) deterministic replay
     # Verifies hook capture extracts Antigravity nested `toolCall.result` (non-null output) and
-    # after 2 identical runs `watchman/lookup` returns a real cached hit for `read_file`.
+    # after 2 distinct sessions `watchman/lookup` returns a real cached hit for `read_file`.
     $agyFile = Join-Path $tmpRepo "README.md"
     Set-Content -Path $agyFile -Value "# Proof Repo $ts`n" -Encoding UTF8
-    $agyEvent = @{
+    $agyEvent1 = @{
         hook_event_name = "PostToolUse"
-        session_id      = "proof-agy-replay-$ts"
+        session_id      = "proof-agy-replay-1-$ts"
         cwd             = $tmpRepo
         toolCall        = @{
             name   = "read_file"
@@ -718,8 +718,18 @@ try {
             result = "Showing lines 1-1: # Proof Repo $ts"
         }
     } | ConvertTo-Json -Depth 6 -Compress
-    $agyPost1 = Run-InmemHook "hook capture-session" $agyEvent
-    $agyPost2 = Run-InmemHook "hook capture-session" $agyEvent
+    $agyEvent2 = @{
+        hook_event_name = "PostToolUse"
+        session_id      = "proof-agy-replay-2-$ts"
+        cwd             = $tmpRepo
+        toolCall        = @{
+            name   = "read_file"
+            args   = @{ Path = $agyFile }
+            result = "Showing lines 1-1: # Proof Repo $ts"
+        }
+    } | ConvertTo-Json -Depth 6 -Compress
+    $agyPost1 = Run-InmemHook "hook code-edit" $agyEvent1
+    $agyPost2 = Run-InmemHook "hook code-edit" $agyEvent2
     $agyLookup = Invoke-ApiRaw -Method "POST" -Url "$base/v1/memory/watchman/lookup" -Headers $hdr -Body @{
         task  = $projId
         tool  = "read_file"
