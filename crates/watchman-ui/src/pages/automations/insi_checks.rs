@@ -1,0 +1,485 @@
+//! Dedicated zero-AI panels for **Static Checks** (`static_sensor`, `gitleaks`, `trivy`,
+//! `cargo check`/`clippy`) and **Insi** (isolated `HEAD` tests & verification with opt-in
+//! `Insi AI Research` defaulted OFF), cleanly separated from the opt-in **AI Auditor**.
+//!
+//! Topic: automations split
+
+#![forbid(unsafe_code)]
+
+use rune::{El, ScrollSpec, col, el, row, text};
+use rune_kit::Kit;
+use watchman_engine::{AUDIT_CADENCES, project_short_label};
+use watchman_icons as ic;
+use watchman_kit::{
+    ButtonKind, ButtonSize, SettingsTabDef, badge, button, glass_card, glass_divider, glass_icon,
+    glass_input, icon_button, settings_group, settings_row, settings_tabs, toggle_switch,
+};
+use watchman_theme::{WatchmanTheme, typo};
+
+use crate::state::WatchmanState;
+use crate::state::automations::AuditorViewTab;
+
+/// Renders the dedicated **Static Checks** panel (100% free, 0 AI tokens, ON by default).
+/// Topic: automations split
+pub fn static_checks_view(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit) -> El {
+    let d = &s.auto.auditor_draft;
+    let enabled = if d.per_folder { d.on } else { d.settings.enabled };
+    let proj_lbl = if d.project.is_empty() {
+        "All projects".to_string()
+    } else {
+        project_short_label(&d.project)
+    };
+    let folder_tog = d.project.clone();
+    let board_proj = d.project.clone();
+    let open_dir = d.project.clone();
+
+    let header = col()
+        .w_full()
+        .px(24.0)
+        .pt(16.0)
+        .pb(12.0)
+        .gap(10.0)
+        .child(
+            row()
+                .w_full()
+                .min_w(0.0)
+                .center_y()
+                .justify_between()
+                .gap(12.0)
+                .child(
+                    row()
+                        .center_y()
+                        .gap(8.0)
+                        .child(text("Static Checks").font(typo::page_title()).color(t.content))
+                        .child(badge(t, "0 AI · Free", t.sage)),
+                )
+                .child(
+                    row()
+                        .center_y()
+                        .gap(6.0)
+                        .children((!d.is_new && !board_proj.is_empty()).then(|| {
+                            button(
+                                t,
+                                "static-open-board-btn",
+                                "Project Board",
+                                ButtonKind::Secondary,
+                                ButtonSize::Xs,
+                                Some(&ic::MESSAGE_SQUARE),
+                                None,
+                                Some("View findings on this project's Project Board"),
+                                move |st: &mut WatchmanState| st.open_project_board_for(&board_proj),
+                            )
+                        }))
+                        .child(button(
+                            t,
+                            "static-save-btn",
+                            if s.auto.saving { "Saving…" } else { "Save" },
+                            ButtonKind::Primary,
+                            ButtonSize::Sm,
+                            Some(&ic::CHECK),
+                            None,
+                            None,
+                            |st: &mut WatchmanState| st.save_auditor_draft_action(),
+                        )),
+                ),
+        )
+        .child(
+            row()
+                .w_full()
+                .min_w(0.0)
+                .center_y()
+                .gap(8.0)
+                .child(toggle_switch(
+                    t,
+                    "static-checks-enabled-sw",
+                    "Static Checks enabled",
+                    enabled,
+                    move |st: &mut WatchmanState| {
+                        if !st.auto.auditor_draft.is_new && !folder_tog.is_empty() {
+                            st.toggle_auditor_card_action(folder_tog.clone(), !enabled);
+                        } else {
+                            st.auto.auditor_draft.on = !enabled;
+                            st.auto.auditor_draft.dirty = true;
+                        }
+                    },
+                ))
+                .child(
+                    text(if enabled { "On · Auto" } else { "Off" })
+                        .font(typo::small())
+                        .color(if enabled { t.sage } else { t.content_muted }),
+                )
+                .child(el().w(1.0).h(12.0).fill(t.stroke))
+                .child(text(proj_lbl).font(typo::label()).color(t.content))
+                .children((!open_dir.is_empty()).then(|| {
+                    icon_button(
+                        t,
+                        "static-open-folder",
+                        &ic::FOLDER,
+                        "Open project folder",
+                        24.0,
+                        false,
+                        false,
+                        move |_: &mut WatchmanState| {
+                            let _ = watchman_engine::open_folder_in_explorer(&open_dir);
+                        },
+                    )
+                })),
+        );
+
+    let info_banner = glass_card(
+        t,
+        row()
+            .w_full()
+            .padding(12.0)
+            .gap(10.0)
+            .items_start()
+            .child(glass_icon(t, &ic::SHIELD, 15.0, t.sage))
+            .child(
+                text("Runs deterministic local checks (static_sensor, gitleaks, trivy, cargo check/clippy, docs/layout) automatically with 0 AI tokens. Real bugs and security alerts route straight to your coding agent without involving the AI Auditor.")
+                    .font(typo::small())
+                    .color(t.content_secondary)
+                    .wrap()
+                    .grow(1.0)
+                    .min_w(0.0),
+            ),
+    );
+
+    let static_findings_count = s
+        .auto
+        .findings
+        .iter()
+        .filter(|f| {
+            f.rounds
+                .first()
+                .is_some_and(|r| r.author.eq_ignore_ascii_case("static_sensor"))
+        })
+        .count();
+
+    let mut cadence_row = row().center_y().gap(6.0);
+    for (val, lbl) in AUDIT_CADENCES {
+        let active = d.settings.cadence == *val;
+        let v_str = (*val).to_string();
+        cadence_row = cadence_row.child(button(
+            t,
+            format!("static-cadence-{val}"),
+            *lbl,
+            if active {
+                ButtonKind::Primary
+            } else {
+                ButtonKind::Secondary
+            },
+            ButtonSize::Xs,
+            None,
+            None,
+            None,
+            move |st: &mut WatchmanState| {
+                st.auto.auditor_draft.settings.cadence = v_str.clone();
+                st.auto.auditor_draft.dirty = true;
+            },
+        ));
+    }
+
+    let triggers_group = settings_group(
+        t,
+        Some("Static Check Schedule (0 AI)"),
+        vec![
+            settings_row(
+                t,
+                "Cadence",
+                Some("How often free local static checks scan changed files."),
+                cadence_row,
+            ),
+            settings_row(
+                t,
+                "Files per run",
+                Some("Maximum changed files scanned per free static sweep."),
+                el().w(92.0).child(glass_input(
+                    t,
+                    kit,
+                    "static-budget-in",
+                    &d.budget_in,
+                    "10",
+                    None,
+                    |st: &mut WatchmanState| {
+                        st.auto.auditor_draft.dirty = true;
+                        &mut st.auto.auditor_draft.budget_in
+                    },
+                )),
+            ),
+            settings_row(
+                t,
+                "Recorded static signals",
+                Some("Total static_sensor items indexed for this project (low-severity style metrics stay hidden from the Project Board)."),
+                badge(t, format!("{static_findings_count}"), t.accent),
+            ),
+        ],
+    );
+
+    col()
+        .key("static-checks-editor")
+        .grow(1.0)
+        .min_w(0.0)
+        .h_full()
+        .child(header)
+        .child(glass_divider(t))
+        .child(
+            col()
+                .grow(1.0)
+                .min_h(0.0)
+                .w_full()
+                .scroll(ScrollSpec::default())
+                .padding(24.0)
+                .gap(16.0)
+                .child(info_banner)
+                .child(triggers_group)
+                .child(super::auditor::findings_view(s, t)),
+        )
+}
+
+/// Renders the dedicated **Insi** verification panel (ON by default, 0 AI; Insi AI Research OFF by default).
+/// Topic: automations split
+pub fn insi_view(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit) -> El {
+    let d = &s.auto.auditor_draft;
+    let insi_on = d.settings.insi_daily_minutes.unwrap_or(60) > 0;
+    let research_on = d.settings.insi_research.unwrap_or(false);
+    let proj_lbl = if d.project.is_empty() {
+        "All projects".to_string()
+    } else {
+        project_short_label(&d.project)
+    };
+    let board_proj = d.project.clone();
+    let open_dir = d.project.clone();
+
+    let header = col()
+        .w_full()
+        .px(24.0)
+        .pt(16.0)
+        .pb(12.0)
+        .gap(10.0)
+        .child(
+            row()
+                .w_full()
+                .min_w(0.0)
+                .center_y()
+                .justify_between()
+                .gap(12.0)
+                .child(
+                    row()
+                        .center_y()
+                        .gap(8.0)
+                        .child(text("Insi").font(typo::page_title()).color(t.content))
+                        .child(badge(
+                            t,
+                            if research_on {
+                                "Tests ON · AI Research ON"
+                            } else {
+                                "0 AI · Auto Tests"
+                            },
+                            if research_on { t.accent } else { t.sage },
+                        )),
+                )
+                .child(
+                    row()
+                        .center_y()
+                        .gap(6.0)
+                        .children((!d.is_new).then(|| {
+                            button(
+                                t,
+                                "insi-panel-run-btn",
+                                if s.auto.insi_busy { "Running…" } else { "Run Insi now" },
+                                ButtonKind::Secondary,
+                                ButtonSize::Sm,
+                                Some(if s.auto.insi_busy {
+                                    &ic::LOADER_CIRCLE
+                                } else {
+                                    &ic::PLAY
+                                }),
+                                None,
+                                None,
+                                |st: &mut WatchmanState| st.run_insi_now_action(),
+                            )
+                        }))
+                        .children((!d.is_new && !board_proj.is_empty()).then(|| {
+                            button(
+                                t,
+                                "insi-open-board-btn",
+                                "Project Board",
+                                ButtonKind::Secondary,
+                                ButtonSize::Xs,
+                                Some(&ic::MESSAGE_SQUARE),
+                                None,
+                                Some("View Insi check results on this project's Project Board"),
+                                move |st: &mut WatchmanState| st.open_project_board_for(&board_proj),
+                            )
+                        }))
+                        .child(button(
+                            t,
+                            "insi-save-btn",
+                            if s.auto.saving { "Saving…" } else { "Save" },
+                            ButtonKind::Primary,
+                            ButtonSize::Sm,
+                            Some(&ic::CHECK),
+                            None,
+                            None,
+                            |st: &mut WatchmanState| st.save_auditor_draft_action(),
+                        )),
+                ),
+        )
+        .child(
+            row()
+                .w_full()
+                .min_w(0.0)
+                .center_y()
+                .gap(8.0)
+                .child(toggle_switch(
+                    t,
+                    "insi-enabled-sw",
+                    "Insi enabled",
+                    insi_on,
+                    move |st: &mut WatchmanState| {
+                        st.toggle_insi_enabled_action(!insi_on);
+                    },
+                ))
+                .child(
+                    text(if insi_on { "On · Auto" } else { "Off" })
+                        .font(typo::small())
+                        .color(if insi_on { t.sage } else { t.content_muted }),
+                )
+                .child(el().w(1.0).h(12.0).fill(t.stroke))
+                .child(text(proj_lbl).font(typo::label()).color(t.content))
+                .children((!open_dir.is_empty()).then(|| {
+                    icon_button(
+                        t,
+                        "insi-open-folder",
+                        &ic::FOLDER,
+                        "Open project folder",
+                        24.0,
+                        false,
+                        false,
+                        move |_: &mut WatchmanState| {
+                            let _ = watchman_engine::open_folder_in_explorer(&open_dir);
+                        },
+                    )
+                })),
+        );
+
+    let mut tab_defs = vec![
+        SettingsTabDef {
+            id: AuditorViewTab::Checks.id(),
+            label: "Insi checks",
+            icon: &ic::SHIELD,
+            description: None,
+        },
+        SettingsTabDef {
+            id: AuditorViewTab::Errors.id(),
+            label: "Runtime errors",
+            icon: &ic::ALERT_CIRCLE,
+            description: None,
+        },
+        SettingsTabDef {
+            id: AuditorViewTab::Issues.id(),
+            label: "Issues worked",
+            icon: &ic::WRENCH,
+            description: None,
+        },
+    ];
+    if research_on {
+        tab_defs.push(SettingsTabDef {
+            id: AuditorViewTab::Research.id(),
+            label: "AI Research",
+            icon: &ic::SPARKLES,
+            description: None,
+        });
+    }
+    tab_defs.push(SettingsTabDef {
+        id: AuditorViewTab::Settings.id(),
+        label: "Settings",
+        icon: &ic::SETTINGS,
+        description: None,
+    });
+
+    let active_tab = match s.auto.auditor_tab {
+        AuditorViewTab::Checks
+        | AuditorViewTab::Errors
+        | AuditorViewTab::Issues
+        | AuditorViewTab::Settings => s.auto.auditor_tab,
+        AuditorViewTab::Research if research_on => AuditorViewTab::Research,
+        _ => AuditorViewTab::Checks,
+    };
+
+    let tab_strip = el().key("insi-tab-strip").w_full().min_w(0.0).child(
+        settings_tabs(t, "insi", &tab_defs, active_tab.id(), |st, id| {
+            if let Some(tab) = AuditorViewTab::ALL.into_iter().find(|tb| tb.id() == id) {
+                st.select_auditor_tab(tab);
+            }
+        }),
+    );
+
+    let tab_body = match active_tab {
+        AuditorViewTab::Checks => super::auditor::insi_checks_view(s, t),
+        AuditorViewTab::Errors => super::auditor::runtime_errors_view(s, t),
+        AuditorViewTab::Issues => super::auditor::insi_issues_view(s, t),
+        AuditorViewTab::Research => super::auditor::insi_research_view(s, t),
+        _ => insi_settings_body(s, t, kit),
+    };
+
+    col()
+        .key("insi-editor")
+        .grow(1.0)
+        .min_w(0.0)
+        .h_full()
+        .child(header)
+        .child(glass_divider(t))
+        .child(
+            col()
+                .grow(1.0)
+                .min_h(0.0)
+                .w_full()
+                .scroll(ScrollSpec::default())
+                .padding(24.0)
+                .gap(16.0)
+                .child(tab_strip)
+                .child(tab_body),
+        )
+}
+
+/// Renders Insi's standalone settings (daily budget + explicit OFF-by-default AI Research switch).
+/// Topic: automations split
+fn insi_settings_body(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit) -> El {
+    let d = &s.auto.auditor_draft;
+    let research_on = d.settings.insi_research.unwrap_or(false);
+    let rows = vec![
+        settings_row(
+            t,
+            "Daily limit (minutes)",
+            Some("Minutes Insi may run isolated checks per day. 0 turns Insi off."),
+            el().w(92.0).child(glass_input(
+                t,
+                kit,
+                "insi-panel-mins-in",
+                &d.insi_mins_in,
+                "60",
+                None,
+                |st: &mut WatchmanState| {
+                    st.auto.auditor_draft.dirty = true;
+                    &mut st.auto.auditor_draft.insi_mins_in
+                },
+            )),
+        ),
+        settings_row(
+            t,
+            "Insi AI Research (optional)",
+            Some("OFF by default (0 AI tokens): Insi only runs deterministic build/test/security checks and forwards failures straight to your coding agent. Turn ON only if you want Insi to spend AI tokens researching and proposing new work."),
+            toggle_switch(
+                t,
+                "insi-research-sw",
+                "Insi AI Research",
+                research_on,
+                move |st: &mut WatchmanState| {
+                    st.toggle_insi_research_action(!research_on);
+                },
+            ),
+        ),
+    ];
+    settings_group(t, Some("Insi Settings"), rows)
+}

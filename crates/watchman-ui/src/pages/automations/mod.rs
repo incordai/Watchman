@@ -9,6 +9,7 @@
 #![forbid(unsafe_code)]
 
 mod auditor;
+mod insi_checks;
 mod jobs;
 mod proxy;
 
@@ -448,6 +449,8 @@ pub(crate) fn job_model_summary_card(
     settings_group(t, Some("Model"), rows)
 }
 
+/// Renders the Automations sidebar and main editor separating Proxy, Static Checks, Insi, AI Auditor, and Jobs.
+/// Topic: automations split
 pub fn view(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit, overlays: &mut Vec<El>) -> El {
     let q = s.auto.filter_input.text.trim().to_ascii_lowercase();
 
@@ -556,7 +559,8 @@ pub fn view(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit, overlays: &mut Vec<
         row_count += 1;
     }
 
-    // 2. Auditor built-in cards (one per watched folder)
+    // 2. Static Checks (free, 0 AI, ON by default), Insi (free auto tests, 0 AI by default),
+    //    and AI Auditor (AI-only, OFF by default) built-in cards per watched folder.
     let audit_trigger = audit_trigger_label(&s.auto.audit_state.settings.cadence);
     let audit_badge = format_engine_model_badge(
         s,
@@ -586,35 +590,96 @@ pub fn view(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit, overlays: &mut Vec<
             (!e.is_empty()).then_some(e)
         },
     );
+    let free_badge = ResolvedJobModelBadge {
+        provider_id: "local".into(),
+        provider_label: "Local".into(),
+        model_label: "0 AI".into(),
+        effort_label: "Free".into(),
+    };
+    let insi_on = s.auto.audit_state.settings.insi_daily_minutes.unwrap_or(60) > 0;
+    let insi_research_on = s.auto.audit_state.settings.insi_research.unwrap_or(false);
+    let ai_auditor_on = s.auto.audit_state.settings.llm_enabled;
 
     for (idx, folder) in s.auto.audit_state.settings.folders.iter().enumerate() {
         let proj_lbl = project_short_label(folder);
-        let hay = format!("auditor {audit_trigger} {folder} {proj_lbl}").to_ascii_lowercase();
-        if !q.is_empty() && !hay.contains(&q) {
-            continue;
+
+        // 2a. Free Static Checks card (ON by default, 0 AI tokens)
+        let static_hay = format!("static checks free {audit_trigger} {folder} {proj_lbl}").to_ascii_lowercase();
+        if q.is_empty() || static_hay.contains(&q) {
+            let static_enabled = audit_on_for(&s.auto.audit_state.settings, folder);
+            let active = s.auto.selection == Some(BuiltinSelection::StaticChecks(Some(folder.clone())));
+            let f_sel = folder.clone();
+            let f_tog = folder.clone();
+            list = list.child(builtin_card(
+                t,
+                format!("auto-card-static-{idx}"),
+                &ic::SHIELD,
+                "Static Checks",
+                "Auto · 0 AI",
+                &proj_lbl,
+                &free_badge,
+                static_enabled,
+                active,
+                move |st: &mut WatchmanState| {
+                    st.open_builtin_selection(Some(BuiltinSelection::StaticChecks(Some(f_sel.clone()))));
+                },
+                move |st: &mut WatchmanState, next: bool| {
+                    st.toggle_auditor_card_action(f_tog.clone(), next);
+                },
+            ));
+            row_count += 1;
         }
-        let enabled = audit_on_for(&s.auto.audit_state.settings, folder);
-        let active = s.auto.selection == Some(BuiltinSelection::Auditor(Some(folder.clone())));
-        let f_sel = folder.clone();
-        let f_tog = folder.clone();
-        list = list.child(builtin_card(
-            t,
-            format!("auto-card-auditor-{idx}"),
-            &ic::SEARCH,
-            "Auditor",
-            &audit_trigger,
-            &proj_lbl,
-            &audit_badge,
-            enabled,
-            active,
-            move |st: &mut WatchmanState| {
-                st.open_builtin_selection(Some(BuiltinSelection::Auditor(Some(f_sel.clone()))));
-            },
-            move |st: &mut WatchmanState, next: bool| {
-                st.toggle_auditor_card_action(f_tog.clone(), next);
-            },
-        ));
-        row_count += 1;
+
+        // 2b. Free Insi isolated test runner card (ON by default; AI Research OFF by default)
+        let insi_hay = format!("insi tests checks {folder} {proj_lbl}").to_ascii_lowercase();
+        if q.is_empty() || insi_hay.contains(&q) {
+            let active = s.auto.selection == Some(BuiltinSelection::Insi(Some(folder.clone())));
+            let f_sel = folder.clone();
+            let insi_badge = if insi_research_on { &audit_badge } else { &free_badge };
+            list = list.child(builtin_card(
+                t,
+                format!("auto-card-insi-{idx}"),
+                &ic::PLAY,
+                "Insi",
+                if insi_research_on { "Auto · Research ON" } else { "Auto · Tests only" },
+                &proj_lbl,
+                insi_badge,
+                insi_on,
+                active,
+                move |st: &mut WatchmanState| {
+                    st.open_builtin_selection(Some(BuiltinSelection::Insi(Some(f_sel.clone()))));
+                },
+                move |st: &mut WatchmanState, next: bool| {
+                    st.toggle_insi_enabled_action(next);
+                },
+            ));
+            row_count += 1;
+        }
+
+        // 2c. Opt-in AI Auditor card (AI-only, OFF by default; toggling never disables Static Checks or Insi)
+        let hay = format!("ai auditor {audit_trigger} {folder} {proj_lbl}").to_ascii_lowercase();
+        if q.is_empty() || hay.contains(&q) {
+            let active = s.auto.selection == Some(BuiltinSelection::Auditor(Some(folder.clone())));
+            let f_sel = folder.clone();
+            list = list.child(builtin_card(
+                t,
+                format!("auto-card-auditor-{idx}"),
+                &ic::SEARCH,
+                "AI Auditor",
+                &audit_trigger,
+                &proj_lbl,
+                &audit_badge,
+                ai_auditor_on,
+                active,
+                move |st: &mut WatchmanState| {
+                    st.open_builtin_selection(Some(BuiltinSelection::Auditor(Some(f_sel.clone()))));
+                },
+                move |st: &mut WatchmanState, next: bool| {
+                    st.toggle_ai_auditor_llm_action(next);
+                },
+            ));
+            row_count += 1;
+        }
     }
 
     // 3. Background jobs card (install-wide, always listed once loaded or configured)
@@ -723,6 +788,8 @@ pub fn view(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit, overlays: &mut Vec<
     // ── Right Main Pane ───────────────────────────────────────────────────
     let main_pane = match &s.auto.selection {
         Some(BuiltinSelection::Proxy(_)) => proxy::view(s, t, kit, overlays),
+        Some(BuiltinSelection::StaticChecks(_)) => insi_checks::static_checks_view(s, t, kit),
+        Some(BuiltinSelection::Insi(_)) => insi_checks::insi_view(s, t, kit),
         Some(BuiltinSelection::Auditor(_)) => auditor::view(s, t, kit, overlays),
         Some(BuiltinSelection::Jobs) => jobs::view(s, t, kit),
         None => builtin_picker_view(t),
@@ -858,8 +925,9 @@ where
     }
 }
 
-/// Exact 1:1 `BuiltinPicker` from `AutomationsView.tsx`:
-/// The engine's three built-in agents (Proxy, Auditor, Background jobs).
+/// Built-in automations picker separating Proxy, Static Checks (free, 0 AI), Insi (free tests,
+/// AI Research off), AI Auditor (AI-only, off by default), and Background jobs.
+/// Topic: automations split
 fn builtin_picker_view(t: &WatchmanTheme) -> El {
     let cards = col()
         .w_full()
@@ -883,11 +951,39 @@ fn builtin_picker_view(t: &WatchmanTheme) -> El {
                 ))
                 .child(picker_card(
                     t,
+                    "auto-pick-static-checks",
+                    &ic::SHIELD,
+                    "Static Checks",
+                    "100% free local static checks (static_sensor, gitleaks, trivy, cargo check/clippy) — ON by default with 0 AI tokens; actionable issues go straight to your coding agent.",
+                    "Auto ON · 0 AI tokens",
+                    |st: &mut WatchmanState| {
+                        st.open_builtin_selection(Some(BuiltinSelection::StaticChecks(None)));
+                    },
+                )),
+        )
+        .child(
+            row()
+                .w_full()
+                .min_w(0.0)
+                .gap(16.0)
+                .child(picker_card(
+                    t,
+                    "auto-pick-insi",
+                    &ic::PLAY,
+                    "Insi",
+                    "Isolated HEAD test & verification runner — ON by default with 0 AI tokens. Optional AI Research stays OFF unless you switch it on.",
+                    "Auto ON · AI Research OFF",
+                    |st: &mut WatchmanState| {
+                        st.open_builtin_selection(Some(BuiltinSelection::Insi(None)));
+                    },
+                ))
+                .child(picker_card(
+                    t,
                     "auto-pick-auditor",
                     &ic::SEARCH,
-                    "Auditor",
-                    "Checks recently changed files (a model reads them too when you switch that on), has a second model check each finding against the code, and hands the confirmed ones to the project's coding agent and Insi to fix.",
-                    "Set up per project",
+                    "AI Auditor",
+                    "Opt-in multi-round AI code review & debate — OFF by default so it never spends AI tokens or duplicates free Static Checks and Insi until you turn it on.",
+                    "AI only · Off by default",
                     |st: &mut WatchmanState| {
                         st.open_builtin_selection(Some(BuiltinSelection::Auditor(None)));
                     },

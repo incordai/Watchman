@@ -28,6 +28,8 @@ use crate::state::automations::AuditorViewTab;
 use crate::state::workplace_pages::InboxSettingsTab;
 use crate::state::{AgentsFullTab, SettingsSection, WatchmanState};
 
+/// Renders the opt-in AI Auditor editor panel with live AI status badge and tabs.
+/// Topic: automations split
 pub fn view(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit, overlays: &mut Vec<El>) -> El {
     let d = &s.auto.auditor_draft;
     let is_new = d.is_new;
@@ -158,7 +160,27 @@ pub fn view(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit, overlays: &mut Vec<
                 .center_y()
                 .justify_between()
                 .gap(12.0)
-                .child(text("Auditor").font(typo::page_title()).color(t.content))
+                // Label the panel explicitly as AI Auditor with live AI-only badge so users never
+                // confuse it with free Static Checks or Insi.
+                .child(
+                    row()
+                        .center_y()
+                        .gap(8.0)
+                        .child(text("AI Auditor").font(typo::page_title()).color(t.content))
+                        .child(badge(
+                            t,
+                            if d.settings.llm_enabled {
+                                "AI ON"
+                            } else {
+                                "AI Only · Off"
+                            },
+                            if d.settings.llm_enabled {
+                                t.accent
+                            } else {
+                                t.content_faint
+                            },
+                        )),
+                )
                 .child(
                     row()
                         .center_y()
@@ -371,7 +393,9 @@ pub fn view(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit, overlays: &mut Vec<
 
 /* ── Tab 1: Findings (`AuditorChat` 1:1) ────────────────────────────────── */
 
-fn findings_view(s: &WatchmanState, t: &WatchmanTheme) -> El {
+/// Renders findings list shared by AI Auditor and Static Checks panels.
+/// Topic: automations split
+pub(super) fn findings_view(s: &WatchmanState, t: &WatchmanTheme) -> El {
     let open_n = s
         .auto
         .findings
@@ -583,7 +607,9 @@ fn findings_view(s: &WatchmanState, t: &WatchmanTheme) -> El {
 
 /* ── Tab 2: Runtime Errors (`InsiErrorsTab.tsx` 1:1) ────────────────────── */
 
-fn runtime_errors_view(s: &WatchmanState, t: &WatchmanTheme) -> El {
+/// Renders runtime error log tab shared by Insi and AI Auditor panels.
+/// Topic: automations split
+pub(super) fn runtime_errors_view(s: &WatchmanState, t: &WatchmanTheme) -> El {
     let cur = s.auto.errors_status;
     let dsn = s.auto.errors_reply.as_ref().and_then(|r| r.dsn.as_deref());
 
@@ -865,7 +891,9 @@ fn runtime_errors_view(s: &WatchmanState, t: &WatchmanTheme) -> El {
 
 /// Topic: insi checks view
 /// Renders the Insi checks report tab with live Board-resolved status awareness.
-fn insi_checks_view(s: &WatchmanState, t: &WatchmanTheme) -> El {
+/// Renders live Insi check output tab shared by Insi and AI Auditor panels.
+/// Topic: automations split
+pub(super) fn insi_checks_view(s: &WatchmanState, t: &WatchmanTheme) -> El {
     if let Some(ref err) = s.auto.insi_problem {
         return empty_card(t, format!("Couldn't read Insi's report: {err}"));
     }
@@ -1000,7 +1028,9 @@ fn insi_checks_view(s: &WatchmanState, t: &WatchmanTheme) -> El {
         })
 }
 
-fn insi_research_view(s: &WatchmanState, t: &WatchmanTheme) -> El {
+/// Renders opt-in Insi AI Research tab when enabled.
+/// Topic: automations split
+pub(super) fn insi_research_view(s: &WatchmanState, t: &WatchmanTheme) -> El {
     if let Some(ref err) = s.auto.insi_problem {
         return empty_card(t, format!("Couldn't read Insi's report: {err}"));
     }
@@ -1044,7 +1074,9 @@ fn insi_research_view(s: &WatchmanState, t: &WatchmanTheme) -> El {
     out
 }
 
-fn insi_issues_view(s: &WatchmanState, t: &WatchmanTheme) -> El {
+/// Renders issues worked by Insi tab shared by Insi and AI Auditor panels.
+/// Topic: automations split
+pub(super) fn insi_issues_view(s: &WatchmanState, t: &WatchmanTheme) -> El {
     if let Some(ref err) = s.auto.insi_problem {
         return empty_card(t, format!("Couldn't read Insi's report: {err}"));
     }

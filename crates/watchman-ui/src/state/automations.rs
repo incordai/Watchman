@@ -17,9 +17,13 @@ use watchman_kit::NoticeKind;
 
 use super::WatchmanState;
 
+/// Selects which built-in automation panel is active in Automations (Proxy, Static Checks, Insi, AI Auditor, Jobs).
+/// Topic: automations split
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum BuiltinSelection {
     Proxy(Option<String>),
+    StaticChecks(Option<String>),
+    Insi(Option<String>),
     Auditor(Option<String>),
     Jobs,
 }
@@ -516,10 +520,13 @@ impl WatchmanState {
             Some(BuiltinSelection::Jobs) if !self.auto.jobs_draft.dirty => {
                 self.load_jobs_draft();
             }
-            _ => {}
+            // Keep standalone Static Checks and Insi drafts synchronized on background refreshes.
+            _ => self.resync_split_builtin_draft(),
         }
     }
 
+    /// Switches the active Automations panel and initializes or loads its backing draft state.
+    /// Topic: automations split
     pub fn open_builtin_selection(&mut self, sel: Option<BuiltinSelection>) {
         self.auto.selection = sel.clone();
         self.auto.save_note = None;
@@ -544,31 +551,15 @@ impl WatchmanState {
                 self.auto.proxy_chat_open = true;
                 self.refresh_proxy_chat(&proj);
             }
+            // Route standalone free Static Checks and Insi built-ins to their dedicated handlers.
+            Some(BuiltinSelection::StaticChecks(folder)) => {
+                self.open_static_checks_builtin(folder);
+            }
+            Some(BuiltinSelection::Insi(folder)) => {
+                self.open_insi_builtin(folder);
+            }
             Some(BuiltinSelection::Auditor(None)) => {
-                let mut d = AuditorDraftState::default();
-                let candidates = self.automation_project_folders();
-                let unaudited = candidates.iter().find(|(_, p)| {
-                    !self
-                        .auto
-                        .audit_state
-                        .settings
-                        .folders
-                        .iter()
-                        .any(|f| same_project_ref(f, p))
-                });
-                d.project = unaudited
-                    .map(|(_, p)| p.clone())
-                    .unwrap_or_else(|| self.default_automation_project());
-                d.is_new = true;
-                d.on = true;
-                d.settings = self.auto.audit_state.settings.clone();
-                d.budget_in = TextEdit::new(d.settings.budget.to_string());
-                d.settle_in = TextEdit::new(d.settings.settle_minutes.to_string());
-                d.rounds_in = TextEdit::new(d.settings.max_rounds.to_string());
-                d.insi_mins_in =
-                    TextEdit::new(d.settings.insi_daily_minutes.unwrap_or(60).to_string());
-                self.auto.auditor_draft = d;
-                self.auto.auditor_tab = AuditorViewTab::Settings;
+                self.init_new_folder_automation_draft(AuditorViewTab::Settings);
             }
             Some(BuiltinSelection::Auditor(Some(folder))) => {
                 self.load_auditor_draft(&folder);

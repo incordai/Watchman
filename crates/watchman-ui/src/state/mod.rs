@@ -11,6 +11,7 @@ pub mod agents_settings;
 pub mod appearance;
 pub mod arcade;
 pub mod automations;
+pub mod automations_split;
 pub mod availability;
 pub mod boot;
 pub mod browser_host;
