@@ -419,7 +419,9 @@ impl WatchmanState {
         });
     }
 
-    fn default_automation_project(&self) -> String {
+    /// Resolves the default project path for a newly opened built-in automation draft.
+    /// Topic: automations split
+    pub(crate) fn default_automation_project(&self) -> String {
         self.automation_project_folders()
             .into_iter()
             .next()

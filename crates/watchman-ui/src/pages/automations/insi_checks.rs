@@ -408,7 +408,7 @@ pub fn insi_view(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit) -> El {
     };
 
     let tab_strip = el().key("insi-tab-strip").w_full().min_w(0.0).child(
-        settings_tabs(t, "insi", &tab_defs, active_tab.id(), |st, id| {
+        settings_tabs(t, "insi", &tab_defs, active_tab.id(), |st: &mut WatchmanState, id| {
             if let Some(tab) = AuditorViewTab::ALL.into_iter().find(|tb| tb.id() == id) {
                 st.select_auditor_tab(tab);
             }
