@@ -287,7 +287,8 @@ pub fn poll(s: &mut WatchmanState, now: f64, tx: &mut Tx) -> bool {
         s.runner_game.exit();
         dirty = true;
     }
-    // Empty-session 60 FPS GPU arcade games + animated Watchman Soft Relief Mask eye neon pulses
+    // Empty-session stage: only drive 60 FPS when an arcade game is actively playing;
+    // when idle on an empty session, throttle the subtle ambient pulse to 4 Hz so idle CPU stays near 0%.
     let empty_sess_stage_visible = !s.settings_open
         && s.page == state::Page::Workspace
         && s.current_session().is_none_or(|sess| {
@@ -297,10 +298,16 @@ pub fn poll(s: &mut WatchmanState, now: f64, tx: &mut Tx) -> bool {
                 && sess.pending_plan.is_none()
                 && sess.saved_drafts.is_empty()
         });
+    let arcade_actively_running = s.arcade.playing || s.arcade.detached_window;
     if empty_sess_stage_visible {
-        s.thinking_anim_secs = now;
-        tx.request_poll();
-        dirty = true;
+        if arcade_actively_running {
+            s.thinking_anim_secs = now;
+            tx.request_poll();
+            dirty = true;
+        } else if (now * 4.0) as u64 != (s.thinking_anim_secs * 4.0) as u64 {
+            s.thinking_anim_secs = now;
+            dirty = true;
+        }
     }
     let empty_sess_visible = empty_sess_stage_visible && s.agent_sec.chat_prefs.empty_games;
     // Skip main-window arcade tick when the standalone detached OS game window is driving its own 60fps poll.
@@ -895,5 +902,34 @@ mod font_tests {
         assert_eq!(rt.state.general.ui_font, UiFontPreset::GeistMono);
         assert_eq!(ui_font(), UiFontPreset::GeistMono);
         assert_eq!(typo::body().family, Family::Named("Geist Mono"));
+    }
+
+    /// Verifies that an idle empty Workspace session does not busy-spin 60 FPS repaints
+    /// on consecutive 16ms ticks when no agent or arcade game is active.
+    ///
+    /// Topic: tests
+    #[test]
+    fn idle_empty_workspace_does_not_busy_spin_every_frame() {
+        // Initialize top-level fields in struct literal to satisfy clippy::field_reassign_with_default.
+        let mut s = WatchmanState {
+            page: state::Page::Workspace,
+            settings_open: false,
+            thinking_anim_secs: 10.0,
+            last_cache_sweep_secs: 10.0,
+            ..WatchmanState::default()
+        };
+        s.general.ui_font_synced = true;
+        s.uma.now_unix = watchman_engine::current_unix_ms() / 1000;
+        s.arcade.playing = false;
+        s.arcade.detached_window = false;
+        let mut rt = Runtime::new(s, shell::view, (1080.0, 800.0), Env::new(true, 1.0));
+        // Advance two frames 16ms apart inside the same 250ms idle quantum: thinking_anim_secs must stay steady.
+        rt.state.thinking_anim_secs = 10.01;
+        let before = rt.state.thinking_anim_secs;
+        rt.frame(10.02);
+        assert!(
+            (rt.state.thinking_anim_secs - before).abs() < 0.001,
+            "idle workspace must throttle ambient pulse instead of spinning 60 FPS"
+        );
     }
 }

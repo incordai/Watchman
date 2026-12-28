@@ -250,7 +250,21 @@ pub(crate) fn spawn_orch_host_loops(
                         } else if policy != "shared" {
                             let branch_name = format!("mc/orch-{task_id}-{}", intent.seq);
                             match create_git_worktree(&cwd, &branch_name, "HEAD", false) {
-                                Ok(wt) => (wt.path, "worktree", Some(wt.branch)),
+                                Ok(wt) => {
+                                    // Propagate accepted uncommitted files from `main` (e.g. Task 0
+                                    // onboarding docs) into newly spawned downstream worktrees.
+                                    if let Ok(synced) = watchman_engine::sync_dirty_main_files_to_worktree(
+                                        std::path::Path::new(&cwd),
+                                        std::path::Path::new(&wt.path),
+                                    ) && synced > 0
+                                    {
+                                        app_log_line(
+                                            "orch.start_worker.sync_dirty",
+                                            &format!("task={task_id} synced={synced} wt={}", wt.path),
+                                        );
+                                    }
+                                    (wt.path, "worktree", Some(wt.branch))
+                                }
                                 Err(err) => {
                                     let msg = format!("Failed to create isolated worktree for `{task_id}`: {err}");
                                     app_log_line("orch.start_worker.worktree_err", &msg);
@@ -1141,13 +1155,37 @@ fn spawn_orch_turn_thread(launch: OrchTurnLaunch) {
                     )
                     .map(|r| (r.text, r.input_tokens + r.output_tokens, None))
                 } else {
-                    let worker_tools_mem = (!is_lead && slot.provider_session_id.is_none())
-                        .then(|| {
-                            watchman_engine::resolve_watchman_control_cli_path().map(|cli| {
-                                watchman_engine::watchman_tools_instructions(&cli, &slot.harness)
-                            })
-                        })
-                        .flatten();
+                    // On cold start, restart, or post-fallback (`provider_session_id` is None),
+                    // always prime BOTH leads and workers from Incord's `GET /v1/memory/session/packet`
+                    // so they never start blind or resume a stale provider transcript.
+                    let mut turn_mem_parts: Vec<String> = Vec::new();
+                    if slot.provider_session_id.is_none() {
+                        let pkt = watchman_engine::fetch_session_memory_with_context(
+                            &slot.work_cwd,
+                            &current_text,
+                            Some(&sid),
+                            None,
+                            &[],
+                            &slot.harness,
+                        );
+                        if !pkt.text.trim().is_empty() {
+                            app_log_line(
+                                "orch.session_packet_loaded",
+                                &format!("run={rid_w} sid={sid} lead={is_lead} chars={}", pkt.text.len()),
+                            );
+                            turn_mem_parts.push(pkt.text);
+                        }
+                        if !is_lead
+                            && let Some(cli) = watchman_engine::resolve_watchman_control_cli_path()
+                        {
+                            turn_mem_parts.push(watchman_engine::watchman_tools_instructions(
+                                &cli,
+                                &slot.harness,
+                            ));
+                        }
+                    }
+                    let worker_tools_mem = (!turn_mem_parts.is_empty())
+                        .then(|| turn_mem_parts.join("\n\n"));
                     let req = HarnessTurnRequest {
                         session_id: sid.clone(),
                         agent: slot.harness.clone(),
@@ -1355,13 +1393,38 @@ fn spawn_orch_turn_thread(launch: OrchTurnLaunch) {
                                 sess.busy = false;
                                 sess.active_activity.clear();
                                 if let Some(tr) = sess.turns.iter_mut().rev().find(|t| t.id == tid) {
+                                    // Always surface the exact failure reason + actionable next step
+                                    // even when partial assistant markdown was already streamed.
                                     tr.pending = false;
                                     tr.work_open = false;
-                                    tr.work_summary = "Orchestrator lead failed".into();
+                                    let short_err: String = e_u
+                                        .lines()
+                                        .next()
+                                        .unwrap_or(&e_u)
+                                        .chars()
+                                        .take(96)
+                                        .collect();
+                                    tr.work_summary =
+                                        format!("Orchestrator lead failed: {short_err}");
+                                    let guidance = if e_u.to_ascii_lowercase().contains("usage limit")
+                                        || e_u.to_ascii_lowercase().contains("rate limit")
+                                        || e_u.to_ascii_lowercase().contains("quota")
+                                    {
+                                        "Next step: Watchman will auto-fallback or resume when a healthy account/model has headroom; you can also switch the lead model in the composer."
+                                    } else {
+                                        "Next step: Check the error above; Watchman's bounded wake loop will retry or escalate to Proxy/Owner if it repeats."
+                                    };
+                                    let err_block = format!(
+                                        "**Orchestrator lead error:** {e_u}\n\n> {guidance}"
+                                    );
                                     if tr.assistant_markdown.trim().is_empty() {
-                                        tr.assistant_markdown = format!("**Orchestrator lead error:** {e_u}");
+                                        tr.assistant_markdown = err_block;
+                                    } else {
+                                        tr.assistant_markdown.push_str("\n\n---\n\n");
+                                        tr.assistant_markdown.push_str(&err_block);
                                     }
                                 }
+                                super::session::persist_session_local(sess);
                             }
                             true
                         });

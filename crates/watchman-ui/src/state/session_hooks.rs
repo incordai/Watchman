@@ -25,6 +25,8 @@ impl WatchmanState {
         }
         start_link_local_bridge();
         let _ = watchman_engine::ensure_control_host_started();
+        // Warm loopback memory/provider connection pools asynchronously on boot (Wave 6).
+        watchman_engine::prewarm_provider_endpoints_async();
 
         let Some(handle) = self.app_handle.clone() else {
             return;
@@ -716,6 +718,21 @@ pub(crate) fn apply_polled_usage_snapshot(
     for (key, item) in acct_usages {
         s.providers.snapshot.account_usage.insert(key, item);
     }
+}
+
+/// Appends a visible terminal divider turn (`agent = "divider"`) onto `sess` whenever a session
+/// clears, compacts, or restarts cold so the owner sees the exact handoff boundary in the thread.
+/// Topic: session cache
+pub(crate) fn push_handoff_divider(sess: &mut super::SessionRecord, label: impl Into<String>) {
+    let div_id = sess.turns.last().map(|t| t.id + 1).unwrap_or(1);
+    sess.turns.push(super::SessionTurn {
+        id: div_id,
+        agent: "divider".into(),
+        work_summary: label.into(),
+        pending: false,
+        timestamp: "now".into(),
+        ..super::SessionTurn::default()
+    });
 }
 
 #[cfg(test)]

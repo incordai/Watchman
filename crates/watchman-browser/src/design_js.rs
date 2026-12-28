@@ -153,3 +153,101 @@ Object.defineProperty(window,"__watchmanDesign",{value:Object.freeze({
 }),writable:false,configurable:false,enumerable:false});
 if(doc.readyState==="loading")doc.addEventListener("DOMContentLoaded",mount,{once:true});else mount();
 })();"##;
+
+/// Compact interactive-only DOM annotation script assigning numeric `[1]`, `[2]` handles
+/// to visible clickable/editable elements so agents never ingest bloated raw HTML dumps.
+///
+/// Topic: browser dom compaction
+pub const ANNOTATED_DOM_JS: &str = r##"(function(){
+  var q='a[href],button,input,select,textarea,[role="button"],[role="link"],[role="tab"],[contenteditable="true"]';
+  var nodes=Array.prototype.slice.call(document.querySelectorAll(q));
+  var items=[],idx=1;
+  for(var i=0;i<nodes.length&&items.length<200;i++){
+    var el=nodes[i],r=el.getBoundingClientRect();
+    if(r.width<=0||r.height<=0)continue;
+    var label=(el.getAttribute('aria-label')||el.innerText||el.value||el.placeholder||el.title||'').replace(/\s+/g,' ').trim().slice(0,80);
+    items.push({
+      id:idx++,
+      tag:el.tagName.toLowerCase(),
+      role:el.getAttribute('role')||'',
+      label:label,
+      href:(el.getAttribute('href')||'').slice(0,120)
+    });
+  }
+  return JSON.stringify({url:location.href,title:document.title||'',items:items});
+})();"##;
+
+/// One interactive element extracted by [`ANNOTATED_DOM_JS`] with a compact numeric handle.
+///
+/// Topic: browser dom compaction
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct AnnotatedDomItem {
+    pub id: usize,
+    pub tag: String,
+    #[serde(default)]
+    pub role: String,
+    #[serde(default)]
+    pub label: String,
+    #[serde(default)]
+    pub href: String,
+}
+
+/// Compact interactive DOM snapshot returned by [`ANNOTATED_DOM_JS`].
+///
+/// Topic: browser dom compaction
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct AnnotatedDomSnapshot {
+    #[serde(default)]
+    pub url: String,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub items: Vec<AnnotatedDomItem>,
+}
+
+/// Parses the JSON output produced by [`ANNOTATED_DOM_JS`].
+///
+/// Topic: browser dom compaction
+pub fn parse_annotated_dom_json(raw: &str) -> Result<AnnotatedDomSnapshot, String> {
+    serde_json::from_str::<AnnotatedDomSnapshot>(raw.trim())
+        .map_err(|e| format!("invalid annotated DOM snapshot: {e}"))
+}
+
+/// Renders an [`AnnotatedDomSnapshot`] into concise `[id] tag "label"` lines for agent prompts.
+///
+/// Topic: browser dom compaction
+pub fn format_annotated_dom_compact(snap: &AnnotatedDomSnapshot) -> String {
+    let mut out = format!("Page: {} ({})\n", snap.title.trim(), snap.url.trim());
+    for item in &snap.items {
+        let role = if item.role.is_empty() {
+            item.tag.as_str()
+        } else {
+            item.role.as_str()
+        };
+        let href_part = if item.href.is_empty() {
+            String::new()
+        } else {
+            format!(" -> {}", item.href)
+        };
+        out.push_str(&format!("[{}] {} \"{}\"{}\n", item.id, role, item.label, href_part));
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Verifies `ANNOTATED_DOM_JS`, compact formatting, and invalid JSON rejection in `design_js`.
+    ///
+    /// Topic: tests
+    #[test]
+    fn design_js_annotated_dom_parses_formats_and_rejects_bad_json() {
+        assert!(ANNOTATED_DOM_JS.contains("getBoundingClientRect"));
+        let raw = r#"{"url":"http://127.0.0.1:3000","title":"Dash","items":[{"id":1,"tag":"button","role":"","label":"Run","href":""}]}"#;
+        let snap = parse_annotated_dom_json(raw).expect("parses valid snapshot");
+        let compact = format_annotated_dom_compact(&snap);
+        assert!(compact.contains("[1] button \"Run\""));
+        assert!(parse_annotated_dom_json("not json").is_err());
+    }
+}

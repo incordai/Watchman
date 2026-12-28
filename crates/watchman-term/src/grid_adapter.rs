@@ -639,4 +639,38 @@ mod tests {
         assert!(Rc::ptr_eq(&g1.rows[0], &g3.rows[0]));
         assert!(!Rc::ptr_eq(&g1.rows[1], &g3.rows[1]));
     }
+
+    /// Regression test verifying VT ANSI parsing + Rune GridAdapter rendering stays fast
+    /// on a 200 KB mixed SGR + UTF-8 burst and preserves dirty-row cache reuse.
+    ///
+    /// Topic: tests
+    #[test]
+    fn vt_parser_and_grid_adapter_throughput_stays_fast_and_lossless() {
+        let mut term = Term::new(Config::default(), &TermSize::new(120, 40), VoidListener);
+        let mut parser: Processor = Processor::new();
+        let pal = TerminalPalette::dark(
+            Color::WHITE,
+            Color::WHITE,
+            Color::srgba_u8(76, 128, 230, 90),
+        );
+        let mut adapter = GridAdapter::default();
+        // Use UTF-8 byte escape for the em-dash so the byte literal stays valid Rust.
+        let chunk = b"\x1b[36m[INFO]\x1b[0m compiled crate \x1b[1;32mwatchman-ui\x1b[0m in 12ms \xE2\x80\x94 ok\r\n";
+        let mut payload = Vec::with_capacity(chunk.len() * 3200);
+        for _ in 0..3200 {
+            payload.extend_from_slice(chunk);
+        }
+        let t0 = std::time::Instant::now();
+        parser.advance(&mut term, &payload);
+        let g1 = adapter.render(term.renderable_content(), 120, 40, 13.0, 18.0, &pal);
+        let g2 = adapter.render(term.renderable_content(), 120, 40, 13.0, 18.0, &pal);
+        let elapsed_ms = t0.elapsed().as_secs_f64() * 1000.0;
+        assert!(payload.len() >= 180_000);
+        assert_eq!(g1.rows.len(), 40);
+        assert!(Rc::ptr_eq(&g1.rows[0], &g2.rows[0]));
+        assert!(
+            elapsed_ms < 2500.0,
+            "VT 200KB parse + grid render exceeded ceiling: {elapsed_ms:.1}ms"
+        );
+    }
 }

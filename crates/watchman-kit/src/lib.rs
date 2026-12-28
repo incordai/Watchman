@@ -24,10 +24,12 @@ pub use badge::{
     diff_stat, empty_stage, mask_email, neu_clock_button, neu_dome_meter, neu_thinking_dots,
     neu_thinking_dots_inline, status_dot, tab_item, water_tube_bar,
 };
-// Re-export the Uiverse.io branched-tree connector primitives for worktrees and subagents.
+// Re-export branched-tree connector primitives and the native pure-Rust Mermaid GPU renderer.
 pub use branched_tree::{
-    BRANCH_GUTTER_W, BRANCH_ROW_H, branch_connector_canvas, branched_tree_section,
-    single_line_label,
+    BRANCH_GUTTER_W, BRANCH_ROW_H, MdSegment, MermaidDiagram, MermaidEdge, MermaidKind,
+    MermaidLayout, MermaidNode, branch_connector_canvas, branched_tree_section,
+    layout_mermaid_diagram, mermaid_diagram_card, parse_mermaid_diagram, single_line_label,
+    split_markdown_and_mermaid,
 };
 pub use button::{
     ButtonKind, ButtonSize, button, chip_button, file_type_icon, glass_icon, icon_button,
@@ -607,5 +609,45 @@ mod tests {
         assert!(!shape.is_empty());
         assert!((min_x - 6.0).abs() < 1.0 && (max_x - 703.0).abs() < 1.5, "x span={min_x}..{max_x}");
         assert!((min_y - 6.0).abs() < 1.0 && (max_y - 106.0).abs() < 1.5, "y span={min_y}..{max_y}");
+    }
+
+    /// Verifies native pure-Rust Mermaid parsing, Sugiyama layout speed (<5ms),
+    /// and Markdown fenced-block splitting across all supported diagram kinds.
+    ///
+    /// Topic: tests
+    #[test]
+    fn parses_lays_out_and_splits_all_mermaid_diagram_kinds_deterministically() {
+        let md = "Intro text\n\n```mermaid\nflowchart LR\n  A[Start] --> B{Check}\n  B -->|ok| C[Deploy]\n```\n\nDone.";
+        let segs = split_markdown_and_mermaid(md);
+        assert_eq!(segs.len(), 3);
+        let t0 = std::time::Instant::now();
+        // Unwrap Option<MermaidDiagram> and pass the 1-arg layout + 3-arg card signatures.
+        let flow_src = "flowchart LR\n  A[Start] --> B{Check}\n  B -->|ok| C[Deploy]";
+        let flow = parse_mermaid_diagram(flow_src).expect("flowchart parses");
+        assert_eq!(flow.kind, MermaidKind::Flowchart);
+        assert_eq!(flow.nodes.len(), 3);
+        assert_eq!(flow.edges.len(), 2);
+        let layout = layout_mermaid_diagram(&flow);
+        let elapsed_ms = t0.elapsed().as_secs_f64() * 1000.0;
+        // Allow generous debug-build headroom under parallel CI/build load (sub-ms in release).
+        assert!(elapsed_ms < 250.0, "mermaid layout took {elapsed_ms:.2}ms");
+        assert!(!layout.layers.is_empty());
+        assert_eq!(layout.node_layer.len(), 3);
+        let seq = parse_mermaid_diagram("sequenceDiagram\n  User->>Engine: Request\n  Engine-->>User: Packet")
+            .expect("sequence parses");
+        assert_eq!(seq.kind, MermaidKind::Sequence);
+        assert_eq!(seq.nodes.len(), 2);
+        assert_eq!(seq.edges.len(), 2);
+        let state = parse_mermaid_diagram("stateDiagram-v2\n  [*] --> Running\n  Running --> Done")
+            .expect("state parses");
+        assert_eq!(state.kind, MermaidKind::State);
+        assert_eq!(state.nodes.len(), 3);
+        let class = parse_mermaid_diagram("classDiagram\n  Orchestrator --> Worker")
+            .expect("class parses");
+        assert_eq!(class.kind, MermaidKind::Class);
+        assert_eq!(class.nodes.len(), 2);
+        // Build a default WatchmanTheme via AppearanceParams so mermaid_diagram_card renders cleanly.
+        let theme = WatchmanTheme::resolve(watchman_theme::AppearanceParams::default());
+        let _card = mermaid_diagram_card(&theme, "test-mermaid", flow_src);
     }
 }

@@ -17,6 +17,11 @@ pub use cdp::{
     PickedElementPair, PickedElementRect, PickedReact, PickedViewport, PickerState, TabLiveState,
     discover_chromium_bin,
 };
+// Re-export compact interactive-only DOM annotation script and parser for low-token browser grounding.
+pub use design_js::{
+    ANNOTATED_DOM_JS, AnnotatedDomItem, AnnotatedDomSnapshot, format_annotated_dom_compact,
+    parse_annotated_dom_json,
+};
 pub use devices::{CATALOG as DEVICE_CATALOG, Device, DeviceView, find_device};
 pub use search::{
     COMING_SOON_LINE, DEFAULT_CATEGORY, DEFAULT_SEARCH_URL, ERASE_MS, HOLD_MS, MacdSeries,
@@ -129,6 +134,21 @@ mod tests {
         assert_eq!(top[0].author, "b");
         assert_eq!(top[1].author, "d");
         assert_eq!(top[2].author, "a");
+    }
+
+    /// Verifies compact annotated DOM JSON parsing and `[id] role "label"` formatting.
+    ///
+    /// Topic: tests
+    #[test]
+    fn annotated_dom_compaction_assigns_numeric_ids_and_formats_compact_lines() {
+        assert!(ANNOTATED_DOM_JS.contains("querySelectorAll"));
+        let raw = r#"{"url":"http://localhost:5173","title":"App","items":[{"id":1,"tag":"button","role":"","label":"Deploy","href":""},{"id":2,"tag":"a","role":"link","label":"Docs","href":"/docs"}]}"#;
+        let snap = parse_annotated_dom_json(raw).expect("valid annotated DOM snapshot");
+        assert_eq!(snap.items.len(), 2);
+        let compact = format_annotated_dom_compact(&snap);
+        assert!(compact.contains("[1] button \"Deploy\""));
+        assert!(compact.contains("[2] link \"Docs\" -> /docs"));
+        assert!(compact.len() < raw.len());
     }
 
     #[test]

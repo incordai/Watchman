@@ -592,7 +592,8 @@ pub use projects::{
     open_in_terminal, pick_project_background_dialog, pick_project_logo_dialog, read_file_text,
     remove_git_worktree, remove_project_background_file, remove_project_logo_file,
     rename_fs_entry, save_project_background_file, save_project_logo_file, save_project_prefs,
-    // Re-export GitHub/Git clone URL parser and safe project cloner alongside folder helpers.
+    // Re-export GitHub/Git clone URL parser, recency file picker, and benchmark score logger.
+    BenchScoreEntry, RecentProjectFile, append_bench_score_jsonl, collect_recent_project_files,
     search_project_files, watchman_data_dir, DetectedProjectSite, ParsedGitCloneUrl,
     ProjectCreateProposal, ProjectFolderKind, ProjectSiteConfig, RefusedPlace, SoftwareProbeItem,
     clone_project_from_git, create_project_folder, default_projects_place,
@@ -606,7 +607,7 @@ pub use projects::{
     link_worktree_dependencies, load_project_sites, probe_installed_software,
     project_site_lan_url, read_worktree_include_list, render_daemon_supervisor_config,
     restore_watchman_project_bundle, save_project_sites, shared_worktree_cargo_target_dir,
-    with_repo_merge_lock,
+    sync_dirty_main_files_to_worktree, with_repo_merge_lock,
     SiteTunnelHandle, slugify_site_name, start_site_tunnel, EnvFileSummary, EnvImportResult, EnvScanResult, ProjectPlace,
     ProjectProfile, ProjectSecretMeta, ProjectSecretRecord, ProjectServerConfig, QuickGitPopup,
     RepoRemoteInfo, active_keychain_backend, capture_quick_screenshot, delete_project_secret,
@@ -710,8 +711,11 @@ pub use sessions::{
     USER_CHAT_HOME, WatchmanCaptureEvent, cache_status_label, capture_watchman_events,
     check_session_saved_state, classify_busy_followup_local, classify_voice_with_haru_llm,
     consume_prewarmed_chat_turn, delete_local_session, delete_project_local_sessions,
-    documented_cache_ttl_ms,
-    enqueue_capture_event, evaluate_expiry_action, fetch_capture_state, fetch_capture_stuck,
+    // Re-export prompt-cache prefix stability monitor, prewarm, and idle hibernation helpers.
+    CachePrefixStatus, IDLE_HIBERNATION_TTL_MS, PrefixStabilityState, documented_cache_ttl_ms,
+    enqueue_capture_event, evaluate_expiry_action, evaluate_prefix_stability, fetch_capture_state,
+    fetch_capture_stuck, fnv1a_prefix_hash, prewarm_provider_endpoints_async,
+    should_hibernate_idle_session,
     fetch_chat_request_block, fetch_project_roadmap, fetch_project_roadmap_turn_end,
     fetch_prompt_read, fetch_session_memory, fetch_session_memory_with_context,
     notify_project_roadmap_owner_message, observe_project_setup, format_direct_answer_message, format_intake_envelope,

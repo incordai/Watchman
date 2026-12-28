@@ -30,6 +30,28 @@ pub(super) fn turn_view(
     t: &WatchmanTheme,
     kit: &Kit,
 ) -> El {
+    // Render handoff/compact/clear boundaries as a centered terminal divider line.
+    if turn.agent == "divider" {
+        let label = if turn.work_summary.trim().is_empty() {
+            "Session handoff · continuing from fresh memory packet".to_string()
+        } else {
+            turn.work_summary.clone()
+        };
+        return row()
+            .key(format!("turn-divider-{}", turn.id))
+            .w_full()
+            .center_y()
+            .gap(10.0)
+            .py(6.0)
+            .child(el().grow(1.0).h(1.0).fill(t.stroke))
+            .child(
+                text(label)
+                    .font(typo::badge())
+                    .color(t.content_muted)
+                    .selectable(true),
+            )
+            .child(el().grow(1.0).h(1.0).fill(t.stroke));
+    }
     let att_row = (!turn.attachments.is_empty()).then(|| {
         let mut grid = col()
             .key(format!("turn-atts-{}", turn.id))
@@ -267,16 +289,33 @@ pub(super) fn turn_view(
         &watchman_engine::without_reply_topic(&turn.assistant_markdown, turn.pending),
     );
     if !visible_md.is_empty() {
-        // Enable native drag-selection and copy on assistant Markdown answers.
-        let answer = Markdown::new(&visible_md)
-            .selectable(true)
-            .wrap_anywhere(true)
-            .on_link(|st: &mut WatchmanState, url| {
-                st.open_link_in_watchman_browser(url.to_string());
-            })
-            .build(kit)
-            .key(format!("turn-md-{}", turn.id));
-        let mut ans_box = col().w_full().px(14.0).py(12.0).gap(8.0).child(answer);
+        // Render fenced ```mermaid blocks natively in Rune GPU alongside selectable Markdown prose.
+        let mut ans_box = col().w_full().px(14.0).py(12.0).gap(8.0);
+        for (si, seg) in watchman_kit::split_markdown_and_mermaid(&visible_md)
+            .into_iter()
+            .enumerate()
+        {
+            match seg {
+                watchman_kit::MdSegment::Markdown(md_chunk) => {
+                    let answer = Markdown::new(&md_chunk)
+                        .selectable(true)
+                        .wrap_anywhere(true)
+                        .on_link(|st: &mut WatchmanState, url| {
+                            st.open_link_in_watchman_browser(url.to_string());
+                        })
+                        .build(kit)
+                        .key(format!("turn-md-{}-{si}", turn.id));
+                    ans_box = ans_box.child(answer);
+                }
+                watchman_kit::MdSegment::Mermaid(src) => {
+                    ans_box = ans_box.child(watchman_kit::mermaid_diagram_card(
+                        t,
+                        format!("turn-mermaid-{}-{si}", turn.id),
+                        &src,
+                    ));
+                }
+            }
+        }
         if turn.pending {
             ans_box = ans_box.child(
                 row()

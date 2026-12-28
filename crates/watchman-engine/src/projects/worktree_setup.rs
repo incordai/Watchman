@@ -216,6 +216,72 @@ pub fn detect_sccache_on_path() -> Option<String> {
     None
 }
 
+/// Copies uncommitted modified and untracked project files from `main_root` into a newly created
+/// `worktree_root` (excluding `.incord/`, `target/`, `node_modules/`, `.venv/`, symlinks, and files
+/// over 8 MiB) so downstream orchestrator workers inherit accepted uncommitted edits from prior tasks.
+/// Topic: orchestration worktree
+pub fn sync_dirty_main_files_to_worktree(
+    main_root: &Path,
+    worktree_root: &Path,
+) -> Result<usize, String> {
+    const MAX_SYNC_BYTES: u64 = 8 * 1024 * 1024;
+    let mut cmd = std::process::Command::new("git");
+    cmd.args(["status", "--porcelain", "-z", "-uall"])
+        .current_dir(main_root);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000);
+    }
+    let out = cmd
+        .output()
+        .map_err(|e| format!("git status failed in {}: {e}", main_root.display()))?;
+    if !out.status.success() {
+        return Ok(0);
+    }
+    let raw = String::from_utf8_lossy(&out.stdout);
+    let mut parts = raw.split('\0').peekable();
+    let mut copied = 0usize;
+    while let Some(entry) = parts.next() {
+        if entry.len() < 4 {
+            continue;
+        }
+        let xy = &entry[..2];
+        let rel = &entry[3..];
+        if xy.contains('R') || xy.contains('C') {
+            let _ = parts.next();
+        }
+        if !is_safe_rel(rel) {
+            continue;
+        }
+        let norm_rel = rel.replace('\\', "/");
+        if norm_rel.starts_with(".incord/")
+            || norm_rel.starts_with(".git/")
+            || norm_rel.starts_with("target/")
+            || norm_rel.starts_with("node_modules/")
+            || norm_rel.starts_with(".venv/")
+            || norm_rel.starts_with("venv/")
+        {
+            continue;
+        }
+        let src = main_root.join(rel);
+        let dst = worktree_root.join(rel);
+        let Ok(meta) = fs::symlink_metadata(&src) else {
+            continue;
+        };
+        if meta.file_type().is_symlink() || !meta.is_file() || meta.len() > MAX_SYNC_BYTES {
+            continue;
+        }
+        if let Some(parent) = dst.parent() {
+            let _ = fs::create_dir_all(parent);
+        }
+        if fs::copy(&src, &dst).is_ok() {
+            copied += 1;
+        }
+    }
+    Ok(copied)
+}
+
 /// Builds coordinated Cargo build environment overrides (`CARGO_TARGET_DIR`, `CARGO_BUILD_JOBS`,
 /// and optional `RUSTC_WRAPPER=sccache`) for worktree workers in Rust repositories.
 /// Topic: build coordination
@@ -288,6 +354,53 @@ mod tests {
         assert!(env.iter().any(|(k, v)| k == "CARGO_TARGET_DIR" && v.contains("shared-cargo-target")));
         assert!(env.iter().any(|(k, v)| k == "CARGO_BUILD_JOBS" && !v.is_empty()));
         assert!(base.join(".incord/temp/.gitignore").is_file());
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    /// Verifies uncommitted accepted files in main propagate into newly spawned downstream worktrees
+    /// while `.incord/` scratch files remain excluded.
+    /// Topic: tests
+    #[test]
+    fn syncs_dirty_main_files_into_downstream_worktree_skipping_incord() {
+        let base = std::env::temp_dir().join(format!("watchman-wtsync-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let main = base.join("main");
+        let wt = base.join("wt");
+        fs::create_dir_all(main.join("docs")).unwrap();
+        fs::create_dir_all(main.join(".incord/tasks")).unwrap();
+        fs::create_dir_all(&wt).unwrap();
+
+        let git = |args: &[&str]| {
+            let st = std::process::Command::new("git")
+                .args(args)
+                .current_dir(&main)
+                .status()
+                .unwrap();
+            assert!(st.success(), "git {args:?} failed");
+        };
+        git(&["init", "-q"]);
+        git(&["config", "user.name", "test"]);
+        git(&["config", "user.email", "test@local"]);
+        fs::write(main.join("README.md"), "# initial\n").unwrap();
+        git(&["add", "README.md"]);
+        git(&["commit", "-q", "-m", "init"]);
+
+        // Simulate Task 0 integrated uncommitted files on main + internal .incord state.
+        fs::write(main.join("README.md"), "# updated by task 0\n").unwrap();
+        fs::write(main.join("docs/CONVENTIONS.md"), "## Index\n").unwrap();
+        fs::write(main.join(".incord/tasks/internal.json"), "{}").unwrap();
+
+        let copied = sync_dirty_main_files_to_worktree(&main, &wt).unwrap();
+        assert_eq!(copied, 2);
+        assert_eq!(
+            fs::read_to_string(wt.join("README.md")).unwrap(),
+            "# updated by task 0\n"
+        );
+        assert_eq!(
+            fs::read_to_string(wt.join("docs/CONVENTIONS.md")).unwrap(),
+            "## Index\n"
+        );
+        assert!(!wt.join(".incord/tasks/internal.json").exists());
         let _ = fs::remove_dir_all(&base);
     }
 }

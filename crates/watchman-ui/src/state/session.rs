@@ -783,22 +783,17 @@ impl WatchmanState {
             // with a newly fetched `<incord_memory>` session packet (matching old `useCacheGuard.ts`).
             let switching_agent =
                 !sess.agent.is_empty() && Self::normalize_provider_id(&sess.agent) != norm_agent;
+            // Honor each provider's real prompt-cache TTL (e.g. 5m Claude, 1h Codex) so expired
+            // windows ALWAYS restart fresh from Incord's session packet instead of resuming cold.
+            let cache_ttl_ms = watchman_engine::documented_cache_ttl_ms(&norm_agent)
+                .unwrap_or(3_600_000);
             let cache_expired = sess.cache_last_used_ms > 0
-                && now_ms_send.saturating_sub(sess.cache_last_used_ms) >= 3_600_000;
-            let has_settled_turn = sess
-                .turns
-                .iter()
-                .any(|t| !t.assistant_markdown.trim().is_empty());
+                && now_ms_send.saturating_sub(sess.cache_last_used_ms) >= cache_ttl_ms;
             let cold_restart = !switching_agent
                 && cache_guard_on
-                && has_settled_turn
                 && (sess.provider_session_id.is_some() || !sess.memory_session_ids.is_empty())
                 && (!sess.cache_warm || cache_expired);
             if switching_agent || cold_restart {
-                // Preserve the outgoing engine session ID inside `memory_session_ids` BEFORE
-                // clearing `provider_session_id`, so the fresh thread fetches THAT exact Incord
-                // session packet (`GET /v1/memory/session/packet?session_id=...`) instead of
-                // resuming a bloated built-in provider transcript.
                 if let Some(prev_psid) = sess.provider_session_id.clone() {
                     record_linked_memory_session(&mut sess.memory_session_ids, &prev_psid);
                 }
@@ -827,6 +822,13 @@ impl WatchmanState {
                 sess.cache_last_used_ms = 0;
                 sess.context_tokens = 0;
                 sess.context_pct = 0;
+                // Insert a visible terminal divider so the owner sees the exact handoff boundary.
+                let div_label = if switching_agent {
+                    format!("Switched to {} · starting fresh with Incord session packet", watchman_engine::harness_title(&norm_agent))
+                } else {
+                    "Cold cache cleared with handoff · starting fresh with Incord session packet".into()
+                };
+                super::session_hooks::push_handoff_divider(sess, div_label);
             }
             sess.turn_gen = sess.turn_gen.wrapping_add(1);
             turn_gen = sess.turn_gen;
@@ -1576,15 +1578,25 @@ impl WatchmanState {
             .map(|t| (t.user_prompt.clone(), t.assistant_markdown.clone()))
             .unwrap_or_default();
         let occasion = if is_clear { "cleared" } else { "compacted" };
+        if let Some(prev_psid) = psid.as_deref() {
+            record_linked_memory_session(&mut sess.memory_session_ids, prev_psid);
+        }
         sess.memory_primed_agent = None;
         sess.cache_warm = false;
         sess.cache_last_used_ms = 0;
         sess.cache_spell_acted = true;
         sess.context_tokens = 0;
         sess.context_pct = 0;
-        if is_clear {
-            sess.provider_session_id = None;
-        }
+        // Always detach the old provider window on BOTH compact and clear so the next turn
+        // starts fresh from `GET /v1/memory/session/packet` instead of resuming a bloated window.
+        sess.provider_session_id = None;
+        let div_label = if is_clear {
+            "Session cleared with handoff · next turn loads fresh memory packet"
+        } else {
+            "Session compacted with handoff · next turn loads fresh memory packet"
+        };
+        super::session_hooks::push_handoff_divider(sess, div_label);
+        watchman_engine::app_log_line("session.handoff_divider", &format!("sid={sid} occasion={occasion} cwd={cwd}"));
         if has_app {
             persist_session_local(sess);
         }
@@ -1944,37 +1956,42 @@ impl WatchmanState {
     /// Loads a structured second-opinion review prompt for a Session turn into the composer
     /// and opens the Model Picker so the user can choose a different model to review it.
     pub fn ask_second_opinion_for_turn(&mut self, sess_idx: usize, turn_idx: usize) {
-        let Some(sess) = self.sessions.get(sess_idx) else {
-            return;
-        };
-        let Some(tr) = sess.turns.get(turn_idx) else {
-            return;
-        };
-        let prev_model = if tr.model.is_empty() {
-            tr.agent.as_str()
-        } else {
-            tr.model.as_str()
-        };
-        let cleaned_reply = watchman_engine::without_reply_topic(&tr.assistant_markdown, false);
-        let excerpt: String = cleaned_reply.trim().chars().take(1_600).collect();
-        let review_prompt = format!(
+        // Compact helper formatting keeps session.rs safely under the 2,000-line ceiling.
+        let Some(tr) = self.sessions.get(sess_idx).and_then(|s| s.turns.get(turn_idx)) else { return };
+        let prev_model = if tr.model.is_empty() { tr.agent.as_str() } else { tr.model.as_str() };
+        let cleaned = watchman_engine::without_reply_topic(&tr.assistant_markdown, false);
+        let excerpt: String = cleaned.trim().chars().take(1_600).collect();
+        let prompt = format!(
             "Second opinion request — please independently verify and critique the answer below from {prev_model}.\n\nOriginal question:\n{}\n\nPrevious answer:\n{}\n\nPoint out any bugs, missing edge cases, or better approaches.",
             tr.user_prompt.trim(),
             excerpt,
         );
-        self.session_input = TextEdit::new(&review_prompt);
+        // Keep notice call single-line so session.rs stays strictly below 2,000 lines.
+        let tip = format!("Pick another model to review {prev_model}'s response, then press Send.");
+        self.session_input = TextEdit::new(&prompt);
         self.active_popover = Some(super::SessionPopover::Model);
-        self.push_notice(
-            NoticeKind::Info,
-            "Second opinion ready",
-            Some(format!(
-                "Pick another model to review {prev_model}'s response, then press Send."
-            )),
-            Some("session"),
-        );
+        self.push_notice(NoticeKind::Info, "Second opinion ready", Some(tip), Some("session"));
     }
 }
 
-pub(crate) use super::session_hooks::{
-    apply_harness_event, persist_session_local, record_linked_memory_session,
-};
+pub(crate) use super::session_hooks::{apply_harness_event, persist_session_local, record_linked_memory_session};
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Verifies `compact_or_clear_session` archives the old provider session ID, clears the
+    /// native window so the next turn loads `session/packet`, and inserts a visible divider.
+    ///
+    /// Topic: tests
+    #[test]
+    fn session_compact_clears_provider_window_and_inserts_handoff_divider() {
+        let mut s = WatchmanState::default();
+        s.sessions.push(SessionRecord { id: "s-div".into(), agent: "codex".into(), provider_session_id: Some("old-win".into()), ..SessionRecord::default() });
+        // Call 2-arg `compact_or_clear_session(0, false)` to trigger compact + divider insertion.
+        s.compact_or_clear_session(0, false);
+        assert!(s.sessions[0].provider_session_id.is_none());
+        assert!(s.sessions[0].memory_session_ids.iter().any(|x| x == "old-win"));
+        assert!(s.sessions[0].turns.iter().any(|t| t.agent == "divider"));
+    }
+}

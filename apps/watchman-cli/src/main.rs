@@ -38,6 +38,66 @@ fn parse_json_object_input(raw: &str) -> Result<Value, String> {
     }
 }
 
+/// Validates that a browser native-messaging or bridge `Origin` header is strictly local
+/// (`127.0.0.1`, `localhost`, or a browser extension origin), rejecting arbitrary remote sites.
+///
+/// Topic: watchman cli
+fn validate_browser_host_origin(origin: &str) -> Result<(), String> {
+    let o = origin.trim().to_ascii_lowercase();
+    if o.starts_with("http://127.0.0.1")
+        || o.starts_with("http://localhost")
+        || o.starts_with("https://127.0.0.1")
+        || o.starts_with("https://localhost")
+        || o.starts_with("chrome-extension://")
+        || o.starts_with("moz-extension://")
+    {
+        Ok(())
+    } else {
+        Err(format!("rejected non-local browser host origin `{origin}`"))
+    }
+}
+
+/// Returns true when a browser-host action mutates page/session state and requires confirmation.
+///
+/// Topic: watchman cli
+fn is_mutating_browser_action(action: &str) -> bool {
+    matches!(
+        action.trim().to_ascii_lowercase().as_str(),
+        "click" | "type" | "submit" | "eval" | "navigate" | "download" | "cookie" | "delete"
+    )
+}
+
+/// Encodes a JSON value into the standard 4-byte little-endian Chrome/Firefox native-messaging frame.
+///
+/// Topic: watchman cli
+fn encode_native_message(payload: &Value) -> Result<Vec<u8>, String> {
+    let body = serde_json::to_vec(payload).map_err(|e| format!("serialize failed: {e}"))?;
+    if body.len() > 1_048_576 {
+        return Err("native message exceeds 1 MiB limit".into());
+    }
+    let mut out = Vec::with_capacity(4 + body.len());
+    out.extend_from_slice(&(body.len() as u32).to_le_bytes());
+    out.extend_from_slice(&body);
+    Ok(out)
+}
+
+/// Decodes a 4-byte little-endian length-prefixed browser native-messaging frame back into JSON.
+///
+/// Topic: watchman cli
+fn decode_native_message(bytes: &[u8]) -> Result<Value, String> {
+    if bytes.len() < 4 {
+        return Err("truncated native message header".into());
+    }
+    let len = u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]) as usize;
+    if len > 1_048_576 {
+        return Err("native message frame exceeds 1 MiB limit".into());
+    }
+    if bytes.len() < 4 + len {
+        return Err("truncated native message payload".into());
+    }
+    serde_json::from_slice(&bytes[4..4 + len]).map_err(|e| format!("invalid native message json: {e}"))
+}
+
 /// Formats the CLI help action list for the `app` or `control` namespace.
 /// Topic: watchman cli
 fn help_line_for_namespace(namespace: &str) -> String {
@@ -193,6 +253,9 @@ fn run_control_command(namespace: &str, args: &[String]) -> i32 {
     }
 }
 
+/// Entry point for `watchman-cli`, dispatching `control`, `app`, `browser-host`, and local RPC commands.
+///
+/// Topic: watchman cli
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let cmd = args.first().map(String::as_str).unwrap_or("help");
@@ -471,10 +534,71 @@ fn main() {
                 }
             }
         }
+        "browser-host" => {
+            // Supports both `--stdio` 4-byte LE native-messaging framing and `--check-origin` preflight validation.
+            if args.iter().any(|a| a == "--stdio") {
+                use std::io::Write;
+                let mut raw = Vec::new();
+                if std::io::stdin().read_to_end(&mut raw).is_err() {
+                    std::process::exit(4);
+                }
+                let reply = match decode_native_message(&raw) {
+                    Ok(req) => {
+                        let origin = req["origin"].as_str().unwrap_or("");
+                        let action = req["action"].as_str().unwrap_or("read");
+                        match validate_browser_host_origin(origin) {
+                            Ok(()) => json!({
+                                "ok": true,
+                                "origin": origin,
+                                "action": action,
+                                "mutating": is_mutating_browser_action(action),
+                            }),
+                            Err(e) => json!({ "ok": false, "error": e }),
+                        }
+                    }
+                    Err(e) => json!({ "ok": false, "error": e }),
+                };
+                if let Ok(frame) = encode_native_message(&reply) {
+                    let _ = std::io::stdout().write_all(&frame);
+                    let _ = std::io::stdout().flush();
+                }
+                return;
+            }
+            // Validates Origin and mutating-action gating for browser native-messaging bridge calls.
+            let origin = args
+                .windows(2)
+                .find(|w| w[0] == "--check-origin")
+                .map(|w| w[1].as_str())
+                .unwrap_or("http://127.0.0.1");
+            let action = args
+                .windows(2)
+                .find(|w| w[0] == "--action")
+                .map(|w| w[1].as_str())
+                .unwrap_or("read");
+            match validate_browser_host_origin(origin) {
+                Ok(()) => {
+                    println!(
+                        "{}",
+                        serde_json::to_string_pretty(&json!({
+                            "ok": true,
+                            "origin": origin,
+                            "action": action,
+                            "mutating": is_mutating_browser_action(action),
+                        }))
+                        .unwrap_or_default()
+                    );
+                }
+                Err(e) => {
+                    eprintln!("watchman-cli browser-host: {e}");
+                    std::process::exit(4);
+                }
+            }
+        }
         "help" | "--help" | "-h" => {
             println!("watchman-cli — Pure-Rust Watchman control & RPC client (0 MCP)");
             println!("  watchman-cli control <ACTION> [--json J] Lead Agent orchestration control bridge");
             println!("  watchman-cli app <ACTION> [--json J]     Operator app bridge");
+            println!("  watchman-cli browser-host --check-origin <url> [--action <act>]");
             println!("  watchman-cli doctor                      Diagnose host, services, permissions & CLIs");
             println!("  watchman-cli versions [--remote]         Check installed & latest CLI harness versions");
             println!("  watchman-cli projects                    List registered Watchman projects");
@@ -513,5 +637,23 @@ mod tests {
         let parsed = parse_json_object_input(bom_json).expect("BOM-prefixed JSON object parses");
         assert_eq!(parsed["url"], "http://localhost:5173");
         assert!(parse_json_object_input("[1,2]").is_err());
+    }
+
+    /// Verifies strict local-origin validation, mutating-action classification,
+    /// and 4-byte LE browser native-messaging framing round-trips.
+    ///
+    /// Topic: tests
+    #[test]
+    fn browser_host_origin_guard_and_native_message_framing_work() {
+        assert!(validate_browser_host_origin("http://127.0.0.1:9199").is_ok());
+        assert!(validate_browser_host_origin("chrome-extension://abcdef123456").is_ok());
+        assert!(validate_browser_host_origin("https://evil.example.com").is_err());
+        assert!(is_mutating_browser_action("click"));
+        assert!(is_mutating_browser_action("type"));
+        assert!(!is_mutating_browser_action("read"));
+        let msg = json!({"action": "read", "tab": 1});
+        let framed = encode_native_message(&msg).expect("encodes frame");
+        let decoded = decode_native_message(&framed).expect("decodes frame");
+        assert_eq!(decoded, msg);
     }
 }

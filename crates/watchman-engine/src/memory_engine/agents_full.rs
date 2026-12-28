@@ -316,9 +316,36 @@ pub struct OrchRoleChoice {
     pub account_id: String,
 }
 
+/// Default maximum automated wake attempts allowed within one sliding wake window (`3`).
+/// Topic: heartbeat loop
+fn default_wake_max_attempts() -> u32 {
+    3
+}
+
+/// Default sliding wake-rate window length in minutes (`10` min).
+/// Topic: heartbeat loop
+fn default_wake_window_mins() -> u32 {
+    10
+}
+
+/// Default toggle for escalating stalled wakes to Proxy when Proxy is active (`true`).
+/// Topic: heartbeat loop
+fn default_wake_escalate_to_proxy() -> bool {
+    true
+}
+
+/// Persisted agent runtime preferences (heartbeat cadence, bounded wake caps, and orchestration roles).
+///
+/// Topic: heartbeat loop
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AgentsFullPrefs {
     pub heartbeat_mins: u32,
+    #[serde(default = "default_wake_max_attempts")]
+    pub wake_max_attempts: u32,
+    #[serde(default = "default_wake_window_mins")]
+    pub wake_window_mins: u32,
+    #[serde(default = "default_wake_escalate_to_proxy")]
+    pub wake_escalate_to_proxy: bool,
     pub question_popups: bool,
     pub auto_worktree: bool,
     #[serde(default)]
@@ -339,9 +366,15 @@ fn default_lead() -> String {
 }
 
 impl Default for AgentsFullPrefs {
+    /// Builds default agent preferences including the 3-wakes-per-10m bounded wake limiter.
+    ///
+    /// Topic: heartbeat loop
     fn default() -> Self {
         Self {
             heartbeat_mins: 10,
+            wake_max_attempts: default_wake_max_attempts(),
+            wake_window_mins: default_wake_window_mins(),
+            wake_escalate_to_proxy: default_wake_escalate_to_proxy(),
             question_popups: true,
             auto_worktree: true,
             subagent_prefs: BTreeMap::new(),

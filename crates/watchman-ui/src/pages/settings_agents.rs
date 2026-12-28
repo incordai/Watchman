@@ -602,6 +602,9 @@ fn retries_label(r: u32) -> String {
     }
 }
 
+/// Renders the Settings › Agents › Sessions panel including heartbeat check-in and wake rate caps.
+///
+/// Topic: settings agents
 fn sessions_tab(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit, overlays: &mut Vec<El>) -> El {
     let af = &s.agents_full;
     let hb = &af.hb_timeout;
@@ -691,6 +694,59 @@ fn sessions_tab(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit, overlays: &mut 
         },
     );
 
+    // Configurable sliding-window wake rate cap (default: max 3 wakes per 10 minutes, then Proxy/Owner notice).
+    let wake_max_opts: Vec<DropdownOption> = [1u32, 2, 3, 5, 10]
+        .iter()
+        .map(|&n| DropdownOption::simple(n.to_string(), format!("{n} wakes")))
+        .collect();
+    let wake_max_dd = select_dd(
+        t,
+        kit,
+        overlays,
+        "ag-hb-wake-max",
+        format!("{} wakes", af.prefs.wake_max_attempts.max(1)),
+        &af.prefs.wake_max_attempts.max(1).to_string(),
+        &wake_max_opts,
+        af.open_dd.as_deref() == Some("ag-hb-wake-max"),
+        |st: &mut WatchmanState, v: String| {
+            if let Ok(n) = v.parse::<u32>() {
+                st.agents_full.prefs.wake_max_attempts = n.max(1);
+                st.persist_agents_full_prefs();
+            }
+        },
+    );
+    let wake_win_opts: Vec<DropdownOption> = [5u32, 10, 15, 30, 60]
+        .iter()
+        .map(|&m| DropdownOption::simple(m.to_string(), format!("{m} minutes")))
+        .collect();
+    let wake_win_dd = select_dd(
+        t,
+        kit,
+        overlays,
+        "ag-hb-wake-win",
+        format!("{} minutes", af.prefs.wake_window_mins.max(1)),
+        &af.prefs.wake_window_mins.max(1).to_string(),
+        &wake_win_opts,
+        af.open_dd.as_deref() == Some("ag-hb-wake-win"),
+        |st: &mut WatchmanState, v: String| {
+            if let Ok(m) = v.parse::<u32>() {
+                st.agents_full.prefs.wake_window_mins = m.max(1);
+                st.persist_agents_full_prefs();
+            }
+        },
+    );
+    // Wire the Proxy-escalation toggle using watchman_kit::toggle's 5-arg signature (with accessible label).
+    let wake_proxy_toggle = toggle(
+        t,
+        "ag-hb-wake-proxy",
+        "Escalate stalled wakes to Proxy",
+        af.prefs.wake_escalate_to_proxy,
+        |st: &mut WatchmanState, _| {
+            st.agents_full.prefs.wake_escalate_to_proxy = !st.agents_full.prefs.wake_escalate_to_proxy;
+            st.persist_agents_full_prefs();
+        },
+    );
+
     let heartbeat_group = settings_group(
         t,
         Some("Heartbeat"),
@@ -698,8 +754,26 @@ fn sessions_tab(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit, overlays: &mut 
             settings_row(
                 t,
                 "Session check-in",
-                Some("Checks idle agents with a finished job, open roadmap, or answered card and nudges them once."),
+                Some("Checks live agents with pending tasks, uncommitted code, or mid-turn crashes and wakes them cleanly."),
                 checkin_dd,
+            ),
+            settings_row(
+                t,
+                "Max wakes per window",
+                Some("Stops automated wake nudges after this many attempts with no progress and notifies you or Proxy."),
+                wake_max_dd,
+            ),
+            settings_row(
+                t,
+                "Wake rate window",
+                Some("Sliding window for counting wake attempts before pausing wakes (resets immediately on progress)."),
+                wake_win_dd,
+            ),
+            settings_row(
+                t,
+                "Escalate stalled wakes to Proxy",
+                Some("When the wake limit is hit without progress, involve Proxy if active; otherwise send an Owner Notification."),
+                wake_proxy_toggle,
             ),
             settings_row(
                 t,
@@ -1543,4 +1617,40 @@ fn coverage_tab(t: &WatchmanTheme) -> El {
                 .font(typo::small())
                 .color(t.content_muted),
         )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Verifies Settings › Agents › Sessions renders the configurable wake rate cap controls
+    /// (`ag-hb-wake-max`, `ag-hb-wake-win`, `ag-hb-wake-proxy`) and toggles Proxy escalation.
+    ///
+    /// Topic: tests
+    #[test]
+    fn settings_agents_sessions_tab_renders_and_toggles_wake_rate_controls() {
+        // Open Settings › Agents › Sessions directly via struct literal so clippy stays clean.
+        let mut s = WatchmanState {
+            settings_open: true,
+            settings_section: crate::state::SettingsSection::Agents,
+            ..WatchmanState::default()
+        };
+        s.agents_full.tab = crate::state::AgentsFullTab::Sessions;
+        assert!(s.agents_full.prefs.wake_escalate_to_proxy);
+        let mut rt = rune::Runtime::new(
+            s,
+            crate::shell::view,
+            (1280.0, 900.0),
+            rune::Env::new(true, 1.0),
+        );
+        rt.frame(0.0);
+        // `dropdown(...)` assigns `{key}-btn` to its trigger button; `toggle(...)` uses the exact key.
+        assert!(rt.find("ag-hb-wake-max-btn").is_some());
+        assert!(rt.find("ag-hb-wake-win-btn").is_some());
+        let (px, py) = rt.find("ag-hb-wake-proxy").expect("wake proxy toggle rendered");
+        rt.pointer_down(px, py);
+        rt.pointer_up(px, py);
+        rt.frame(0.016);
+        assert!(!rt.state.agents_full.prefs.wake_escalate_to_proxy);
+    }
 }

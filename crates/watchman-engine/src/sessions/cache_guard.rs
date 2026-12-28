@@ -102,6 +102,117 @@ Cover: WHERE THE WORK STANDS, DONE AND VERIFIED, NOT VERIFIED, STILL OPEN, FILES
     )
 }
 
+/// Default idle duration before a quiescent harness session is eligible for buffer hibernation (15 min).
+/// Topic: session cache
+pub const IDLE_HIBERNATION_TTL_MS: i64 = 15 * 60 * 1000;
+
+/// Prompt-cache prefix-stability verdict for turn `N` compared against turn `N-1`.
+/// Topic: session cache
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CachePrefixStatus {
+    FirstTurn,
+    Hit,
+    Busted { reason: &'static str },
+}
+
+/// Snapshot of one session's prompt-cache prefix stability counters and last verdict.
+/// Topic: session cache
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PrefixStabilityState {
+    pub last_provider: String,
+    pub last_model: String,
+    pub last_prefix_hash: u64,
+    pub hits: u64,
+    pub busts: u64,
+    pub last_bust_reason: Option<String>,
+}
+
+/// Computes a fast deterministic 64-bit FNV-1a hash over `text` for prompt-cache prefix tracking.
+/// Topic: session cache
+pub fn fnv1a_prefix_hash(text: &str) -> u64 {
+    let mut h: u64 = 0xcbf29ce484222325;
+    for b in text.as_bytes() {
+        h ^= u64::from(*b);
+        h = h.wrapping_mul(0x100000001b3);
+    }
+    h
+}
+
+/// Evaluates whether turn `N`'s `(provider, model, static_prefix)` preserved the previous turn's
+/// prompt-cache prefix or busted it (and records the exact bust reason for telemetry).
+/// Topic: session cache
+pub fn evaluate_prefix_stability(
+    state: &mut PrefixStabilityState,
+    provider: &str,
+    model: &str,
+    static_prefix: &str,
+) -> CachePrefixStatus {
+    let norm_p = normalize_provider_id(provider);
+    let norm_m = model.trim().to_ascii_lowercase();
+    let hash = fnv1a_prefix_hash(static_prefix);
+    if state.last_provider.is_empty() {
+        state.last_provider = norm_p;
+        state.last_model = norm_m;
+        state.last_prefix_hash = hash;
+        return CachePrefixStatus::FirstTurn;
+    }
+    let verdict = if state.last_provider != norm_p {
+        CachePrefixStatus::Busted {
+            reason: "provider_changed",
+        }
+    } else if state.last_model != norm_m {
+        CachePrefixStatus::Busted {
+            reason: "model_changed",
+        }
+    } else if state.last_prefix_hash != hash {
+        CachePrefixStatus::Busted {
+            reason: "prefix_mutated",
+        }
+    } else {
+        CachePrefixStatus::Hit
+    };
+    match verdict {
+        CachePrefixStatus::Hit => {
+            state.hits = state.hits.saturating_add(1);
+        }
+        CachePrefixStatus::Busted { reason } => {
+            state.busts = state.busts.saturating_add(1);
+            state.last_bust_reason = Some(reason.to_string());
+        }
+        CachePrefixStatus::FirstTurn => {}
+    }
+    state.last_provider = norm_p;
+    state.last_model = norm_m;
+    state.last_prefix_hash = hash;
+    verdict
+}
+
+/// Returns true when an idle session can safely release transient harness buffers and hibernate
+/// (no active turn, no running PTY/worker children, idle >= `idle_ttl_ms`, and resumable via memory packet).
+/// Topic: session cache
+pub fn should_hibernate_idle_session(
+    busy: bool,
+    has_active_workers_or_pty: bool,
+    last_activity_ms: i64,
+    now_ms: i64,
+    idle_ttl_ms: i64,
+) -> bool {
+    if busy || has_active_workers_or_pty || last_activity_ms <= 0 {
+        return false;
+    }
+    now_ms.saturating_sub(last_activity_ms) >= idle_ttl_ms.max(60_000)
+}
+
+/// Non-blocking provider/daemon connection prewarm launched once on desktop startup so the first
+/// coding turn avoids cold loopback/TLS handshake latency.
+/// Topic: session cache
+pub fn prewarm_provider_endpoints_async() {
+    std::thread::spawn(|| {
+        let client = crate::client_with_timeout(2_000);
+        let _ = crate::get_json(&client, &crate::engine_api::memory::health(), None);
+    });
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -138,5 +249,42 @@ mod tests {
             None
         );
         assert!(memory_handoff_prompt("D:/Projects/watchman", "cleared").contains("[handoff project=watchman]"));
+    }
+
+    /// Verifies prompt-cache prefix stability tracking (hit, model change bust, prefix mutation bust)
+    /// and safe idle-session hibernation gating.
+    /// Topic: tests
+    #[test]
+    fn tracks_prefix_stability_and_gates_idle_hibernation() {
+        let mut st = PrefixStabilityState::default();
+        assert_eq!(
+            evaluate_prefix_stability(&mut st, "claude", "claude-sonnet-5-5", "sys-v1"),
+            CachePrefixStatus::FirstTurn
+        );
+        assert_eq!(
+            evaluate_prefix_stability(&mut st, "claude", "claude-sonnet-5-5", "sys-v1"),
+            CachePrefixStatus::Hit
+        );
+        assert_eq!(st.hits, 1);
+        assert_eq!(
+            evaluate_prefix_stability(&mut st, "claude", "claude-sonnet-5-5", "sys-v2-dynamic"),
+            CachePrefixStatus::Busted {
+                reason: "prefix_mutated"
+            }
+        );
+        assert_eq!(
+            evaluate_prefix_stability(&mut st, "claude", "claude-opus-5-5", "sys-v2-dynamic"),
+            CachePrefixStatus::Busted {
+                reason: "model_changed"
+            }
+        );
+        assert_eq!(st.busts, 2);
+
+        // Busy or active-worker sessions must NEVER hibernate; quiescent sessions past TTL may.
+        let now = 2_000_000;
+        assert!(!should_hibernate_idle_session(true, false, now - IDLE_HIBERNATION_TTL_MS - 1, now, IDLE_HIBERNATION_TTL_MS));
+        assert!(!should_hibernate_idle_session(false, true, now - IDLE_HIBERNATION_TTL_MS - 1, now, IDLE_HIBERNATION_TTL_MS));
+        assert!(!should_hibernate_idle_session(false, false, now - 60_000, now, IDLE_HIBERNATION_TTL_MS));
+        assert!(should_hibernate_idle_session(false, false, now - IDLE_HIBERNATION_TTL_MS, now, IDLE_HIBERNATION_TTL_MS));
     }
 }

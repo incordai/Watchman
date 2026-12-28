@@ -11,12 +11,14 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::{Mutex, OnceLock};
 
+// Heartbeat & idle-watch runtime helpers including the configurable sliding-window wake limiter.
 use watchman_engine::agents::heartbeat_runtime::{
     HEARTBEAT_CARD_SOURCE, HEARTBEAT_COMMIT_CARD_SOURCE, HeartbeatDecision, LEAD_IDLE_MS,
-    MAX_RESUMES, SILENT_MS, SILENT_WAITING_MS, SessionHeartbeatInput, SessionHeartbeatState,
-    check_auto_resume, check_roadmap_turn_end, enqueue_heartbeat_owner_card,
-    evaluate_session_heartbeat, harness_has_engine_stop_hook, is_agent_death_error,
-    summarize_uncommitted_code, trigger_central_inagent_heartbeat,
+    SILENT_MS, SILENT_WAITING_MS, SessionHeartbeatInput, SessionHeartbeatState, WakeBudgetConfig,
+    WakeBudgetOutcome, check_roadmap_turn_end, check_wake_budget, describe_wake_basis,
+    enqueue_heartbeat_owner_card, evaluate_session_heartbeat, harness_has_engine_stop_hook,
+    is_agent_death_error, is_auto_resumable_pause_reason, summarize_uncommitted_code,
+    trigger_central_inagent_heartbeat,
 };
 use watchman_engine::{
     ProxyConfig, app_log_line, current_unix_ms, fetch_proxy_config_live, fetch_wag_full_snapshot,
@@ -48,7 +50,8 @@ struct LoopRuntime {
     wag_in_flight: bool,
     hb_states: HashMap<String, SessionHeartbeatState>,
     silent_progress: HashMap<String, (String, i64, bool, String)>,
-    resume_log: HashMap<String, Vec<i64>>,
+    // Per-session sliding-window wake timestamps and last observed progress mark (`check_wake_budget`).
+    wake_windows: HashMap<String, (Vec<i64>, String, bool)>,
     resumed_turn_ids: HashMap<String, u64>,
     roadmap_nudged: HashSet<String>,
 }
@@ -70,6 +73,9 @@ struct WatchableSessionSnap {
     busy: bool,
     progress_mark: String,
     has_active_orch_run: bool,
+    // True when an orchestration run paused on a recoverable/transient error (never owner-paused).
+    has_resumable_paused_run: bool,
+    paused_run_reason: Option<String>,
     // Active orchestration run ID used to refresh `awaitingLead` directly from `inmem`.
     orch_run_id: Option<String>,
     has_active_workers: bool,
@@ -100,11 +106,12 @@ fn session_progress_mark(sess: &SessionRecord) -> String {
 /// `provider_session_id` has not been recorded yet after a mid-turn exit or restart.
 /// Topic: heartbeat loop
 fn is_heartbeat_live(sess: &SessionRecord) -> bool {
-    let has_active_run = sess
-        .orch_run
-        .as_ref()
-        .is_some_and(|r| r.status == "active");
-    if sess.provider_session_id.is_none() && !has_active_run {
+    // Allow live active runs AND non-owner-paused runs to remain watchable so transient pauses auto-resume.
+    let has_active_or_resumable_run = sess.orch_run.as_ref().is_some_and(|r| {
+        r.status == "active"
+            || (r.status == "paused" && is_auto_resumable_pause_reason(r.error.as_deref()))
+    });
+    if sess.provider_session_id.is_none() && !has_active_or_resumable_run {
         return false;
     }
     if sess
@@ -123,10 +130,11 @@ fn is_heartbeat_live(sess: &SessionRecord) -> bool {
         return false;
     }
     // Exclude stale restored sessions from previous launches that have never run in this session.
+    // Match `has_active_or_resumable_run` computed above so non-owner-paused runs stay watchable.
     sess.busy
         || sess.turn_gen > 0
         || sess.cache_last_used_ms > 0
-        || has_active_run
+        || has_active_or_resumable_run
 }
 
 /// Collects live watchable sessions from UI state for heartbeat, cache-guard, and idle-lead recovery checks.
@@ -146,6 +154,10 @@ fn snapshot_watchable_sessions(s: &WatchmanState) -> Vec<WatchableSessionSnap> {
                 .orch_run
                 .as_ref()
                 .filter(|r| r.status == "active");
+            // Track non-owner-paused orchestration runs so bounded heartbeat wake can auto-resume them.
+            let paused_run = sess.orch_run.as_ref().filter(|r| {
+                r.status == "paused" && is_auto_resumable_pause_reason(r.error.as_deref())
+            });
             let has_active_workers = active_run.is_some_and(|r| {
                 r.tasks
                     .iter()
@@ -164,7 +176,9 @@ fn snapshot_watchable_sessions(s: &WatchmanState) -> Vec<WatchableSessionSnap> {
                     .clone()
                     .or_else(|| Some(format!("{}:rev-{}", r.run_id, r.rev)))
             });
-            let orch_run_id = active_run.map(|r| r.run_id.clone());
+            let orch_run_id = active_run
+                .or(paused_run)
+                .map(|r| r.run_id.clone());
             let last_turn = sess.turns.last();
             let last_assistant = last_turn
                 .map(|t| t.assistant_markdown.clone())
@@ -184,6 +198,8 @@ fn snapshot_watchable_sessions(s: &WatchmanState) -> Vec<WatchableSessionSnap> {
                 busy: sess.busy,
                 progress_mark: session_progress_mark(sess),
                 has_active_orch_run: active_run.is_some(),
+                has_resumable_paused_run: paused_run.is_some(),
+                paused_run_reason: paused_run.and_then(|r| r.error.clone()),
                 // Carry run ID so background heartbeat/idle watch can poll fresh `awaitingLead`.
                 orch_run_id,
                 has_active_workers,
@@ -246,6 +262,51 @@ fn resolve_fresh_awaiting_lead(snap: &WatchableSessionSnap) -> (Option<String>, 
         snap.awaiting_lead_prompt.clone(),
         snap.awaiting_lead_key.clone(),
     )
+}
+
+/// Return type for [`try_consume_wake_budget`] (`Ok((attempt, max))` or `Err(Some((title, body, escalate_to_proxy)))`).
+///
+/// Topic: heartbeat loop
+type WakeBudgetResult = Result<(usize, usize), Option<(String, String, bool)>>;
+
+/// Evaluates the per-session sliding-window wake cap (`max_attempts` wakes per `window_mins`),
+/// resetting on progress and returning `Ok((attempt, max))` or `Err(escalation_message)` once hit.
+///
+/// Topic: heartbeat loop
+fn try_consume_wake_budget(
+    rt: &mut LoopRuntime,
+    sid: &str,
+    progress_mark: &str,
+    basis: &str,
+    now_ms: i64,
+    cfg: WakeBudgetConfig,
+) -> WakeBudgetResult {
+    let entry = rt
+        .wake_windows
+        .entry(sid.to_string())
+        .or_insert_with(|| (Vec::new(), String::new(), false));
+    if !progress_mark.is_empty() && entry.1 != progress_mark {
+        entry.2 = false;
+    }
+    match check_wake_budget(&mut entry.0, progress_mark, &mut entry.1, now_ms, cfg) {
+        WakeBudgetOutcome::Allow { attempt, max } => Ok((attempt, max)),
+        WakeBudgetOutcome::Exhausted {
+            attempts_in_window,
+            window_mins,
+            escalate_to_proxy,
+        } => {
+            if entry.2 {
+                // Already escalated once for this stalled state — do not spam notifications either.
+                return Err(None);
+            }
+            entry.2 = true;
+            let title = format!("Wake paused after {attempts_in_window} attempts in {window_mins}m");
+            let body = format!(
+                "Basis: {basis}.\nSent {attempts_in_window} wake attempt(s) in the last {window_mins} minutes with no progress, so Watchman stopped waking to avoid spam. Please inspect this session."
+            );
+            Err(Some((title, body, escalate_to_proxy)))
+        }
+    }
 }
 
 /// Sends an automated heartbeat/resume nudge to `session_id` only if still live and idle,
@@ -345,6 +406,12 @@ pub fn tick_heartbeat_and_idle_watch(s: &mut WatchmanState, now: f64) -> bool {
 
     // 2. Heartbeat timer (respects `s.agents_full.prefs.heartbeat_mins`; 0 = off)
     let hb_mins = s.agents_full.prefs.heartbeat_mins;
+    // Snapshot configurable wake sliding-window cap (default: 3 wakes per 10 mins).
+    let wake_cfg = WakeBudgetConfig {
+        max_attempts: s.agents_full.prefs.wake_max_attempts,
+        window_mins: s.agents_full.prefs.wake_window_mins,
+        escalate_to_proxy: s.agents_full.prefs.wake_escalate_to_proxy,
+    };
     if hb_mins > 0 {
         let interval_secs = (hb_mins as f64) * 60.0;
         let due_hb = runtime().lock().ok().is_some_and(|mut rt| match rt.last_hb_secs {
@@ -368,8 +435,58 @@ pub fn tick_heartbeat_and_idle_watch(s: &mut WatchmanState, now: f64) -> bool {
                 let now_ms = current_unix_ms();
                 let mut ui_nudges: Vec<(String, String)> = Vec::new();
                 let mut ui_infos: Vec<(String, String)> = Vec::new();
+                let mut ui_resumes: Vec<String> = Vec::new();
 
                 for snap in snaps {
+                    // Auto-resume non-owner-paused orchestration runs bounded by the wake cap.
+                    if snap.has_resumable_paused_run && !snap.busy {
+                        let basis = snap
+                            .paused_run_reason
+                            .as_deref()
+                            .unwrap_or("paused orchestration run with unfinished tasks");
+                        let budget = runtime().lock().ok().map(|mut rt| {
+                            try_consume_wake_budget(
+                                &mut rt,
+                                &snap.id,
+                                &snap.progress_mark,
+                                basis,
+                                now_ms,
+                                wake_cfg,
+                            )
+                        });
+                        match budget {
+                            Some(Ok((attempt, max))) => {
+                                app_log_line(
+                                    "heartbeat.orch_auto_resume",
+                                    &format!("sid={} attempt={attempt}/{max} basis={basis}", snap.id),
+                                );
+                                ui_resumes.push(snap.id.clone());
+                            }
+                            Some(Err(Some((title, body, escalate)))) => {
+                                app_log_line("heartbeat.wake_exhausted", &format!("sid={} title={title}", snap.id));
+                                let detail = format!(
+                                    "project: {}\n{body}\n{}",
+                                    snap.cwd,
+                                    if escalate {
+                                        "Proxy may inspect and resolve if enabled; otherwise owner action is required."
+                                    } else {
+                                        "Owner inspection requested."
+                                    }
+                                );
+                                let _ = enqueue_heartbeat_owner_card(
+                                    &snap.cwd,
+                                    HEARTBEAT_CARD_SOURCE,
+                                    3,
+                                    &title,
+                                    &detail,
+                                    &format!("wake-exhausted:{}:{}", snap.id, snap.progress_mark),
+                                );
+                                ui_infos.push((title, body));
+                            }
+                            _ => {}
+                        }
+                        continue;
+                    }
                     let uncommitted = if !snap.busy && !snap.has_active_orch_run {
                         summarize_uncommitted_code(&snap.cwd)
                     } else {
@@ -436,7 +553,34 @@ pub fn tick_heartbeat_and_idle_watch(s: &mut WatchmanState, now: f64) -> bool {
                                 );
                             }
                             HeartbeatDecision::NudgeLead { prompt, .. } => {
-                                ui_nudges.push((snap.id.clone(), prompt));
+                                // Enforce configurable sliding-window wake cap before nudging idle lead.
+                                let basis = describe_wake_basis(true, uncommitted.code_lines, false)
+                                    .unwrap_or("pending orchestration tasks");
+                                let allowed = runtime().lock().ok().map(|mut rt| {
+                                    try_consume_wake_budget(
+                                        &mut rt,
+                                        &snap.id,
+                                        &snap.progress_mark,
+                                        basis,
+                                        now_ms,
+                                        wake_cfg,
+                                    )
+                                });
+                                match allowed {
+                                    Some(Ok(_)) => ui_nudges.push((snap.id.clone(), prompt)),
+                                    Some(Err(Some((title, body, _)))) => {
+                                        let _ = enqueue_heartbeat_owner_card(
+                                            &snap.cwd,
+                                            HEARTBEAT_CARD_SOURCE,
+                                            3,
+                                            &title,
+                                            &format!("project: {}\n{body}", snap.cwd),
+                                            &format!("wake-exhausted:{}:{}", snap.id, snap.progress_mark),
+                                        );
+                                        ui_infos.push((title, body));
+                                    }
+                                    _ => {}
+                                }
                             }
                         }
                     }
@@ -465,15 +609,38 @@ pub fn tick_heartbeat_and_idle_watch(s: &mut WatchmanState, now: f64) -> bool {
                                 false,
                             )
                         {
-                            if let Ok(mut rt) = runtime().lock() {
+                            // Gate roadmap continuation nudge by the same sliding-window wake cap.
+                            let basis = describe_wake_basis(false, uncommitted.code_lines, false)
+                                .unwrap_or("uncommitted roadmap work");
+                            let allowed = runtime().lock().ok().map(|mut rt| {
                                 rt.roadmap_nudged.insert(rkey);
+                                try_consume_wake_budget(
+                                    &mut rt,
+                                    &snap.id,
+                                    &snap.progress_mark,
+                                    basis,
+                                    now_ms,
+                                    wake_cfg,
+                                )
+                            });
+                            if matches!(allowed, Some(Ok(_))) {
+                                ui_nudges.push((
+                                    snap.id.clone(),
+                                    format!(
+                                        "Heartbeat check (automated, from Watchman, not the owner):\n{reason}"
+                                    ),
+                                ));
+                            } else if let Some(Err(Some((title, body, _)))) = allowed {
+                                let _ = enqueue_heartbeat_owner_card(
+                                    &snap.cwd,
+                                    HEARTBEAT_CARD_SOURCE,
+                                    3,
+                                    &title,
+                                    &format!("project: {}\n{body}", snap.cwd),
+                                    &format!("wake-exhausted:{}:{}", snap.id, snap.progress_mark),
+                                );
+                                ui_infos.push((title, body));
                             }
-                            ui_nudges.push((
-                                snap.id.clone(),
-                                format!(
-                                    "Heartbeat check (automated, from Watchman, not the owner):\n{reason}"
-                                ),
-                            ));
                         }
                     }
                 }
@@ -481,10 +648,15 @@ pub fn tick_heartbeat_and_idle_watch(s: &mut WatchmanState, now: f64) -> bool {
                 if let Ok(mut rt) = runtime().lock() {
                     rt.hb_in_flight = false;
                 }
-                if !ui_nudges.is_empty() || !ui_infos.is_empty() {
+                if !ui_nudges.is_empty() || !ui_infos.is_empty() || !ui_resumes.is_empty() {
                     h_hb.update_if(move |st, _| {
                         for (title, body) in ui_infos {
-                            st.push_notice(NoticeKind::Info, title, Some(body), Some("heartbeat"));
+                            st.push_notice(NoticeKind::Warning, title, Some(body), Some("heartbeat"));
+                        }
+                        for sid in ui_resumes {
+                            if let Some(idx) = st.sessions.iter().position(|x| x.id == sid) {
+                                st.orch_run_resume_active(idx);
+                            }
                         }
                         for (sid, prompt) in ui_nudges {
                             app_log_line("heartbeat.nudge", &format!("sid={sid} origin={ORIGIN_HEARTBEAT}"));
@@ -604,17 +776,26 @@ pub fn tick_heartbeat_and_idle_watch(s: &mut WatchmanState, now: f64) -> bool {
                             .copied()
                             == Some(snap.last_turn_id);
                         if !already_handled {
+                            // Apply the unified sliding-window wake cap to mid-turn crash restarts too.
                             rt.resumed_turn_ids.insert(snap.id.clone(), snap.last_turn_id);
-                            let log = rt.resume_log.entry(snap.id.clone()).or_default();
-                            match check_auto_resume(log, now_ms) {
-                                Some(attempt) => {
+                            let basis = describe_wake_basis(snap.has_active_orch_run, 0, true)
+                                .unwrap_or("agent stopped mid-turn");
+                            match try_consume_wake_budget(
+                                &mut rt,
+                                &snap.id,
+                                &snap.progress_mark,
+                                basis,
+                                now_ms,
+                                wake_cfg,
+                            ) {
+                                Ok((attempt, max)) => {
                                     resume_nudges.push(IdleNudge {
                                         sid: snap.id.clone(),
                                         prompt: CONTINUE_PROMPT.into(),
                                         notice: Some((
                                             NoticeKind::Info,
                                             format!(
-                                                "Resuming \"{}\" (attempt {attempt} of {MAX_RESUMES})",
+                                                "Resuming \"{}\" (attempt {attempt} of {max})",
                                                 snap.title
                                             ),
                                             "The agent process stopped mid-turn; idle watch resumed it."
@@ -622,20 +803,22 @@ pub fn tick_heartbeat_and_idle_watch(s: &mut WatchmanState, now: f64) -> bool {
                                         )),
                                     });
                                 }
-                                None => {
+                                Err(Some((title, body, _))) => {
+                                    let _ = enqueue_heartbeat_owner_card(
+                                        &snap.cwd,
+                                        HEARTBEAT_CARD_SOURCE,
+                                        3,
+                                        &title,
+                                        &format!("project: {}\n{body}", snap.cwd),
+                                        &format!("wake-exhausted:{}:{}", snap.id, snap.progress_mark),
+                                    );
                                     resume_nudges.push(IdleNudge {
                                         sid: snap.id.clone(),
                                         prompt: String::new(),
-                                        notice: Some((
-                                            NoticeKind::Error,
-                                            "An agent keeps stopping mid-turn".into(),
-                                            format!(
-                                                "\"{}\" stopped again after {MAX_RESUMES} restarts in 30 minutes, so Watchman left it stopped.",
-                                                snap.title
-                                            ),
-                                        )),
+                                        notice: Some((NoticeKind::Warning, title, body)),
                                     });
                                 }
+                                Err(None) => {}
                             }
                         }
                     }
@@ -665,12 +848,42 @@ pub fn tick_heartbeat_and_idle_watch(s: &mut WatchmanState, now: f64) -> bool {
                         let since = *st.lead_idle_since_ms.get_or_insert(now_ms);
                         if now_ms.saturating_sub(since) >= LEAD_IDLE_MS && st.lead_woken_key != key
                         {
+                            // Bound idle-lead wakes by the same configurable sliding-window cap.
                             st.lead_woken_key = key;
-                            resume_nudges.push(IdleNudge {
-                                sid: snap.id.clone(),
-                                prompt: lead_prompt.clone(),
-                                notice: None,
-                            });
+                            let basis = describe_wake_basis(true, 0, false)
+                                .unwrap_or("pending orchestration lead work");
+                            match try_consume_wake_budget(
+                                &mut rt,
+                                &snap.id,
+                                &snap.progress_mark,
+                                basis,
+                                now_ms,
+                                wake_cfg,
+                            ) {
+                                Ok(_) => {
+                                    resume_nudges.push(IdleNudge {
+                                        sid: snap.id.clone(),
+                                        prompt: lead_prompt.clone(),
+                                        notice: None,
+                                    });
+                                }
+                                Err(Some((title, body, _))) => {
+                                    let _ = enqueue_heartbeat_owner_card(
+                                        &snap.cwd,
+                                        HEARTBEAT_CARD_SOURCE,
+                                        3,
+                                        &title,
+                                        &format!("project: {}\n{body}", snap.cwd),
+                                        &format!("wake-exhausted:{}:{}", snap.id, snap.progress_mark),
+                                    );
+                                    resume_nudges.push(IdleNudge {
+                                        sid: snap.id.clone(),
+                                        prompt: String::new(),
+                                        notice: Some((NoticeKind::Warning, title, body)),
+                                    });
+                                }
+                                Err(None) => {}
+                            }
                         }
                     }
                 }
@@ -761,9 +974,14 @@ mod tests {
             ORIGIN_HEARTBEAT,
         );
         assert!(ok, "background Codex session must receive automated wake turn");
-        assert_eq!(s.sessions[1].turns.len(), 1);
-        assert!(s.sessions[1].turns[0].user_prompt.contains("Heartbeat check"));
-        assert!(s.sessions[1].turns[0].metrics_tooltip.contains(ORIGIN_HEARTBEAT));
+        // Cold-cache session (`cache_last_used_ms == 0`) must insert a visible handoff divider
+        // and archive the stale provider window before running the fresh wake turn.
+        assert_eq!(s.sessions[1].turns.len(), 2);
+        assert_eq!(s.sessions[1].turns[0].agent, "divider");
+        assert!(s.sessions[1].turns[1].user_prompt.contains("Heartbeat check"));
+        assert!(s.sessions[1].turns[1].metrics_tooltip.contains(ORIGIN_HEARTBEAT));
+        assert!(s.sessions[1].provider_session_id.is_none());
+        assert!(s.sessions[1].memory_session_ids.iter().any(|id| id == "ps-codex"));
         assert_eq!(s.active_session, 0);
         assert_eq!(s.session_input_owner_id, "sess-active");
         assert_eq!(s.session_input.text, "owner typing in active tab");

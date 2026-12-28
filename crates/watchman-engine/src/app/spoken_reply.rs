@@ -601,6 +601,77 @@ pub fn get_or_fetch_remote_thumbnail(image_url: &str) -> Option<CachedRgbaImage>
     None
 }
 
+/// Incremental abbreviation-aware sentence queue for overlapping streaming TTS synthesis
+/// as tokens arrive (cuts time-to-first-audio without splitting on `e.g.`, `v1.2`, or `Mr.`).
+///
+/// Topic: voice streaming
+#[derive(Clone, Debug, Default)]
+pub struct SentenceQueue {
+    buf: String,
+}
+
+impl SentenceQueue {
+    /// Pushes streamed text delta and returns any complete speakable sentences ready for TTS.
+    ///
+    /// Topic: voice streaming
+    pub fn push_delta(&mut self, delta: &str) -> Vec<String> {
+        self.buf.push_str(delta);
+        let mut ready = Vec::new();
+        while let Some(split_at) = find_sentence_split(&self.buf) {
+            let head = self.buf[..split_at].trim().to_string();
+            let tail = self.buf[split_at..].trim_start().to_string();
+            self.buf = tail;
+            if !head.is_empty() {
+                ready.push(head);
+            }
+        }
+        ready
+    }
+
+    /// Flushes any remaining trailing text at end-of-stream.
+    ///
+    /// Topic: voice streaming
+    pub fn finish(&mut self) -> Option<String> {
+        let rest = self.buf.trim().to_string();
+        self.buf.clear();
+        (!rest.is_empty()).then_some(rest)
+    }
+}
+
+/// Finds the byte end of the first complete sentence, ignoring common abbreviations and version numbers.
+///
+/// Topic: voice streaming
+fn find_sentence_split(s: &str) -> Option<usize> {
+    let bytes = s.as_bytes();
+    for (i, &b) in bytes.iter().enumerate() {
+        if !matches!(b, b'.' | b'!' | b'?') {
+            continue;
+        }
+        let next_is_ws = bytes.get(i + 1).is_some_and(|c| c.is_ascii_whitespace());
+        if !next_is_ws {
+            continue;
+        }
+        if b == b'.' {
+            let prefix = &s[..=i];
+            let lower = prefix.to_ascii_lowercase();
+            let is_abbrev = ["e.g.", "i.e.", "mr.", "mrs.", "ms.", "dr.", "vs.", "etc."]
+                .iter()
+                .any(|ab| lower.ends_with(ab));
+            let prev_digit = i > 0 && bytes[i - 1].is_ascii_digit();
+            let after_ws_digit = bytes
+                .get(i + 2)
+                .is_some_and(|c| c.is_ascii_digit());
+            if is_abbrev || (prev_digit && after_ws_digit) {
+                continue;
+            }
+        }
+        if i + 1 >= 12 {
+            return Some(i + 1);
+        }
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -621,5 +692,26 @@ mod tests {
                 .as_deref(),
             Some("www.coindesk.com")
         );
+    }
+
+    /// Verifies streaming `SentenceQueue` yields complete sentences incrementally while
+    /// preserving abbreviations like `e.g.` and `Dr.` and version dots like `v1.2`.
+    ///
+    /// Topic: tests
+    #[test]
+    fn sentence_queue_streams_complete_sentences_and_skips_abbreviations() {
+        let mut q = SentenceQueue::default();
+        assert!(q.push_delta("Build v1.2 is ready, e.g. ").is_empty());
+        let out = q.push_delta("on Windows now. Next step is deploying! ");
+        assert_eq!(
+            out,
+            vec![
+                "Build v1.2 is ready, e.g. on Windows now.".to_string(),
+                "Next step is deploying!".to_string(),
+            ]
+        );
+        assert!(q.push_delta("Final tail").is_empty());
+        assert_eq!(q.finish().as_deref(), Some("Final tail"));
+        assert!(q.finish().is_none());
     }
 }

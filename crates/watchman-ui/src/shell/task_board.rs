@@ -1370,6 +1370,21 @@ fn reviews_and_gates_tab(
     out
 }
 
+/// Orders task trace events chronologically for the compact Swarm Replay timeline
+/// and totals measured latency and USD cost across all recorded steps.
+///
+/// Topic: task board
+fn sort_swarm_replay_events(events: &[TaskTraceEvent]) -> (Vec<&TaskTraceEvent>, u64, f64) {
+    let mut ordered: Vec<&TaskTraceEvent> = events.iter().collect();
+    ordered.sort_by(|a, b| a.ts.as_deref().unwrap_or("").cmp(b.ts.as_deref().unwrap_or("")));
+    let total_ms: u64 = ordered.iter().filter_map(|e| e.latency_ms).sum();
+    let total_cost: f64 = ordered.iter().filter_map(|e| e.cost_usd).sum();
+    (ordered, total_ms, total_cost)
+}
+
+/// Renders the chronological Swarm Replay timeline and summary metrics inside the Trace tab.
+///
+/// Topic: task board
 fn trace_tab(t: &WatchmanTheme, events: &[TaskTraceEvent]) -> El {
     if events.is_empty() {
         return el().w_full().py(24.0).center().child(
@@ -1378,8 +1393,31 @@ fn trace_tab(t: &WatchmanTheme, events: &[TaskTraceEvent]) -> El {
                 .color(t.content_faint),
         );
     }
-    let mut out = col().w_full().gap(6.0);
-    for (i, ev) in events.iter().enumerate() {
+    let (ordered, total_ms, total_cost) = sort_swarm_replay_events(events);
+    let mut out = col().w_full().gap(6.0).child(
+        row()
+            .key("swarm-replay-summary")
+            .w_full()
+            .px(10.0)
+            .py(6.0)
+            .center_y()
+            .gap(8.0)
+            .radius(dim::RADIUS_CHIP)
+            .fill(t.content.alpha(0.035))
+            .border(t.hair, t.stroke)
+            .child(
+                text(format!("Swarm Replay · {} events", ordered.len()))
+                    .font(typo::label())
+                    .color(t.content),
+            )
+            .child(el().grow(1.0))
+            .child(
+                text(format!("{total_ms}ms · {}", format_cost(total_cost)))
+                    .font(typo::mono())
+                    .color(t.content_muted),
+            ),
+    );
+    for (i, ev) in ordered.iter().enumerate() {
         let mut metrics = Vec::new();
         if let Some(ms) = ev.latency_ms {
             metrics.push(format!("{ms}ms"));
@@ -1620,5 +1658,36 @@ mod tests {
         rt.frame(0.016);
         assert!(rt.state.task_board.creating);
         assert!(!rt.state.task_board.task_picker_open);
+    }
+
+    /// Verifies that Swarm Replay orders trace events chronologically by timestamp
+    /// and accurately totals latency and USD cost.
+    ///
+    /// Topic: tests
+    #[test]
+    fn swarm_replay_orders_events_chronologically_and_totals_metrics() {
+        let evs = vec![
+            TaskTraceEvent {
+                ts: Some("2026-12-28T16:10:00Z".into()),
+                event: "worker.done".into(),
+                agent: Some("codex".into()),
+                latency_ms: Some(420),
+                cost_usd: Some(0.02),
+                ..Default::default()
+            },
+            TaskTraceEvent {
+                ts: Some("2026-12-28T16:05:00Z".into()),
+                event: "worker.spawn".into(),
+                agent: Some("claude".into()),
+                latency_ms: Some(80),
+                cost_usd: Some(0.01),
+                ..Default::default()
+            },
+        ];
+        let (ordered, total_ms, total_cost) = sort_swarm_replay_events(&evs);
+        assert_eq!(ordered[0].event, "worker.spawn");
+        assert_eq!(ordered[1].event, "worker.done");
+        assert_eq!(total_ms, 500);
+        assert!((total_cost - 0.03).abs() < 1e-6);
     }
 }

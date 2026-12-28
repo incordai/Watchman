@@ -305,6 +305,113 @@ pub fn is_agent_death_error(message: &str) -> bool {
         || low.contains("timed out")
 }
 
+/// Configurable sliding-window rate limit for automated session/orchestrator wakes.
+/// Topic: heartbeat runtime
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct WakeBudgetConfig {
+    pub max_attempts: u32,
+    pub window_mins: u32,
+    pub escalate_to_proxy: bool,
+}
+
+impl Default for WakeBudgetConfig {
+    /// Returns the default wake cap: 3 wakes per 10 minutes, escalating to Proxy when active.
+    /// Topic: heartbeat runtime
+    fn default() -> Self {
+        Self {
+            max_attempts: 3,
+            window_mins: 10,
+            escalate_to_proxy: true,
+        }
+    }
+}
+
+/// Decision returned by [`check_wake_budget`] before Watchman sends any automated wake nudge.
+/// Topic: heartbeat runtime
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WakeBudgetOutcome {
+    Allow {
+        attempt: usize,
+        max: usize,
+    },
+    Exhausted {
+        attempts_in_window: usize,
+        window_mins: u32,
+        escalate_to_proxy: bool,
+    },
+}
+
+/// Evaluates whether Watchman may send an automated wake for a session/run without spamming:
+/// - Resets the sliding window automatically whenever `progress_mark` advances (new commit,
+///   accepted task, or fresh assistant output).
+/// - Prunes attempts older than `cfg.window_mins` minutes.
+/// - Permits at most `cfg.max_attempts` (default 3) wakes in the window, then returns `Exhausted`
+///   so Watchman stops waking and escalates to Proxy or Owner Notification.
+///
+/// Topic: heartbeat runtime
+pub fn check_wake_budget(
+    timestamps_ms: &mut Vec<i64>,
+    progress_mark: &str,
+    last_progress_mark: &mut String,
+    now_ms: i64,
+    cfg: WakeBudgetConfig,
+) -> WakeBudgetOutcome {
+    if !progress_mark.is_empty() && *last_progress_mark != progress_mark {
+        *last_progress_mark = progress_mark.to_string();
+        timestamps_ms.clear();
+    }
+    let max = cfg.max_attempts.max(1) as usize;
+    let window_mins = cfg.window_mins.max(1);
+    let window_ms = (window_mins as i64) * 60_000;
+    timestamps_ms.retain(|&at| now_ms.saturating_sub(at) < window_ms);
+    if timestamps_ms.len() >= max {
+        return WakeBudgetOutcome::Exhausted {
+            attempts_in_window: timestamps_ms.len(),
+            window_mins,
+            escalate_to_proxy: cfg.escalate_to_proxy,
+        };
+    }
+    timestamps_ms.push(now_ms);
+    WakeBudgetOutcome::Allow {
+        attempt: timestamps_ms.len(),
+        max,
+    }
+}
+
+/// Describes the concrete unfinished-work basis justifying an automated wake, or `None` when
+/// there is no pending task, uncommitted work, or mid-turn crash (never wakes idle/stopped work).
+/// Topic: heartbeat runtime
+pub fn describe_wake_basis(
+    has_pending_orch: bool,
+    uncommitted_code_lines: usize,
+    crashed_mid_turn: bool,
+) -> Option<&'static str> {
+    if has_pending_orch {
+        Some("pending orchestration tasks awaiting lead review")
+    } else if crashed_mid_turn {
+        Some("agent process stopped mid-turn before completing work")
+    } else if uncommitted_code_lines >= MIN_UNCOMMITTED_CODE_LINES {
+        Some("uncommitted code changes pending verification or commit")
+    } else {
+        None
+    }
+}
+
+/// True when a paused orchestration run can be safely auto-resumed (i.e. it paused on a transient,
+/// quota, or lead-interruption error rather than an explicit owner pause or stop).
+/// Topic: heartbeat runtime
+pub fn is_auto_resumable_pause_reason(reason: Option<&str>) -> bool {
+    let low = reason.unwrap_or("").trim().to_ascii_lowercase();
+    if low.contains("owner paused")
+        || low.contains("paused by owner")
+        || low.contains("stopped by owner")
+        || low.contains("budget")
+    {
+        return false;
+    }
+    !low.is_empty()
+}
+
 /// Evaluates bounded auto-resume (`MAX_RESUMES = 2` within `RESUME_WINDOW_MS = 1_800_000`).
 /// Returns `Some(attempt_number)` when a resume is permitted, or `None` when the window cap is hit.
 pub fn check_auto_resume(timestamps_ms: &mut Vec<i64>, now_ms: i64) -> Option<usize> {
@@ -579,5 +686,52 @@ mod tests {
         assert!(!is_agent_death_error("Stopped by owner"));
         assert!(!is_agent_death_error("Codex usage limit reached; try again later"));
         assert!(!is_agent_death_error("Completed all 3 edits cleanly."));
+    }
+
+    /// Verifies the configurable 3-wakes-per-10-min sliding window caps spam, resets immediately
+    /// on real progress, re-opens after the window expires, and classifies concrete wake bases.
+    /// Topic: tests
+    #[test]
+    fn wake_budget_caps_three_in_ten_minutes_resets_on_progress_and_escalates() {
+        let cfg = WakeBudgetConfig {
+            max_attempts: 3,
+            window_mins: 10,
+            escalate_to_proxy: true,
+        };
+        let mut ts = Vec::new();
+        let mut mark = "t1:0".to_string();
+
+        assert_eq!(
+            check_wake_budget(&mut ts, "t1:0", &mut mark, 1_000, cfg),
+            WakeBudgetOutcome::Allow { attempt: 1, max: 3 }
+        );
+        assert_eq!(
+            check_wake_budget(&mut ts, "t1:0", &mut mark, 60_000, cfg),
+            WakeBudgetOutcome::Allow { attempt: 2, max: 3 }
+        );
+        assert_eq!(
+            check_wake_budget(&mut ts, "t1:0", &mut mark, 120_000, cfg),
+            WakeBudgetOutcome::Allow { attempt: 3, max: 3 }
+        );
+        // 4th wake within 10 minutes without progress must stop waking and escalate.
+        assert_eq!(
+            check_wake_budget(&mut ts, "t1:0", &mut mark, 180_000, cfg),
+            WakeBudgetOutcome::Exhausted {
+                attempts_in_window: 3,
+                window_mins: 10,
+                escalate_to_proxy: true,
+            }
+        );
+        // Real progress resets the wake window immediately.
+        assert_eq!(
+            check_wake_budget(&mut ts, "t2:commit", &mut mark, 185_000, cfg),
+            WakeBudgetOutcome::Allow { attempt: 1, max: 3 }
+        );
+        // Concrete basis checks never wake idle/stopped sessions.
+        assert!(describe_wake_basis(false, 0, false).is_none());
+        assert!(describe_wake_basis(true, 0, false).is_some());
+        assert!(describe_wake_basis(false, 12, false).is_some());
+        assert!(is_auto_resumable_pause_reason(Some("You've hit your usage limit")));
+        assert!(!is_auto_resumable_pause_reason(Some("owner paused")));
     }
 }

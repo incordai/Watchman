@@ -814,6 +814,122 @@ fn apply_git_patch(cwd: &str, patch: &str, args: &[&str]) -> Result<(), String> 
     Ok(())
 }
 
+/// One recently modified project file returned by [`collect_recent_project_files`].
+///
+/// Topic: project search
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RecentProjectFile {
+    pub rel_path: String,
+    pub modified_unix_secs: u64,
+    pub size_bytes: u64,
+}
+
+/// Collects project files sorted newest-first by modification time, capped at a bounded pool
+/// (`max_entries.clamp(1, 20_000)`) while skipping VCS/build/internal folders so fast file
+/// pickers stay responsive on large workspaces.
+///
+/// Topic: project search
+pub fn collect_recent_project_files(
+    root: &str,
+    max_entries: usize,
+) -> Result<Vec<RecentProjectFile>, String> {
+    let root_path = Path::new(root);
+    if !root_path.is_dir() {
+        return Err(format!("Project folder does not exist: `{root}`"));
+    }
+    let cap = max_entries.clamp(1, 20_000);
+    let mut stack = vec![root_path.to_path_buf()];
+    let mut collected = Vec::new();
+    while let Some(dir) = stack.pop() {
+        let Ok(rd) = fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in rd.flatten() {
+            let path = entry.path();
+            let name = entry.file_name().to_string_lossy().to_string();
+            let Ok(ft) = entry.file_type() else {
+                continue;
+            };
+            if ft.is_symlink() {
+                continue;
+            }
+            if ft.is_dir() {
+                if matches!(
+                    name.as_str(),
+                    ".git" | ".incord" | "target" | "node_modules" | "dist" | "build" | ".venv"
+                ) {
+                    continue;
+                }
+                stack.push(path);
+                continue;
+            }
+            if !ft.is_file() {
+                continue;
+            }
+            let Ok(meta) = entry.metadata() else {
+                continue;
+            };
+            let modified_unix_secs = meta
+                .modified()
+                .ok()
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .map(|d| d.as_secs())
+                .unwrap_or(0);
+            let rel = path
+                .strip_prefix(root_path)
+                .unwrap_or(&path)
+                .to_string_lossy()
+                .replace('\\', "/");
+            collected.push(RecentProjectFile {
+                rel_path: rel,
+                modified_unix_secs,
+                size_bytes: meta.len(),
+            });
+            if collected.len() >= cap {
+                break;
+            }
+        }
+        if collected.len() >= cap {
+            break;
+        }
+    }
+    collected.sort_by(|a, b| {
+        b.modified_unix_secs
+            .cmp(&a.modified_unix_secs)
+            .then_with(|| a.rel_path.cmp(&b.rel_path))
+    });
+    Ok(collected)
+}
+
+/// Deterministic benchmark/regression metric written to `scores.jsonl`.
+///
+/// Topic: project search
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct BenchScoreEntry {
+    pub ts_unix_ms: i64,
+    pub metric: String,
+    pub value: f64,
+    pub unit: String,
+    pub passed: bool,
+}
+
+/// Appends one deterministic benchmark measurement line to a JSONL score log.
+///
+/// Topic: project search
+pub fn append_bench_score_jsonl(path: &Path, entry: &BenchScoreEntry) -> Result<(), String> {
+    use std::io::Write;
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).map_err(|e| format!("create score dir failed: {e}"))?;
+    }
+    let line = serde_json::to_string(entry).map_err(|e| format!("serialize score failed: {e}"))?;
+    let mut f = fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+        .map_err(|e| format!("open score log failed: {e}"))?;
+    writeln!(f, "{line}").map_err(|e| format!("write score log failed: {e}"))
+}
+
 /// Returns combined unified diff for all staged or unstaged files (`Open All Changes`).
 pub fn git_all_changes_diff(cwd: &str, staged: bool) -> Result<String, String> {
     let mut cmd = Command::new("git");
@@ -989,6 +1105,40 @@ mod tests {
         )
         .unwrap();
         assert!(capped.limit_hit.as_deref().is_some_and(|m| m.contains("entry limit")));
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    /// Verifies recency-weighted project file collection skips build/internal directories
+    /// and deterministic benchmark score JSONL logging appends valid records.
+    ///
+    /// Topic: tests
+    #[test]
+    fn recent_project_files_skips_build_dirs_and_logs_scores_jsonl() {
+        let tmp = std::env::temp_dir().join(format!("wm-recent-files-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        fs::create_dir_all(tmp.join("src")).unwrap();
+        fs::create_dir_all(tmp.join("target")).unwrap();
+        fs::create_dir_all(tmp.join(".incord")).unwrap();
+        fs::write(tmp.join("src/a.rs"), "fn a() {}\n").unwrap();
+        fs::write(tmp.join("target/ignored.rs"), "fn ign() {}\n").unwrap();
+        fs::write(tmp.join(".incord/ignored.md"), "internal\n").unwrap();
+
+        let files = collect_recent_project_files(tmp.to_str().unwrap(), 100).unwrap();
+        assert_eq!(files.len(), 1);
+        assert_eq!(files[0].rel_path, "src/a.rs");
+
+        let score_path = tmp.join("scores.jsonl");
+        let entry = BenchScoreEntry {
+            ts_unix_ms: 1_735_000_000_000,
+            metric: "mermaid_layout_ms".into(),
+            value: 0.42,
+            unit: "ms".into(),
+            passed: true,
+        };
+        append_bench_score_jsonl(&score_path, &entry).unwrap();
+        let line = fs::read_to_string(&score_path).unwrap();
+        let parsed: BenchScoreEntry = serde_json::from_str(line.trim()).unwrap();
+        assert_eq!(parsed, entry);
         let _ = fs::remove_dir_all(&tmp);
     }
 }
