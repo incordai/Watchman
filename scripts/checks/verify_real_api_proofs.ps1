@@ -721,7 +721,7 @@ try {
     $agyPost1 = Run-InmemHook "hook capture-session" $agyEvent
     $agyPost2 = Run-InmemHook "hook capture-session" $agyEvent
     $wTasksAgy = Invoke-ApiRaw -Method "GET" -Url "$base/v1/memory/watchman/tasks" -Headers $hdr
-    $agyTaskKey = ($wTasksAgy.Content | ConvertFrom-Json).tasks | Where-Object { $_.task -match "proof-repo" } | Select-Object -First 1 -ExpandProperty task
+    $agyTaskKey = ($wTasksAgy.Content | ConvertFrom-Json).tasks | Where-Object { $_.task -eq $projectId -or $_.task -match "old-repo" } | Select-Object -First 1 -ExpandProperty task
     $agyHit = $false
     if ($agyTaskKey) {
         $agyLookup = Invoke-ApiRaw -Method "POST" -Url "$base/v1/memory/watchman/lookup" -Headers $hdr -Body @{
