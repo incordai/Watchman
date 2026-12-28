@@ -720,18 +720,13 @@ try {
     } | ConvertTo-Json -Depth 6 -Compress
     $agyPost1 = Run-InmemHook "hook capture-session" $agyEvent
     $agyPost2 = Run-InmemHook "hook capture-session" $agyEvent
-    $wTasksAgy = Invoke-ApiRaw -Method "GET" -Url "$base/v1/memory/watchman/tasks" -Headers $hdr
-    $agyTaskKey = ($wTasksAgy.Content | ConvertFrom-Json).tasks | Where-Object { $_.task -eq $projectId -or $_.task -match "old-repo" } | Select-Object -First 1 -ExpandProperty task
-    $agyHit = $false
-    if ($agyTaskKey) {
-        $agyLookup = Invoke-ApiRaw -Method "POST" -Url "$base/v1/memory/watchman/lookup" -Headers $hdr -Body @{
-            task  = $agyTaskKey
-            tool  = "read_file"
-            input = @{ Path = $agyFile }
-        }
-        $agyHit = ($agyLookup.StatusCode -eq 200) -and ($agyLookup.Content -match '"hit"\s*:\s*true') -and ($agyLookup.Content -match "Proof Repo $ts")
+    $agyLookup = Invoke-ApiRaw -Method "POST" -Url "$base/v1/memory/watchman/lookup" -Headers $hdr -Body @{
+        task  = $projectId
+        tool  = "read_file"
+        input = @{ Path = $agyFile }
     }
-    Record-Proof "37.watchman.agy_toolcall_result_capture_and_read_file_replay" ($agyPost1.ExitCode -eq 0 -and $agyPost2.ExitCode -eq 0 -and $agyHit) "task=$agyTaskKey hit=$agyHit"
+    $agyHit = ($agyLookup.StatusCode -eq 200) -and ($agyLookup.Content -match '"hit"\s*:\s*true') -and ($agyLookup.Content -match "Proof Repo $ts")
+    Record-Proof "37.watchman.agy_toolcall_result_capture_and_read_file_replay" ($agyPost1.ExitCode -eq 0 -and $agyPost2.ExitCode -eq 0 -and $agyHit) "task=$projectId hit=$agyHit body=$($agyLookup.Content.Substring(0, [Math]::Min(120, $agyLookup.Content.Length)))"
 
 } finally {
     if ($proc -and -not $proc.HasExited) {
