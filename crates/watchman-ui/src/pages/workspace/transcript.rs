@@ -231,14 +231,21 @@ pub(super) fn turn_view(
     }
 
     // SubagentStack stays parked OUTSIDE the collapsible work fold (exact `AgentTranscript.tsx`!)
+    // Gate active mascot hopping and pulsing dots on live turn/run state so stopped/failed turns stay still.
+    let session_run_active = s
+        .sessions
+        .get(sess_idx)
+        .and_then(|ss| ss.orch_run.as_ref())
+        .is_some_and(|r| r.status == "active");
     if !turn.subagents.is_empty() {
         let mut sub_col = col()
             .key(format!("subagent-stack-{}", turn.id))
             .w_full()
             .gap(4.0);
+        let live_anim_secs = (turn.pending || session_run_active).then_some(s.thinking_anim_secs);
         for (sub_idx, sub) in turn.subagents.iter().enumerate() {
             sub_col = sub_col.child(subagent_row_view(
-                s.thinking_anim_secs,
+                live_anim_secs,
                 sess_idx,
                 turn_idx,
                 sub_idx,
@@ -934,9 +941,10 @@ fn is_auth_error_turn(turn: &SessionTurn) -> bool {
 }
 
 /// Renders one expandable subagent row with live activity and selectable report preview.
+/// Mascots and pulsing dots animate ONLY when `sub.active && live_anim_secs.is_some()`.
 /// Topic: workspace transcript
 fn subagent_row_view(
-    anim_secs: f64,
+    live_anim_secs: Option<f64>,
     sess_idx: usize,
     turn_idx: usize,
     sub_idx: usize,
@@ -944,12 +952,14 @@ fn subagent_row_view(
     t: &WatchmanTheme,
     kit: &Kit,
 ) -> El {
+    let live_active = sub.active && live_anim_secs.is_some();
+    let anim_secs = live_anim_secs.unwrap_or(0.0);
     let (_, mascot_rest, mascot_talk) = ic::resolve_project_mascot_pair(&sub.name, None);
-    let talk_phase = sub.active && (((anim_secs * 1000.0) as u64 / 230) % 2 == 1);
+    let talk_phase = live_active && (((anim_secs * 1000.0) as u64 / 230) % 2 == 1);
     let mascot_glyph = if talk_phase { mascot_talk } else { mascot_rest };
     let mascot_color = if sub.failed {
         t.danger
-    } else if sub.active {
+    } else if live_active {
         t.content
     } else {
         t.content_muted
@@ -959,7 +969,7 @@ fn subagent_row_view(
     } else {
         el().size(14.0, 16.0).pt(1.0).center().child(rune::icon(mascot_glyph, 14.0).color(mascot_color))
     };
-    let live_activity = if sub.active {
+    let live_activity = if live_active {
         if let Some(last) = sub.steps.last() {
             if last.target.trim().is_empty() {
                 last.verb.clone()
@@ -973,6 +983,8 @@ fn subagent_row_view(
         }
     } else if sub.failed {
         "failed".to_string()
+    } else if sub.active && live_anim_secs.is_none() {
+        "stopped".to_string()
     } else if !sub.steps.is_empty() {
         if sub.steps.len() == 1 {
             "1 step".to_string()
@@ -993,14 +1005,14 @@ fn subagent_row_view(
         .center_y()
         .radius(dim::RADIUS_CHIP)
         .clip_rounded(dim::RADIUS_CHIP)
-        .fill(if sub.active || sub.open {
+        .fill(if live_active || sub.open {
             t.content.alpha(0.04)
         } else {
             rune::Color::TRANSPARENT
         })
         .border(
             t.hair,
-            if sub.active {
+            if live_active {
                 t.stroke
             } else {
                 rune::Color::TRANSPARENT
@@ -1014,14 +1026,14 @@ fn subagent_row_view(
                 .font(typo::label())
                 .color(if sub.failed {
                     t.danger
-                } else if sub.active {
+                } else if live_active {
                     t.content
                 } else {
                     t.content_secondary
                 })
                 .truncate(),
         )
-        .children(sub.active.then(|| {
+        .children(live_active.then(|| {
             neu_thinking_dots_inline(t, anim_secs, t.content, 8.0)
         }))
         .child(
@@ -1030,7 +1042,7 @@ fn subagent_row_view(
                     .font(typo::small())
                     .color(if sub.failed {
                         t.danger
-                    } else if sub.active {
+                    } else if live_active {
                         t.content_secondary
                     } else {
                         t.content_faint

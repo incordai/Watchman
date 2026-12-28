@@ -216,10 +216,10 @@ fn probe_bin_version(bin: &str, args: &[&str]) -> Option<String> {
 }
 
 /// Probes developer software Watchman works with (`software.rs` port): Git, Node.js, Rust/Cargo,
-/// Python, Blender, Docker. Runs quickly on a background thread.
+/// Python, Blender, Docker (headless WSL2/Colima), and Colima. Runs quickly on a background thread.
 pub fn probe_installed_software() -> Vec<SoftwareProbeItem> {
     #[allow(clippy::type_complexity)]
-    let specs: [(&'static str, &'static str, &'static str, &[&str], &[&str], Option<&'static str>, &'static str); 6] = [
+    let specs: [(&'static str, &'static str, &'static str, &[&str], &[&str], Option<&'static str>, &'static str); 7] = [
         (
             "git",
             "Git",
@@ -267,12 +267,37 @@ pub fn probe_installed_software() -> Vec<SoftwareProbeItem> {
         ),
         (
             "docker",
-            "Docker",
-            "Local containers, isolated services, and sandboxes",
-            &["docker"],
+            "Docker (Headless)",
+            "Headless Linux containers (WSL2 Engine on Windows, Colima on macOS/Linux)",
+            &["docker", "podman"],
             &[],
-            None,
-            "https://www.docker.com/products/docker-desktop/",
+            Some(if cfg!(windows) {
+                "wsl --install -d Ubuntu"
+            } else if cfg!(target_os = "macos") {
+                "brew install colima docker && colima start"
+            } else {
+                "curl -fsSL https://get.docker.com | sh"
+            }),
+            if cfg!(windows) {
+                "https://learn.microsoft.com/en-us/windows/wsl/install"
+            } else {
+                "https://docs.docker.com/engine/install/"
+            },
+        ),
+        (
+            "colima",
+            "Colima",
+            "Lightweight headless Docker container runtime on macOS and Linux (no Desktop GUI)",
+            &["colima"],
+            &[],
+            Some(if cfg!(target_os = "macos") {
+                "brew install colima docker && colima start"
+            } else if cfg!(windows) {
+                "wsl --install -d Ubuntu"
+            } else {
+                "brew install colima || curl -fsSL https://github.com/abiosoft/colima/releases/latest/download/colima-Linux-x86_64 -o ~/.local/bin/colima && chmod +x ~/.local/bin/colima"
+            }),
+            "https://colima.run",
         ),
     ];
 

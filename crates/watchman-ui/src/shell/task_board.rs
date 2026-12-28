@@ -699,7 +699,9 @@ pub fn overlay(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit, overlays: &mut V
         let mut list = col().w_full().gap(8.0);
         for task in &run.tasks {
             let st_low = task.status.to_ascii_lowercase();
-            let is_active = matches!(st_low.as_str(), "running" | "starting" | "in_progress");
+            // Only animate task-drawer worker mascots while the parent orchestration run is active.
+            let is_active =
+                run.status == "active" && matches!(st_low.as_str(), "running" | "starting" | "in_progress");
             let is_cancelable = is_active || matches!(st_low.as_str(), "queued" | "waiting");
             let is_failed = matches!(st_low.as_str(), "failed" | "error" | "blocked");
             let is_done = matches!(st_low.as_str(), "completed" | "done" | "accepted" | "merged");

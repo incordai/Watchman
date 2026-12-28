@@ -686,6 +686,38 @@ pub(crate) fn persist_session_local(sess: &super::SessionRecord) {
     super::session_fallback::index_persisted_session(&rec);
 }
 
+/// Applies freshly polled footer + multi-account usage snapshots directly onto
+/// `WatchmanState::providers.snapshot.account_usage` (the single source of truth for headroom).
+/// Root cause fixed: previously `refresh_usage` only polled the footer summary every 10 minutes
+/// and left `providers.snapshot.account_usage` stale; overwriting `account_usage` directly from
+/// live per-account polls keeps both exhaustion and quota recovery immediately accurate with no
+/// shadow cooldown map.
+/// Topic: usage refresh
+pub(crate) fn apply_polled_usage_snapshot(
+    s: &mut WatchmanState,
+    snap: watchman_engine::FooterUsageSnapshot,
+    acct_usages: std::collections::BTreeMap<String, watchman_engine::ProviderUsageItem>,
+) {
+    // End in-flight polling flag and publish the live footer snapshot.
+    s.usage_polling = false;
+    s.footer_usage = snap.clone();
+
+    // Mirror default-account footer items for single-account providers not covered by acct_usages.
+    for item in &snap.providers {
+        let norm = WatchmanState::normalize_provider_id(&item.provider);
+        let key = format!("{norm}:default");
+        if !acct_usages.contains_key(&key) {
+            s.providers.snapshot.account_usage.insert(key, item.clone());
+        }
+    }
+
+    // Overwrite `account_usage` directly with every freshly polled per-account usage snapshot so
+    // recovered quotas immediately restore headroom without any cooldown workaround.
+    for (key, item) in acct_usages {
+        s.providers.snapshot.account_usage.insert(key, item);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -774,5 +806,196 @@ mod tests {
         assert_eq!(sess.memory_session_ids.len(), 8);
         assert_eq!(sess.memory_session_ids.first().map(String::as_str), Some("eng-3"));
         assert_eq!(sess.memory_session_ids.last().map(String::as_str), Some("eng-10"));
+    }
+
+    /// Verifies Codex account-wide exhaustion skips sibling models on the same dead account and
+    /// any account at or above 95% usage, selecting Antigravity's separate Claude/GPT bucket even
+    /// when Gemini is 100%, proactively hands off at 98%, and immediately restores headroom when a
+    /// fresh poll recovers.
+    /// Topic: tests
+    #[test]
+    fn codex_account_limit_skips_same_account_and_99pct_to_use_antigravity_gpt_bucket() {
+        use std::collections::BTreeMap;
+        use watchman_engine::{
+            AccountIdentity, AgentModelInfo, AgentProviderInfo, FooterUsageSnapshot,
+            ProviderAccountRecord, ProviderUsageItem, UsageGroup, UsageWindow,
+        };
+
+        let mut st = WatchmanState::default();
+        let mk_model = |v: &str, l: &str| AgentModelInfo {
+            value: v.into(),
+            label: l.into(),
+            ..Default::default()
+        };
+        st.engine.agents = vec![
+            AgentProviderInfo {
+                name: "codex".into(),
+                label: "Codex".into(),
+                installed: true,
+                is_api: false,
+                models: vec![
+                    mk_model("gpt-6.2-sol", "GPT-6.2 Sol"),
+                    mk_model("gpt-6-luna", "GPT-6 Luna"),
+                ],
+            },
+            AgentProviderInfo {
+                name: "claude".into(),
+                label: "Claude".into(),
+                installed: true,
+                is_api: false,
+                models: vec![mk_model("claude-sonnet-5-5", "Claude Sonnet 5.5")],
+            },
+            AgentProviderInfo {
+                name: "agy".into(),
+                label: "Antigravity".into(),
+                installed: true,
+                is_api: false,
+                models: vec![
+                    mk_model("gemini-4-neon", "Gemini 4 Neon"),
+                    mk_model("gpt-oss-120b-medium", "GPT OSS 120B"),
+                ],
+            },
+        ];
+        // Configure signed-in accounts across Codex, Claude, and Antigravity.
+        for (prov, acct) in [
+            ("codex", "default"),
+            ("claude", "default"),
+            ("antigravity", "default"),
+        ] {
+            st.providers.snapshot.accounts.accounts.insert(
+                prov.into(),
+                vec![ProviderAccountRecord {
+                    id: acct.into(),
+                    provider: prov.into(),
+                    label: "Default".into(),
+                    auth: None,
+                }],
+            );
+            st.providers.snapshot.identities.insert(
+                format!("{prov}:{acct}"),
+                AccountIdentity {
+                    signed_in: true,
+                    ..Default::default()
+                },
+            );
+        }
+
+        // Seed live multi-account usage via apply_polled_usage_snapshot:
+        // Codex default at 98% (proactive handoff), Claude default at 99% (must skip!),
+        // Antigravity default Gemini bucket at 100%, Claude/GPT bucket at 20% (healthy!).
+        let mut usages = BTreeMap::new();
+        usages.insert(
+            "codex:default".into(),
+            ProviderUsageItem {
+                provider: "codex".into(),
+                label: "Codex".into(),
+                status: "ok".into(),
+                session: Some(UsageWindow {
+                    label: "5h".into(),
+                    used_percent: 98,
+                    resets_at: None,
+                }),
+                weekly: None,
+                monthly: None,
+                groups: Vec::new(),
+                error: None,
+            },
+        );
+        usages.insert(
+            "claude:default".into(),
+            ProviderUsageItem {
+                provider: "claude".into(),
+                label: "Claude".into(),
+                status: "ok".into(),
+                session: Some(UsageWindow {
+                    label: "5h".into(),
+                    used_percent: 99,
+                    resets_at: None,
+                }),
+                weekly: None,
+                monthly: None,
+                groups: Vec::new(),
+                error: None,
+            },
+        );
+        usages.insert(
+            "antigravity:default".into(),
+            ProviderUsageItem {
+                provider: "antigravity".into(),
+                label: "Antigravity".into(),
+                status: "ok".into(),
+                session: None,
+                weekly: None,
+                monthly: None,
+                groups: vec![
+                    UsageGroup {
+                        label: "Gemini Models".into(),
+                        session: Some(UsageWindow {
+                            label: "5h".into(),
+                            used_percent: 100,
+                            resets_at: None,
+                        }),
+                        weekly: None,
+                    },
+                    UsageGroup {
+                        label: "Claude and GPT models".into(),
+                        session: Some(UsageWindow {
+                            label: "5h".into(),
+                            used_percent: 20,
+                            resets_at: None,
+                        }),
+                        weekly: None,
+                    },
+                ],
+                error: None,
+            },
+        );
+        apply_polled_usage_snapshot(&mut st, FooterUsageSnapshot::default(), usages);
+
+        // 1. Proactive 98% check must immediately hand off to Antigravity's Claude/GPT bucket.
+        let proactive = st
+            .proactive_fallback_at_98("codex", "gpt-6.2-sol", "default")
+            .expect("98%-used codex should proactively fall back");
+        assert_eq!(
+            WatchmanState::normalize_provider_id(&proactive.agent),
+            "antigravity"
+        );
+        assert_eq!(proactive.model, "gpt-oss-120b-medium");
+
+        // 2. Reactive account-wide limit must NOT retry another Codex model on the same dead
+        //    account and must NOT fall into the 99%-used Claude account.
+        let err = "You've hit your usage limit. Try again in 3 hours.";
+        let reactive = st
+            .next_fallback_target_for_failure("codex", "gpt-6.2-sol", "default", err, &[])
+            .expect("should fall back across providers to Antigravity GPT bucket");
+        assert_eq!(
+            WatchmanState::normalize_provider_id(&reactive.agent),
+            "antigravity"
+        );
+        assert_eq!(reactive.model, "gpt-oss-120b-medium");
+
+        // 3. When a fresh live poll shows Codex quota has reset to 10%, headroom recovers immediately
+        //    with zero cooldown lockout.
+        let mut recovered = BTreeMap::new();
+        recovered.insert(
+            "codex:default".into(),
+            ProviderUsageItem {
+                provider: "codex".into(),
+                label: "Codex".into(),
+                status: "ok".into(),
+                session: Some(UsageWindow {
+                    label: "5h".into(),
+                    used_percent: 10,
+                    resets_at: None,
+                }),
+                weekly: None,
+                monthly: None,
+                groups: Vec::new(),
+                error: None,
+            },
+        );
+        apply_polled_usage_snapshot(&mut st, FooterUsageSnapshot::default(), recovered);
+        assert_eq!(st.account_headroom_percent("codex", "default", "gpt-6.2-sol"), Some(90));
+        assert!(st.proactive_fallback_at_98("codex", "gpt-6.2-sol", "default").is_none());
     }
 }

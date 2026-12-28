@@ -17,7 +17,7 @@ use watchman_kit::{
 use watchman_theme::{WatchmanTheme, dim, typo};
 
 use super::short_path_tail;
-use crate::shell::project_menu::{project_mark, project_mark_active};
+use crate::shell::project_menu::project_mark_active;
 use crate::state::{SessionFilter, SessionRecord, WatchmanState};
 
 /// Renders the workspace sidebar Sessions tab including separated subagent tabs per session.
@@ -485,12 +485,72 @@ fn worktree_card(s: &WatchmanState, t: &WatchmanTheme, idx: usize, wt: &Worktree
         })
         .collect();
 
+    // Animate THIS worktree's mascot ONLY when an agent or orchestration worker inside THIS
+    // specific worktree is actively running (never animate stopped/paused/sibling worktrees).
+    let norm_wt = wt
+        .path
+        .trim()
+        .replace('\\', "/")
+        .trim_end_matches('/')
+        .to_ascii_lowercase();
+    let wt_working = wt_agents.iter().any(|(_, a)| {
+        a.busy
+            || a.turns.iter().any(|tr| tr.pending)
+            || a.orch_run.as_ref().is_some_and(|r| {
+                r.status == "active"
+                    && r.tasks.iter().any(|tk| {
+                        let running = matches!(
+                            tk.status.to_ascii_lowercase().as_str(),
+                            "running" | "starting" | "in_progress"
+                        );
+                        if !running {
+                            return false;
+                        }
+                        // Unwrap optional worker workspace path safely (older tasks leave it None).
+                        let ws = tk.workspace.as_deref().unwrap_or("").trim();
+                        if wt.is_main {
+                            ws.is_empty()
+                                || ws
+                                    .replace('\\', "/")
+                                    .trim_end_matches('/')
+                                    .to_ascii_lowercase()
+                                    == norm_wt
+                        } else {
+                            ws.replace('\\', "/")
+                                .trim_end_matches('/')
+                                .to_ascii_lowercase()
+                                == norm_wt
+                        }
+                    })
+            })
+    }) || (!wt.is_main
+        && s.sessions.iter().any(|ss| {
+            ss.orch_run.as_ref().is_some_and(|r| {
+                r.status == "active"
+                    && r.tasks.iter().any(|tk| {
+                        // Match running worker tasks assigned to this non-main worktree path.
+                        matches!(
+                            tk.status.to_ascii_lowercase().as_str(),
+                            "running" | "starting" | "in_progress"
+                        ) && tk
+                            .workspace
+                            .as_deref()
+                            .unwrap_or("")
+                            .trim()
+                            .replace('\\', "/")
+                            .trim_end_matches('/')
+                            .to_ascii_lowercase()
+                            == norm_wt
+                    })
+            })
+        }));
+
     // Row 1: project mascot/logo + folder name + diff stat (or `changed`)
     let mut top = row()
         .w_full()
         .center_y()
         .gap(6.0)
-        .child(project_mark(s, t, &proj_path, 14.0))
+        .child(project_mark_active(s, t, &proj_path, 14.0, wt_working))
         .child(
             el().grow(1.0).min_w(0.0).child(
                 text(folder_name)
@@ -723,16 +783,22 @@ fn worktree_card(s: &WatchmanState, t: &WatchmanTheme, idx: usize, wt: &Worktree
             }
 
             // Show live subagents indented cleanly under their parent agent inside the box.
+            // Gate mascot animation on live session/run activity so stopped or paused workers stay still.
+            let parent_run_active = agent
+                .orch_run
+                .as_ref()
+                .is_some_and(|r| r.status == "active");
             for sub in &agent.subagents {
                 let (_, sub_rest, _) = ic::resolve_project_mascot_pair(&sub.name, None);
+                let sub_live_active = sub.active && (agent.busy || parent_run_active);
                 let sub_accent = if sub.failed {
                     t.danger
-                } else if sub.active {
+                } else if sub_live_active {
                     t.accent
                 } else {
                     t.content_faint
                 };
-                let sub_icon = if sub.active {
+                let sub_icon = if sub_live_active {
                     crate::shell::project_menu::animated_mascot_icon(
                         s,
                         &sub.name,
@@ -917,9 +983,18 @@ fn session_card(
                 |s: &mut WatchmanState| s.commit_rename_session(),
             ))
     } else {
-        let sess_working = sess.busy
-            || sess.turns.iter().any(|tr| tr.pending || tr.subagents.iter().any(|sub| sub.active))
-            || sess.orch_run.as_ref().is_some_and(|r| r.status == "active");
+        // Animate a sidebar session mascot ONLY while this session has an active turn or running worker.
+        let has_running_worker = sess.orch_run.as_ref().is_some_and(|r| {
+            r.status == "active"
+                && r.tasks.iter().any(|tk| {
+                    matches!(
+                        tk.status.to_ascii_lowercase().as_str(),
+                        "running" | "starting" | "in_progress"
+                    )
+                })
+        });
+        let sess_working =
+            sess.busy || sess.turns.iter().any(|tr| tr.pending) || has_running_worker;
         let sess_icon = if sess.is_new_project && sess.project_path.trim().is_empty() {
             glass_icon(t, &ic::SPARKLES, 13.5, t.accent)
         } else {

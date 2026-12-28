@@ -31,10 +31,50 @@ use super::{ComposerAttachment, SessionRecord, WatchmanState};
 pub const MIN_SAME_PROVIDER_HEADROOM_PCT: i32 = 5;
 /// Cross-provider fallback requires >= 5% remaining headroom (matches `cliFallback.ts::MIN_FALLBACK_HEADROOM_PERCENT`).
 pub const MIN_CROSS_PROVIDER_HEADROOM_PCT: i32 = 5;
+/// Proactive immediate-switch threshold (`<= 2%` headroom = `>= 98%` used on 5h or 7d window; matches `useCliFallback.ts`).
+pub const PROACTIVE_IMMEDIATE_SWITCH_HEADROOM_PCT: i32 = 2;
 
-const ANTIGRAVITY_CLAUDE_GPT_FALLBACKS: &[&str] = &["claude-opus-5-5", "claude-sonnet-5-5"];
+/// Ordered Antigravity Claude/GPT-bucket fallback candidates tried whenever Antigravity's
+/// Gemini bucket is exhausted or another provider falls back into Antigravity's Claude/GPT bucket.
+/// Topic: automatic CLI fallback
+const ANTIGRAVITY_CLAUDE_GPT_FALLBACKS: &[&str] = &[
+    "claude-opus-5-5",
+    "claude-sonnet-5-5",
+    "gpt-oss-120b-medium",
+];
 const ANTIGRAVITY_GEMINI_FALLBACKS: &[&str] = &["gemini-4-carbon", "gemini-4-neon", "gemini-helium", "gemini-4-hydrogen", "gemini-3.8-flash"];
 const DEFAULT_PROVIDER_ORDER: &[&str] = &["claude", "codex", "copilot", "antigravity", "incode"];
+
+/// True when `err` describes a single-model limit (not an account-wide 5h/7d usage exhaustion),
+/// matching `cliFallback.ts::classifyFailure` (`reason === "model_limit"`).
+/// Topic: automatic CLI fallback
+pub fn is_model_only_limit_error(provider: &str, err: &str) -> bool {
+    let norm = WatchmanState::normalize_provider_id(provider);
+    let low = err.to_ascii_lowercase();
+    let explicit_account = (low.contains("workspace_member_usage_limit")
+        || low.contains("usage_limit_reached")
+        || low.contains("you've hit your usage limit")
+        || low.contains("you’ve hit your usage limit"))
+        && !low.contains("limit for ");
+    if explicit_account {
+        return false;
+    }
+    contains_any(
+        &low,
+        &[
+            "limit for ",
+            "opus limit",
+            "sonnet limit",
+            "haiku limit",
+            "restricts the number of copilot model requests",
+            "switch to auto model",
+            "switch to a different model",
+            "is not available",
+            "model not found",
+            "unsupported model",
+        ],
+    ) || (norm == "antigravity" && (low.contains("quota") || low.contains("resource_exhausted")))
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TurnFailureKind {
@@ -324,6 +364,7 @@ pub fn run_cli_turn_with_fallback(
     let max_hops = fallback_hops.len().min(6);
     let total_attempts = 1 + max_hops;
 
+    let mut tried_targets: Vec<(String, String, String)> = Vec::new();
     for attempt in 0..total_attempts {
         if watchman_engine::is_session_cancelled(session_id) { return (Err("Stopped by owner".into()), used_fallback); }
         let run_res = if should_use_incode_chat(&req.agent, &req.model) {
@@ -365,8 +406,38 @@ pub fn run_cli_turn_with_fallback(
                 if watchman_engine::is_session_cancelled(session_id) { return (Err("Stopped by owner".into()), used_fallback); }
                 let kind = classify_turn_failure(&err);
                 if !kind.is_fallback_eligible() || attempt >= max_hops { return (Err(err), used_fallback); }
-                // Bounds-checked lookup avoids clippy needless_range_loop while keeping exact hop indexing.
-                let Some(hop) = fallback_hops.get(attempt).cloned() else { return (Err(err), used_fallback); };
+                tried_targets.push((
+                    WatchmanState::normalize_provider_id(&req.agent),
+                    req.model.clone(),
+                    req.account_id.clone(),
+                ));
+                // Trigger a real live usage refresh and resolve the next healthy fallback target
+                // directly from `providers.snapshot.account_usage` + this turn's failure reason.
+                let (tx_hop, rx_hop) = std::sync::mpsc::channel::<Option<FallbackTarget>>();
+                let cur_a = req.agent.clone();
+                let cur_m = req.model.clone();
+                let cur_acc = req.account_id.clone();
+                let err_snap = err.clone();
+                let tried_snap = tried_targets.clone();
+                handle.update_if(move |s, _| {
+                    s.refresh_usage();
+                    let next = s.next_fallback_target_for_failure(
+                        &cur_a,
+                        &cur_m,
+                        &cur_acc,
+                        &err_snap,
+                        &tried_snap,
+                    );
+                    let _ = tx_hop.send(next);
+                    false
+                });
+                let live_hop = rx_hop
+                    .recv_timeout(std::time::Duration::from_millis(500))
+                    .ok()
+                    .flatten();
+                let Some(hop) = live_hop.or_else(|| fallback_hops.get(attempt).cloned()) else {
+                    return (Err(err), used_fallback);
+                };
                 clear_live_tts_buffer(session_id, turn_id);
                 let switching_provider = WatchmanState::normalize_provider_id(&hop.agent)
                     != WatchmanState::normalize_provider_id(&req.agent);
@@ -457,6 +528,7 @@ pub fn run_incode_turn_with_fallback(
     let max_hops = fallback_hops.len().min(6);
     let total_attempts = 1 + max_hops;
 
+    let mut tried_targets: Vec<(String, String, String)> = Vec::new();
     for attempt in 0..total_attempts {
         if watchman_engine::is_session_cancelled(session_id) { return (Err("Stopped by owner".into()), used_fallback); }
         let run_res = if should_use_incode_chat(&cur_agent, &cur_model) {
@@ -525,8 +597,38 @@ pub fn run_incode_turn_with_fallback(
                 if watchman_engine::is_session_cancelled(session_id) { return (Err("Stopped by owner".into()), used_fallback); }
                 let kind = classify_turn_failure(&err);
                 if !kind.is_fallback_eligible() || attempt >= max_hops { return (Err(err), used_fallback); }
-                // Bounds-checked lookup avoids clippy needless_range_loop while keeping exact hop indexing.
-                let Some(hop) = fallback_hops.get(attempt).cloned() else { return (Err(err), used_fallback); };
+                tried_targets.push((
+                    WatchmanState::normalize_provider_id(&cur_agent),
+                    cur_model.clone(),
+                    cur_acct.clone(),
+                ));
+                // Trigger a real live usage refresh and resolve the next healthy fallback target
+                // directly from `providers.snapshot.account_usage` + this turn's failure reason.
+                let (tx_hop, rx_hop) = std::sync::mpsc::channel::<Option<FallbackTarget>>();
+                let cur_a = cur_agent.clone();
+                let cur_m = cur_model.clone();
+                let cur_acc = cur_acct.clone();
+                let err_snap = err.clone();
+                let tried_snap = tried_targets.clone();
+                handle.update_if(move |s, _| {
+                    s.refresh_usage();
+                    let next = s.next_fallback_target_for_failure(
+                        &cur_a,
+                        &cur_m,
+                        &cur_acc,
+                        &err_snap,
+                        &tried_snap,
+                    );
+                    let _ = tx_hop.send(next);
+                    false
+                });
+                let live_hop = rx_hop
+                    .recv_timeout(std::time::Duration::from_millis(500))
+                    .ok()
+                    .flatten();
+                let Some(hop) = live_hop.or_else(|| fallback_hops.get(attempt).cloned()) else {
+                    return (Err(err), used_fallback);
+                };
                 clear_live_tts_buffer(session_id, turn_id);
                 cur_agent = hop.agent.clone();
                 cur_model = hop.model.clone();
@@ -830,8 +932,10 @@ fn is_tried_tuple(
 }
 
 impl WatchmanState {
-    /// Returns remaining quota headroom (0..=100) for `(provider, account_id, model)`,
-    /// honoring Antigravity's separate Gemini vs Claude/GPT quota buckets.
+    /// Returns remaining quota headroom (0..=100) for `(provider, account_id, model)` strictly
+    /// from live `providers.snapshot.account_usage` (no cooldown or synthetic state), honoring
+    /// Antigravity's separate Gemini vs Claude/GPT quota buckets.
+    /// Topic: automatic CLI fallback
     pub fn account_headroom_percent(
         &self,
         provider: &str,
@@ -865,6 +969,27 @@ impl WatchmanState {
         usage
             .tightest_percent()
             .map(|used| (100 - (used as i32)).clamp(0, 100))
+    }
+
+    /// Proactive 98% switch check (`<= 2%` remaining on 5h or 7d window from live usage):
+    /// returns the healthiest fallback target immediately so agents hand off before hitting 100%.
+    /// Topic: automatic CLI fallback
+    pub fn proactive_fallback_at_98(
+        &self,
+        agent: &str,
+        model: &str,
+        account_id: &str,
+    ) -> Option<FallbackTarget> {
+        let headroom = self.account_headroom_percent(agent, account_id, model)?;
+        if headroom > PROACTIVE_IMMEDIATE_SWITCH_HEADROOM_PCT {
+            return None;
+        }
+        let err = if Self::normalize_provider_id(agent) == "antigravity" {
+            "antigravity quota exhausted (98% proactive handoff)"
+        } else {
+            "usage_limit_reached (98% proactive handoff)"
+        };
+        self.next_fallback_target_for_failure(agent, model, account_id, err, &[])
     }
 
     fn is_account_authenticated(&self, norm: &str, account_id: &str) -> bool {
@@ -974,18 +1099,172 @@ impl WatchmanState {
             .map(|m| m.value.clone())
     }
 
-    /// Computes the next fallback target in EXACT priority order:
-    /// 1. Same provider, sibling account (A -> B -> C) with roomiest quota headroom > 3%.
-    /// 2. Antigravity cross-bucket fallback (Gemini <-> Claude/GPT on Antigravity) BEFORE leaving Antigravity.
-    /// 3. Same provider, next cheaper/fallback model in that provider's catalog.
-    /// 4. Only after same-provider accounts + models are exhausted: another installed & signed-in
-    ///    provider with headroom > 5%, per-turn only (NEVER overwriting the user's default CLI).
+    /// Computes the next fallback target in EXACT priority order, distinguishing account-wide
+    /// quota exhaustion from single-model limits (matching `cliFallback.ts::nextStep`):
+    /// 1. Same provider, sibling account (A -> B -> C) with roomiest headroom >= 5% (never 98%/99%).
+    /// 2. Antigravity cross-bucket fallback (Gemini <-> Claude/GPT on Antigravity) with >= 5% headroom.
+    /// 3. Same provider, next cheaper/fallback model — ONLY when `allow_same_account_models` is true
+    ///    (never wastes hops retrying other Codex/Claude models on an already-exhausted account!).
+    /// 4. Cross-provider fallback across ALL signed-in accounts AND BOTH Antigravity buckets
+    ///    (Gemini + Claude/GPT), requiring >= 5% remaining headroom (`<= 95%` used).
+    ///
+    /// Topic: automatic CLI fallback
+    pub fn next_fallback_target_for_failure(
+        &self,
+        agent: &str,
+        model: &str,
+        current_account_id: &str,
+        err: &str,
+        tried: &[(String, String, String)],
+    ) -> Option<FallbackTarget> {
+        let norm = Self::normalize_provider_id(agent);
+        let kind = classify_turn_failure(err);
+        let account_wide_exhausted = matches!(
+            kind,
+            TurnFailureKind::QuotaLimit | TurnFailureKind::RateLimit429 | TurnFailureKind::AuthError
+        ) && !is_model_only_limit_error(&norm, err);
+        let allow_same_account_models = !account_wide_exhausted;
+        self.next_fallback_target_inner(
+            agent,
+            model,
+            current_account_id,
+            tried,
+            allow_same_account_models,
+        )
+    }
+
+    /// Computes the next fallback target using default model-level + cross-provider priority.
+    /// Topic: automatic CLI fallback
     pub fn next_fallback_target(
         &self,
         agent: &str,
         model: &str,
         current_account_id: &str,
         tried: &[(String, String, String)],
+    ) -> Option<FallbackTarget> {
+        let norm = Self::normalize_provider_id(agent);
+        let allow_same_account_models = norm == "antigravity"
+            || self
+                .account_headroom_percent(&norm, current_account_id, model)
+                .is_none_or(|h| h >= MIN_SAME_PROVIDER_HEADROOM_PCT);
+        self.next_fallback_target_inner(
+            agent,
+            model,
+            current_account_id,
+            tried,
+            allow_same_account_models,
+        )
+    }
+
+    /// Picks the best healthy `(account_id, account_label, model, headroom)` candidate on `other_agent`,
+    /// inspecting ALL configured accounts AND (for Antigravity) BOTH Gemini and Claude/GPT buckets so
+    /// an exhausted Gemini bucket never hides a healthy Antigravity GPT/Claude bucket.
+    /// Topic: automatic CLI fallback
+    fn best_cross_provider_candidate(
+        &self,
+        other_norm: &str,
+        other_agent: &str,
+        already_tried: &dyn Fn(&str, &str, &str) -> bool,
+    ) -> Option<(i32, FallbackTarget)> {
+        let accounts: Vec<(String, String)> = if Self::supports_multi_accounts(other_norm) {
+            let list = self.providers.snapshot.accounts.list_for(other_norm);
+            if list.is_empty() {
+                let active = self.active_account_id_for(other_norm);
+                vec![(active.clone(), active)]
+            } else {
+                list.into_iter().map(|a| (a.id, a.label)).collect()
+            }
+        } else {
+            let active = self.active_account_id_for(other_norm);
+            vec![(active.clone(), active)]
+        };
+
+        let mut candidate_models: Vec<String> = Vec::new();
+        if let Some(def) = self.default_model_for_provider(other_agent) {
+            candidate_models.push(def);
+        }
+        if other_norm == "antigravity" {
+            // Check BOTH Antigravity quota buckets (Gemini + Claude/GPT) so healthy GPT/Claude
+            // quota is used automatically when Gemini is out (and vice versa).
+            for m in self.models_for_agent(other_agent) {
+                if !candidate_models
+                    .iter()
+                    .any(|x| x.eq_ignore_ascii_case(&m.value))
+                {
+                    candidate_models.push(m.value);
+                }
+            }
+            for &extra in ANTIGRAVITY_CLAUDE_GPT_FALLBACKS
+                .iter()
+                .chain(ANTIGRAVITY_GEMINI_FALLBACKS.iter())
+            {
+                if !candidate_models
+                    .iter()
+                    .any(|x| x.eq_ignore_ascii_case(extra))
+                {
+                    candidate_models.push(extra.to_string());
+                }
+            }
+        }
+
+        let mut best: Option<(i32, FallbackTarget)> = None;
+        for (acct_id, acct_label) in &accounts {
+            if other_norm != "incode" && !self.is_account_authenticated(other_norm, acct_id) {
+                continue;
+            }
+            for cand_model in &candidate_models {
+                if already_tried(other_norm, cand_model, acct_id) {
+                    continue;
+                }
+                if self
+                    .model_disabled_reason(other_agent, Some(cand_model))
+                    .is_some()
+                {
+                    continue;
+                }
+                if !self.is_account_in_credit(other_norm, acct_id, Some(cand_model)) {
+                    continue;
+                }
+                let headroom = self.account_headroom_percent(other_norm, acct_id, cand_model);
+                if let Some(h) = headroom
+                    && h < MIN_CROSS_PROVIDER_HEADROOM_PCT
+                {
+                    continue;
+                }
+                let score = match headroom {
+                    Some(h) => 100 + h,
+                    None => 50,
+                };
+                if best.as_ref().is_none_or(|(bs, _)| score > *bs) {
+                    best = Some((
+                        score,
+                        FallbackTarget {
+                            agent: other_agent.to_string(),
+                            model: cand_model.clone(),
+                            account_id: acct_id.clone(),
+                            account_label: acct_label.clone(),
+                            reason: format!(
+                                "Per-turn fallback to {} ({cand_model}); default CLI unchanged",
+                                harness_title(other_norm)
+                            ),
+                            same_provider: false,
+                        },
+                    ));
+                }
+            }
+        }
+        best
+    }
+
+    /// Core fallback target resolver shared by reactive error retries and proactive 98% switches.
+    /// Topic: automatic CLI fallback
+    fn next_fallback_target_inner(
+        &self,
+        agent: &str,
+        model: &str,
+        current_account_id: &str,
+        tried: &[(String, String, String)],
+        allow_same_account_models: bool,
     ) -> Option<FallbackTarget> {
         let norm = Self::normalize_provider_id(agent);
         let already_tried = |a: &str, m: &str, acc: &str| -> bool {
@@ -996,7 +1275,7 @@ impl WatchmanState {
             is_tried_tuple(tried, a, m, acc)
         };
 
-        // ── Priority 1: Same provider, sibling account (roomiest headroom > 3%) ──
+        // ── Priority 1: Same provider, sibling account (roomiest headroom >= 5%, never 98%/99%) ──
         if Self::supports_multi_accounts(&norm) {
             let accounts = self.providers.snapshot.accounts.list_for(&norm);
             let mut best_acct: Option<(i32, watchman_engine::ProviderAccountRecord)> = None;
@@ -1080,8 +1359,8 @@ impl WatchmanState {
             }
         }
 
-        // ── Priority 3: Same provider, next cheaper/fallback model ──
-        {
+        // ── Priority 3: Same provider, next cheaper/fallback model (skipped on account-wide quota exhaustion!) ──
+        if allow_same_account_models {
             let catalog = self.models_for_agent(agent);
             let specs = engine_fallback_model_specs(&norm);
             let mut ordered: Vec<String> = Vec::new();
@@ -1131,7 +1410,7 @@ impl WatchmanState {
             }
         }
 
-        // ── Priority 4: Cross-provider fallback (installed & signed-in, headroom > 5%, per-turn only) ──
+        // ── Priority 4: Cross-provider fallback (all signed-in accounts + both Antigravity buckets, headroom >= 5%) ──
         let order = engine_fallback_order();
         let start = order.iter().position(|h| h == &norm).map(|i| i + 1).unwrap_or(0);
         let mut rotated_providers = Vec::with_capacity(order.len());
@@ -1155,46 +1434,11 @@ impl WatchmanState {
             if self.provider_unavailable_reason(&other_agent).is_some() {
                 continue;
             }
-            let other_acct = self.active_account_id_for(&other_norm);
-            // Strictly require real sign-in / live auth on the target CLI so an unlogged-in
-            // provider (e.g. Claude without login) can NEVER be selected as a fallback!
-            if other_norm != "incode" && !self.is_account_authenticated(&other_norm, &other_acct) {
-                continue;
-            }
-            let Some(other_model) = self.default_model_for_provider(&other_agent) else {
-                continue;
-            };
-            if already_tried(&other_norm, &other_model, &other_acct) {
-                continue;
-            }
-            if !self.is_account_in_credit(&other_norm, &other_acct, Some(&other_model)) {
-                continue;
-            }
-            let headroom = self.account_headroom_percent(&other_norm, &other_acct, &other_model);
-            if let Some(h) = headroom
-                && h < MIN_CROSS_PROVIDER_HEADROOM_PCT
+            if let Some((score, target)) =
+                self.best_cross_provider_candidate(&other_norm, &other_agent, &already_tried)
+                && best_cross.as_ref().is_none_or(|(best_s, _)| score > *best_s)
             {
-                continue;
-            }
-            let score = match headroom {
-                Some(h) => 100 + h,
-                None => 50,
-            };
-            if best_cross.as_ref().is_none_or(|(best_s, _)| score > *best_s) {
-                best_cross = Some((
-                    score,
-                    FallbackTarget {
-                        agent: other_agent,
-                        model: other_model.clone(),
-                        account_id: other_acct.clone(),
-                        account_label: other_acct,
-                        reason: format!(
-                            "Per-turn fallback to {} ({other_model}); default CLI unchanged",
-                            harness_title(&other_norm)
-                        ),
-                        same_provider: false,
-                    },
-                ));
+                best_cross = Some((score, target));
             }
         }
         best_cross.map(|(_, target)| target)

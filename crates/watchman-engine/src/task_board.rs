@@ -463,9 +463,12 @@ pub fn list_task_boards(cwd: &str) -> TaskBoardListResult {
                             continue;
                         }
                         let st = str_or(run, "status", "active");
+                        // Never mark stopped/cancelled/failed orch runs as `escalated`: that
+                        // stage is reserved for real memory-task approval gates.
                         let stage = match st.as_str() {
                             "completed" | "done" => "done",
-                            "failed" | "stopped" | "cancelled" => "escalated",
+                            "stopped" | "cancelled" => "stopped",
+                            "failed" => "failed",
                             _ => "implement",
                         };
                         tasks.push(TaskBoardSummary {
@@ -488,6 +491,13 @@ pub fn list_task_boards(cwd: &str) -> TaskBoardListResult {
                     }
                 }
             }
+            // Prioritize active/waiting tasks ahead of stopped/completed historical runs so
+            // opening the Task Drawer selects live work first.
+            tasks.sort_by_key(|t| match t.status.as_str() {
+                "active" | "running" | "waiting_approval" => 0u8,
+                "paused" | "escalated" => 1u8,
+                _ => 2u8,
+            });
             TaskBoardListResult {
                 tasks,
                 next_step: opt_str(&v, "next_step"),
@@ -529,7 +539,8 @@ pub fn get_task_board(cwd: &str, task_id: &str) -> Option<TaskBoardSnapshot> {
     let status = str_or(run, "status", "active");
     let stage = match status.as_str() {
         "completed" | "done" => "done",
-        "failed" | "stopped" | "cancelled" => "escalated",
+        "stopped" | "cancelled" => "stopped",
+        "failed" => "failed",
         _ => "implement",
     };
     // Map every orchestration worker task into both a scratchpad summary entry and a trace event.

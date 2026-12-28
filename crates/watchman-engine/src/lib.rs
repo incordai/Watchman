@@ -102,10 +102,12 @@ pub use memory_engine::{
     fetch_engine_embeddings, fetch_project_roadmap_live, fetch_team_messages_live,
     mark_roadmap_part_done_live, mark_roadmap_proxy_done_live, post_team_message_live,
 };
+// Re-export bounded project search (`SearchLimits`, `ProjectSearchOutcome`) and git helpers.
 pub use projects::{
     GitPrStatus, ProjectReplaceReport, ProjectSearchMatch, ProjectSearchOptions,
-    git_all_changes_diff, git_create_pr, git_pr_status, git_revert_hunk, git_stage_hunk,
-    replace_in_project_files, search_project_content,
+    ProjectSearchOutcome, SearchLimits, git_all_changes_diff, git_create_pr, git_pr_status,
+    git_revert_hunk, git_stage_hunk, replace_in_project_files, search_project_content,
+    search_project_content_bounded,
 };
 pub use runtime::{
     LinkDevice, LinkLocalStatus, allow_link_device, dispatch_engine_request,
@@ -598,10 +600,13 @@ pub use projects::{
     new_project_session_instructions, parse_github_clone_url, project_folder_kind,
     refused_project_place, resolve_project_subfolder, strip_project_create_directives,
     suggest_project_folder_name, valid_project_name,
-    backup_and_clean_watchman_project_bundle, copy_worktree_includes, detect_project_site_info,
-    download_https_to_file, link_worktree_dependencies, load_project_sites,
-    probe_installed_software, project_site_lan_url, read_worktree_include_list,
-    render_daemon_supervisor_config, restore_watchman_project_bundle, save_project_sites,
+    // Re-export serialized worktree merge lock and local Cargo build coordinator helpers.
+    backup_and_clean_watchman_project_bundle, coordinated_cargo_env, coordinated_cargo_jobs,
+    copy_worktree_includes, detect_project_site_info, download_https_to_file,
+    link_worktree_dependencies, load_project_sites, probe_installed_software,
+    project_site_lan_url, read_worktree_include_list, render_daemon_supervisor_config,
+    restore_watchman_project_bundle, save_project_sites, shared_worktree_cargo_target_dir,
+    with_repo_merge_lock,
     SiteTunnelHandle, slugify_site_name, start_site_tunnel, EnvFileSummary, EnvImportResult, EnvScanResult, ProjectPlace,
     ProjectProfile, ProjectSecretMeta, ProjectSecretRecord, ProjectServerConfig, QuickGitPopup,
     RepoRemoteInfo, active_keychain_backend, capture_quick_screenshot, delete_project_secret,

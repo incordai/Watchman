@@ -472,15 +472,18 @@ pub fn integrate_worker_worktree(
         return Ok((Vec::new(), true));
     }
 
-    let mut applied_files = merge_worker_branch_if_ahead(main_p, branch)?;
-    for f in apply_uncommitted_worker_edits(main_p, worker_p)? {
-        if !applied_files.iter().any(|x| x == &f) {
-            applied_files.push(f);
+    // Serialize git merges into `main_p` so parallel workers cannot collide on `.git/index.lock`.
+    crate::projects::with_repo_merge_lock(main_p, || {
+        let mut applied_files = merge_worker_branch_if_ahead(main_p, branch)?;
+        for f in apply_uncommitted_worker_edits(main_p, worker_p)? {
+            if !applied_files.iter().any(|x| x == &f) {
+                applied_files.push(f);
+            }
         }
-    }
 
-    let already_applied = applied_files.is_empty();
-    Ok((applied_files, already_applied))
+        let already_applied = applied_files.is_empty();
+        Ok((applied_files, already_applied))
+    })
 }
 
 /// B3 (`orchestrationHostLifecycle.ts:441-493`): removes a worker worktree & deletes its

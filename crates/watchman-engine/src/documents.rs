@@ -462,10 +462,18 @@ fn collect_pdf_paren_strings(src: &[u8], out: &mut Vec<String>) {
     }
 }
 
-/// Extracts readable text from FlateDecode or raw PDF byte streams.
+/// Hard cap on inflated bytes per PDF stream (4 MiB) to prevent zlib-bomb OOMs.
+const MAX_PDF_STREAM_INFLATED_BYTES: u64 = 4 * 1024 * 1024;
+/// Hard cap on total extracted PDF text bytes (2 MiB).
+const MAX_PDF_TOTAL_TEXT_BYTES: usize = 2 * 1024 * 1024;
+/// Hard cap on document import file size (32 MiB).
+const MAX_IMPORT_DOCUMENT_BYTES: u64 = 32 * 1024 * 1024;
+
+/// Extracts readable text from FlateDecode or raw PDF byte streams with strict decompression bounds.
 /// Topic: documents
 fn extract_pdf_text(bytes: &[u8]) -> String {
     let mut chunks: Vec<String> = Vec::new();
+    let mut total_text_bytes: usize = 0;
 
     // Scan FlateDecode streams first, then fall back to raw stream text
     let mut pos = 0usize;
@@ -481,22 +489,37 @@ fn extract_pdf_text(bytes: &[u8]) -> String {
             break;
         };
         let stream_bytes = &bytes[data_start..data_start + e_rel];
-        let mut dec = ZlibDecoder::new(stream_bytes);
+        // Bound per-stream zlib inflation via `.take()` so crafted PDF streams cannot OOM the process.
+        let mut dec = ZlibDecoder::new(stream_bytes).take(MAX_PDF_STREAM_INFLATED_BYTES);
         let mut inflated = Vec::new();
+        let before = chunks.len();
         if dec.read_to_end(&mut inflated).is_ok() && !inflated.is_empty() {
             collect_pdf_paren_strings(&inflated, &mut chunks);
         } else {
             collect_pdf_paren_strings(stream_bytes, &mut chunks);
         }
+        for c in &chunks[before..] {
+            total_text_bytes = total_text_bytes.saturating_add(c.len());
+        }
         pos = data_start + e_rel + 9;
-        if chunks.len() >= 600 {
+        if chunks.len() >= 600 || total_text_bytes >= MAX_PDF_TOTAL_TEXT_BYTES {
             break;
         }
     }
     if chunks.is_empty() {
         collect_pdf_paren_strings(bytes, &mut chunks);
     }
-    chunks.join(" ")
+    // Enforce a hard UTF-8-safe ceiling on the final extracted text string.
+    let joined = chunks.join(" ");
+    if joined.len() > MAX_PDF_TOTAL_TEXT_BYTES {
+        let mut cut = MAX_PDF_TOTAL_TEXT_BYTES;
+        while cut > 0 && !joined.is_char_boundary(cut) {
+            cut -= 1;
+        }
+        joined[..cut].to_string()
+    } else {
+        joined
+    }
 }
 
 fn find_bytes(haystack: &[u8], needle: &[u8]) -> Option<usize> {
@@ -618,8 +641,19 @@ pub fn import_document_bytes(filename: &str, bytes: &[u8]) -> ImportedDocument {
     }
 }
 
+/// Reads a local document file after verifying its size stays within `MAX_IMPORT_DOCUMENT_BYTES`
+/// so huge files cannot exhaust desktop RAM before parsing.
+/// Topic: documents
 pub fn import_document_path(path: &str) -> Result<ImportedDocument, String> {
     let p = Path::new(path);
+    let meta = std::fs::metadata(p).map_err(|e| format!("Could not stat {}: {e}", p.display()))?;
+    if meta.len() > MAX_IMPORT_DOCUMENT_BYTES {
+        return Err(format!(
+            "Document {} exceeds the {} MiB import limit.",
+            p.display(),
+            MAX_IMPORT_DOCUMENT_BYTES / (1024 * 1024)
+        ));
+    }
     let bytes = std::fs::read(p).map_err(|e| format!("Could not read {}: {e}", p.display()))?;
     let name = p
         .file_name()

@@ -418,7 +418,10 @@ pub fn merge_git_worktree(base_cwd: &str, wt_path: &str, branch: &str) -> Result
             "Worktree has {changed} uncommitted change(s). Commit or discard them before merging."
         ));
     }
-    let out = run_git(base_cwd, &["merge", "--no-edit", branch_clean])?;
+    // Acquire the per-repository merge lock before running `git merge` on the main checkout.
+    let out = crate::projects::with_repo_merge_lock(Path::new(base_cwd), || {
+        run_git(base_cwd, &["merge", "--no-edit", branch_clean])
+    })?;
     if let Err(err) = remove_git_worktree(base_cwd, wt_path, false) {
         crate::app_log_line(
             "git.worktree.merge_cleanup_err",

@@ -1141,7 +1141,9 @@ pub(super) fn orch_run_card(
 
         for task in &run.tasks {
             let st_low = task.status.to_ascii_lowercase();
-            let is_active = matches!(st_low.as_str(), "running" | "starting" | "in_progress");
+            // Never animate worker rows when the parent orchestration run is paused or stopped.
+            let is_active =
+                run.status == "active" && matches!(st_low.as_str(), "running" | "starting" | "in_progress");
             let is_cancelable = is_active || matches!(st_low.as_str(), "queued" | "waiting");
             let is_failed = matches!(st_low.as_str(), "failed" | "error" | "blocked");
             let is_done = matches!(st_low.as_str(), "completed" | "done" | "accepted" | "merged");

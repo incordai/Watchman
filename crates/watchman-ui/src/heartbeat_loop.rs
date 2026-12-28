@@ -29,8 +29,11 @@ use crate::state::{AgentsFullTab, SessionRecord, SettingsSection, WatchmanState}
 const CONTINUE_PROMPT: &str = "Continue from where you left off.";
 const ORIGIN_HEARTBEAT: &str = "automated:heartbeat";
 const ORIGIN_IDLE_WATCH: &str = "automated:idle-watch";
-/// Auto-refresh cadence for provider AI usage / quota meters (matches old `useUsageLimits.ts` 10m timer).
-const USAGE_AUTO_REFRESH_SECS: f64 = 600.0;
+/// Active auto-refresh cadence for provider + per-account AI usage meters while any session or
+/// orchestration run is active (60s so 95%/98% proactive fallback never runs on stale 10m caches).
+const USAGE_ACTIVE_REFRESH_SECS: f64 = 60.0;
+/// Idle auto-refresh cadence when no sessions or orchestration runs are active (5m).
+const USAGE_IDLE_REFRESH_SECS: f64 = 300.0;
 
 /// Process-local scheduler state for heartbeat, idle-watch, WAG identity, and provider usage refresh timers.
 /// Topic: heartbeat loop
@@ -276,12 +279,24 @@ pub fn tick_heartbeat_and_idle_watch(s: &mut WatchmanState, now: f64) -> bool {
         return false;
     };
 
-    // 0. Periodic provider AI usage refresh (linked to heartbeat + 10m fallback cadence,
-    // matching old `useUsageLimits.ts` so usage bars stay live without manual Refresh clicks).
-    let usage_interval_secs = if s.agents_full.prefs.heartbeat_mins > 0 {
-        ((s.agents_full.prefs.heartbeat_mins as f64) * 60.0).min(USAGE_AUTO_REFRESH_SECS)
+    // 0. Periodic provider + per-account AI usage refresh (60s while active, 5m when idle)
+    // so the footer meter AND 95%/98% proactive fallback always see real live quota remaining.
+    let any_active_work = s.sessions.iter().any(|sess| {
+        sess.busy
+            || sess
+                .orch_run
+                .as_ref()
+                .is_some_and(|r| r.status == "active")
+    });
+    let base_usage_secs = if any_active_work {
+        USAGE_ACTIVE_REFRESH_SECS
     } else {
-        USAGE_AUTO_REFRESH_SECS
+        USAGE_IDLE_REFRESH_SECS
+    };
+    let usage_interval_secs = if s.agents_full.prefs.heartbeat_mins > 0 {
+        ((s.agents_full.prefs.heartbeat_mins as f64) * 60.0).min(base_usage_secs)
+    } else {
+        base_usage_secs
     };
     let due_usage = runtime().lock().ok().is_some_and(|mut rt| match rt.last_usage_secs {
         None => {

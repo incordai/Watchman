@@ -1080,8 +1080,55 @@ fn spawn_orch_turn_thread(launch: OrchTurnLaunch) {
                 ui_turn_meta = rx_meta.recv_timeout(std::time::Duration::from_millis(500)).ok();
             }
 
-            // Orchestration workers & leads get automatic multi-hop fallback (sibling account ->
-            // Antigravity cross-bucket -> cheaper model -> next installed CLI) on quota/429/auth/crash
+            // Proactive 98% pre-turn handoff: if this worker/lead's current (provider, account, bucket)
+            // is already at >= 98% used (<= 2% left on 5h/7d) or cooled down, switch immediately
+            // BEFORE wasting a failing turn so the new CLI/account continues via Incord memory handoff.
+            {
+                let (tx_pre, rx_pre) = std::sync::mpsc::channel::<Option<FallbackTarget>>();
+                let pre_a = slot.harness.clone();
+                let pre_m = slot.model.clone();
+                let pre_acc = slot.account_id.clone();
+                handle.update_if(move |s, _| {
+                    let next = s.proactive_fallback_at_98(&pre_a, &pre_m, &pre_acc);
+                    let _ = tx_pre.send(next);
+                    false
+                });
+                if let Some(hop) = rx_pre
+                    .recv_timeout(std::time::Duration::from_millis(500))
+                    .ok()
+                    .flatten()
+                {
+                    app_log_line(
+                        "orch.worker.proactive_fallback_98",
+                        &format!(
+                            "run={rid_w} sid={sid} from={}:{}({}) to={}:{}({}) reason={}",
+                            slot.harness,
+                            slot.model,
+                            slot.account_id,
+                            hop.agent,
+                            hop.model,
+                            hop.account_id,
+                            hop.reason
+                        ),
+                    );
+                    slot.harness = hop.agent.clone();
+                    slot.model = hop.model.clone();
+                    slot.account_id = hop.account_id.clone();
+                    slot.provider_session_id = None;
+                    if !is_lead
+                        && let Ok(mut g) = workers_w.lock()
+                        && let Some(entry) = g.get_mut(&sid)
+                    {
+                        entry.harness = hop.agent;
+                        entry.model = hop.model;
+                        entry.account_id = hop.account_id;
+                        entry.provider_session_id = None;
+                    }
+                }
+            }
+
+            // Orchestration workers & leads get automatic 6-hop fallback (sibling account ->
+            // Antigravity cross-bucket -> model -> next installed CLI & healthy bucket) on quota/429/auth/crash
             // so a single provider limit never fails a worker or stalls sibling tasks.
             let mut tried_targets: Vec<(String, String, String)> = Vec::new();
             let mut attempt_idx = 0usize;
@@ -1190,7 +1237,7 @@ fn spawn_orch_turn_thread(launch: OrchTurnLaunch) {
                     Ok(ok) => break Ok(ok),
                     Err(err) => {
                         if watchman_engine::is_session_cancelled(&sid)
-                            || attempt_idx >= 3
+                            || attempt_idx >= 6
                             || !classify_turn_failure(&err).is_fallback_eligible()
                         {
                             break Err(err);
@@ -1204,9 +1251,19 @@ fn spawn_orch_turn_thread(launch: OrchTurnLaunch) {
                         let cur_a = slot.harness.clone();
                         let cur_m = slot.model.clone();
                         let cur_acc = slot.account_id.clone();
+                        let err_snap = err.clone();
                         let tried_snap = tried_targets.clone();
+                        // Refresh live multi-account usage and compute the next healthy
+                        // sibling account, Antigravity bucket, or cross-provider CLI target.
                         handle.update_if(move |s, _| {
-                            let next = s.next_fallback_target(&cur_a, &cur_m, &cur_acc, &tried_snap);
+                            s.refresh_usage();
+                            let next = s.next_fallback_target_for_failure(
+                                &cur_a,
+                                &cur_m,
+                                &cur_acc,
+                                &err_snap,
+                                &tried_snap,
+                            );
                             let _ = tx_fb.send(next);
                             false
                         });
@@ -1336,6 +1393,12 @@ fn spawn_orch_turn_thread(launch: OrchTurnLaunch) {
                 fact["dispatch_id"] = serde_json::json!(d);
             }
             let _ = orch_report_fact_retry(&rid_w, &cwd_w, fact);
+            // Refresh live provider + per-account usage immediately after every settled worker/lead
+            // turn so 95%/98% proactive handoff and footer meters never lag behind active consumption.
+            handle.update_if(|s, _| {
+                s.refresh_usage();
+                false
+            });
 
             let next_steer = pending_steers_w
                 .lock()

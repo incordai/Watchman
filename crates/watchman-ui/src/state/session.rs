@@ -727,7 +727,27 @@ impl WatchmanState {
         let live_narration =
             (self.voice.live_narration || self.agent_sec.voice_prefs.live_narration)
                 && !whiteboard_on;
-        let fallback_hops = self.build_fallback_candidates(&agent, &model, &account_id, 2);
+        // Proactive 98% pre-turn switch for interactive sessions (never waste a turn on a >=98%
+        // account when a healthy sibling account, Antigravity bucket, or fallback CLI is available).
+        let mut active_agent = agent.clone();
+        let mut active_model = model.clone();
+        let mut active_account_id = account_id.clone();
+        if let Some(hop) = self.proactive_fallback_at_98(&active_agent, &active_model, &active_account_id) {
+            watchman_engine::app_log_line(
+                "session.proactive_fallback_98",
+                &format!(
+                    "from={active_agent}:{active_model}({active_account_id}) to={}:{}({}) reason={}",
+                    hop.agent, hop.model, hop.account_id, hop.reason
+                ),
+            );
+            active_agent = hop.agent;
+            active_model = hop.model;
+            active_account_id = hop.account_id;
+        }
+        let agent = active_agent;
+        let model = active_model;
+        let account_id = active_account_id;
+        let fallback_hops = self.build_fallback_candidates(&agent, &model, &account_id, 6);
         let effort = self
             .effective_effort_for(&agent, Some(&self.selected_model))
             .map(|e| e.as_key().to_string());
@@ -1776,6 +1796,9 @@ impl WatchmanState {
         self.start_boot_gate();
     }
 
+    /// Refreshes BOTH the footer summary AND per-account usage across all configured Claude, Codex,
+    /// and Antigravity accounts concurrently so 95%/98% proactive fallback never reads stale caches.
+    /// Topic: usage refresh
     pub fn refresh_usage(&mut self) {
         if self.usage_polling {
             return;
@@ -1783,12 +1806,13 @@ impl WatchmanState {
         let Some(handle) = self.app_handle.clone() else {
             return;
         };
+        let accounts_snap = self.providers.snapshot.accounts.clone();
         self.usage_polling = true;
         let _ = rune::task::spawn("watchman-usage-poll", move || {
             let snap = watchman_engine::poll_footer_usage();
+            let acct_usages = watchman_engine::poll_all_account_usages(&accounts_snap);
             handle.update_if(move |s, _| {
-                s.usage_polling = false;
-                s.footer_usage = snap;
+                super::session_hooks::apply_polled_usage_snapshot(s, snap, acct_usages);
                 true
             });
         });

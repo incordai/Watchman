@@ -500,10 +500,32 @@ pub fn cleanup_worker_scratch_dir(session_id: &str) {
     }
 }
 
-/// Applies worker `TMPDIR`/`TMP`/`TEMP` isolation to `cmd` if `session_id` has a scratch dir.
+/// Applies worker `TMPDIR`/`TMP`/`TEMP` isolation plus coordinated Rust Cargo build settings
+/// (`CARGO_TARGET_DIR`, `CARGO_BUILD_JOBS`, optional `RUSTC_WRAPPER=sccache`) when the worker's
+/// scratch dir belongs to a Rust project workspace.
+/// Topic: build coordination
 pub fn apply_worker_scratch_env(cmd: &mut Command, session_id: &str) {
+    let active_workers = worker_scratch_dirs()
+        .lock()
+        .map(|g| g.len().max(1))
+        .unwrap_or(1);
     if let Some(dir) = get_worker_scratch_dir(session_id) {
         cmd.env("TMPDIR", &dir).env("TMP", &dir).env("TEMP", &dir);
+        // Derive `<project_root>` from `<project_root>/.incord/temp/scratchpad/<sid>` to share
+        // Rust dependency compilation artifacts and bound per-worker Cargo parallelism.
+        if let Some(project_root) = dir
+            .parent()
+            .and_then(|p| p.parent())
+            .and_then(|p| p.parent())
+            .and_then(|p| p.parent())
+            .filter(|root| root.join(".incord").is_dir())
+        {
+            for (k, v) in crate::projects::coordinated_cargo_env(project_root, active_workers) {
+                if std::env::var_os(&k).is_none() {
+                    cmd.env(k, v);
+                }
+            }
+        }
     }
 }
 

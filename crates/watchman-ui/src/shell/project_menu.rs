@@ -39,10 +39,21 @@ pub fn is_project_busy(s: &WatchmanState, path: &str) -> bool {
         }
         let sp = norm(&sess.project_path);
         let matches_proj = !sp.is_empty() && sp == target;
+        // Only treat a project as working when a live turn is pending/busy OR an active
+        // orchestration run actually has a running worker (never stale historical `turn.subagents`).
+        let has_running_orch_worker = sess.orch_run.as_ref().is_some_and(|r| {
+            r.status == "active"
+                && r.tasks.iter().any(|tk| {
+                    matches!(
+                        tk.status.to_ascii_lowercase().as_str(),
+                        "running" | "starting" | "in_progress"
+                    )
+                })
+        });
         matches_proj
             && (sess.busy
-                || sess.turns.iter().any(|tr| tr.pending || tr.subagents.iter().any(|sub| sub.active))
-                || sess.orch_run.as_ref().is_some_and(|r| r.status == "active"))
+                || sess.turns.iter().any(|tr| tr.pending)
+                || has_running_orch_worker)
     })
 }
 

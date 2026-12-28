@@ -2,9 +2,11 @@
 
 #![deny(unsafe_code)]
 
+// Standard library imports for bounded project search and git/gh subprocess helpers.
 use std::fs;
 use std::path::Path;
 use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -267,14 +269,94 @@ fn find_match_col(line: &str, opts: &ProjectSearchOptions) -> Option<usize> {
     None
 }
 
+/// Fail-loud resource caps for project content search so huge repos or log folders never hang.
+/// Topic: project search
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SearchLimits {
+    pub max_duration_ms: u64,
+    pub max_file_bytes: u64,
+    pub max_total_bytes: u64,
+    pub max_entries: usize,
+}
+
+impl Default for SearchLimits {
+    /// Returns conservative search caps (15s deadline, 8 MiB/file, 64 MiB read, 100k entries).
+    /// Topic: project search
+    fn default() -> Self {
+        Self {
+            max_duration_ms: 15_000,
+            max_file_bytes: 8 * 1024 * 1024,
+            max_total_bytes: 64 * 1024 * 1024,
+            max_entries: 100_000,
+        }
+    }
+}
+
+/// Structured result returned by [`search_project_content_bounded`] with explicit limit telemetry.
+/// Topic: project search
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProjectSearchOutcome {
+    pub matches: Vec<ProjectSearchMatch>,
+    pub entries_visited: usize,
+    pub files_scanned: usize,
+    pub bytes_read: u64,
+    pub limit_hit: Option<String>,
+}
+
+/// Mutable budget state threaded through bounded directory recursion.
+/// Topic: project search
+struct SearchBudget {
+    started: Instant,
+    limits: SearchLimits,
+    entries_visited: usize,
+    files_scanned: usize,
+    bytes_read: u64,
+    limit_hit: Option<String>,
+}
+
+impl SearchBudget {
+    /// Checks wall-clock, entry-count, and total-byte ceilings and records an explicit reason on hit.
+    /// Topic: project search
+    fn check(&mut self) -> bool {
+        if self.limit_hit.is_some() {
+            return false;
+        }
+        if self.started.elapsed() >= Duration::from_millis(self.limits.max_duration_ms) {
+            self.limit_hit = Some(format!(
+                "search deadline exceeded ({} ms); narrow include_glob or query",
+                self.limits.max_duration_ms
+            ));
+            return false;
+        }
+        if self.entries_visited >= self.limits.max_entries {
+            self.limit_hit = Some(format!(
+                "search entry limit reached ({} entries); narrow include_glob",
+                self.limits.max_entries
+            ));
+            return false;
+        }
+        if self.bytes_read >= self.limits.max_total_bytes {
+            self.limit_hit = Some(format!(
+                "search byte cap reached ({} MiB read); narrow include_glob",
+                self.limits.max_total_bytes / (1024 * 1024)
+            ));
+            return false;
+        }
+        true
+    }
+}
+
+/// Recursively walks `dir` while enforcing [`SearchBudget`] caps and skipping heavy/internal dirs.
+/// Topic: project search
 fn walk_and_search(
     root: &Path,
     dir: &Path,
     opts: &ProjectSearchOptions,
     max_matches: usize,
+    budget: &mut SearchBudget,
     out: &mut Vec<ProjectSearchMatch>,
 ) {
-    if out.len() >= max_matches {
+    if out.len() >= max_matches || !budget.check() {
         return;
     }
     let Ok(entries) = fs::read_dir(dir) else {
@@ -283,24 +365,37 @@ fn walk_and_search(
     let mut paths: Vec<_> = entries.flatten().map(|e| e.path()).collect();
     paths.sort();
     for path in paths {
-        if out.len() >= max_matches {
+        if out.len() >= max_matches || !budget.check() {
             return;
         }
+        budget.entries_visited = budget.entries_visited.saturating_add(1);
         let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
         if path.is_dir() {
+            // Skip VCS, build caches, local `.incord/` metadata, and dependency dirs pre-descent.
             if matches!(
                 name,
-                ".git" | "node_modules" | "target" | ".next" | "dist" | "build" | ".venv" | "__pycache__"
+                ".git"
+                    | ".incord"
+                    | "node_modules"
+                    | "target"
+                    | ".next"
+                    | "dist"
+                    | "build"
+                    | ".venv"
+                    | "__pycache__"
             ) {
                 continue;
             }
-            walk_and_search(root, &path, opts, max_matches, out);
+            walk_and_search(root, &path, opts, max_matches, budget, out);
+            continue;
+        }
+        if name.ends_with(".log") {
             continue;
         }
         let Ok(meta) = fs::metadata(&path) else {
             continue;
         };
-        if meta.len() > 512 * 1024 {
+        if meta.len() > budget.limits.max_file_bytes {
             continue;
         }
         let rel = path
@@ -317,6 +412,8 @@ fn walk_and_search(
         let Ok(bytes) = fs::read(&path) else {
             continue;
         };
+        budget.files_scanned = budget.files_scanned.saturating_add(1);
+        budget.bytes_read = budget.bytes_read.saturating_add(bytes.len() as u64);
         if bytes.iter().take(1024).any(|&b| b == 0) {
             continue;
         }
@@ -338,22 +435,51 @@ fn walk_and_search(
     }
 }
 
-/// Full-text content search across a project directory (`ProjectSearch.tsx` 1:1).
-pub fn search_project_content(
+/// Bounded full-text content search returning matches alongside explicit fail-loud `SearchLimits` telemetry.
+/// Topic: project search
+pub fn search_project_content_bounded(
     cwd: &str,
     opts: &ProjectSearchOptions,
-) -> Result<Vec<ProjectSearchMatch>, String> {
+    limits: SearchLimits,
+) -> Result<ProjectSearchOutcome, String> {
     let root = Path::new(cwd);
     if !root.is_dir() {
         return Err(format!("Project folder `{cwd}` does not exist."));
     }
     if opts.query.trim().is_empty() {
-        return Ok(Vec::new());
+        return Ok(ProjectSearchOutcome::default());
     }
-    let cap = if opts.max_matches == 0 { 250 } else { opts.max_matches.min(1000) };
+    let cap = if opts.max_matches == 0 {
+        250
+    } else {
+        opts.max_matches.min(1000)
+    };
+    let mut budget = SearchBudget {
+        started: Instant::now(),
+        limits,
+        entries_visited: 0,
+        files_scanned: 0,
+        bytes_read: 0,
+        limit_hit: None,
+    };
     let mut out = Vec::new();
-    walk_and_search(root, root, opts, cap, &mut out);
-    Ok(out)
+    walk_and_search(root, root, opts, cap, &mut budget, &mut out);
+    Ok(ProjectSearchOutcome {
+        matches: out,
+        entries_visited: budget.entries_visited,
+        files_scanned: budget.files_scanned,
+        bytes_read: budget.bytes_read,
+        limit_hit: budget.limit_hit,
+    })
+}
+
+/// Full-text content search across a project directory (`ProjectSearch.tsx` 1:1).
+/// Topic: project search
+pub fn search_project_content(
+    cwd: &str,
+    opts: &ProjectSearchOptions,
+) -> Result<Vec<ProjectSearchMatch>, String> {
+    Ok(search_project_content_bounded(cwd, opts, SearchLimits::default())?.matches)
 }
 
 /// Inspects current branch, default branch, and GitHub PR status via `git` & `gh` CLI.
@@ -831,6 +957,38 @@ mod tests {
             ),
             ("x Z Z".into(), 2)
         );
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    /// Verifies fail-loud `SearchLimits` telemetry and pre-descent skipping of `.incord/` and `.log`.
+    /// Topic: tests
+    #[test]
+    fn bounded_search_skips_incord_and_reports_limit_hit() {
+        let tmp = std::env::temp_dir().join(format!("wm-search-lim-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        fs::create_dir_all(tmp.join(".incord")).unwrap();
+        fs::create_dir_all(tmp.join("src")).unwrap();
+        fs::write(tmp.join(".incord/internal.txt"), "needle\n").unwrap();
+        fs::write(tmp.join("debug.log"), "needle\n").unwrap();
+        fs::write(tmp.join("src/a.rs"), "const A: &str = \"needle\";\n").unwrap();
+        fs::write(tmp.join("src/b.rs"), "const B: &str = \"needle\";\n").unwrap();
+
+        let clean = search_project_content_bounded(
+            tmp.to_str().unwrap(),
+            &ProjectSearchOptions { query: "needle".into(), ..Default::default() },
+            SearchLimits::default(),
+        )
+        .unwrap();
+        assert_eq!(clean.matches.len(), 2);
+        assert!(clean.limit_hit.is_none());
+
+        let capped = search_project_content_bounded(
+            tmp.to_str().unwrap(),
+            &ProjectSearchOptions { query: "needle".into(), ..Default::default() },
+            SearchLimits { max_entries: 1, ..Default::default() },
+        )
+        .unwrap();
+        assert!(capped.limit_hit.as_deref().is_some_and(|m| m.contains("entry limit")));
         let _ = fs::remove_dir_all(&tmp);
     }
 }
