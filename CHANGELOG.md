@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Curved Branched-Tree UI for Worktrees & Terminal Subagents (`watchman-kit` `branched_tree.rs`, `sessions_tab.rs`, `terminal.rs`):** Adapted the Uiverse.io `branched-menu` curved SVG-style vector tree natively in Rune GPU (`branched_tree_section`, `branch_connector_canvas`, `single_line_label`) for sidebar Worktrees and the `ProjectTerminalDock` `SUBAGENTS` tree, removing duplicate worker cards from `SESSIONS`/`PINNED`.
+- **Per-Task Go Card Model Picker & Worker Summary (`orch_cards.rs`, `orch_recovery.rs`, `workspace_sidebar.rs`):** Go cards now display explicit worker counts and assigned models in the header and provide a searchable multi-provider Model Picker dropdown per task synced via `PATCH /v1/orch/proposals/{id}`.
+- **Live USD Cost Telemetry (`Inmem` `spend.rs` + `spend_api.rs`, `watchman-engine` `inmetric.rs`, `pages/memory/insights.rs`):** Computes cached/uncached USD costs from `model_prices` on `GET /v1/memory/spend` (`cost_usd_24h`, `total_cost_usd_24h`) and surfaces `~$X.XX` directly on the Insights `Tokens tracked` dial.
+- **Universal Multi-Provider Tool Call Recording (`Inmem` `watchman_api.rs`, `ledger_api.rs`, `capture_session.rs`):** Records completed tool calls from ALL providers (`agy`, `claude`, `codex`, `copilot`, `cursor`, `windsurf`) via `POST /v1/memory/watchman/record` and Watchman `tool_step` capture events into `watchman.redb` so Tool Records populate across every agent.
+- **Orchestration-to-Task-Board Sync (`Inmem` `orch_api.rs`, `watchman-engine` `task_board.rs`):** Automatically mirrors approved orchestration runs into `/v1/memory/tasks` and merges live `/v1/orch/runs` into the Task Board dropdown and snapshot so the Task Board drawer never shows `"No tasks yet"` when runs exist.
+
+### Fixed
+
+- **Zero-Token Doc/Markdown Guard Exemption & Old-Project Onboarding (`Inmem` `pre_tool.rs`, `escalate.rs`, `docs_gate.rs`, `old_project.rs`):** Exempted `.md` / `docs/**` documentation edits and Antigravity native read tools from Proxy `forward_all` review (while keeping secret scanning enforced), and stopped hard-blocking existing/old codebases on generating 10 boilerplate docs + `.incord/layout.toml` before fixing code.
+- **Free Static/Insi Checks vs Opt-In AI Auditor & Hook Token Diet (`Inmem` `audit.rs`, `audit_handover.rs`, `commit_gate.rs`, `hooks_session.rs`, `auto_checks.rs`, `proxy.rs`, `title_job.rs`):** Defaulted `llm_enabled: false`, `insi_research: false`, `max_rounds: 3`; skipped LLM debates on `static_sensor` findings; kept low-severity style metrics out of agent handovers and commit blocks; deduplicated session-start packets and all-green check walls; added a 0-token fast lane for repeated guard blocks; capped CLI title jobs at 30/day.
+- **Cross-Provider Fallback & Codex Parity (`Inmem` `local_agent.rs`, `cli_fallback.rs`, `Watchman-RUST` `session_fallback.rs`, `runner.rs`, `protocol_codex.rs`):** Fixed duplicate `--skip-git-repo-check` crashes on Codex, implemented Antigravity Google↔Claude/GPT two-bucket cross-fallback with parsed `Resets in` cooldowns (6 hops), unified parent-session env scrubbing across all 7 harness runners, and aligned Codex `sandboxPolicy` + loopback `networkAccess`.
+- **Orchestration Worker False `"Stopped by owner"`, Worker Fallback & False Auth Banner (`session_orch_loops.rs`, `transcript.rs`):** Cleared stale `CANCELLED_SESSIONS` flags before worker retries, added 3-hop automatic worker fallback, stopped individual worker stops from revoking the lead's control grant, fixed `is_auth_error_turn` so succeeded turns mentioning `401` never trigger a false sign-in banner, and persisted sanitized owner Coding Station messages into `personal` memory topics without duplicating agent replies.
+- **Heartbeat & Idle-Watch Auto-Wake + Cross-Provider Mistake Gate (`heartbeat_loop.rs`, `heartbeat_runtime.rs`, `session_channels.rs`, `session_orch_loops.rs`, `Inmem` `mistake_gate.rs`):** Fixed automated wake prompts being wiped by `sync_active_session_context()` when targeting a background session, wired fresh `awaitingLead` polling and immediate idle-lead wake on `orch_run_wake_active`, broadened Codex/CLI mid-turn death detection without blocking on brief `paused: true`, ran `sweep_cache_guard` on the 60s idle-watch tick, skipped owner DNA observation on automated nudges, and enforced `mistake_gate` across all providers on repeated tool failures and owner corrections.
+
 ## [2.0.0] - 2026-12-27
 
 ### Added
@@ -1299,7 +1315,12 @@ First public release. macOS (Apple Silicon) only.
 - Updater endpoint and minisign public key are injected at release time rather than committed, so forks do not inherit the maintainer's update channel.
 - macOS release builds sign with `APPLE_SIGNING_IDENTITY` via a config overlay; the committed default remains ad-hoc `-` for community builds.
 
-[Unreleased]: https://github.com/hardbeat920/monocode/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/incordai/Watchman/compare/v2.0.0...HEAD
+[2.0.0]: https://github.com/incordai/Watchman/compare/v1.0.9...v2.0.0
+[1.0.9]: https://github.com/incordai/Watchman/compare/v1.0.8...v1.0.9
+[1.0.8]: https://github.com/incordai/Watchman/compare/v1.0.7...v1.0.8
+[1.0.7]: https://github.com/incordai/Watchman/compare/v1.0.6...v1.0.7
+[1.0.6]: https://github.com/incordai/Watchman/releases/tag/v1.0.6
 [0.4.0]: https://github.com/hardbeat920/monocode/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/hardbeat920/monocode/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/hardbeat920/monocode/compare/v0.1.56...v0.2.0

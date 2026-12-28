@@ -279,10 +279,30 @@ pub fn harness_has_engine_stop_hook(harness: &str) -> bool {
     )
 }
 
-/// True when an error/reply indicates the agent CLI process exited mid-turn (`agentWatch.ts`).
+/// True when an error/reply indicates the agent CLI process or stream died mid-turn (`agentWatch.ts`).
+/// Explicitly excludes owner stops and quota/usage-limit stops (those are handled by fallback/account switch).
+/// Topic: heartbeat runtime
 pub fn is_agent_death_error(message: &str) -> bool {
     let low = message.to_ascii_lowercase();
-    low.contains("exited") || low.contains("process is not running")
+    if low.contains("stopped by owner")
+        || low.contains("usage limit")
+        || low.contains("rate limit")
+        || low.contains("quota")
+        || low.contains("out of credits")
+    {
+        return false;
+    }
+    low.contains("exited")
+        || low.contains("process is not running")
+        || low.contains("stream disconnected")
+        || low.contains("unexpected eof")
+        || low.contains("broken pipe")
+        || low.contains("connection reset")
+        || low.contains("terminated")
+        || low.contains("killed")
+        || low.contains("stopped unexpectedly")
+        || low.contains("channel closed")
+        || low.contains("timed out")
 }
 
 /// Evaluates bounded auto-resume (`MAX_RESUMES = 2` within `RESUME_WINDOW_MS = 1_800_000`).
@@ -546,5 +566,18 @@ mod tests {
         assert_eq!(summary.code_files, 2);
         assert_eq!(summary.code_lines, 16);
         assert_eq!(summary.sample_files, vec!["src/app.rs", "src/lib.rs"]);
+    }
+
+    /// Verifies Codex/CLI mid-turn death errors match while owner stops and quota limits do not.
+    /// Topic: tests
+    #[test]
+    fn detects_codex_and_cli_death_errors_without_matching_owner_stop_or_quota() {
+        assert!(is_agent_death_error("Codex exited with status 1"));
+        assert!(is_agent_death_error("stream disconnected before turn completed"));
+        assert!(is_agent_death_error("unexpected EOF reading harness stdout"));
+        assert!(is_agent_death_error("request timed out waiting for CLI"));
+        assert!(!is_agent_death_error("Stopped by owner"));
+        assert!(!is_agent_death_error("Codex usage limit reached; try again later"));
+        assert!(!is_agent_death_error("Completed all 3 edits cleanly."));
     }
 }

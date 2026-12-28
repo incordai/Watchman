@@ -52,6 +52,8 @@ pub enum WorkspaceViewer {
     },
 }
 
+/// Mutable UI state for the workspace sidebar (sessions, worktrees, explorer, git changes, and task model picker).
+/// Topic: workspace sidebar state
 pub struct WorkspaceSidebarState {
     /// Loaded workspace root path that `dir_cache`, `worktrees`, and `git` belong to.
     pub loaded_cwd: String,
@@ -143,9 +145,15 @@ pub struct WorkspaceSidebarState {
     // Composer `/` & `@` autocomplete keyboard navigation (`GAP-P1-12`)
     pub picker_selected_idx: usize,
     pub picker_dismissed_input: Option<String>,
+
+    // Editable Go card per-task Model Picker dropdown state (`(sess_idx, task_id)` + search)
+    pub orch_task_model_picker: Option<(usize, String)>,
+    pub orch_task_model_search: TextEdit,
 }
 
 impl Default for WorkspaceSidebarState {
+    /// Initializes clean default sidebar state with expanded worktrees section and empty search/picker buffers.
+    /// Topic: workspace sidebar state
     fn default() -> Self {
         Self {
             loaded_cwd: String::new(),
@@ -218,6 +226,8 @@ impl Default for WorkspaceSidebarState {
             btw_busy: false,
             picker_selected_idx: 0,
             picker_dismissed_input: None,
+            orch_task_model_picker: None,
+            orch_task_model_search: TextEdit::default(),
         }
     }
 }

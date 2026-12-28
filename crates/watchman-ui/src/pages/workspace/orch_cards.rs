@@ -4,11 +4,14 @@
 
 #![forbid(unsafe_code)]
 
-use rune::{El, col, el, row, text};
+// Import Kit/Placement and glass popover primitives for the Go card per-task Model Picker dropdown.
+use rune::{El, ScrollSpec, col, el, row, text};
+use rune_kit::{Kit, Placement};
 use watchman_icons as ic;
 use watchman_kit::{
-    ButtonKind, ButtonSize, badge, button, glass_icon, icon_button, neu_outset, neu_raised,
-    neu_thinking_dots_inline, status_dot,
+    ButtonKind, ButtonSize, badge, button, dropdown_trigger, glass_icon, glass_input,
+    glass_popover, icon_button, menu_header, neu_outset, neu_raised, neu_thinking_dots_inline,
+    status_dot,
 };
 use watchman_theme::{WatchmanTheme, dim, srgb, typo};
 
@@ -18,11 +21,16 @@ use crate::state::{
 
 /// 1:1 `OrchestrationPreview.tsx`: Proposal card rendered ONLY after the lead settles
 /// (`!sess.busy && prop.status != "planning"`, matching `AgentTranscript.tsx` lines 1094–1105).
+/// Shows explicit worker count, assigned worker models, and an interactive per-task Model Picker
+/// dropdown (1:1 `OrchestrationPreview.tsx::AssignmentModel`) before the owner clicks Go.
+/// Topic: orchestration ui
 pub(super) fn orch_proposal_card(
     s: &WatchmanState,
     sess_idx: usize,
     prop: &SessionOrchProposal,
     t: &WatchmanTheme,
+    kit: &Kit,
+    overlays: &mut Vec<El>,
 ) -> El {
     let busy = s.sessions.get(sess_idx).is_some_and(|x| x.busy);
     let editable = prop.status == "ready" && !prop.approving && !busy;
@@ -37,12 +45,31 @@ pub(super) fn orch_proposal_card(
         prop.author_name.clone()
     };
     let mut sub_parts = vec![format!("Lead · {author_label}")];
+    let effective_workers = prop.max_workers.max(1).min(prop.tasks.len().max(1));
+    sub_parts.push(format!(
+        "{effective_workers} {}",
+        if effective_workers == 1 { "worker" } else { "workers" }
+    ));
     if !prop.tasks.is_empty() {
         sub_parts.push(format!(
             "{} {}",
             prop.tasks.len(),
             if prop.tasks.len() == 1 { "task" } else { "tasks" }
         ));
+    }
+    let mut unique_models: Vec<String> = Vec::new();
+    for tk in &prop.tasks {
+        let lbl = if tk.model.trim().is_empty() {
+            watchman_engine::harness_title(&tk.harness).to_string()
+        } else {
+            tk.model.trim().to_string()
+        };
+        if !lbl.is_empty() && !unique_models.iter().any(|m| m.eq_ignore_ascii_case(&lbl)) {
+            unique_models.push(lbl);
+        }
+    }
+    if !unique_models.is_empty() {
+        sub_parts.push(format!("Models · {}", unique_models.join(", ")));
     }
     if prop.docs_only {
         sub_parts.push("Documents only".into());
@@ -297,31 +324,33 @@ pub(super) fn orch_proposal_card(
                             .color(t.content_faint)
                             .shrink_by(0.0)
                     }))
+                    // Editable Go card task rows expose the full Model Picker dropdown so the
+                    // owner can choose any provider/model per worker task before clicking Go.
                     .child({
-                        let tid_h = task.id.clone();
-                        let chip = el()
-                            .key(format!("orch-task-harness-{}", task.id))
-                            .shrink_by(0.0)
-                            .px(8.0)
-                            .py(3.0)
-                            .radius(6.0)
-                            .fill(t.content.alpha(0.05))
-                            .child(
-                                text(model_lbl)
-                                    .font(typo::badge())
-                                    .color(t.content_muted)
-                                    .max_w(200.0)
-                                    .truncate(),
-                            );
                         if editable {
-                            chip.role("button")
-                                .help("Click to cycle assigned agent harness for this task")
-                                .hover(t.content.alpha(0.11))
-                                .on_press(move |st: &mut WatchmanState, _: &mut rune::Tx| {
-                                    st.orch_proposal_cycle_task_harness(sess_idx, tid_h.clone());
-                                })
+                            orch_task_model_picker_popover(
+                                s,
+                                sess_idx,
+                                task,
+                                &model_lbl,
+                                t,
+                                kit,
+                                overlays,
+                            )
                         } else {
-                            chip
+                            el().key(format!("orch-task-harness-{}", task.id))
+                                .shrink_by(0.0)
+                                .px(8.0)
+                                .py(3.0)
+                                .radius(6.0)
+                                .fill(t.content.alpha(0.05))
+                                .child(
+                                    text(model_lbl)
+                                        .font(typo::badge())
+                                        .color(t.content_muted)
+                                        .max_w(200.0)
+                                        .truncate(),
+                                )
                         }
                     }),
             );
@@ -560,6 +589,198 @@ pub(super) fn orch_proposal_card(
     card
 }
 
+/// Interactive per-task Model Picker dropdown on the editable Go card (1:1 `AssignmentModel` in
+/// old `OrchestrationPreview.tsx`), letting the owner search and select any installed provider
+/// and model for each worker task before clicking Go.
+/// Topic: orchestration ui
+fn orch_task_model_picker_popover(
+    s: &WatchmanState,
+    sess_idx: usize,
+    task: &watchman_engine::OrchProposedTask,
+    trigger_label: &str,
+    t: &WatchmanTheme,
+    kit: &Kit,
+    overlays: &mut Vec<El>,
+) -> El {
+    let task_id = task.id.as_str();
+    let cur_harness = task.harness.as_str();
+    let cur_model = task.model.as_str();
+    let pop_open = s
+        .ws
+        .orch_task_model_picker
+        .as_ref()
+        .is_some_and(|(si, tid)| *si == sess_idx && tid == task_id);
+    let cur_norm = WatchmanState::normalize_provider_id(cur_harness);
+    let lead_icon = if cur_norm.is_empty() {
+        &ic::BOT
+    } else {
+        ic::resolve_provider(&cur_norm)
+    };
+    let tid_toggle = task_id.to_string();
+    let trigger = dropdown_trigger(
+        t,
+        format!("orch-task-model-btn-{task_id}"),
+        trigger_label.to_string(),
+        Some(lead_icon),
+        false,
+        pop_open,
+        Some("Change the worker agent and model for this task before clicking Go"),
+        move |st: &mut WatchmanState| {
+            let same = st
+                .ws
+                .orch_task_model_picker
+                .as_ref()
+                .is_some_and(|(si, tid)| *si == sess_idx && tid == &tid_toggle);
+            if same {
+                st.ws.orch_task_model_picker = None;
+            } else {
+                st.ws.orch_task_model_search.clear();
+                st.ws.orch_task_model_picker = Some((sess_idx, tid_toggle.clone()));
+            }
+        },
+    );
+
+    let q = s
+        .ws
+        .orch_task_model_search
+        .text
+        .trim()
+        .to_ascii_lowercase();
+    let search_bar = el().w_full().px(8.0).pt(8.0).pb(4.0).child(glass_input(
+        t,
+        kit,
+        format!("orch-task-model-search-{task_id}"),
+        &s.ws.orch_task_model_search,
+        "Search worker models…",
+        Some(&ic::SEARCH),
+        |st: &mut WatchmanState| &mut st.ws.orch_task_model_search,
+    ));
+
+    let mut list = col()
+        .w_full()
+        .min_w(0.0)
+        .max_h(320.0)
+        .scroll(ScrollSpec::default())
+        .px(6.0)
+        .pb(6.0)
+        .gap(2.0);
+    let mut shown = 0usize;
+    let providers = ["antigravity", "claude", "codex", "copilot", "incode", "opencode"];
+    for prov in providers {
+        let models = s.models_for_agent(prov);
+        if models.is_empty() {
+            continue;
+        }
+        let prov_title = watchman_engine::harness_title(prov);
+        let matching: Vec<_> = models
+            .iter()
+            .filter(|m| {
+                q.is_empty()
+                    || m.label.to_ascii_lowercase().contains(&q)
+                    || m.value.to_ascii_lowercase().contains(&q)
+                    || prov_title.to_ascii_lowercase().contains(&q)
+            })
+            .collect();
+        if matching.is_empty() {
+            continue;
+        }
+        list = list.child(menu_header(t, prov_title.to_ascii_uppercase()));
+        for m in matching {
+            shown += 1;
+            let selected = cur_norm == prov
+                && (cur_model.eq_ignore_ascii_case(&m.value)
+                    || cur_model.eq_ignore_ascii_case(&m.label));
+            let disabled = s.model_disabled_reason(prov, Some(&m.value));
+            let tid_pick = task_id.to_string();
+            let prov_pick = prov.to_string();
+            let val_pick = m.value.clone();
+            let mut r = row()
+                .key(format!("orch-mopt-{task_id}-{prov}-{}", m.value))
+                .role("menuitem")
+                .w_full()
+                .min_w(0.0)
+                .px(8.0)
+                .py(5.0)
+                .gap(7.0)
+                .center_y()
+                .justify_between()
+                .radius(dim::RADIUS_CHIP)
+                .fill(if selected {
+                    t.selection
+                } else {
+                    rune::Color::TRANSPARENT
+                })
+                .child(
+                    row()
+                        .grow(1.0)
+                        .min_w(0.0)
+                        .center_y()
+                        .gap(6.0)
+                        .child(glass_icon(
+                            t,
+                            ic::resolve_provider(prov),
+                            13.0,
+                            if disabled.is_some() {
+                                t.content_faint
+                            } else {
+                                t.content_secondary
+                            },
+                        ))
+                        .child(
+                            text(m.label.clone())
+                                .font(typo::small())
+                                .color(if disabled.is_some() {
+                                    t.content_faint
+                                } else {
+                                    t.content
+                                })
+                                .truncate()
+                                .grow(1.0)
+                                .min_w(0.0),
+                        ),
+                )
+                .children(disabled.as_ref().map(|d| badge(t, d.badge, t.danger)))
+                .children(selected.then(|| glass_icon(t, &ic::CHECK, 12.5, t.accent)));
+            if disabled.is_none() {
+                r = r
+                    .hover(t.selection_subtle)
+                    .on_press(move |st: &mut WatchmanState| {
+                        st.orch_proposal_set_task_model(
+                            sess_idx,
+                            tid_pick.clone(),
+                            prov_pick.clone(),
+                            val_pick.clone(),
+                        );
+                    });
+            }
+            list = list.child(r);
+        }
+    }
+    if shown == 0 {
+        list = list.child(
+            el().px(10.0).py(12.0).child(
+                text("No matching models found.")
+                    .font(typo::small())
+                    .color(t.content_faint),
+            ),
+        );
+    }
+
+    let body = col().w_full().min_w(0.0).child(search_bar).child(list);
+    glass_popover(
+        format!("orch-task-model-pop-{task_id}"),
+        t,
+        kit,
+        overlays,
+        pop_open,
+        Placement::BottomEnd,
+        320.0,
+        trigger,
+        body,
+        |st: &mut WatchmanState| st.ws.orch_task_model_picker = None,
+    )
+}
+
 /// Exact `LeadRunNotice.tsx` 1:1: shown right above the composer (never blocking the composer)
 /// whenever the session has a paused orchestration run or a failed worker.
 pub(super) fn lead_run_notice(
@@ -716,8 +937,11 @@ pub(super) fn orch_run_card(
         _ => t.danger,
     };
 
+    // Constrain `header` with `min_w(0.0)` so long run IDs truncate instead of pushing action
+    // buttons (`Pause`, `Wake`, `Stop`) past the right viewport edge.
     let header = row()
         .w_full()
+        .min_w(0.0)
         .center_y()
         .justify_between()
         .gap(8.0)
@@ -810,9 +1034,12 @@ pub(super) fn orch_run_card(
                 })),
         );
 
+    // Constrain `body` with `min_w(0.0)` so long run IDs and status badges stay
+    // inside the pane border instead of clipping off the right edge.
     let mut body = col()
         .key("orch-run-card")
         .w_full()
+        .min_w(0.0)
         .px(14.0)
         .py(12.0)
         .gap(8.0)
@@ -866,18 +1093,18 @@ pub(super) fn orch_run_card(
         body = body.child(text(err.clone()).font(typo::small()).color(t.danger).wrap());
     }
 
-    let mut stack = col()
-        .key("orch-run-stack")
-        .w_full()
-        .gap(8.0)
-        .child(neu_raised(body, t, 12.0));
-
+    // Render all orchestration worker tasks inside one unified Uiverse curved branched tree
+    // (`branched_tree_section`) right inside the Orchestration Run card so workers align cleanly
+    // with curved connectors instead of stacking disconnected boxes.
+    let mut expanded_details: Vec<El> = Vec::new();
     if !run.tasks.is_empty() {
         let sess_subagents = s
             .sessions
             .get(sess_idx)
             .map(|x| x.subagents.as_slice())
             .unwrap_or(&[]);
+        let mut tree_rows: Vec<(String, bool, Option<rune::Color>, El)> = Vec::new();
+        let mut any_worker_active = false;
         for task in &run.tasks {
             let st_low = task.status.to_ascii_lowercase();
             let is_active = matches!(st_low.as_str(), "running" | "starting" | "in_progress");
@@ -893,29 +1120,28 @@ pub(super) fn orch_run_card(
             } else {
                 t.content_muted
             };
+            if is_active || is_failed {
+                any_worker_active = true;
+            }
             let detail_open = sess_subagents
                 .iter()
                 .any(|sa| sa.id == task.task_id && sa.open)
                 || task.error.as_deref().is_some_and(|e| !e.trim().is_empty());
             let tid_toggle = task.task_id.clone();
             let tid_cancel = task.task_id.clone();
-            let mascot_key = if task.title.trim().is_empty() {
-                task.task_id.as_str()
-            } else {
-                task.title.as_str()
-            };
-            let (_, mascot_rest, _) = ic::resolve_project_mascot_pair(mascot_key, None);
+            let title_single = watchman_kit::single_line_label(&task.title, &task.task_id);
+            let (_, mascot_rest, _) = ic::resolve_project_mascot_pair(&title_single, None);
             let mascot_el = if is_active {
                 crate::shell::project_menu::animated_mascot_icon(
                     s,
-                    mascot_key,
+                    &title_single,
                     None,
                     dot_col,
-                    15.0,
+                    13.0,
                     true,
                 )
             } else {
-                rune::icon(mascot_rest, 15.0).color(dot_col)
+                rune::icon(mascot_rest, 13.0).color(dot_col)
             };
             let runner_lbl = if task.model.is_empty() {
                 task.harness.clone()
@@ -923,97 +1149,101 @@ pub(super) fn orch_run_card(
                 format!("{} · {}", task.harness, task.model)
             };
 
-            let mut worker_card = col()
-                .key(format!("orch-worker-card-{}", task.task_id))
+            let worker_row = row()
+                .key(format!("orch-worker-row-{}", task.task_id))
+                .role("button")
                 .w_full()
                 .min_w(0.0)
-                .px(12.0)
-                .py(9.0)
-                .gap(6.0)
+                .h_full()
+                .px(6.0)
+                .center_y()
+                .justify_between()
+                .gap(8.0)
+                .radius(4.0)
+                .hover(t.selection_subtle)
+                .on_press(move |st: &mut WatchmanState, _: &mut rune::Tx| {
+                    st.orch_run_toggle_worker_detail(sess_idx, tid_toggle.clone());
+                })
                 .child(
                     row()
-                        .key(format!("orch-worker-row-{}", task.task_id))
-                        .w_full()
+                        .grow(1.0)
                         .min_w(0.0)
                         .center_y()
-                        .justify_between()
-                        .gap(8.0)
-                        .radius(dim::RADIUS_CHIP)
-                        .hover(t.content.alpha(0.04))
-                        .on_press(move |st: &mut WatchmanState, _: &mut rune::Tx| {
-                            st.orch_run_toggle_worker_detail(sess_idx, tid_toggle.clone());
-                        })
+                        .gap(6.0)
+                        .child(glass_icon(
+                            t,
+                            if detail_open {
+                                &ic::CHEVRON_DOWN
+                            } else {
+                                &ic::CHEVRON_RIGHT
+                            },
+                            10.0,
+                            t.content_faint,
+                        ))
+                        .child(mascot_el)
                         .child(
-                            row()
+                            text(title_single.clone())
+                                .font(typo::small())
+                                .color(if is_active { t.content } else { t.content_secondary })
+                                .truncate()
                                 .grow(1.0)
-                                .min_w(0.0)
-                                .center_y()
-                                .gap(7.0)
-                                .child(glass_icon(
-                                    t,
-                                    if detail_open {
-                                        &ic::CHEVRON_DOWN
-                                    } else {
-                                        &ic::CHEVRON_RIGHT
-                                    },
-                                    11.0,
-                                    t.content_faint,
-                                ))
-                                .child(mascot_el)
-                                .child(
-                                    col()
-                                        .grow(1.0)
-                                        .min_w(0.0)
-                                        .gap(1.0)
-                                        .child(
-                                            text(task.title.clone())
-                                                .font(typo::label())
-                                                .color(t.content)
-                                                .truncate(),
-                                        )
-                                        .child(
-                                            text(runner_lbl)
-                                                .font(typo::badge())
-                                                .color(t.content_faint)
-                                                .truncate(),
-                                        ),
-                                ),
+                                .min_w(0.0),
                         )
                         .child(
-                            row()
-                                .shrink_by(0.0)
-                                .center_y()
-                                .gap(6.0)
-                                .children(is_active.then(|| {
-                                    neu_thinking_dots_inline(t, s.thinking_anim_secs, t.accent, 6.0)
-                                }))
-                                .child(badge(t, task.status.clone(), dot_col))
-                                .children(is_cancelable.then(|| {
-                                    button(
-                                        t,
-                                        format!("orch-worker-cancel-{}", task.task_id),
-                                        "Cancel",
-                                        ButtonKind::Ghost,
-                                        ButtonSize::Xs,
-                                        Some(&ic::CLOSE),
-                                        None,
-                                        Some("Cancel this worker task"),
-                                        move |st: &mut WatchmanState| {
-                                            st.orch_run_cancel_worker(sess_idx, tid_cancel.clone());
-                                        },
-                                    )
-                                })),
+                            text(runner_lbl)
+                                .font(typo::badge())
+                                .color(t.content_faint)
+                                .truncate(),
                         ),
+                )
+                .child(
+                    row()
+                        .shrink_by(0.0)
+                        .center_y()
+                        .gap(6.0)
+                        .children(is_active.then(|| {
+                            neu_thinking_dots_inline(t, s.thinking_anim_secs, t.accent, 6.0)
+                        }))
+                        .child(badge(t, task.status.clone(), dot_col))
+                        .children(is_cancelable.then(|| {
+                            button(
+                                t,
+                                format!("orch-worker-cancel-{}", task.task_id),
+                                "Cancel",
+                                ButtonKind::Ghost,
+                                ButtonSize::Xs,
+                                Some(&ic::CLOSE),
+                                None,
+                                Some("Cancel this worker task"),
+                                move |st: &mut WatchmanState| {
+                                    st.orch_run_cancel_worker(sess_idx, tid_cancel.clone());
+                                },
+                            )
+                        })),
                 );
+            tree_rows.push((
+                format!("orch-worker-tree-{}", task.task_id),
+                is_active || is_failed,
+                Some(dot_col),
+                worker_row,
+            ));
 
             if detail_open {
                 let mut det = col()
                     .key(format!("orch-worker-detail-{}", task.task_id))
                     .w_full()
                     .min_w(0.0)
-                    .pl(24.0)
-                    .pt(2.0)
-                    .gap(4.0);
+                    .px(10.0)
+                    .py(6.0)
+                    .radius(dim::RADIUS_CHIP)
+                    .fill(t.content.alpha(0.03))
+                    .gap(3.0)
+                    .child(
+                        text(format!("{title_single} · {}", task.status))
+                            .font(typo::badge())
+                            .color(dot_col)
+                            .truncate(),
+                    );
                 if let Some(ref ws) = task.workspace
                     && !ws.trim().is_empty()
                 {
@@ -1022,6 +1252,7 @@ pub(super) fn orch_run_card(
                             .font(typo::badge())
                             .color(t.content_faint)
                             .w_full()
+                            .min_w(0.0)
                             .wrap(),
                     );
                 }
@@ -1031,6 +1262,7 @@ pub(super) fn orch_run_card(
                             .font(typo::badge())
                             .color(t.content_faint)
                             .w_full()
+                            .min_w(0.0)
                             .wrap(),
                     );
                 }
@@ -1040,6 +1272,7 @@ pub(super) fn orch_run_card(
                             .font(typo::small())
                             .color(t.content_secondary)
                             .w_full()
+                            .min_w(0.0)
                             .wrap(),
                     );
                 }
@@ -1051,20 +1284,31 @@ pub(super) fn orch_run_card(
                             .font(typo::small())
                             .color(t.danger)
                             .w_full()
+                            .min_w(0.0)
                             .wrap(),
                     );
                 }
-                worker_card = worker_card.child(det);
+                expanded_details.push(det);
             }
-            stack = stack.child(if is_active {
-                neu_raised(worker_card, t, 10.0)
-            } else {
-                neu_outset(worker_card, t, 10.0)
-            });
+        }
+        let tree_hdr = format!("WORKERS ({})", run.tasks.len());
+        body = body.child(watchman_kit::branched_tree_section(
+            t,
+            format!("orch-run-tree-{}", run.run_id),
+            Some(tree_hdr),
+            any_worker_active,
+            tree_rows,
+        ));
+        for det in expanded_details {
+            body = body.child(det);
         }
     }
 
-    stack
+    col()
+        .key("orch-run-stack")
+        .w_full()
+        .min_w(0.0)
+        .child(neu_raised(body, t, 12.0))
 }
 
 /// 1:1 `PlanPreview.tsx`: Reviewable Plan Card with **Approve & Build** button.
@@ -1284,8 +1528,9 @@ mod tests {
             Env::new(true, 1.0),
         );
         rt.frame(0.0);
+        // Verify the unified curved branched-tree renders each worker row inside `orch-run-stack`.
         assert!(rt.find("orch-run-stack").is_some());
-        assert!(rt.find("orch-worker-card-t1").is_some());
-        assert!(rt.find("orch-worker-card-t2").is_some());
+        assert!(rt.find("orch-worker-row-t1").is_some());
+        assert!(rt.find("orch-worker-row-t2").is_some());
     }
 }

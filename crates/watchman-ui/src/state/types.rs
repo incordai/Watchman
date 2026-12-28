@@ -425,12 +425,16 @@ impl ProxyLevel {
         ProxyLevel::FullAccess,
     ];
 
+    /// Converts a persisted 0..=3 authority value to [`ProxyLevel`], failing closed to `AskMe`
+    /// on any out-of-range/corrupted value instead of escalating to `FullAccess`.
+    /// Topic: session state
     pub fn from_u8(v: u8) -> Self {
         match v {
             0 => ProxyLevel::AskMe,
             1 => ProxyLevel::Supervised,
             2 => ProxyLevel::AutoEdits,
-            _ => ProxyLevel::FullAccess,
+            3 => ProxyLevel::FullAccess,
+            _ => ProxyLevel::AskMe,
         }
     }
 
@@ -692,6 +696,7 @@ pub struct SessionOrchRun {
     pub error: Option<String>,
     pub last_pause_reason: Option<String>,
     pub awaiting_lead_prompt: Option<String>,
+    pub awaiting_lead_key: Option<String>,
     pub lead_envelope: Option<String>,
     pub budget_hold: bool,
     pub tasks: Vec<watchman_engine::OrchTaskSnapshot>,

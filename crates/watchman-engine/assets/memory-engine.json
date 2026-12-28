@@ -382,7 +382,7 @@
         "claude": ["opus", "sonnet", "haiku"],
         "codex": ["newest:astra", "newest:sol", "newest:luna"],
         "copilot": ["newest:mai-code", "newest:mai-code-flash", "auto"],
-        "antigravity": ["newest:carbon", "top:neon", "newest:helium", "top:hydrogen", "top:flash"]
+        "antigravity": ["newest:carbon", "top:neon", "newest:helium", "top:hydrogen", "top:flash", "top:sonnet", "top:opus", "top:gpt"]
       }
     },
     "github": {

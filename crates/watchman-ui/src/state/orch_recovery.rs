@@ -90,6 +90,7 @@ impl WatchmanState {
                             error: view.error.clone(),
                             last_pause_reason: view.last_pause_reason.clone(),
                             awaiting_lead_prompt: view.awaiting_lead_prompt.clone(),
+                            awaiting_lead_key: view.awaiting_lead_key.clone(),
                             lead_envelope: None,
                             budget_hold: view.budget_hold,
                             tasks: view.tasks.clone(),
@@ -434,11 +435,19 @@ pub fn spawn_roadmap_turn_end_check_full(
     });
 }
 
-const ORCH_HARNESS_CYCLE: [&str; 5] = ["antigravity", "claude", "codex", "incode", "opencode"];
-
 impl WatchmanState {
-    /// Cycles a proposed task's harness on the editable Orchestrator Go card and syncs via `PATCH`.
-    pub fn orch_proposal_cycle_task_harness(&mut self, sess_idx: usize, task_id: String) {
+    /// Sets a proposed task's harness and model from the Go card Model Picker dropdown and syncs
+    /// immediately via `PATCH /v1/orch/proposals/{id}`.
+    /// Topic: orchestration ui
+    pub fn orch_proposal_set_task_model(
+        &mut self,
+        sess_idx: usize,
+        task_id: String,
+        harness: String,
+        model: String,
+    ) {
+        self.ws.orch_task_model_picker = None;
+        self.ws.orch_task_model_search.clear();
         let fallback_cwd = self.active_workspace_cwd();
         let sync = self.sessions.get_mut(sess_idx).and_then(|sess| {
             let prop = sess.orch_proposal.as_mut()?;
@@ -446,15 +455,8 @@ impl WatchmanState {
                 return None;
             }
             let task = prop.tasks.iter_mut().find(|tk| tk.id == task_id)?;
-            let cur = Self::normalize_provider_id(&task.harness);
-            let pos = ORCH_HARNESS_CYCLE
-                .iter()
-                .position(|h| *h == cur)
-                .map(|i| (i + 1) % ORCH_HARNESS_CYCLE.len())
-                .unwrap_or(0);
-            let next_h = ORCH_HARNESS_CYCLE[pos].to_string();
-            task.harness = next_h;
-            task.model.clear();
+            task.harness = Self::normalize_provider_id(&harness);
+            task.model = model.trim().to_string();
             let cwd = if sess.project_path.is_empty() {
                 fallback_cwd
             } else {
@@ -472,7 +474,7 @@ impl WatchmanState {
             && !pid.is_empty()
             && self.app_handle.is_some()
         {
-            let _ = rune::task::spawn("watchman-orch-edit-harness", move || {
+            let _ = rune::task::spawn("watchman-orch-set-model", move || {
                 let _ = watchman_engine::orch_edit_proposal(&pid, &cwd, &tasks, workers, docs_only);
             });
         }

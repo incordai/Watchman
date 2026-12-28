@@ -12,8 +12,8 @@ use rune::{Color, El, ImePurpose, Phase, ScrollSpec, col, el, grid, row, text};
 use rune_kit::{Kit, Placement};
 use watchman_icons as ic;
 use watchman_kit::{
-    glass_divider, glass_icon, glass_popover, glass_vdivider, icon_button,
-    with_glass_pressed_edge,
+    badge, branched_tree_section, glass_divider, glass_icon, glass_popover, glass_vdivider,
+    icon_button, single_line_label, with_glass_pressed_edge,
 };
 use watchman_term::{
     TermMode, TerminalPalette, encode_mouse_sgr, is_paste_shortcut, is_select_all_shortcut,
@@ -898,7 +898,8 @@ pub fn project_terminal_dock(
                 .child(tab_strip)
                 .child(header_actions),
         )
-        .child(glass_divider(t));
+        .child(glass_divider(t))
+        .children(terminal_subagents_strip(s, t));
 
     let split_tab = s.term.dock_split_id.as_deref().and_then(|sid| {
         if active_tab.is_some_and(|a| a.id == sid) {
@@ -996,4 +997,197 @@ pub fn project_terminal_dock(
         }
         r
     }
+}
+
+/// Renders a compact branched-tree strip of active orchestration workers and subagents right
+/// inside `ProjectTerminalDock` so every running subagent is visible alongside terminal tabs.
+/// Topic: branched tree ui
+fn terminal_subagents_strip(s: &WatchmanState, t: &WatchmanTheme) -> Option<El> {
+    let sess_idx = s.active_session;
+    let sess = s.sessions.get(sess_idx)?;
+    let mut tree_rows: Vec<(String, bool, Option<Color>, El)> = Vec::new();
+    let mut any_active = false;
+
+    if let Some(ref run) = sess.orch_run {
+        for task in &run.tasks {
+            let st_low = task.status.to_ascii_lowercase();
+            let is_active = matches!(st_low.as_str(), "running" | "starting" | "in_progress");
+            let is_failed = matches!(st_low.as_str(), "failed" | "error" | "blocked");
+            let is_done = matches!(st_low.as_str(), "completed" | "done" | "accepted" | "merged");
+            let accent = if is_failed {
+                t.danger
+            } else if is_active {
+                t.accent
+            } else if is_done {
+                t.sage
+            } else {
+                t.content_muted
+            };
+            if is_active || is_failed {
+                any_active = true;
+            }
+            let title = single_line_label(&task.title, &task.task_id);
+            let runner_lbl = if task.model.is_empty() {
+                task.harness.clone()
+            } else {
+                format!("{} · {}", task.harness, task.model)
+            };
+            let (_, mascot_rest, _) = ic::resolve_project_mascot_pair(&title, None);
+            let mascot = if is_active {
+                crate::shell::project_menu::animated_mascot_icon(s, &title, None, accent, 12.0, true)
+            } else {
+                rune::icon(mascot_rest, 12.0).color(accent)
+            };
+            let tid = task.task_id.clone();
+            let content = row()
+                .key(format!("term-worker-row-{}", task.task_id))
+                .role("button")
+                .w_full()
+                .min_w(0.0)
+                .h_full()
+                .px(6.0)
+                .gap(6.0)
+                .center_y()
+                .justify_between()
+                .radius(4.0)
+                .hover(t.selection_subtle)
+                .on_press(move |st: &mut WatchmanState| {
+                    st.ws.active_viewer = None;
+                    st.orch_run_toggle_worker_detail(sess_idx, tid.clone());
+                })
+                .child(
+                    row()
+                        .grow(1.0)
+                        .min_w(0.0)
+                        .center_y()
+                        .gap(6.0)
+                        .child(mascot)
+                        .child(
+                            text(title)
+                                .font(typo::small())
+                                .color(if is_active { t.content } else { t.content_secondary })
+                                .truncate()
+                                .grow(1.0)
+                                .min_w(0.0),
+                        )
+                        .child(
+                            text(runner_lbl)
+                                .font(typo::badge())
+                                .color(t.content_faint)
+                                .truncate(),
+                        ),
+                )
+                .child(badge(t, task.status.clone(), accent));
+            tree_rows.push((
+                format!("term-worker-tree-{}", task.task_id),
+                is_active || is_failed,
+                Some(accent),
+                content,
+            ));
+        }
+    }
+
+    // Include standalone subagents not already represented as an orchestration worker task.
+    let existing_ids: std::collections::HashSet<&str> = sess
+        .orch_run
+        .as_ref()
+        .map(|r| r.tasks.iter().map(|tk| tk.task_id.as_str()).collect())
+        .unwrap_or_default();
+    for sub in &sess.subagents {
+        if existing_ids.contains(sub.id.as_str()) {
+            continue;
+        }
+        let accent = if sub.failed {
+            t.danger
+        } else if sub.active {
+            t.accent
+        } else {
+            t.sage
+        };
+        if sub.active || sub.failed {
+            any_active = true;
+        }
+        let title = single_line_label(&sub.name, "Subagent");
+        let (_, mascot_rest, _) = ic::resolve_project_mascot_pair(&title, None);
+        let mascot = if sub.active {
+            crate::shell::project_menu::animated_mascot_icon(s, &title, None, accent, 12.0, true)
+        } else {
+            rune::icon(mascot_rest, 12.0).color(accent)
+        };
+        let status_lbl = if sub.failed {
+            "failed"
+        } else if sub.active {
+            "running"
+        } else {
+            "done"
+        };
+        let sid = sub.id.clone();
+        let content = row()
+            .key(format!("term-sub-row-{}", sub.id))
+            .role("button")
+            .w_full()
+            .min_w(0.0)
+            .h_full()
+            .px(6.0)
+            .gap(6.0)
+            .center_y()
+            .justify_between()
+            .radius(4.0)
+            .hover(t.selection_subtle)
+            .on_press(move |st: &mut WatchmanState| {
+                st.ws.active_viewer = None;
+                st.orch_run_toggle_worker_detail(sess_idx, sid.clone());
+            })
+            .child(
+                row()
+                    .grow(1.0)
+                    .min_w(0.0)
+                    .center_y()
+                    .gap(6.0)
+                    .child(mascot)
+                    .child(
+                        text(title)
+                            .font(typo::small())
+                            .color(if sub.active { t.content } else { t.content_secondary })
+                            .truncate()
+                            .grow(1.0)
+                            .min_w(0.0),
+                    ),
+            )
+            .child(badge(t, status_lbl, accent));
+        tree_rows.push((
+            format!("term-sub-tree-{}", sub.id),
+            sub.active || sub.failed,
+            Some(accent),
+            content,
+        ));
+    }
+
+    if tree_rows.is_empty() {
+        return None;
+    }
+
+    let hdr = format!(
+        "SUBAGENTS ({})",
+        tree_rows.len()
+    );
+    Some(
+        col()
+            .key("term-dock-subagents")
+            .w_full()
+            .min_w(0.0)
+            .max_h(132.0)
+            .px(6.0)
+            .py(4.0)
+            .fill(t.sidebar_bg.alpha(0.75))
+            .scroll(ScrollSpec::default())
+            .child(branched_tree_section(
+                t,
+                "term-subagents-tree",
+                Some(hdr),
+                any_active,
+                tree_rows,
+            ))
+            .child(glass_divider(t)),
+    )
 }

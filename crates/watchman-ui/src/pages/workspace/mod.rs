@@ -231,9 +231,12 @@ fn session_pane(
                 || sess.pending_plan.is_some()
                 || !sess.saved_drafts.is_empty() =>
         {
+            // Enforce `min_w(0.0)` so markdown paragraphs and orchestration cards shrink inside
+            // narrow viewports instead of overflowing past the right edge of the scroll pane.
             let mut turns_col = col()
                 .key("session-turns")
                 .w_full()
+                .min_w(0.0)
                 .max_w(860.0)
                 .gap(22.0);
 
@@ -253,6 +256,8 @@ fn session_pane(
                     sess_idx,
                     prop,
                     t,
+                    kit,
+                    overlays,
                 ));
             }
             if let Some(ref run) = sess.orch_run {

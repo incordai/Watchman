@@ -64,6 +64,8 @@ fn format_latency_us(us: u64) -> String {
     }
 }
 
+/// Renders the Memory Insights dashboard with token usage, live USD spend, tool records, and latency metrics.
+/// Topic: memory insights ui
 pub fn view(s: &WatchmanState, t: &WatchmanTheme) -> El {
     let ins = &s.mem.dashboard.insights;
     let total_ev = ins.total_events.max(1);
@@ -353,7 +355,12 @@ pub fn view(s: &WatchmanState, t: &WatchmanTheme) -> El {
             gauge_270(
                 t,
                 format_compact(total_tokens),
-                format!("{} sessions", s.sessions.len()),
+                // Show estimated USD cost alongside tracked sessions when pricing data is available.
+                if ins.total_cost_usd > 0.0 {
+                    format!("~${:.2} · {} sessions", ins.total_cost_usd, s.sessions.len())
+                } else {
+                    format!("{} sessions", s.sessions.len())
+                },
                 (total_tokens as f32 / 100_000.0).clamp(0.0, 1.0),
                 kind_color("File"),
             ),

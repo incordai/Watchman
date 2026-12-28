@@ -8,7 +8,8 @@
 
 #![forbid(unsafe_code)]
 
-use std::collections::{HashMap, HashSet};
+// Engine fallback, handoff, and session memory persistence imports.
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
 
 use serde_json::Value;
@@ -16,17 +17,15 @@ use watchman_engine::{
     AgentModelSlot, ChatReply, HarnessStreamEvent, HarnessToolKind, HarnessTurnRequest,
     HarnessTurnResult, RunEvent, SavedSessionRecord, WatchmanCaptureEvent, app_log_line,
     build_transfer_packet, capture_watchman_events, check_session_saved_state, current_unix_ms,
-    decide_owner_card_live, fetch_session_memory_with_context,
-    harness_title, index_session_record, load_engine_config, load_local_sessions,
-    load_session_index, orch_report_fact_retry,
-    orch_report_verification_observed, orch_report_write_observed, read_attachment_info,
-    resolve_agent_slot_default, run_harness_turn, save_session_index, send_engine_chat,
-    should_use_incode_chat, sniff_mime_type, wsession_conv_id,
+    decide_owner_card_live, fetch_session_memory_with_context, harness_title,
+    index_session_record, load_engine_config, load_local_sessions, load_session_index,
+    read_attachment_info, resolve_agent_slot_default, run_harness_turn, save_session_index,
+    send_engine_chat, should_use_incode_chat, sniff_mime_type, wsession_conv_id,
 };
 pub use watchman_engine::sessions::memory::write_and_verify_memory_handoff;
 use watchman_kit::NoticeKind;
 
-use super::{ComposerAttachment, SessionRecord, SessionTurn, WatchmanState};
+use super::{ComposerAttachment, SessionRecord, WatchmanState};
 
 /// Minimum remaining headroom required on ANY fallback target (`>= 5%` left, i.e., `<= 95%` used; matches `cliFallback.ts`).
 pub const MIN_SAME_PROVIDER_HEADROOM_PCT: i32 = 5;
@@ -318,9 +317,12 @@ pub fn run_cli_turn_with_fallback(
     turn_id: u64,
     mut on_event: impl FnMut(HarnessStreamEvent),
 ) -> (Result<HarnessTurnResult, String>, Option<FallbackTarget>) {
+    // Allow up to 6 fallback hops (sibling account -> Antigravity cross-bucket -> cheaper model
+    // -> cross-provider CLIs/APIs) instead of stopping prematurely after only 2 hops.
     let mut req = initial_req.clone();
     let mut used_fallback: Option<FallbackTarget> = None;
-    let total_attempts = 1 + fallback_hops.len().min(2);
+    let max_hops = fallback_hops.len().min(6);
+    let total_attempts = 1 + max_hops;
 
     for attempt in 0..total_attempts {
         if watchman_engine::is_session_cancelled(session_id) { return (Err("Stopped by owner".into()), used_fallback); }
@@ -362,8 +364,9 @@ pub fn run_cli_turn_with_fallback(
             Err(err) => {
                 if watchman_engine::is_session_cancelled(session_id) { return (Err("Stopped by owner".into()), used_fallback); }
                 let kind = classify_turn_failure(&err);
-                if !kind.is_fallback_eligible() || attempt >= fallback_hops.len().min(2) { return (Err(err), used_fallback); }
-                let hop = fallback_hops[attempt].clone();
+                if !kind.is_fallback_eligible() || attempt >= max_hops { return (Err(err), used_fallback); }
+                // Bounds-checked lookup avoids clippy needless_range_loop while keeping exact hop indexing.
+                let Some(hop) = fallback_hops.get(attempt).cloned() else { return (Err(err), used_fallback); };
                 clear_live_tts_buffer(session_id, turn_id);
                 let switching_provider = WatchmanState::normalize_provider_id(&hop.agent)
                     != WatchmanState::normalize_provider_id(&req.agent);
@@ -448,9 +451,11 @@ pub fn run_incode_turn_with_fallback(
 ) -> (Result<ChatReply, String>, Option<FallbackTarget>) {
     let mut cur_agent = initial_agent.to_string();
     let mut cur_model = initial_model.to_string();
+    // Allow up to 6 fallback hops across API routes and CLIs (matching `run_cli_turn_with_fallback`).
     let mut cur_acct = "default".to_string();
     let mut used_fallback: Option<FallbackTarget> = None;
-    let total_attempts = 1 + fallback_hops.len().min(2);
+    let max_hops = fallback_hops.len().min(6);
+    let total_attempts = 1 + max_hops;
 
     for attempt in 0..total_attempts {
         if watchman_engine::is_session_cancelled(session_id) { return (Err("Stopped by owner".into()), used_fallback); }
@@ -519,8 +524,9 @@ pub fn run_incode_turn_with_fallback(
             Err(err) => {
                 if watchman_engine::is_session_cancelled(session_id) { return (Err("Stopped by owner".into()), used_fallback); }
                 let kind = classify_turn_failure(&err);
-                if !kind.is_fallback_eligible() || attempt >= fallback_hops.len().min(2) { return (Err(err), used_fallback); }
-                let hop = fallback_hops[attempt].clone();
+                if !kind.is_fallback_eligible() || attempt >= max_hops { return (Err(err), used_fallback); }
+                // Bounds-checked lookup avoids clippy needless_range_loop while keeping exact hop indexing.
+                let Some(hop) = fallback_hops.get(attempt).cloned() else { return (Err(err), used_fallback); };
                 clear_live_tts_buffer(session_id, turn_id);
                 cur_agent = hop.agent.clone();
                 cur_model = hop.model.clone();
@@ -715,6 +721,8 @@ fn engine_fallback_order() -> Vec<String> {
     DEFAULT_PROVIDER_ORDER.iter().map(|s| (*s).to_string()).collect()
 }
 
+/// Resolves the ordered fallback model specs for a provider from `memory-engine.json` or built-in defaults.
+/// Topic: provider fallback
 fn engine_fallback_model_specs(provider: &str) -> Vec<String> {
     let norm = WatchmanState::normalize_provider_id(provider);
     if let Ok(cfg) = load_engine_config() {
@@ -750,7 +758,17 @@ fn engine_fallback_model_specs(provider: &str) -> Vec<String> {
             "newest:mai-code-flash".into(),
             "auto".into(),
         ],
-        "antigravity" => vec!["newest:carbon".into(), "top:neon".into(), "newest:helium".into(), "top:hydrogen".into(), "top:flash".into()],
+        // Match `memory-engine.json` two-bucket Antigravity list (Google/Gemini + third-party Claude/GPT).
+        "antigravity" => vec![
+            "newest:carbon".into(),
+            "top:neon".into(),
+            "newest:helium".into(),
+            "top:hydrogen".into(),
+            "top:flash".into(),
+            "top:sonnet".into(),
+            "top:opus".into(),
+            "top:gpt".into(),
+        ],
         _ => Vec::new(),
     }
 }
@@ -1385,289 +1403,6 @@ pub(crate) fn handle_orch_answer_question(
     {
         q.entry(sid).or_default().push(reply_txt);
     }
-}
-
-/// Spawns a background orchestration Lead or worker turn thread with sandbox and event forwarding.
-/// Topic: orchestration turns
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn spawn_orch_turn_thread(
-    handle: rune::AppHandle<WatchmanState>,
-    rid_w: String,
-    cwd_w: String,
-    lead_sid: String,
-    sid: String,
-    initial_text: String,
-    dispatch_id: Option<String>,
-    is_lead: bool,
-    mut slot: OrchWorkerSlot,
-    workers_w: Arc<Mutex<HashMap<String, OrchWorkerSlot>>>,
-    lead_psid_w: Arc<Mutex<Option<String>>>,
-    active_turns_w: Arc<Mutex<HashSet<String>>>,
-    pending_steers_w: Arc<Mutex<HashMap<String, Vec<String>>>>,
-) {
-    if let Ok(mut g) = active_turns_w.lock() {
-        g.insert(sid.clone());
-    }
-    let _ = rune::task::spawn("watchman-orch-worker-turn", move || {
-        let mut current_text = initial_text;
-        let mut current_dispatch = dispatch_id;
-        loop {
-            let _ = orch_report_fact_retry(
-                &rid_w,
-                &cwd_w,
-                serde_json::json!({ "fact": "turn_started", "session_id": &sid }),
-            );
-            let mut ui_turn_meta: Option<(u64, u64)> = None;
-            if is_lead {
-                let (tx_meta, rx_meta) = std::sync::mpsc::channel::<(u64, u64)>();
-                let lead_u = lead_sid.clone();
-                let ag_u = slot.harness.clone();
-                let mod_u = slot.model.clone();
-                let prompt_preview: String = current_text.chars().take(160).collect();
-                handle.update_if(move |s, _| {
-                    if let Some(idx) = s.sessions.iter().position(|x| x.id == lead_u) {
-                        let tid = s.alloc_session_turn_id(idx);
-                        if let Some(sess) = s.sessions.get_mut(idx) {
-                            sess.busy = true;
-                            sess.active_activity = "Orchestrator lead working…".into();
-                            let tgen = sess.turn_gen;
-                            sess.turns.push(SessionTurn {
-                                id: tid,
-                                agent: ag_u,
-                                model: mod_u,
-                                user_prompt: prompt_preview,
-                                attachments: Vec::new(),
-                                work_summary: "Orchestrator lead turn…".into(),
-                                work_open: true,
-                                phases: Vec::new(),
-                                subagents: sess.subagents.clone(),
-                                assistant_markdown: String::new(),
-                                pending: true,
-                                timestamp: "now".into(),
-                                duration: "…".into(),
-                                metrics_tooltip: "Orchestrator lead".into(),
-                                copied: false,
-                            });
-                            let _ = tx_meta.send((tgen, tid));
-                        }
-                    }
-                    true
-                });
-                ui_turn_meta = rx_meta.recv_timeout(std::time::Duration::from_millis(500)).ok();
-            }
-
-            let res = if should_use_incode_chat(&slot.harness, &slot.model) {
-                send_engine_chat(&slot.harness, &slot.model, &[("user".into(), current_text.clone())])
-                    .map(|r| (r.text, r.input_tokens + r.output_tokens, None))
-            } else {
-                // Give every Orchestrator worker `<watchman_tools>` on its first turn so it knows
-                // how to use Watchman Terminal (`terminal.*`) and Watchman Browser (`browser.look`
-                // with `views:"all"`, `browser.click`, `browser.pointer`, `browser.view` mobile/tablet/desktop).
-                let worker_tools_mem = (!is_lead && slot.provider_session_id.is_none())
-                    .then(|| {
-                        watchman_engine::resolve_watchman_control_cli_path().map(|cli| {
-                            watchman_engine::watchman_tools_instructions(&cli, &slot.harness)
-                        })
-                    })
-                    .flatten();
-                let req = HarnessTurnRequest {
-                    session_id: sid.clone(),
-                    agent: slot.harness.clone(),
-                    model: slot.model.clone(),
-                    effort: slot.effort.clone(),
-                    account_id: slot.account_id.clone(),
-                    cwd: slot.work_cwd.clone(),
-                    prompt: current_text.clone(),
-                    memory_block: worker_tools_mem,
-                    proxy_level: 2,
-                    planning: false,
-                    provider_session_id: slot.provider_session_id.clone(),
-                    skip_memory_record: false,
-                };
-                let h_ev = handle.clone();
-                let lead_ev = lead_sid.clone();
-                let task_ev = slot.task_id.clone();
-                let rid_ev = rid_w.clone();
-                let cwd_ev = cwd_w.clone();
-                let sid_ev = sid.clone();
-                let disp_ev = current_dispatch.clone();
-                run_harness_turn(&req, move |ev| {
-                    // Exact `engineOrchestrator.ts::observe` 1:1: report `write_observed` (for EVERY
-                    // real individual file path, NEVER collapsed `"file (+3)"` UI labels!) and
-                    // `verification_observed` (for passing shell commands) so `inmem`'s scope &
-                    // evidence gates match accurately without false out-of-scope worker kills.
-                    match &ev {
-                        HarnessStreamEvent::ToolStep {
-                            kind,
-                            target,
-                            detail,
-                            done,
-                            failed,
-                            ..
-                        } if *kind == HarnessToolKind::Run
-                            && *done
-                            && !*failed
-                            && !target.trim().is_empty() =>
-                        {
-                            let _ = orch_report_verification_observed(
-                                &rid_ev,
-                                &cwd_ev,
-                                &sid_ev,
-                                target,
-                                true,
-                                detail.as_deref(),
-                            );
-                        }
-                        HarnessStreamEvent::FileWrite { path, done, failed }
-                            if !path.trim().is_empty() =>
-                        {
-                            if let Some(ref did) = disp_ev {
-                                let st = if *done {
-                                    if *failed { "failed" } else { "completed" }
-                                } else {
-                                    "started"
-                                };
-                                let _ = orch_report_write_observed(
-                                    &rid_ev, &cwd_ev, &sid_ev, did, path, st,
-                                );
-                            }
-                        }
-                        _ => {}
-                    }
-                    if let Some((tgen, tid)) = ui_turn_meta {
-                        let l_id = lead_ev.clone();
-                        h_ev.update_if(move |s, _| {
-                            super::session::apply_harness_event(s, &l_id, tgen, tid, ev);
-                            true
-                        });
-                    } else if let HarnessStreamEvent::ToolStep { verb, target, .. } = ev {
-                        let l_id = lead_ev.clone();
-                        let t_id = task_ev.clone();
-                        let act = format!("{verb} {target}");
-                        h_ev.update_if(move |s, _| {
-                            if let Some(sess) = s.sessions.iter_mut().find(|x| x.id == l_id) {
-                                sess.active_activity = format!("Worker {t_id}: {act}");
-                                return true;
-                            }
-                            false
-                        });
-                    }
-                })
-                .map(|r| (r.text, r.input_tokens + r.output_tokens, r.conversation_id))
-            };
-
-            let settled = match res {
-                Ok((txt, used, cid)) => {
-                    if let Some(c) = cid {
-                        slot.provider_session_id = Some(c.clone());
-                        if is_lead {
-                            if let Ok(mut g) = lead_psid_w.lock() {
-                                *g = Some(c.clone());
-                            }
-                        } else if let Ok(mut g) = workers_w.lock()
-                            && let Some(entry) = g.get_mut(&sid)
-                        {
-                            entry.provider_session_id = Some(c);
-                        }
-                    }
-                    if let Some((tgen, tid)) = ui_turn_meta {
-                        let l_id = lead_sid.clone();
-                        let txt_u = txt.clone();
-                        let cid_u = slot.provider_session_id.clone();
-                        handle.update_if(move |s, _| {
-                            if let Some(sess) = s.sessions.iter_mut().find(|x| x.id == l_id)
-                                && sess.turn_gen == tgen
-                            {
-                                sess.busy = false;
-                                sess.active_activity.clear();
-                                sess.cache_warm = true;
-                                sess.cache_last_used_ms = watchman_engine::current_unix_ms();
-                                sess.cache_spell_acted = false;
-                                if let Some(c) = cid_u {
-                                    sess.provider_session_id = Some(c);
-                                }
-                                if let Some(tr) = sess.turns.iter_mut().rev().find(|t| t.id == tid) {
-                                    tr.pending = false;
-                                    tr.work_open = false;
-                                    tr.work_summary = "Orchestrator lead done".into();
-                                    if tr.assistant_markdown.trim().is_empty() && !txt_u.is_empty() {
-                                        tr.assistant_markdown = txt_u;
-                                    }
-                                }
-                                super::session::persist_session_local(sess);
-                            }
-                            true
-                        });
-                    }
-                    Ok((txt, used))
-                }
-                Err(e) => {
-                    if let Some((tgen, tid)) = ui_turn_meta {
-                        let l_id = lead_sid.clone();
-                        let e_u = e.clone();
-                        handle.update_if(move |s, _| {
-                            if let Some(sess) = s.sessions.iter_mut().find(|x| x.id == l_id)
-                                && sess.turn_gen == tgen
-                            {
-                                sess.busy = false;
-                                sess.active_activity.clear();
-                                if let Some(tr) = sess.turns.iter_mut().rev().find(|t| t.id == tid) {
-                                    tr.pending = false;
-                                    tr.work_open = false;
-                                    tr.work_summary = "Orchestrator lead failed".into();
-                                    if tr.assistant_markdown.trim().is_empty() {
-                                        tr.assistant_markdown = format!("**Orchestrator lead error:** {e_u}");
-                                    }
-                                }
-                            }
-                            true
-                        });
-                    }
-                    Err(e)
-                }
-            };
-            let mut fact = match settled {
-                Ok((txt, tok)) => {
-                    let total_chars = txt.chars().count();
-                    let skip = total_chars.saturating_sub(20_000);
-                    let tail: String = txt.chars().skip(skip).collect();
-                    serde_json::json!({
-                        "fact": "turn_settled",
-                        "session_id": &sid,
-                        "status": "completed",
-                        "text_tail": tail,
-                        "used": tok,
-                    })
-                }
-                Err(err) => serde_json::json!({
-                    "fact": "turn_settled",
-                    "session_id": &sid,
-                    "status": "failed",
-                    "error": err,
-                }),
-            };
-            if let Some(d) = current_dispatch.as_deref().filter(|s| !s.is_empty()) {
-                fact["dispatch_id"] = serde_json::json!(d);
-            }
-            let _ = orch_report_fact_retry(&rid_w, &cwd_w, fact);
-
-            let next_steer = pending_steers_w
-                .lock()
-                .ok()
-                .and_then(|mut q| q.remove(&sid))
-                .filter(|v| !v.is_empty())
-                .map(|v| v.join("\n\n"));
-            if let Some(steer_txt) = next_steer {
-                current_text = steer_txt;
-                current_dispatch = None;
-                continue;
-            }
-            break;
-        }
-        if let Ok(mut g) = active_turns_w.lock() {
-            g.remove(&sid);
-        }
-    });
 }
 
 // ── Verified Handoff, CLI Turn Settlement, Roadmap & Tab-Close Saved-State ───

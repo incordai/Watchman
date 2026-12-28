@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 use super::runner::{
     HarnessStreamEvent, HarnessToolKind, HarnessTurnRequest, HarnessTurnResult, hide_window,
     is_safe_id, kill_process_tree, log_harness_spawn, read_lossy_line,
-    register_active_harness_pid, unregister_active_harness_pid,
+    register_active_harness_pid, scrub_parent_harness_env, unregister_active_harness_pid,
 };
 use crate::agents::{os_sandbox, wag_runtime};
 use crate::providers::{apply_isolated_account_env, build_cli_command};
@@ -187,6 +187,8 @@ pub(crate) fn run_pi_turn(
     if !cwd.is_empty() {
         cmd.current_dir(cwd);
     }
+    // Scrub parent IDE/CLI session env vars uniformly across all providers.
+    scrub_parent_harness_env(&mut cmd);
     apply_isolated_account_env(&mut cmd, norm, profile_dir);
     wag_runtime::apply_worker_wag_env(&mut cmd, &req.session_id);
     os_sandbox::apply_worker_scratch_env(&mut cmd, &req.session_id);

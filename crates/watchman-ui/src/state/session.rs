@@ -525,7 +525,9 @@ impl WatchmanState {
 
         // Owner-only ephemeral DNA + Personal Graph observation from Code Station user prompt:
         // strips code blocks/secrets and NEVER duplicates coding sessions into `user_chat`.
-        if self.app_handle.is_some() && !display_prompt.trim().is_empty() {
+        // Automated wakes (heartbeat, idle watch, reply-ask/late-approval resume) skip observation.
+        let suppress_owner_obs = std::mem::take(&mut self.suppress_owner_observe_once);
+        if !suppress_owner_obs && self.app_handle.is_some() && !display_prompt.trim().is_empty() {
             let obs_sid = self
                 .sessions
                 .get(sess_idx)

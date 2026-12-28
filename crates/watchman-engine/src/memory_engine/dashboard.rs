@@ -96,7 +96,9 @@ pub struct TopicMergeItem {
     pub into: String,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+/// Combined memory dashboard snapshot holding topics, facts, graph, rules, guard state, tool records, and spend insights.
+/// Topic: memory dashboard
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct MemoryDashboardSnapshot {
     pub topics: Vec<MemoryTopicItem>,
     pub topic_merges: Vec<TopicMergeItem>,

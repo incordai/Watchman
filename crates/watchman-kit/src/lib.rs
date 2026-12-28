@@ -7,6 +7,8 @@
 #![forbid(unsafe_code)]
 
 pub mod badge;
+/// Branched tree navigation and worktree/agent hierarchy with curved vector connectors.
+pub mod branched_tree;
 pub mod button;
 pub mod controls;
 pub mod dropdown;
@@ -21,6 +23,11 @@ pub use badge::{
     ai_thinking_card, badge, cache_meter, compact_diff_count, context_meter, context_ring_dial,
     diff_stat, empty_stage, mask_email, neu_clock_button, neu_dome_meter, neu_thinking_dots,
     neu_thinking_dots_inline, status_dot, tab_item, water_tube_bar,
+};
+// Re-export the Uiverse.io branched-tree connector primitives for worktrees and subagents.
+pub use branched_tree::{
+    BRANCH_GUTTER_W, BRANCH_ROW_H, branch_connector_canvas, branched_tree_section,
+    single_line_label,
 };
 pub use button::{
     ButtonKind, ButtonSize, button, chip_button, file_type_icon, glass_icon, icon_button,

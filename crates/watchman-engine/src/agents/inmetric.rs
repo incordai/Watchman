@@ -32,13 +32,16 @@ pub struct MetricSample {
     pub ok: bool,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+/// Aggregate local Inmetric telemetry summary including estimated USD cost from `model_prices`.
+/// Topic: token spend pricing
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct InmetricInsights {
     pub total_events: usize,
     pub success_count: usize,
     pub failure_count: usize,
     pub total_input_tokens: u64,
     pub total_output_tokens: u64,
+    pub total_cost_usd: f64,
     pub p50_latency_us: u64,
     pub p95_latency_us: u64,
 }
@@ -88,10 +91,68 @@ pub fn compute_inmetric_insights() -> InmetricInsights {
         .unwrap_or_default()
 }
 
+/// Estimates USD cost for one recorded sample using `memory-engine.json`'s `watchman.model_prices`.
+/// Topic: token spend pricing
+pub fn estimate_sample_cost_usd(
+    model_name: &str,
+    input_tokens: u64,
+    output_tokens: u64,
+    prices_root: &serde_json::Value,
+) -> f64 {
+    if input_tokens == 0 && output_tokens == 0 {
+        return 0.0;
+    }
+    let mut norm = model_name.trim().to_ascii_lowercase();
+    if let Some((_, rhs)) = norm.rsplit_once("::") {
+        norm = rhs.to_string();
+    }
+    if let Some((_, rhs)) = norm.rsplit_once('/') {
+        norm = rhs.to_string();
+    }
+    if let Some((_, rhs)) = norm.rsplit_once(':') {
+        norm = rhs.to_string();
+    }
+    for suffix in ["-xhigh", "-high", "-medium", "-low", "-max", "-none"] {
+        if let Some(stripped) = norm.strip_suffix(suffix) {
+            norm = stripped.to_string();
+            break;
+        }
+    }
+    let Some(providers) = prices_root.as_object() else {
+        return 0.0;
+    };
+    for (_prov_name, prov) in providers {
+        let Some(models) = prov.get("models").and_then(|v| v.as_object()) else {
+            continue;
+        };
+        let matched = models.get(&norm).or_else(|| {
+            models.iter().find_map(|(k, v)| {
+                let kl = k.to_ascii_lowercase();
+                (norm == kl
+                    || norm.starts_with(&format!("{kl}-"))
+                    || kl.starts_with(&format!("{norm}-")))
+                .then_some(v)
+            })
+        });
+        let Some(tier) = matched.and_then(|v| v.as_array()).and_then(|a| a.first()) else {
+            continue;
+        };
+        let in_rate = tier.get("input").and_then(|v| v.as_f64()).unwrap_or(0.0);
+        let out_rate = tier.get("output").and_then(|v| v.as_f64()).unwrap_or(0.0);
+        return ((input_tokens as f64) * in_rate + (output_tokens as f64) * out_rate) / 1_000_000.0;
+    }
+    0.0
+}
+
+/// Aggregates recorded metric samples from a JSONL file into token, latency, and USD cost totals.
+/// Topic: token spend pricing
 pub(crate) fn compute_inmetric_insights_in(path: &Path) -> InmetricInsights {
     let Ok(raw) = fs::read_to_string(path) else {
         return InmetricInsights::default();
     };
+    let prices_root = crate::memory_engine::load_engine_config()
+        .map(|cfg| cfg.watchman.get("model_prices").cloned().unwrap_or(serde_json::Value::Null))
+        .unwrap_or(serde_json::Value::Null);
     let mut latencies = Vec::new();
     let mut out = InmetricInsights::default();
     for line in raw.lines() {
@@ -106,8 +167,11 @@ pub(crate) fn compute_inmetric_insights_in(path: &Path) -> InmetricInsights {
         }
         out.total_input_tokens = out.total_input_tokens.saturating_add(s.input_tokens);
         out.total_output_tokens = out.total_output_tokens.saturating_add(s.output_tokens);
+        out.total_cost_usd +=
+            estimate_sample_cost_usd(&s.name, s.input_tokens, s.output_tokens, &prices_root);
         latencies.push(s.latency_us);
     }
+    out.total_cost_usd = (out.total_cost_usd * 10_000.0).round() / 10_000.0;
     if !latencies.is_empty() {
         latencies.sort_unstable();
         let n = latencies.len();

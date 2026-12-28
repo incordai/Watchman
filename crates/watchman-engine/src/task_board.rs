@@ -446,6 +446,48 @@ pub fn list_task_boards(cwd: &str) -> TaskBoardListResult {
                     });
                 }
             }
+            // Also merge live/recent Orchestration Runs (`/v1/orch/runs?cwd=...`) that do not yet
+            // have an explicit `/v1/memory/tasks` blackboard entry so the Task Board dropdown
+            // never shows "No tasks yet" when orchestration runs exist for this project.
+            if let Ok(runs_v) = get_json(&client, &engine_api::orch::runs(cwd), tok.as_deref()) {
+                let runs_arr = runs_v
+                    .get("runs")
+                    .and_then(Value::as_array)
+                    .or_else(|| runs_v.as_array());
+                if let Some(runs) = runs_arr {
+                    for run in runs {
+                        let Some(rid) = opt_str(run, "run_id").or_else(|| opt_str(run, "id")) else {
+                            continue;
+                        };
+                        if tasks.iter().any(|t| t.task_id == rid) {
+                            continue;
+                        }
+                        let st = str_or(run, "status", "active");
+                        let stage = match st.as_str() {
+                            "completed" | "done" => "done",
+                            "failed" | "stopped" | "cancelled" => "escalated",
+                            _ => "implement",
+                        };
+                        tasks.push(TaskBoardSummary {
+                            title: str_or(run, "title", &rid),
+                            task_id: rid,
+                            stage: stage.to_string(),
+                            status: st,
+                            iteration: run
+                                .get("tasks")
+                                .and_then(Value::as_array)
+                                .map(|a| a.len() as u32)
+                                .unwrap_or(0),
+                            max_iterations: 0,
+                            cost_usd: 0.0,
+                            max_cost_usd: 0.0,
+                            active_agent: opt_str(run, "lead_harness"),
+                            active_account: None,
+                            updated_at: opt_str(run, "updated_at").or_else(|| opt_str(run, "created_at")),
+                        });
+                    }
+                }
+            }
             TaskBoardListResult {
                 tasks,
                 next_step: opt_str(&v, "next_step"),
@@ -463,15 +505,113 @@ pub fn list_task_boards(cwd: &str) -> TaskBoardListResult {
     }
 }
 
-/// `GET /memory/tasks/{id}?cwd=<path>`.
+/// `GET /memory/tasks/{id}?cwd=<path>`, falling back to `GET /v1/orch/runs/{id}?cwd=<path>`
+/// so orchestration runs without a legacy blackboard directory still open cleanly in the drawer.
+/// Topic: task board
 pub fn get_task_board(cwd: &str, task_id: &str) -> Option<TaskBoardSnapshot> {
     if cwd.trim().is_empty() || task_id.trim().is_empty() {
         return None;
     }
     let client = client_with_timeout(5_000);
     let tok = read_owner_token();
-    let v = get_json(&client, &engine_api::memory::task(task_id, cwd), tok.as_deref()).ok()?;
-    parse_task_snapshot(&v)
+    if let Ok(v) = get_json(&client, &engine_api::memory::task(task_id, cwd), tok.as_deref())
+        && let Some(snap) = parse_task_snapshot(&v)
+    {
+        return Some(snap);
+    }
+    // Fallback: synthesize a live TaskBoardSnapshot from `/v1/orch/runs/{task_id}` when an
+    // orchestration run predates automatic task-board mirroring.
+    let rv = get_json(&client, &engine_api::orch::run(task_id, cwd), tok.as_deref()).ok()?;
+    let run = rv.get("run").unwrap_or(&rv);
+    let rid = opt_str(run, "run_id")
+        .or_else(|| opt_str(run, "id"))
+        .unwrap_or_else(|| task_id.to_string());
+    let status = str_or(run, "status", "active");
+    let stage = match status.as_str() {
+        "completed" | "done" => "done",
+        "failed" | "stopped" | "cancelled" => "escalated",
+        _ => "implement",
+    };
+    // Map every orchestration worker task into both a scratchpad summary entry and a trace event.
+    let mut scratchpad_tail = Vec::new();
+    let mut recent_trace = Vec::new();
+    let mut task_count = 0u32;
+    if let Some(arr) = run.get("tasks").and_then(Value::as_array) {
+        for item in arr {
+            task_count = task_count.saturating_add(1);
+            let tid = str_or(item, "task_id", "task");
+            let ttitle = str_or(item, "title", &tid);
+            let tst = str_or(item, "status", "queued");
+            let harness = opt_str(item, "harness");
+            let model = opt_str(item, "model");
+            let err_txt = opt_str(item, "error").unwrap_or_default();
+            let body = if err_txt.is_empty() {
+                format!(
+                    "[{tst}] {ttitle} ({})",
+                    model.as_deref().or(harness.as_deref()).unwrap_or("worker")
+                )
+            } else {
+                format!("[{tst}] {ttitle} — {err_txt}")
+            };
+            scratchpad_tail.push(TaskScratchpadEntry {
+                id: Some(tid.clone()),
+                ts: opt_str(item, "updated_at"),
+                agent: harness.clone().unwrap_or_else(|| "worker".into()),
+                account: model.clone(),
+                kind: if tst == "failed" { "blocker".into() } else { "fact".into() },
+                body,
+                refs: opt_str(item, "worktree_path").into_iter().collect(),
+            });
+            recent_trace.push(TaskTraceEvent {
+                ts: opt_str(item, "updated_at"),
+                event: format!("{tst}: {ttitle}"),
+                agent: harness,
+                account: None,
+                model,
+                latency_ms: None,
+                tokens: None,
+                cost_usd: None,
+            });
+        }
+    }
+    // Assemble the synthesized TaskBoardState from the live orchestration run metadata.
+    let state = TaskBoardState {
+        task_id: rid.clone(),
+        title: str_or(run, "title", &rid),
+        goal: opt_str(run, "goal").or_else(|| opt_str(run, "summary")),
+        project_id: None,
+        project_root: Some(cwd.to_string()),
+        lead_agent: opt_str(run, "lead_harness"),
+        lead_account: opt_str(run, "lead_model"),
+        lead_session_id: opt_str(run, "lead_session_id"),
+        orchestrator_run_id: Some(rid),
+        stage: stage.to_string(),
+        status,
+        iteration: task_count,
+        max_iterations: 0,
+        cost_usd: 0.0,
+        max_cost_usd: 0.0,
+        repeated_failures: 0,
+        active_agent: opt_str(run, "lead_harness"),
+        active_account: opt_str(run, "lead_model"),
+        implementer_agent: None,
+        implementer_account: None,
+        updated_at: opt_str(run, "updated_at"),
+        created_at: opt_str(run, "created_at"),
+    };
+    Some(TaskBoardSnapshot {
+        state,
+        plan: opt_str(run, "summary"),
+        scratchpad_tail,
+        handoffs: Vec::new(),
+        reviews: Vec::new(),
+        recent_trace,
+        gates: Vec::new(),
+        real_tests: Vec::new(),
+        test_results: Vec::new(),
+        repo_map_exists: false,
+        next_step: Some("Live orchestration run mirrored onto the Task Board.".into()),
+    })
 }
 
 /// `POST /memory/tasks`.

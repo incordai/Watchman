@@ -12,10 +12,14 @@ use std::sync::{
 };
 
 use rune::TextEdit;
+// Engine harness & orchestration turn-execution imports used by `spawn_orch_turn_thread`.
 use watchman_engine::{
-    app_log_line, cancel_active_harness_turn, create_git_worktree,
-    orch_ack_intent, orch_fetch_run_view, orch_git_head_sha,
-    orch_poll_intents, orch_run_pause_cwd, orch_run_resume_host, orch_wait_run_view, orch_wake_run,
+    HarnessStreamEvent, HarnessToolKind, HarnessTurnRequest, app_log_line,
+    cancel_active_harness_turn, create_git_worktree, orch_ack_intent, orch_fetch_run_view,
+    orch_git_head_sha, orch_poll_intents, orch_report_fact_retry,
+    orch_report_verification_observed, orch_report_write_observed, orch_run_pause_cwd,
+    orch_run_resume_host, orch_wait_run_view, orch_wake_run, run_harness_turn, send_engine_chat,
+    should_use_incode_chat,
 };
 use watchman_kit::NoticeKind;
 use watchman_engine::agents::os_sandbox::{
@@ -24,11 +28,12 @@ use watchman_engine::agents::os_sandbox::{
 use watchman_engine::agents::wag_runtime::{mint_and_bind_worker_wag, revoke_worker_wag};
 use watchman_engine::harness::runner::set_worker_sandbox_required;
 
+// Orchestration turn fallback & approval helpers shared with `session_fallback`.
 use super::session_fallback::{
-    OrchWorkerSlot, handle_orch_answer_question, handle_orch_respond_approval, resolve_orch_slot,
-    resolve_worker_sid_for_key, spawn_orch_turn_thread,
+    FallbackTarget, OrchWorkerSlot, classify_turn_failure, handle_orch_answer_question,
+    handle_orch_respond_approval, resolve_orch_slot, resolve_worker_sid_for_key,
 };
-use super::{MessageMode, ReasoningEffort, SubagentRun, WatchmanState};
+use super::{MessageMode, ReasoningEffort, SessionTurn, SubagentRun, WatchmanState};
 
 static ORCH_LOOP_STOPS: OnceLock<Mutex<HashMap<String, Arc<AtomicBool>>>> = OnceLock::new();
 
@@ -122,6 +127,7 @@ pub(crate) fn spawn_orch_host_loops(
                             run.error = snap.error.clone();
                             run.last_pause_reason = snap.last_pause_reason.clone();
                             run.awaiting_lead_prompt = snap.awaiting_lead_prompt.clone();
+                            run.awaiting_lead_key = snap.awaiting_lead_key.clone();
                             run.budget_hold = snap.budget_hold;
                             run.tasks = snap.tasks.clone();
                             run.rev = snap.rev;
@@ -190,6 +196,9 @@ pub(crate) fn spawn_orch_host_loops(
                 match intent.kind.as_str() {
                     "start_worker" => {
                         let sid = intent.payload.get("session_id").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                        // Clear any prior cancellation mark on this worker session id before starting
+                        // or retrying a worker so it never falsely exits with "Stopped by owner".
+                        watchman_engine::clear_session_cancelled(&sid);
                         let harness = intent.payload.get("harness").and_then(|v| v.as_str()).unwrap_or("incode").to_string();
                         let model = intent.payload.get("model").and_then(|v| v.as_str()).unwrap_or("").to_string();
                         let policy = intent.payload.get("workspace_policy").and_then(|v| v.as_str()).unwrap_or("worktree");
@@ -360,6 +369,8 @@ pub(crate) fn spawn_orch_host_loops(
                     }
                     "steer" => {
                         let sid = intent.payload.get("session_id").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                        // Clear stale cancellation flags from an earlier stop/integrate cycle on this session.
+                        watchman_engine::clear_session_cancelled(&sid);
                         let text = intent.payload.get("text").and_then(|v| v.as_str()).unwrap_or("").to_string();
                         let _ = orch_ack_intent(&intent.intent_id, &cwd, true, None, None);
                         if text.trim().is_empty() {
@@ -387,24 +398,27 @@ pub(crate) fn spawn_orch_host_loops(
                         let is_lead = sid == lead_session_id
                             || !workers.lock().map(|g| g.contains_key(&sid)).unwrap_or(false);
                         let slot = resolve_orch_slot(&sid, is_lead, &lead_cfg, &cwd, &lead_psid, &workers);
-                        spawn_orch_turn_thread(
-                            h_intent.clone(),
-                            run_id.clone(),
-                            cwd.clone(),
-                            lead_session_id.clone(),
+                        // Launch steered orchestration turn with structured launch config.
+                        spawn_orch_turn_thread(OrchTurnLaunch {
+                            handle: h_intent.clone(),
+                            rid_w: run_id.clone(),
+                            cwd_w: cwd.clone(),
+                            lead_sid: lead_session_id.clone(),
                             sid,
-                            text,
-                            None,
+                            initial_text: text,
+                            dispatch_id: None,
                             is_lead,
                             slot,
-                            Arc::clone(&workers),
-                            Arc::clone(&lead_psid),
-                            Arc::clone(&active_turns),
-                            Arc::clone(&pending_steers),
-                        );
+                            workers_w: Arc::clone(&workers),
+                            lead_psid_w: Arc::clone(&lead_psid),
+                            active_turns_w: Arc::clone(&active_turns),
+                            pending_steers_w: Arc::clone(&pending_steers),
+                        });
                     }
                     "submit" => {
                         let sid = intent.payload.get("session_id").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                        // Clear stale cancellation flags before a fresh or retried worker submission.
+                        watchman_engine::clear_session_cancelled(&sid);
                         let text = intent.payload.get("text").and_then(|v| v.as_str()).unwrap_or("").to_string();
                         let dispatch_id = intent.payload.get("dispatch_id").and_then(|v| v.as_str()).map(String::from);
                         // B15 (`engineOrchestrator.ts:1018-1029`): wait up to 15s for `sid` to go idle before submitting!
@@ -419,21 +433,22 @@ pub(crate) fn spawn_orch_host_loops(
                                 && !workers.lock().map(|g| g.contains_key(&sid)).unwrap_or(false));
                         let slot = resolve_orch_slot(&sid, is_lead, &lead_cfg, &cwd, &lead_psid, &workers);
                         let _ = watchman_engine::orch_ack_intent_retry(&intent.intent_id, &cwd, true, None, None);
-                        spawn_orch_turn_thread(
-                            h_intent.clone(),
-                            run_id.clone(),
-                            cwd.clone(),
-                            lead_session_id.clone(),
+                        // Launch submitted orchestration turn with structured launch config.
+                        spawn_orch_turn_thread(OrchTurnLaunch {
+                            handle: h_intent.clone(),
+                            rid_w: run_id.clone(),
+                            cwd_w: cwd.clone(),
+                            lead_sid: lead_session_id.clone(),
                             sid,
-                            text,
+                            initial_text: text,
                             dispatch_id,
                             is_lead,
                             slot,
-                            Arc::clone(&workers),
-                            Arc::clone(&lead_psid),
-                            Arc::clone(&active_turns),
-                            Arc::clone(&pending_steers),
-                        );
+                            workers_w: Arc::clone(&workers),
+                            lead_psid_w: Arc::clone(&lead_psid),
+                            active_turns_w: Arc::clone(&active_turns),
+                            pending_steers_w: Arc::clone(&pending_steers),
+                        });
                     }
                     "respond_approval" => {
                         handle_orch_respond_approval(&intent.payload, &h_intent);
@@ -448,7 +463,11 @@ pub(crate) fn spawn_orch_host_loops(
                         let _ = cancel_active_harness_turn(sid);
                         set_worker_sandbox_required(sid, false);
                         revoke_worker_wag(sid);
-                        watchman_engine::revoke_lead_control_grant(sid);
+                        // Never revoke the lead's control grant on an individual worker stop;
+                        // lead grants are revoked only when the entire run reaches a terminal state.
+                        if sid != lead_session_id {
+                            watchman_engine::revoke_lead_control_grant(sid);
+                        }
                         let _ = watchman_engine::orch_ack_intent_retry(&intent.intent_id, &cwd, true, None, None);
                     }
                     "integrate" => {
@@ -520,7 +539,9 @@ pub(crate) fn spawn_orch_host_loops(
                         let _ = cancel_active_harness_turn(&resolved_sid);
                         set_worker_sandbox_required(&resolved_sid, false);
                         revoke_worker_wag(&resolved_sid);
-                        watchman_engine::revoke_lead_control_grant(&resolved_sid);
+                        if resolved_sid != lead_session_id {
+                            watchman_engine::revoke_lead_control_grant(&resolved_sid);
+                        }
                         cleanup_worker_scratch_dir(&resolved_sid);
                         let slot = workers.lock().ok().and_then(|g| g.get(&resolved_sid).cloned());
                         let cleaned = match slot {
@@ -806,18 +827,57 @@ impl WatchmanState {
     }
 
     /// Sends a wake nudge to the active orchestration run's lead agent.
+    /// Wakes both an active `control wait` in `inmem` AND an idle/stopped lead session (e.g. Codex)
+    /// by fetching fresh `awaitingLead` state and submitting a wake turn when the lead is not busy.
     /// Topic: orchestration host loops
     pub fn orch_run_wake_active(&mut self, sess_idx: usize) {
-        let Some(run_id) = self
-            .sessions
-            .get(sess_idx)
-            .and_then(|s| s.orch_run.as_ref().map(|r| r.run_id.clone()))
+        let fallback_cwd = self.active_workspace_cwd();
+        let Some((sess_id, run_id, cwd, cached_prompt)) =
+            self.sessions.get(sess_idx).and_then(|s| {
+                let run = s.orch_run.as_ref()?;
+                let cwd = if s.project_path.trim().is_empty() {
+                    fallback_cwd
+                } else {
+                    s.project_path.clone()
+                };
+                Some((
+                    s.id.clone(),
+                    run.run_id.clone(),
+                    cwd,
+                    run.awaiting_lead_prompt.clone(),
+                ))
+            })
         else {
             return;
         };
-        if self.app_handle.is_some() {
+        if let Some(handle) = self.app_handle.clone() {
             let _ = rune::task::spawn("watchman-orch-wake", move || {
                 let _ = orch_wake_run(&run_id);
+                let fresh_prompt = orch_fetch_run_view(&run_id, &cwd)
+                    .ok()
+                    .and_then(|v| v.awaiting_lead_prompt)
+                    .or(cached_prompt)
+                    .filter(|p| !p.trim().is_empty())
+                    .unwrap_or_else(|| {
+                        "Wake check: review the active orchestration run's worker results and continue."
+                            .into()
+                    });
+                handle.update_if(move |s, _| {
+                    let idle = s
+                        .sessions
+                        .iter()
+                        .find(|x| x.id == sess_id)
+                        .is_some_and(|x| !x.busy);
+                    if idle {
+                        s.submit_automated_session_prompt_with_origin(
+                            &sess_id,
+                            fresh_prompt,
+                            "manual:wake",
+                        );
+                        return true;
+                    }
+                    false
+                });
             });
         }
         self.push_notice(
@@ -925,6 +985,373 @@ impl WatchmanState {
         }
         self.save_active_project_settings();
     }
+}
+
+/// Launch parameters for a single background orchestration Lead or worker turn thread.
+/// Topic: orchestration turns
+struct OrchTurnLaunch {
+    handle: rune::AppHandle<WatchmanState>,
+    rid_w: String,
+    cwd_w: String,
+    lead_sid: String,
+    sid: String,
+    initial_text: String,
+    dispatch_id: Option<String>,
+    is_lead: bool,
+    slot: OrchWorkerSlot,
+    workers_w: Arc<Mutex<HashMap<String, OrchWorkerSlot>>>,
+    lead_psid_w: Arc<Mutex<Option<String>>>,
+    active_turns_w: Arc<Mutex<HashSet<String>>>,
+    pending_steers_w: Arc<Mutex<HashMap<String, Vec<String>>>>,
+}
+
+/// Spawns a background orchestration Lead or worker turn thread with automatic 3-hop
+/// provider/account/bucket fallback and live sandbox event forwarding.
+/// Topic: orchestration turns
+fn spawn_orch_turn_thread(launch: OrchTurnLaunch) {
+    let OrchTurnLaunch {
+        handle,
+        rid_w,
+        cwd_w,
+        lead_sid,
+        sid,
+        initial_text,
+        dispatch_id,
+        is_lead,
+        mut slot,
+        workers_w,
+        lead_psid_w,
+        active_turns_w,
+        pending_steers_w,
+    } = launch;
+    if let Ok(mut g) = active_turns_w.lock() {
+        g.insert(sid.clone());
+    }
+    let _ = rune::task::spawn("watchman-orch-worker-turn", move || {
+        let mut current_text = initial_text;
+        let mut current_dispatch = dispatch_id;
+        loop {
+            // Clear any leftover cancellation mark from a prior stop/integrate intent on this
+            // worker/lead session id so a retried task never dies immediately with "Stopped by owner".
+            watchman_engine::clear_session_cancelled(&sid);
+            let _ = orch_report_fact_retry(
+                &rid_w,
+                &cwd_w,
+                serde_json::json!({ "fact": "turn_started", "session_id": &sid }),
+            );
+            let mut ui_turn_meta: Option<(u64, u64)> = None;
+            if is_lead {
+                let (tx_meta, rx_meta) = std::sync::mpsc::channel::<(u64, u64)>();
+                let lead_u = lead_sid.clone();
+                let ag_u = slot.harness.clone();
+                let mod_u = slot.model.clone();
+                let prompt_preview: String = current_text.chars().take(160).collect();
+                handle.update_if(move |s, _| {
+                    if let Some(idx) = s.sessions.iter().position(|x| x.id == lead_u) {
+                        let tid = s.alloc_session_turn_id(idx);
+                        if let Some(sess) = s.sessions.get_mut(idx) {
+                            sess.busy = true;
+                            sess.active_activity = "Orchestrator lead working…".into();
+                            let tgen = sess.turn_gen;
+                            sess.turns.push(SessionTurn {
+                                id: tid,
+                                agent: ag_u,
+                                model: mod_u,
+                                user_prompt: prompt_preview,
+                                attachments: Vec::new(),
+                                work_summary: "Orchestrator lead turn…".into(),
+                                work_open: true,
+                                phases: Vec::new(),
+                                subagents: sess.subagents.clone(),
+                                assistant_markdown: String::new(),
+                                pending: true,
+                                timestamp: "now".into(),
+                                duration: "…".into(),
+                                metrics_tooltip: "Orchestrator lead".into(),
+                                copied: false,
+                            });
+                            let _ = tx_meta.send((tgen, tid));
+                        }
+                    }
+                    true
+                });
+                ui_turn_meta = rx_meta.recv_timeout(std::time::Duration::from_millis(500)).ok();
+            }
+
+            // Orchestration workers & leads get automatic multi-hop fallback (sibling account ->
+            // Antigravity cross-bucket -> cheaper model -> next installed CLI) on quota/429/auth/crash
+            // so a single provider limit never fails a worker or stalls sibling tasks.
+            let mut tried_targets: Vec<(String, String, String)> = Vec::new();
+            let mut attempt_idx = 0usize;
+            let res = loop {
+                let attempt_res = if should_use_incode_chat(&slot.harness, &slot.model) {
+                    send_engine_chat(
+                        &slot.harness,
+                        &slot.model,
+                        &[("user".into(), current_text.clone())],
+                    )
+                    .map(|r| (r.text, r.input_tokens + r.output_tokens, None))
+                } else {
+                    let worker_tools_mem = (!is_lead && slot.provider_session_id.is_none())
+                        .then(|| {
+                            watchman_engine::resolve_watchman_control_cli_path().map(|cli| {
+                                watchman_engine::watchman_tools_instructions(&cli, &slot.harness)
+                            })
+                        })
+                        .flatten();
+                    let req = HarnessTurnRequest {
+                        session_id: sid.clone(),
+                        agent: slot.harness.clone(),
+                        model: slot.model.clone(),
+                        effort: slot.effort.clone(),
+                        account_id: slot.account_id.clone(),
+                        cwd: slot.work_cwd.clone(),
+                        prompt: current_text.clone(),
+                        memory_block: worker_tools_mem,
+                        proxy_level: 2,
+                        planning: false,
+                        provider_session_id: slot.provider_session_id.clone(),
+                        skip_memory_record: false,
+                    };
+                    let h_ev = handle.clone();
+                    let lead_ev = lead_sid.clone();
+                    let task_ev = slot.task_id.clone();
+                    let rid_ev = rid_w.clone();
+                    let cwd_ev = cwd_w.clone();
+                    let sid_ev = sid.clone();
+                    let disp_ev = current_dispatch.clone();
+                    run_harness_turn(&req, move |ev| {
+                        match &ev {
+                            HarnessStreamEvent::ToolStep {
+                                kind,
+                                target,
+                                detail,
+                                done,
+                                failed,
+                                ..
+                            } if *kind == HarnessToolKind::Run
+                                && *done
+                                && !*failed
+                                && !target.trim().is_empty() =>
+                            {
+                                let _ = orch_report_verification_observed(
+                                    &rid_ev,
+                                    &cwd_ev,
+                                    &sid_ev,
+                                    target,
+                                    true,
+                                    detail.as_deref(),
+                                );
+                            }
+                            HarnessStreamEvent::FileWrite { path, done, failed }
+                                if !path.trim().is_empty() =>
+                            {
+                                if let Some(ref did) = disp_ev {
+                                    let st = if *done {
+                                        if *failed { "failed" } else { "completed" }
+                                    } else {
+                                        "started"
+                                    };
+                                    let _ = orch_report_write_observed(
+                                        &rid_ev, &cwd_ev, &sid_ev, did, path, st,
+                                    );
+                                }
+                            }
+                            _ => {}
+                        }
+                        if let Some((tgen, tid)) = ui_turn_meta {
+                            let l_id = lead_ev.clone();
+                            h_ev.update_if(move |s, _| {
+                                super::session::apply_harness_event(s, &l_id, tgen, tid, ev);
+                                true
+                            });
+                        } else if let HarnessStreamEvent::ToolStep { verb, target, .. } = ev {
+                            let l_id = lead_ev.clone();
+                            let t_id = task_ev.clone();
+                            let act = watchman_kit::single_line_label(
+                                &format!("{verb} {target}"),
+                                "Working",
+                            );
+                            h_ev.update_if(move |s, _| {
+                                if let Some(sess) = s.sessions.iter_mut().find(|x| x.id == l_id) {
+                                    sess.active_activity = format!("Worker {t_id}: {act}");
+                                    return true;
+                                }
+                                false
+                            });
+                        }
+                    })
+                    .map(|r| (r.text, r.input_tokens + r.output_tokens, r.conversation_id))
+                };
+
+                match attempt_res {
+                    Ok(ok) => break Ok(ok),
+                    Err(err) => {
+                        if watchman_engine::is_session_cancelled(&sid)
+                            || attempt_idx >= 3
+                            || !classify_turn_failure(&err).is_fallback_eligible()
+                        {
+                            break Err(err);
+                        }
+                        tried_targets.push((
+                            slot.harness.clone(),
+                            slot.model.clone(),
+                            slot.account_id.clone(),
+                        ));
+                        let (tx_fb, rx_fb) = std::sync::mpsc::channel::<Option<FallbackTarget>>();
+                        let cur_a = slot.harness.clone();
+                        let cur_m = slot.model.clone();
+                        let cur_acc = slot.account_id.clone();
+                        let tried_snap = tried_targets.clone();
+                        handle.update_if(move |s, _| {
+                            let next = s.next_fallback_target(&cur_a, &cur_m, &cur_acc, &tried_snap);
+                            let _ = tx_fb.send(next);
+                            false
+                        });
+                        let Some(hop) = rx_fb
+                            .recv_timeout(std::time::Duration::from_millis(500))
+                            .ok()
+                            .flatten()
+                        else {
+                            break Err(err);
+                        };
+                        app_log_line(
+                            "orch.worker.fallback",
+                            &format!(
+                                "run={rid_w} sid={sid} from={}:{} to={}:{} reason={} err={}",
+                                slot.harness, slot.model, hop.agent, hop.model, hop.reason, err
+                            ),
+                        );
+                        slot.harness = hop.agent.clone();
+                        slot.model = hop.model.clone();
+                        slot.account_id = hop.account_id.clone();
+                        slot.provider_session_id = None;
+                        if !is_lead
+                            && let Ok(mut g) = workers_w.lock()
+                            && let Some(entry) = g.get_mut(&sid)
+                        {
+                            entry.harness = hop.agent;
+                            entry.model = hop.model;
+                            entry.account_id = hop.account_id;
+                            entry.provider_session_id = None;
+                        }
+                        attempt_idx += 1;
+                    }
+                }
+            };
+
+            let settled = match res {
+                Ok((txt, used, cid)) => {
+                    if let Some(c) = cid {
+                        slot.provider_session_id = Some(c.clone());
+                        if is_lead {
+                            if let Ok(mut g) = lead_psid_w.lock() {
+                                *g = Some(c.clone());
+                            }
+                        } else if let Ok(mut g) = workers_w.lock()
+                            && let Some(entry) = g.get_mut(&sid)
+                        {
+                            entry.provider_session_id = Some(c);
+                        }
+                    }
+                    if let Some((tgen, tid)) = ui_turn_meta {
+                        let l_id = lead_sid.clone();
+                        let txt_u = txt.clone();
+                        let cid_u = slot.provider_session_id.clone();
+                        handle.update_if(move |s, _| {
+                            if let Some(sess) = s.sessions.iter_mut().find(|x| x.id == l_id)
+                                && sess.turn_gen == tgen
+                            {
+                                sess.busy = false;
+                                sess.active_activity.clear();
+                                sess.cache_warm = true;
+                                sess.cache_last_used_ms = watchman_engine::current_unix_ms();
+                                sess.cache_spell_acted = false;
+                                if let Some(c) = cid_u {
+                                    sess.provider_session_id = Some(c);
+                                }
+                                if let Some(tr) = sess.turns.iter_mut().rev().find(|t| t.id == tid) {
+                                    tr.pending = false;
+                                    tr.work_open = false;
+                                    tr.work_summary = "Orchestrator lead done".into();
+                                    if tr.assistant_markdown.trim().is_empty() && !txt_u.is_empty() {
+                                        tr.assistant_markdown = txt_u;
+                                    }
+                                }
+                                super::session::persist_session_local(sess);
+                            }
+                            true
+                        });
+                    }
+                    Ok((txt, used))
+                }
+                Err(e) => {
+                    if let Some((tgen, tid)) = ui_turn_meta {
+                        let l_id = lead_sid.clone();
+                        let e_u = e.clone();
+                        handle.update_if(move |s, _| {
+                            if let Some(sess) = s.sessions.iter_mut().find(|x| x.id == l_id)
+                                && sess.turn_gen == tgen
+                            {
+                                sess.busy = false;
+                                sess.active_activity.clear();
+                                if let Some(tr) = sess.turns.iter_mut().rev().find(|t| t.id == tid) {
+                                    tr.pending = false;
+                                    tr.work_open = false;
+                                    tr.work_summary = "Orchestrator lead failed".into();
+                                    if tr.assistant_markdown.trim().is_empty() {
+                                        tr.assistant_markdown = format!("**Orchestrator lead error:** {e_u}");
+                                    }
+                                }
+                            }
+                            true
+                        });
+                    }
+                    Err(e)
+                }
+            };
+            let mut fact = match settled {
+                Ok((txt, tok)) => {
+                    let total_chars = txt.chars().count();
+                    let skip = total_chars.saturating_sub(20_000);
+                    let tail: String = txt.chars().skip(skip).collect();
+                    serde_json::json!({
+                        "fact": "turn_settled",
+                        "session_id": &sid,
+                        "status": "completed",
+                        "text_tail": tail,
+                        "used": tok,
+                    })
+                }
+                Err(err) => serde_json::json!({
+                    "fact": "turn_settled",
+                    "session_id": &sid,
+                    "status": "failed",
+                    "error": err,
+                }),
+            };
+            if let Some(d) = current_dispatch.as_deref().filter(|s| !s.is_empty()) {
+                fact["dispatch_id"] = serde_json::json!(d);
+            }
+            let _ = orch_report_fact_retry(&rid_w, &cwd_w, fact);
+
+            let next_steer = pending_steers_w
+                .lock()
+                .ok()
+                .and_then(|mut q| q.remove(&sid))
+                .filter(|v| !v.is_empty())
+                .map(|v| v.join("\n\n"));
+            if let Some(steer_txt) = next_steer {
+                current_text = steer_txt;
+                current_dispatch = None;
+                continue;
+            }
+            break;
+        }
+        if let Ok(mut g) = active_turns_w.lock() {
+            g.remove(&sid);
+        }
+    });
 }
 
 #[cfg(test)]

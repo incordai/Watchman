@@ -20,7 +20,7 @@ use serde_json::{Value, json};
 use super::runner::{
     HarnessStreamEvent, HarnessToolKind, HarnessTurnRequest, HarnessTurnResult, hide_window,
     is_safe_id, is_session_cancelled, kill_process_tree, log_harness_spawn,
-    register_active_harness_pid, unregister_active_harness_pid,
+    register_active_harness_pid, scrub_parent_harness_env, unregister_active_harness_pid,
 };
 use crate::agents::{apply_lead_control_env, os_sandbox, wag_runtime};
 use crate::providers::{apply_isolated_account_env, build_cli_command};
@@ -361,6 +361,8 @@ pub fn run_opencode_turn(
     }
 }
 
+/// Runs an OpenCode turn over loopback `opencode serve` HTTP + SSE streaming with account isolation.
+/// Topic: harness protocol
 fn run_opencode_serve_sse_turn(
     bin: &Path,
     req: &HarnessTurnRequest,
@@ -376,6 +378,8 @@ fn run_opencode_serve_sse_turn(
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
+    // Scrub parent IDE/CLI session env vars uniformly across all providers.
+    scrub_parent_harness_env(&mut cmd);
     apply_isolated_account_env(&mut cmd, "opencode", profile_dir);
     cmd.env("INCORD_RECORDED_BY", "watchman");
     wag_runtime::apply_worker_wag_env(&mut cmd, &req.session_id);
@@ -542,6 +546,8 @@ fn run_opencode_serve_sse_turn(
     result
 }
 
+/// Runs an OpenCode turn via one-shot `opencode run` CLI fallback when loopback `serve` is unavailable.
+/// Topic: harness protocol
 fn run_opencode_cli_fallback(
     bin: &Path,
     req: &HarnessTurnRequest,
@@ -561,6 +567,8 @@ fn run_opencode_cli_fallback(
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    // Scrub parent IDE/CLI session env vars uniformly across all providers.
+    scrub_parent_harness_env(&mut cmd);
     apply_isolated_account_env(&mut cmd, "opencode", profile_dir);
     cmd.env("INCORD_RECORDED_BY", "watchman");
     wag_runtime::apply_worker_wag_env(&mut cmd, &req.session_id);

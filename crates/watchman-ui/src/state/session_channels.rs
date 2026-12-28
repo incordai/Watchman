@@ -379,22 +379,93 @@ impl WatchmanState {
         true
     }
 
+    /// Submits an automated resume/wake prompt (from Heartbeat, Idle Watch, Reply Ask, Late Approval,
+    /// or `orchestration.propose`) directly into the target session without losing the focused tab's
+    /// composer draft or having `sync_active_session_context()` overwrite the prompt with an empty draft.
+    /// Topic: session channels
+    pub fn submit_automated_session_prompt_with_origin(
+        &mut self,
+        session_id: &str,
+        prompt: String,
+        origin: &str,
+    ) -> bool {
+        let Some(idx) = self.sessions.iter().position(|x| x.id == session_id) else {
+            return false;
+        };
+        if self.sessions[idx].busy || prompt.trim().is_empty() {
+            return false;
+        }
+        let target_sid = self.sessions[idx].id.clone();
+        let target_agent = self.sessions[idx].agent.clone();
+        let target_model = self.sessions[idx].model.clone();
+        let target_proj = self.sessions[idx].project_path.clone();
+
+        // Snapshot focused composer/session state and align `session_input_owner_id` to `target_sid`
+        // so `send_session_turn()` -> `sync_active_session_context()` does not wipe the automated prompt.
+        let prev_active = self.active_session;
+        let prev_owner_id = std::mem::replace(&mut self.session_input_owner_id, target_sid.clone());
+        let prev_input = std::mem::replace(&mut self.session_input, rune::TextEdit::new(prompt));
+        let prev_target_draft = self.session_draft_inputs.remove(&target_sid);
+        let prev_attachments = std::mem::take(&mut self.session_attachments);
+        let prev_modes = std::mem::take(&mut self.active_modes);
+        let prev_stage = self.orchestration_stage.take();
+        let prev_agent = self.selected_agent.clone();
+        let prev_model = self.selected_model.clone();
+        let prev_project = self.active_project;
+        let prev_turns_len = self.sessions[idx].turns.len();
+
+        self.active_session = idx;
+        if !target_agent.trim().is_empty() {
+            self.selected_agent = target_agent;
+        }
+        if !target_model.trim().is_empty() {
+            self.selected_model = target_model;
+        }
+        if !target_proj.trim().is_empty()
+            && let Some(pidx) = self
+                .engine
+                .projects
+                .iter()
+                .position(|p| same_project_ref(&p.path, &target_proj))
+        {
+            self.active_project = pidx;
+        }
+        self.suppress_owner_observe_once = true;
+        self.send_session_turn();
+        self.suppress_owner_observe_once = false;
+
+        let dispatched = self
+            .sessions
+            .get(idx)
+            .is_some_and(|sess| sess.turns.len() > prev_turns_len);
+        if dispatched
+            && !origin.is_empty()
+            && let Some(turn) = self.sessions.get_mut(idx).and_then(|x| x.turns.last_mut())
+        {
+            turn.metrics_tooltip = format!("{} · origin={origin}", turn.metrics_tooltip);
+        }
+
+        // Restore the user's focused tab, composer draft, agent/model, and modes untouched.
+        self.active_session = prev_active.min(self.sessions.len().saturating_sub(1));
+        self.session_input_owner_id = prev_owner_id;
+        self.session_input = prev_input;
+        if let Some(d) = prev_target_draft {
+            self.session_draft_inputs.insert(target_sid, d);
+        }
+        self.session_attachments = prev_attachments;
+        self.active_modes = prev_modes;
+        self.orchestration_stage = prev_stage;
+        self.selected_agent = prev_agent;
+        self.selected_model = prev_model;
+        self.active_project = prev_project;
+        dispatched
+    }
+
     /// Submits an automated resume prompt (from an answered Reply Ask, Late Approval, or
     /// `orchestration.propose` trigger) directly into the target session.
+    /// Topic: session channels
     pub fn submit_automated_session_prompt(&mut self, session_id: &str, prompt: String) {
-        let Some(idx) = self.sessions.iter().position(|x| x.id == session_id) else {
-            return;
-        };
-        if self.sessions[idx].busy {
-            return;
-        }
-        let prev_active = self.active_session;
-        let prev_input = std::mem::take(&mut self.session_input);
-        self.active_session = idx;
-        self.session_input = rune::TextEdit::new(prompt);
-        self.send_session_turn();
-        self.session_input = prev_input;
-        self.active_session = prev_active.min(self.sessions.len().saturating_sub(1));
+        let _ = self.submit_automated_session_prompt_with_origin(session_id, prompt, "automated");
     }
 }
 

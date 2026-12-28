@@ -877,51 +877,43 @@ fn inline_explain_deck_card(
 }
 
 /// Matches failed turns whose error indicates an expired / missing provider login
-/// (`AgentTranscript.tsx:58-61` `isHarnessAuthError`).
+/// Returns true only when the turn itself failed due to provider/CLI authentication expiry
+/// (`AgentTranscript.tsx:58-61` `isHarnessAuthError`). Never triggers on succeeded turns whose
+/// internal tool steps or assistant prose mention `401`, `login`, or a revoked Watchman control grant.
+/// Topic: transcript auth banner
 fn is_auth_error_turn(turn: &SessionTurn) -> bool {
     if turn.pending {
         return false;
     }
     let summary_low = turn.work_summary.to_ascii_lowercase();
     let md_low = turn.assistant_markdown.to_ascii_lowercase();
-    let any_failed_step = turn
-        .phases
-        .iter()
-        .flat_map(|p| p.steps.iter())
-        .any(|st| !st.succeeded);
-    let is_error_turn = summary_low.contains("failed")
+    let is_turn_error = summary_low.contains("failed")
         || summary_low.contains("error")
         || md_low.starts_with("**request failed")
-        || md_low.contains(" error:**")
-        || any_failed_step;
-    if !is_error_turn {
+        || md_low.starts_with("**orchestrator lead error:")
+        || md_low.contains(" error:**");
+    if !is_turn_error {
         return false;
     }
 
-    let mut haystack = String::with_capacity(summary_low.len() + md_low.len() + 64);
-    haystack.push_str(&summary_low);
-    haystack.push(' ');
-    haystack.push_str(&md_low);
-    for st in turn.phases.iter().flat_map(|p| p.steps.iter()) {
-        if !st.succeeded {
-            haystack.push(' ');
-            haystack.push_str(&st.target.to_ascii_lowercase());
-            if let Some(ref d) = st.detail_markdown {
-                haystack.push(' ');
-                haystack.push_str(&d.to_ascii_lowercase());
-            }
-        }
+    let haystack = format!("{summary_low} {md_low}");
+    if haystack.contains("watchman access") || haystack.contains("control grant") {
+        return false;
     }
 
     [
         "not signed in",
-        "expired",
-        "unauthorized",
-        "login",
-        "sign in",
-        "401",
+        "token has expired",
+        "session has expired",
+        "authentication_failed",
+        "failed to authenticate",
+        "needs to be authenticated",
+        "not authenticated",
         "invalid api key",
         "re-authenticate",
+        "please sign in",
+        "please log in",
+        "run `claude`",
     ]
     .iter()
     .any(|needle| haystack.contains(needle))

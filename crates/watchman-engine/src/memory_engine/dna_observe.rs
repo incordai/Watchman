@@ -696,11 +696,34 @@ pub fn link_owner_input_to_personal_graph(
     msg_res.is_ok()
 }
 
+/// Scrubs bearer headers, secret assignments, and high-entropy tokens across a multi-line chat
+/// message so UMA Chat input never copies API keys or passwords into `user_chat`, DNA, or the graph.
+/// Topic: universal owner DNA observer
+fn scrub_owner_chat_secrets(raw: &str) -> String {
+    let mut out = String::new();
+    for line in raw.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if let Some(cleaned) = scrub_line_secrets(trimmed) {
+            if !out.is_empty() {
+                out.push('\n');
+            }
+            out.push_str(&cleaned);
+        }
+        if out.chars().count() >= 1_600 {
+            break;
+        }
+    }
+    out.chars().take(1_600).collect()
+}
+
 /// Runs immediate, fail-soft, owner-only DNA + Profile + Relationship + Personal Graph
 /// learning for any owner message from UMA Chat or a Code Station.
 ///
-/// - When `persist_user_chat_conv` is `Some(conv_id)` (UMA Chat), saves the owner's turn to
-///   `POST /v1/memory/messages/batch` (`user_chat: true`) immediately.
+/// - When `persist_user_chat_conv` is `Some(conv_id)` (UMA Chat), saves the secret-scrubbed owner
+///   turn to `POST /v1/memory/messages/batch` (`user_chat: true`) immediately.
 /// - When `platform == "coding_station"`, strips code blocks & secrets and NEVER duplicates
 ///   coding sessions into `user_chat`.
 ///
@@ -711,30 +734,41 @@ pub fn observe_owner_input_live(req: &OwnerObserveRequest) -> OwnerObserveOutcom
         return OwnerObserveOutcome::default();
     }
 
-    // 1. UMA Chat ONLY: persist the owner's message immediately so browser/CU fast paths
-    //    or cancelled/failed LLM turns are NEVER lost from `user_chat`.
-    if let Some(conv_id) = req
-        .persist_user_chat_conv
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-    {
-        save_chat_turn_to_memory(conv_id, raw, "", req.memory_space.as_deref());
-    }
-
-    // 2. For Code Stations, strip fenced code blocks, stack traces & secrets so only the
-    //    owner's natural-language intent/preferences are observed.
+    // 1. Scrub secrets from every owner input before persisting or observing: Code Stations also
+    //    strip fenced code blocks & stack traces; UMA Chat preserves prose while redacting secrets.
     let clean_text = if req.platform == "coding_station" {
         sanitize_owner_coding_input(raw)
     } else {
-        raw.chars().take(1_600).collect()
+        scrub_owner_chat_secrets(raw)
     };
+
+    // 2. UMA Chat ONLY: persist the secret-scrubbed owner message immediately so browser/CU fast
+    //    paths or cancelled/failed LLM turns are NEVER lost from `user_chat`.
+    if !clean_text.trim().is_empty()
+        && let Some(conv_id) = req
+            .persist_user_chat_conv
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+    {
+        save_chat_turn_to_memory(conv_id, &clean_text, "", req.memory_space.as_deref());
+    }
+
     if clean_text.trim().chars().count() < 4 {
         return OwnerObserveOutcome::default();
     }
 
     let (topic_label, topic_id) = derive_owner_input_topic(&clean_text, req.topic_hint.as_deref());
     let detected_rel = detect_chat_relationship_and_media(&clean_text);
+
+    // 2b. For Code Stations, persist ONLY the owner's sanitized user-sent message (empty assistant
+    //     text — never duplicating coding agent replies or full coding sessions!) into `personal`
+    //     memory under the canonical topic conversation so it appears in Personal Memory Topics.
+    if req.platform == "coding_station" {
+        let conv_id = format!("coding-owner-{topic_id}");
+        let tagged = format!("Topic: {topic_label}\n{clean_text}");
+        save_chat_turn_to_memory(&conv_id, &tagged, "", Some("personal"));
+    }
 
     // 3. Fire immediate passive DNA observation (`POST /v1/memory/dna/observe/run`) with
     //    canonical `topic_id` + `topic_label`.
@@ -824,6 +858,24 @@ mod tests {
         assert!(!out.contains(&fake_gh));
         assert!(!out.contains(&fake_jwt));
         assert!(!out.contains("error[E0308]"));
+    }
+
+    /// Verifies that UMA Chat secret scrubbing removes API keys, passwords, and bearer tokens
+    /// before saving to `user_chat`, DNA, or the personal graph while keeping natural chat prose.
+    ///
+    /// Topic: tests
+    #[test]
+    fn scrub_owner_chat_secrets_redacts_tokens_and_preserves_prose() {
+        let fake_sk = format!("{}{}", "sk-", "chat0000000000000000");
+        let fake_jwt = format!("{}{}", "eyJ", "hbGciOiJIUzI1NiJ9chat");
+        let raw = format!(
+            "Remember my preference for quiet mornings.\nMy password=supersecret and key={fake_sk}\nAuthorization: Bearer {fake_jwt}"
+        );
+        let out = scrub_owner_chat_secrets(&raw);
+        assert!(out.contains("quiet mornings"));
+        assert!(!out.contains(&fake_sk));
+        assert!(!out.contains(&fake_jwt));
+        assert!(!out.contains("supersecret"));
     }
 
     /// Verifies canonical `t-<24hex>` topic ID derivation matches `topic_id_for`.

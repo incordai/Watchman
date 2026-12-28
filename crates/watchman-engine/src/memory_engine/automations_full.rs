@@ -945,6 +945,9 @@ pub struct AuditSettingsFull {
 }
 
 impl Default for AuditSettingsFull {
+    /// Safe zero-token defaults: static Checks + Insi on, AI Auditor (`llm_enabled`) and Insi AI
+    /// research (`insi_research`) OFF by default (opt-in), and `max_rounds = 3`.
+    /// Topic: code auditor
     fn default() -> Self {
         Self {
             enabled: true,
@@ -957,13 +960,13 @@ impl Default for AuditSettingsFull {
             cadence: "hourly".into(),
             budget: 10,
             settle_minutes: 2,
-            max_rounds: 6,
-            llm_enabled: true,
+            max_rounds: 3,
+            llm_enabled: false,
             pairing_policy: Some("same_vendor_tiered".into()),
             cold_unanchored: Some(true),
             paused_folders: Some(Vec::new()),
             insi_daily_minutes: Some(60),
-            insi_research: Some(true),
+            insi_research: Some(false),
             extra: Map::new(),
         }
     }

@@ -478,6 +478,29 @@ pub struct HarnessTurnResult {
     pub output_tokens: u64,
 }
 
+/// Scrubs stale parent IDE/CLI session variables and redirects Windows PowerShell's
+/// `ModuleAnalysisCache` out of project workspaces so every harness starts isolated.
+/// Called uniformly by every provider runner (`agy`, `claude`, `codex`, `acp`, `opencode`, `pi`, `simple_cli`).
+/// Topic: harness runner
+pub(crate) fn scrub_parent_harness_env(cmd: &mut Command) {
+    for stale_var in [
+        "INCORD_SESSION_ID",
+        "ANTIGRAVITY_SESSION_ID",
+        "ANTIGRAVITY_CONVERSATION_ID",
+        "CLAUDECODE",
+        "CLAUDE_CODE_ENTRYPOINT",
+        "CLAUDE_CODE_SSE_PORT",
+        "CODEX_SESSION_ID",
+    ] {
+        cmd.env_remove(stale_var);
+    }
+    #[cfg(windows)]
+    {
+        let ps_cache = std::env::temp_dir().join("watchman-ps-module-cache");
+        cmd.env("PSModuleAnalysisCachePath", ps_cache);
+    }
+}
+
 pub(crate) fn hide_window(cmd: &mut Command) {
     #[cfg(windows)]
     {
@@ -850,17 +873,7 @@ fn run_agy_turn(
     if !cwd.is_empty() {
         cmd.current_dir(cwd);
     }
-    // Never inherit an outer/parent IDE or CLI agent session into a Watchman-spawned `agy`.
-    for stale_var in [
-        "INCORD_SESSION_ID",
-        "ANTIGRAVITY_SESSION_ID",
-        "ANTIGRAVITY_CONVERSATION_ID",
-        "CLAUDECODE",
-        "CLAUDE_CODE_SSE_PORT",
-        "CODEX_SESSION_ID",
-    ] {
-        cmd.env_remove(stale_var);
-    }
+    scrub_parent_harness_env(&mut cmd);
     apply_isolated_account_env(&mut cmd, "antigravity", profile_dir);
     let agy_sub_pref = load_agents_full_prefs();
     let agy_sub_disabled = agy_sub_pref
@@ -876,13 +889,6 @@ fn run_agy_turn(
     wag_runtime::apply_worker_wag_env(&mut cmd, &req.session_id);
     os_sandbox::apply_worker_scratch_env(&mut cmd, &req.session_id);
     crate::agents::control::apply_lead_control_env(&mut cmd, &req.session_id);
-    // Keep Windows PowerShell 5.1's ModuleAnalysisCache out of project folders so it never
-    // pollutes fresh repos with `Microsoft/Windows/PowerShell/ModuleAnalysisCache`.
-    #[cfg(windows)]
-    {
-        let ps_cache = std::env::temp_dir().join("watchman-ps-module-cache");
-        cmd.env("PSModuleAnalysisCachePath", ps_cache);
-    }
     cmd.env("INCORD_RECORDED_BY", "watchman")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -1012,6 +1018,8 @@ fn run_agy_turn(
     }
 }
 
+/// Executes a Claude Code turn over `stream-json` stdio with isolated credentials and tool hooks.
+/// Topic: harness protocol
 fn run_claude_turn(
     bin: &Path,
     req: &HarnessTurnRequest,
@@ -1057,14 +1065,12 @@ fn run_claude_turn(
     if !cwd.is_empty() {
         cmd.current_dir(cwd);
     }
+    scrub_parent_harness_env(&mut cmd);
     apply_isolated_account_env(&mut cmd, "claude", profile_dir);
     wag_runtime::apply_worker_wag_env(&mut cmd, &req.session_id);
     os_sandbox::apply_worker_scratch_env(&mut cmd, &req.session_id);
     crate::agents::control::apply_lead_control_env(&mut cmd, &req.session_id);
-    cmd.env_remove("CLAUDECODE")
-        .env_remove("CLAUDE_CODE_ENTRYPOINT")
-        .env_remove("CLAUDE_CODE_SSE_PORT")
-        .env("INCORD_RECORDED_BY", "watchman")
+    cmd.env("INCORD_RECORDED_BY", "watchman")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
@@ -1185,6 +1191,8 @@ fn run_claude_turn(
     }
 }
 
+/// Executes a single-shot CLI provider turn (Copilot, OpenCode fallback, or generic CLI) and streams output.
+/// Topic: harness protocol
 fn run_simple_cli_turn(
     bin: &Path,
     norm: &str,
@@ -1215,6 +1223,7 @@ fn run_simple_cli_turn(
     if !cwd.is_empty() {
         cmd.current_dir(cwd);
     }
+    scrub_parent_harness_env(&mut cmd);
     apply_isolated_account_env(&mut cmd, norm, profile_dir);
     wag_runtime::apply_worker_wag_env(&mut cmd, &req.session_id);
     os_sandbox::apply_worker_scratch_env(&mut cmd, &req.session_id);

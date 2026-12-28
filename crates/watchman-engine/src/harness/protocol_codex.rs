@@ -14,7 +14,8 @@ use serde_json::{Value, json};
 use super::runner::{
     HarnessStreamEvent, HarnessSubagentEvent, HarnessToolKind, HarnessTurnRequest,
     HarnessTurnResult, hide_window, is_safe_id, kill_process_tree, log_harness_spawn,
-    read_lossy_line, register_active_harness_pid, unregister_active_harness_pid,
+    read_lossy_line, register_active_harness_pid, scrub_parent_harness_env,
+    unregister_active_harness_pid,
 };
 use crate::agents::{os_sandbox, wag_runtime};
 use crate::memory_engine::agents_full::{ProviderSubagentPref, load_agents_full_prefs};
@@ -41,6 +42,28 @@ pub(crate) fn codex_subagent_config_args(pref: Option<&ProviderSubagentPref>) ->
         ));
     }
     args
+}
+
+/// Builds Codex's `sandboxPolicy` JSON object matching old Watchman's `codexProtocol.ts`
+/// (`readOnly` / `workspaceWrite` / `dangerFullAccess`, with `networkAccess: true` whenever
+/// the thread controls agents so loopback CLI calls are never blocked).
+/// Topic: harness protocol
+pub(crate) fn codex_sandbox_policy(proxy_level: u8, planning: bool, controls_agents: bool) -> Value {
+    if planning || proxy_level <= 1 {
+        if controls_agents {
+            json!({ "type": "readOnly", "networkAccess": true })
+        } else {
+            json!({ "type": "readOnly" })
+        }
+    } else if proxy_level == 2 {
+        if controls_agents {
+            json!({ "type": "workspaceWrite", "networkAccess": true })
+        } else {
+            json!({ "type": "workspaceWrite" })
+        }
+    } else {
+        json!({ "type": "dangerFullAccess" })
+    }
 }
 
 pub(crate) fn codex_thread_policy(proxy_level: u8, planning: bool) -> (&'static str, &'static str) {
@@ -988,6 +1011,8 @@ impl CodexTurnState {
     }
 }
 
+/// Runs one Codex turn via `codex app-server` JSON-RPC with isolated account env and streaming events.
+/// Topic: harness protocol
 pub(crate) fn run_codex_turn(
     bin: &Path,
     req: &HarnessTurnRequest,
@@ -1003,6 +1028,8 @@ pub(crate) fn run_codex_turn(
     if !cwd.is_empty() {
         cmd.current_dir(cwd);
     }
+    // Isolate every Codex app-server spawn from outer IDE/CLI session env vars and PS cache paths.
+    scrub_parent_harness_env(&mut cmd);
     apply_isolated_account_env(&mut cmd, "codex", profile_dir);
     wag_runtime::apply_worker_wag_env(&mut cmd, &req.session_id);
     os_sandbox::apply_worker_scratch_env(&mut cmd, &req.session_id);
@@ -1130,11 +1157,18 @@ pub(crate) fn run_codex_turn(
     }
     let _ = writeln!(stdin, "{}", json!({ "method": "initialized" }));
 
+    // Pass full `codexProtocol.ts` thread policy (`sandboxPolicy` with loopback `networkAccess`
+    // for lead/operator/app-grant sessions, plus `approvalsReviewer: "user"`) so Watchman's Proxy handles approvals.
     let (approval_policy, sandbox) = codex_thread_policy(req.proxy_level, req.planning);
+    let controls_agents = crate::agents::control::get_lead_control_env(&req.session_id).is_some()
+        || crate::agents::control::get_session_app_env(&req.session_id).is_some();
+    let sandbox_policy = codex_sandbox_policy(req.proxy_level, req.planning, controls_agents);
     let mut thread_params = json!({
         "cwd": cwd,
         "approvalPolicy": approval_policy,
         "sandbox": sandbox,
+        "sandboxPolicy": sandbox_policy,
+        "approvalsReviewer": "user",
     });
     if !req.model.trim().is_empty() {
         thread_params["model"] = json!(req.model.trim());

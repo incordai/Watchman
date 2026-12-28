@@ -1735,6 +1735,8 @@ impl WatchmanState {
                     error: None,
                     last_pause_reason: None,
                     awaiting_lead_prompt: None,
+                    // Local test-mode run has no engine awaiting-lead dedup key yet.
+                    awaiting_lead_key: None,
                     lead_envelope: None,
                     budget_hold: false,
                     tasks,
@@ -1836,6 +1838,8 @@ impl WatchmanState {
                                 } else {
                                     Some(approved.lead_prompt.clone())
                                 },
+                                // Hydrate engine's awaiting-lead dedup key so heartbeat/idle-watch never double-wakes.
+                                awaiting_lead_key: initial_view.as_ref().and_then(|v| v.awaiting_lead_key.clone()),
                                 lead_envelope: lead_env,
                                 budget_hold: initial_view.as_ref().is_some_and(|v| v.budget_hold),
                                 tasks,

@@ -11,8 +11,8 @@ use rune_kit::{Kit, Placement};
 use watchman_engine::WorktreeInfo;
 use watchman_icons as ic;
 use watchman_kit::{
-    badge, diff_stat, glass_divider, glass_icon, glass_input, glass_popover, icon_button,
-    menu_header, menu_item, neu_outset, neu_raised, status_dot,
+    badge, branched_tree_section, diff_stat, glass_divider, glass_icon, glass_input, glass_popover,
+    icon_button, menu_header, menu_item, neu_outset, neu_raised, single_line_label, status_dot,
 };
 use watchman_theme::{WatchmanTheme, dim, typo};
 
@@ -222,11 +222,10 @@ pub(super) fn view(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit, overlays: &m
                 .child(badge(t, pinned.len().to_string(), t.accent)),
         );
         if s.ws.pinned_open {
+            // Workers and subagents live inside the Worktrees branched tree — never duplicate
+            // them as extra standalone cards under Pinned/Sessions.
             for (idx, sess) in &pinned {
                 pin_sec = pin_sec.child(session_card(s, t, kit, *idx, sess, true));
-                for wk_el in sidebar_subagent_cards(s, t, *idx, sess) {
-                    pin_sec = pin_sec.child(wk_el);
-                }
             }
         }
         list = list.child(pin_sec);
@@ -288,11 +287,10 @@ pub(super) fn view(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit, overlays: &m
                 ),
         );
     } else {
+        // Show only real sessions here (matching old `SidebarSessionCard.tsx` default state);
+        // orchestration workers belong in the Worktrees branched tree, not duplicated as sessions.
         for (idx, sess) in &regular {
             sess_sec = sess_sec.child(session_card(s, t, kit, *idx, sess, false));
-            for wk_el in sidebar_subagent_cards(s, t, *idx, sess) {
-                sess_sec = sess_sec.child(wk_el);
-            }
         }
     }
 
@@ -447,6 +445,8 @@ fn worktrees_section(s: &WatchmanState, t: &WatchmanTheme) -> El {
     sec
 }
 
+/// Renders one worktree row inside the Sessions sidebar branch tree with focus, merge, and discard controls.
+/// Topic: workspace sidebar ui
 fn worktree_card(s: &WatchmanState, t: &WatchmanTheme, idx: usize, wt: &WorktreeInfo) -> El {
     let focused = if wt.is_main {
         s.ws.focused_worktree.is_none()
@@ -586,91 +586,141 @@ fn worktree_card(s: &WatchmanState, t: &WatchmanTheme, idx: usize, wt: &Worktree
         .child(top)
         .child(bottom);
 
+    // Render every agent and subagent inside this worktree as a compact curved branched tree
+    // (`branched_tree_section`) with strict single-line label sanitization (`single_line_label`)
+    // so multi-line activity strings can never inflate a row into an empty grey box.
     if !wt_agents.is_empty() {
-        let mut agents_col = col().w_full().pl(16.0).pt(3.0).gap(2.0).child(
-            text(format!(
-                "{} {}",
-                wt_agents.len(),
-                if wt_agents.len() == 1 { "agent" } else { "agents" }
-            ))
-            .font(typo::badge())
-            .color(t.content_faint),
-        );
+        let mut tree_rows: Vec<(String, bool, Option<Color>, El)> = Vec::new();
+        let mut any_active = false;
+        let agent_count = wt_agents.len();
         for (a_idx, agent) in wt_agents {
-            let doing = if !agent.active_activity.is_empty() {
+            let doing_raw = if !agent.active_activity.is_empty() {
                 agent.active_activity.as_str()
             } else {
                 agent.title.as_str()
             };
-            agents_col = agents_col.child(
-                row()
-                    .key(format!("wt-agent-{idx}-{a_idx}"))
-                    .role("button")
-                    .w_full()
-                    .px(4.0)
-                    .py(2.0)
-                    .gap(5.0)
-                    .center_y()
-                    .radius(4.0)
-                    .hover(t.selection_subtle)
-                    .on_press(move |s: &mut WatchmanState| {
-                        s.active_session = a_idx;
-                        if let Some(ss) = s.sessions.get_mut(a_idx) {
-                            ss.status_done = false;
-                        }
-                        s.ws.active_viewer = None;
-                    })
-                    .child(project_mark_active(s, t, &proj_path, 12.0, agent.busy))
-                    .child(
-                        text(doing.to_string())
-                            .font(typo::small())
-                            .color(if agent.busy { t.accent } else { t.content_secondary })
-                            .truncate()
-                            .grow(1.0)
-                            .min_w(0.0),
-                    ),
-            );
+            let doing = single_line_label(doing_raw, "Working");
+            let is_agent_active = agent.busy || a_idx == s.active_session;
+            if is_agent_active {
+                any_active = true;
+            }
+            let agent_row = row()
+                .key(format!("wt-agent-btn-{idx}-{a_idx}"))
+                .role("button")
+                .w_full()
+                .min_w(0.0)
+                .h_full()
+                .px(4.0)
+                .gap(6.0)
+                .center_y()
+                .radius(4.0)
+                .hover(t.selection_subtle)
+                .on_press(move |s: &mut WatchmanState| {
+                    s.active_session = a_idx;
+                    if let Some(ss) = s.sessions.get_mut(a_idx) {
+                        ss.status_done = false;
+                    }
+                    s.ws.active_viewer = None;
+                })
+                .child(project_mark_active(s, t, &proj_path, 12.0, agent.busy))
+                .child(
+                    text(doing)
+                        .font(typo::small())
+                        .color(if agent.busy {
+                            t.accent
+                        } else if a_idx == s.active_session {
+                            t.content
+                        } else {
+                            t.content_secondary
+                        })
+                        .truncate()
+                        .grow(1.0)
+                        .min_w(0.0),
+                );
+            tree_rows.push((
+                format!("wt-agent-{idx}-{a_idx}"),
+                is_agent_active,
+                if agent.busy { Some(t.accent) } else { None },
+                agent_row,
+            ));
+
             for sub in &agent.subagents {
                 let (_, sub_rest, _) = ic::resolve_project_mascot_pair(&sub.name, None);
+                let sub_accent = if sub.failed {
+                    t.danger
+                } else if sub.active {
+                    t.accent
+                } else {
+                    t.content_faint
+                };
+                if sub.active || sub.failed {
+                    any_active = true;
+                }
                 let sub_icon = if sub.active {
                     crate::shell::project_menu::animated_mascot_icon(
                         s,
                         &sub.name,
                         None,
-                        if sub.failed { t.danger } else { t.accent },
-                        11.5,
+                        sub_accent,
+                        12.0,
                         true,
                     )
                 } else {
-                    rune::icon(sub_rest, 11.5).color(if sub.failed {
-                        t.danger
-                    } else {
-                        t.content_faint
-                    })
+                    rune::icon(sub_rest, 12.0).color(sub_accent)
                 };
-                agents_col = agents_col.child(
-                    row()
-                        .key(format!("wt-sub-{idx}-{a_idx}-{}", sub.id))
-                        .w_full()
-                        .pl(16.0)
-                        .py(1.0)
-                        .gap(5.0)
-                        .center_y()
-                        .child(sub_icon)
-                        .child(
-                            text(sub.name.clone())
-                                .font(typo::badge())
-                                .color(if sub.failed {
-                                    t.danger
-                                } else {
-                                    t.content_muted
-                                })
-                                .truncate(),
-                        ),
-                );
+                let sub_label = single_line_label(&sub.name, "Subagent");
+                let sub_id = sub.id.clone();
+                let sub_row = row()
+                    .key(format!("wt-sub-btn-{idx}-{a_idx}-{}", sub.id))
+                    .role("button")
+                    .w_full()
+                    .min_w(0.0)
+                    .h_full()
+                    .px(4.0)
+                    .gap(6.0)
+                    .center_y()
+                    .radius(4.0)
+                    .hover(t.selection_subtle)
+                    .on_press(move |s: &mut WatchmanState| {
+                        s.active_session = a_idx;
+                        s.ws.active_viewer = None;
+                        s.orch_run_toggle_worker_detail(a_idx, sub_id.clone());
+                    })
+                    .child(sub_icon)
+                    .child(
+                        text(sub_label)
+                            .font(typo::badge())
+                            .color(if sub.failed {
+                                t.danger
+                            } else if sub.active {
+                                t.content
+                            } else {
+                                t.content_muted
+                            })
+                            .truncate()
+                            .grow(1.0)
+                            .min_w(0.0),
+                    );
+                tree_rows.push((
+                    format!("wt-sub-{idx}-{a_idx}-{}", sub.id),
+                    sub.active || sub.failed,
+                    Some(sub_accent),
+                    sub_row,
+                ));
             }
         }
-        card = card.child(agents_col);
+        let header_lbl = format!(
+            "{} {}",
+            agent_count,
+            if agent_count == 1 { "agent" } else { "agents" }
+        );
+        card = card.child(branched_tree_section(
+            t,
+            format!("wt-tree-{idx}"),
+            Some(header_lbl),
+            any_active,
+            tree_rows,
+        ));
     }
 
     if focused {
@@ -976,221 +1026,6 @@ fn session_card(
     } else {
         neu_outset(card, t, 10.0)
     }
-}
-
-/// Separate individual sidebar tabs/cards for each subagent or orchestration worker,
-/// each with its own mascot icon, harness/model metadata, live status badge, and Cancel button.
-/// Topic: workspace sidebar
-fn sidebar_subagent_cards(
-    s: &WatchmanState,
-    t: &WatchmanTheme,
-    idx: usize,
-    sess: &SessionRecord,
-) -> Vec<El> {
-    let mut out = Vec::new();
-    let sess_active = idx == s.active_session && s.ws.active_viewer.is_none();
-
-    if let Some(ref run) = sess.orch_run
-        && !run.tasks.is_empty()
-    {
-        for (ti, tk) in run.tasks.iter().enumerate() {
-            let st_low = tk.status.to_ascii_lowercase();
-            let is_active = matches!(st_low.as_str(), "running" | "starting" | "in_progress");
-            let is_cancelable = is_active || matches!(st_low.as_str(), "queued" | "waiting");
-            let is_failed = matches!(st_low.as_str(), "failed" | "error" | "blocked");
-            let is_done = matches!(st_low.as_str(), "done" | "completed" | "accepted" | "merged");
-            let dot_col = if is_failed {
-                t.danger
-            } else if is_done {
-                t.sage
-            } else if is_active {
-                t.accent
-            } else {
-                t.content_faint
-            };
-            let title_lbl = if tk.title.trim().is_empty() {
-                tk.task_id.clone()
-            } else {
-                tk.title.clone()
-            };
-            let runner_lbl = if tk.model.trim().is_empty() {
-                tk.harness.clone()
-            } else {
-                format!("{} · {}", tk.harness, tk.model)
-            };
-            let status_lbl = if tk.status.trim().is_empty() {
-                "queued".to_string()
-            } else {
-                tk.status.clone()
-            };
-            let (_, mascot_rest, _) = ic::resolve_project_mascot_pair(&title_lbl, None);
-            let mascot = if is_active {
-                crate::shell::project_menu::animated_mascot_icon(
-                    s,
-                    &title_lbl,
-                    None,
-                    dot_col,
-                    14.0,
-                    true,
-                )
-            } else {
-                rune::icon(mascot_rest, 14.0).color(dot_col)
-            };
-            let tid_open = tk.task_id.clone();
-            let tid_cancel = tk.task_id.clone();
-            let detail_open = sess
-                .subagents
-                .iter()
-                .any(|sa| sa.id == tk.task_id && sa.open);
-
-            let tab_body = col()
-                .key(format!("sess-{idx}-wk-{ti}"))
-                .role("button")
-                .label(format!("Subagent {title_lbl}"))
-                .w_full()
-                .min_w(0.0)
-                .px(9.0)
-                .py(7.0)
-                .gap(4.0)
-                .hover(t.selection_subtle)
-                .on_press(move |st: &mut WatchmanState| {
-                    st.active_session = idx;
-                    st.ws.active_viewer = None;
-                    st.project_board.open = false;
-                    st.orch_run_toggle_worker_detail(idx, tid_open.clone());
-                })
-                .child(
-                    row()
-                        .w_full()
-                        .min_w(0.0)
-                        .center_y()
-                        .justify_between()
-                        .gap(6.0)
-                        .child(
-                            row()
-                                .grow(1.0)
-                                .min_w(0.0)
-                                .center_y()
-                                .gap(6.0)
-                                .child(mascot)
-                                .child(
-                                    text(title_lbl)
-                                        .font(typo::small())
-                                        .color(if sess_active && detail_open {
-                                            t.content
-                                        } else {
-                                            t.content_secondary
-                                        })
-                                        .truncate(),
-                                ),
-                        )
-                        .child(
-                            row()
-                                .shrink_by(0.0)
-                                .center_y()
-                                .gap(3.0)
-                                .child(badge(t, status_lbl, dot_col))
-                                .children(is_cancelable.then(|| {
-                                    icon_button(
-                                        t,
-                                        format!("sess-{idx}-wk-cancel-{ti}"),
-                                        &ic::X,
-                                        "Cancel worker task",
-                                        16.0,
-                                        false,
-                                        false,
-                                        move |st: &mut WatchmanState| {
-                                            st.orch_cancel_task_action(idx, tid_cancel.clone());
-                                        },
-                                    )
-                                })),
-                        ),
-                )
-                .child(
-                    text(runner_lbl)
-                        .font(typo::badge())
-                        .color(t.content_faint)
-                        .truncate(),
-                );
-            let card_el = if sess_active && (is_active || detail_open) {
-                neu_raised(tab_body, t, 8.0)
-            } else {
-                neu_outset(tab_body, t, 8.0)
-            };
-            out.push(el().w_full().pl(10.0).child(card_el));
-        }
-        return out;
-    }
-
-    for (si, sub) in sess.subagents.iter().enumerate() {
-        let dot_col = if sub.failed {
-            t.danger
-        } else if sub.active {
-            t.accent
-        } else {
-            t.sage
-        };
-        let (_, mascot_rest, _) = ic::resolve_project_mascot_pair(&sub.name, None);
-        let mascot = if sub.active {
-            crate::shell::project_menu::animated_mascot_icon(
-                s,
-                &sub.name,
-                None,
-                dot_col,
-                14.0,
-                true,
-            )
-        } else {
-            rune::icon(mascot_rest, 14.0).color(dot_col)
-        };
-        let status_lbl = if sub.failed {
-            "failed"
-        } else if sub.active {
-            "running"
-        } else {
-            "done"
-        };
-        let tab_body = row()
-            .key(format!("sess-{idx}-sub-{si}"))
-            .role("button")
-            .label(format!("Subagent {}", sub.name))
-            .w_full()
-            .min_w(0.0)
-            .px(9.0)
-            .py(7.0)
-            .center_y()
-            .justify_between()
-            .gap(6.0)
-            .hover(t.selection_subtle)
-            .on_press(move |st: &mut WatchmanState| {
-                st.active_session = idx;
-                st.ws.active_viewer = None;
-                st.project_board.open = false;
-            })
-            .child(
-                row()
-                    .grow(1.0)
-                    .min_w(0.0)
-                    .center_y()
-                    .gap(6.0)
-                    .child(mascot)
-                    .child(
-                        text(sub.name.clone())
-                            .font(typo::small())
-                            .color(t.content_secondary)
-                            .truncate(),
-                    ),
-            )
-            .child(badge(t, status_lbl, dot_col));
-        let card_el = if sub.active {
-            neu_raised(tab_body, t, 8.0)
-        } else {
-            neu_outset(tab_body, t, 8.0)
-        };
-        out.push(el().w_full().pl(10.0).child(card_el));
-    }
-
-    out
 }
 
 #[cfg(test)]

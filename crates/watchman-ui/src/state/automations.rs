@@ -317,12 +317,8 @@ impl WatchmanState {
             if p.is_empty() {
                 return;
             }
-            let norm = |s: &str| {
-                s.trim()
-                    .replace('\\', "/")
-                    .trim_end_matches('/')
-                    .to_ascii_lowercase()
-            };
+            // Normalize path separators; case-fold only on Windows so case-sensitive OS paths stay distinct.
+            let norm = |s: &str| { let c = s.trim().replace('\\', "/").trim_end_matches('/').to_string(); if cfg!(windows) { c.to_ascii_lowercase() } else { c } };
             let key = norm(p);
             if out.iter().any(|(_, existing)| norm(existing) == key) {
                 return;
@@ -1069,9 +1065,8 @@ impl WatchmanState {
         std::thread::spawn(move || {
             let res = watchman_engine::fetch_audit_findings_live(&f);
             handle.update(move |s, _| {
-                if !same_project_ref(&s.auto.auditor_draft.project, &f) {
-                    return;
-                }
+                // Ignore stale findings reply if the active project switched.
+                if !same_project_ref(&s.auto.auditor_draft.project, &f) { return; }
                 if let Ok(list) = res {
                     s.auto.findings = list;
                 }
@@ -1140,9 +1135,8 @@ impl WatchmanState {
         std::thread::spawn(move || {
             let res = watchman_engine::fetch_insi_report_live(&f);
             handle.update(move |s, _| {
-                if !same_project_ref(&s.auto.auditor_draft.project, &f) {
-                    return;
-                }
+                // Ignore stale Insi report reply if the active project switched.
+                if !same_project_ref(&s.auto.auditor_draft.project, &f) { return; }
                 match res {
                     Ok(rep) => {
                         s.auto.insi_report = Some(rep);
@@ -1243,9 +1237,8 @@ impl WatchmanState {
         std::thread::spawn(move || {
             let res = watchman_engine::fetch_insi_errors_live(&f, st);
             handle.update(move |s, _| {
-                if !same_project_ref(&s.auto.auditor_draft.project, &f) {
-                    return;
-                }
+                // Ignore stale responses if the owner switched project or error-status tab.
+                if !same_project_ref(&s.auto.auditor_draft.project, &f) || s.auto.errors_status != st { return; }
                 s.auto.errors_loading = false;
                 match res {
                     Ok(rep) => {
@@ -1770,19 +1763,22 @@ fn save_proxy_payload_live(payload: &ProxySavePayload) -> Result<(ProxyConfig, u
     } else {
         next.briefs.push(brief);
     }
-    // Persist config and propagate authority/forward-all sync failures with rollback on error.
+    // Persist config and roll back BOTH config and authority level on any sync failure.
+    let prev_lvl = fresh.briefs.iter().find(|b| b.project == payload.project)
+        .and_then(|b| b.decision.as_ref().map(|d| authority_from_decision(&d.mode, d.auto_max_severity, b.paused)))
+        .unwrap_or(0);
     watchman_engine::save_proxy_config_live(&fresh, &next)?;
     let lvl = authority_from_decision(&payload.mode, payload.auto_max_severity, Some(payload.paused));
     if let Err(err) = watchman_engine::set_proxy_authority(&payload.project, lvl) {
-        let _ = watchman_engine::save_proxy_config_live(&next, &fresh);
-        return Err(format!("Failed syncing proxy authority level: {err}"));
+        let rb = watchman_engine::save_proxy_config_live(&next, &fresh).err();
+        return Err(format!("Failed syncing proxy authority ({err}); cfg_rb={rb:?}"));
     }
     if payload.approve_everything != payload.init_approve
-        && let Err(err) =
-            watchman_engine::set_forward_all_live(payload.approve_everything, &payload.project)
+        && let Err(err) = watchman_engine::set_forward_all_live(payload.approve_everything, &payload.project)
     {
-        let _ = watchman_engine::save_proxy_config_live(&next, &fresh);
-        return Err(format!("Failed syncing forward-all setting: {err}"));
+        let rb_cfg = watchman_engine::save_proxy_config_live(&next, &fresh).err();
+        let rb_auth = watchman_engine::set_proxy_authority(&payload.project, prev_lvl).err();
+        return Err(format!("Failed syncing forward-all ({err}); cfg_rb={rb_cfg:?}; auth_rb={rb_auth:?}"));
     }
     Ok((next, lvl))
 }
@@ -1868,8 +1864,12 @@ fn persist_proxy_toggle_live(
     let mut next = fresh.clone();
     let saved_lvl =
         apply_proxy_toggle_to_briefs(&mut next.briefs, project, enabled, fallback_mode, fallback_sev);
+    // Propagate authority-level sync errors and roll back saved Proxy config on failure.
     watchman_engine::save_proxy_config_live(&fresh, &next)?;
-    let _ = watchman_engine::set_proxy_authority(project, saved_lvl);
+    if let Err(err) = watchman_engine::set_proxy_authority(project, saved_lvl) {
+        let rb = watchman_engine::save_proxy_config_live(&next, &fresh).err();
+        return Err(format!("Failed syncing proxy authority ({err}); cfg_rb={rb:?}"));
+    }
     Ok(saved_lvl)
 }
 

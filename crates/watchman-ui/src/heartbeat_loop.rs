@@ -11,7 +11,6 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::{Mutex, OnceLock};
 
-use rune::TextEdit;
 use watchman_engine::agents::heartbeat_runtime::{
     HEARTBEAT_CARD_SOURCE, HEARTBEAT_COMMIT_CARD_SOURCE, HeartbeatDecision, LEAD_IDLE_MS,
     MAX_RESUMES, SILENT_MS, SILENT_WAITING_MS, SessionHeartbeatInput, SessionHeartbeatState,
@@ -21,11 +20,11 @@ use watchman_engine::agents::heartbeat_runtime::{
 };
 use watchman_engine::{
     ProxyConfig, app_log_line, current_unix_ms, fetch_proxy_config_live, fetch_wag_full_snapshot,
-    same_project_ref,
+    orch_fetch_run_view, same_project_ref,
 };
 use watchman_kit::NoticeKind;
 
-use crate::state::{AgentsFullTab, MessageMode, SessionRecord, SettingsSection, WatchmanState};
+use crate::state::{AgentsFullTab, SessionRecord, SettingsSection, WatchmanState};
 
 const CONTINUE_PROMPT: &str = "Continue from where you left off.";
 const ORIGIN_HEARTBEAT: &str = "automated:heartbeat";
@@ -52,6 +51,8 @@ fn runtime() -> &'static Mutex<LoopRuntime> {
     LOOP_RUNTIME.get_or_init(|| Mutex::new(LoopRuntime::default()))
 }
 
+/// Lightweight snapshot of a live session inspected by the background heartbeat and idle-watch loops.
+/// Topic: heartbeat auto-wake
 #[derive(Clone)]
 struct WatchableSessionSnap {
     id: String,
@@ -61,6 +62,8 @@ struct WatchableSessionSnap {
     busy: bool,
     progress_mark: String,
     has_active_orch_run: bool,
+    // Active orchestration run ID used to refresh `awaitingLead` directly from `inmem`.
+    orch_run_id: Option<String>,
     has_active_workers: bool,
     has_background_work: bool,
     awaiting_lead_prompt: Option<String>,
@@ -85,9 +88,15 @@ fn session_progress_mark(sess: &SessionRecord) -> String {
 }
 
 /// True ONLY for sessions that are live in this Watchman run (never stale restored history
-/// or sessions the owner explicitly stopped).
+/// or sessions the owner explicitly stopped). Active orchestration leads remain watchable even if
+/// `provider_session_id` has not been recorded yet after a mid-turn exit or restart.
+/// Topic: heartbeat loop
 fn is_heartbeat_live(sess: &SessionRecord) -> bool {
-    if sess.provider_session_id.is_none() {
+    let has_active_run = sess
+        .orch_run
+        .as_ref()
+        .is_some_and(|r| r.status == "active");
+    if sess.provider_session_id.is_none() && !has_active_run {
         return false;
     }
     if sess
@@ -106,16 +115,14 @@ fn is_heartbeat_live(sess: &SessionRecord) -> bool {
         return false;
     }
     // Exclude stale restored sessions from previous launches that have never run in this session.
-    
     sess.busy
         || sess.turn_gen > 0
         || sess.cache_last_used_ms > 0
-        || sess
-            .orch_run
-            .as_ref()
-            .is_some_and(|r| r.status == "active")
+        || has_active_run
 }
 
+/// Collects live watchable sessions from UI state for heartbeat, cache-guard, and idle-lead recovery checks.
+/// Topic: heartbeat auto-wake
 fn snapshot_watchable_sessions(s: &WatchmanState) -> Vec<WatchableSessionSnap> {
     let fallback_cwd = s.active_workspace_cwd();
     s.sessions
@@ -142,8 +149,14 @@ fn snapshot_watchable_sessions(s: &WatchmanState) -> Vec<WatchableSessionSnap> {
                     .turns
                     .last()
                     .is_some_and(|t| t.subagents.iter().any(|sub| sub.active));
+            // Preserve the engine's real `awaitingLead.key` (and `run_id` for fresh polling) instead of only `rev`.
             let awaiting_lead_prompt = active_run.and_then(|r| r.awaiting_lead_prompt.clone());
-            let awaiting_lead_key = active_run.map(|r| format!("{}:rev-{}", r.run_id, r.rev));
+            let awaiting_lead_key = active_run.and_then(|r| {
+                r.awaiting_lead_key
+                    .clone()
+                    .or_else(|| Some(format!("{}:rev-{}", r.run_id, r.rev)))
+            });
+            let orch_run_id = active_run.map(|r| r.run_id.clone());
             let last_turn = sess.turns.last();
             let last_assistant = last_turn
                 .map(|t| t.assistant_markdown.clone())
@@ -163,6 +176,8 @@ fn snapshot_watchable_sessions(s: &WatchmanState) -> Vec<WatchableSessionSnap> {
                 busy: sess.busy,
                 progress_mark: session_progress_mark(sess),
                 has_active_orch_run: active_run.is_some(),
+                // Carry run ID so background heartbeat/idle watch can poll fresh `awaitingLead`.
+                orch_run_id,
                 has_active_workers,
                 has_background_work,
                 awaiting_lead_prompt,
@@ -175,20 +190,60 @@ fn snapshot_watchable_sessions(s: &WatchmanState) -> Vec<WatchableSessionSnap> {
         .collect()
 }
 
+/// True when the project's proxy brief enables `watch_agent` (`paused` only pauses brief doc
+/// refreshes in `inmem`, so it must not disable idle-watch agent recovery).
+/// Topic: heartbeat loop
 fn project_watches_agent(cfg: &ProxyConfig, cwd: &str) -> bool {
     if cwd.trim().is_empty() {
         return false;
     }
-    cfg.briefs.iter().any(|b| {
-        b.watch_agent
-            && b.paused != Some(true)
-            && same_project_ref(&b.project, cwd)
-    })
+    cfg.briefs
+        .iter()
+        .any(|b| b.watch_agent && same_project_ref(&b.project, cwd))
+}
+
+/// Fetches fresh `awaitingLead` prompt/key from `inmem` for an idle orchestration lead so stale
+/// UI state never hides completed worker results waiting for review.
+/// Topic: heartbeat loop
+fn resolve_fresh_awaiting_lead(snap: &WatchableSessionSnap) -> (Option<String>, Option<String>) {
+    if snap.busy || snap.has_active_workers {
+        return (None, None);
+    }
+    if let Some(ref run_id) = snap.orch_run_id
+        && let Ok(view) = orch_fetch_run_view(run_id, &snap.cwd)
+    {
+        if view.status != "active" {
+            return (None, None);
+        }
+        let workers_running = view
+            .tasks
+            .iter()
+            .any(|t| matches!(t.status.as_str(), "running" | "starting"));
+        if workers_running {
+            return (None, None);
+        }
+        if view
+            .awaiting_lead_prompt
+            .as_deref()
+            .is_some_and(|p| !p.trim().is_empty())
+        {
+            return (
+                view.awaiting_lead_prompt,
+                view.awaiting_lead_key
+                    .or_else(|| Some(format!("{}:rev-{}", view.run_id, view.rev))),
+            );
+        }
+    }
+    (
+        snap.awaiting_lead_prompt.clone(),
+        snap.awaiting_lead_key.clone(),
+    )
 }
 
 /// Sends an automated heartbeat/resume nudge to `session_id` only if still live and idle,
 /// tagged with `origin` (`"automated:heartbeat"` / `"automated:idle-watch"`),
 /// without disturbing the owner's current tab, modes, or composer draft.
+/// Topic: heartbeat loop
 fn dispatch_automated_session_nudge(
     s: &mut WatchmanState,
     session_id: &str,
@@ -201,31 +256,11 @@ fn dispatch_automated_session_nudge(
     if s.sessions[sess_idx].busy || !is_heartbeat_live(&s.sessions[sess_idx]) {
         return false;
     }
-    let prev_active = s.active_session;
-    let prev_input = std::mem::replace(&mut s.session_input, TextEdit::new(&prompt));
-    let prev_attachments = std::mem::take(&mut s.session_attachments);
-    let prev_modes = std::mem::take(&mut s.active_modes);
-    let prev_stage = s.orchestration_stage.take();
-
-    s.active_session = sess_idx;
-    s.active_modes.retain(|m| {
-        !matches!(
-            m,
-            MessageMode::Orchestrator | MessageMode::Plan | MessageMode::Draft
-        )
-    });
-    s.send_session_turn();
-    if let Some(turn) = s.sessions.get_mut(sess_idx).and_then(|x| x.turns.last_mut()) {
-        turn.metrics_tooltip = format!("{} · origin={origin}", turn.metrics_tooltip);
+    let ok = s.submit_automated_session_prompt_with_origin(session_id, prompt, origin);
+    if ok {
+        app_log_line("automated.nudge", &format!("sid={session_id} origin={origin}"));
     }
-
-    s.active_session = prev_active;
-    s.session_input = prev_input;
-    s.session_attachments = prev_attachments;
-    s.active_modes = prev_modes;
-    s.orchestration_stage = prev_stage;
-    app_log_line("automated.nudge", &format!("sid={session_id} origin={origin}"));
-    true
+    ok
 }
 
 /// Runs periodic Heartbeat (`heartbeat_mins`), 60s Idle Watch (`useIdleWatch`),
@@ -297,6 +332,8 @@ pub fn tick_heartbeat_and_idle_watch(s: &mut WatchmanState, now: f64) -> bool {
                     } else {
                         Default::default()
                     };
+                    // Refresh `awaitingLead` directly from `inmem` so idle leads wake reliably even if `/wait` lagged.
+                    let (fresh_lead_prompt, fresh_lead_key) = resolve_fresh_awaiting_lead(&snap);
                     let input = SessionHeartbeatInput {
                         session_id: snap.id.clone(),
                         title: snap.title.clone(),
@@ -304,8 +341,8 @@ pub fn tick_heartbeat_and_idle_watch(s: &mut WatchmanState, now: f64) -> bool {
                         busy: snap.busy,
                         progress_mark: snap.progress_mark.clone(),
                         has_active_workers: snap.has_active_workers,
-                        awaiting_lead_prompt: snap.awaiting_lead_prompt.clone(),
-                        awaiting_lead_key: snap.awaiting_lead_key.clone(),
+                        awaiting_lead_prompt: fresh_lead_prompt,
+                        awaiting_lead_key: fresh_lead_key,
                         uncommitted_code_files: uncommitted.code_files,
                         uncommitted_code_lines: uncommitted.code_lines,
                         uncommitted_sample_files: uncommitted.sample_files,
@@ -361,10 +398,15 @@ pub fn tick_heartbeat_and_idle_watch(s: &mut WatchmanState, now: f64) -> bool {
                         }
                     }
 
+                    // Codex CLI runs under Watchman via `codex exec` and does not auto-resume itself
+                    // on early yield, so allow roadmap continuation for Codex as well (guarded by
+                    // `inmem`'s loop guard and `roadmap_nudged`).
+                    let allow_roadmap_nudge = !harness_has_engine_stop_hook(&snap.agent)
+                        || snap.agent.trim().eq_ignore_ascii_case("codex");
                     if !snap.busy
                         && !snap.has_active_orch_run
                         && roadmap_on
-                        && !harness_has_engine_stop_hook(&snap.agent)
+                        && allow_roadmap_nudge
                         && uncommitted.code_lines >= 5
                     {
                         let rkey = format!("{}|{}", snap.id, snap.progress_mark);
@@ -426,16 +468,30 @@ pub fn tick_heartbeat_and_idle_watch(s: &mut WatchmanState, now: f64) -> bool {
         _ => false,
     });
     if due_idle {
+        // Run cache expiry sweep (`cacheGuard.ts`) on the same 60-second idle watch cadence.
+        s.sweep_cache_guard(current_unix_ms());
         let snaps = snapshot_watchable_sessions(s);
+        let hb_enabled = hb_mins > 0;
         let h_idle = handle.clone();
         let _ = rune::task::spawn("watchman-idle-watch", move || {
             let now_ms = current_unix_ms();
             let proxy_cfg = fetch_proxy_config_live().ok();
+            // Pre-fetch fresh `awaitingLead` state outside the mutex so network calls never hold locks.
+            let fresh_leads: HashMap<String, (Option<String>, Option<String>)> = snaps
+                .iter()
+                .filter(|x| !x.busy && x.has_active_orch_run && !x.has_active_workers)
+                .map(|x| (x.id.clone(), resolve_fresh_awaiting_lead(x)))
+                .collect();
             let mut silent_notices: Vec<(String, String)> = Vec::new();
             let mut recovered_silent_titles: Vec<String> = Vec::new();
-            #[allow(clippy::type_complexity)]
-            let mut resume_nudges: Vec<(String, String, Option<(NoticeKind, String, String)>)> =
-                Vec::new();
+            /// Queued idle-watch resume/wake action dispatched on the UI thread after releasing the mutex.
+            /// Topic: heartbeat loop
+            struct IdleNudge {
+                sid: String,
+                prompt: String,
+                notice: Option<(NoticeKind, String, String)>,
+            }
+            let mut resume_nudges: Vec<IdleNudge> = Vec::new();
 
             if let Ok(mut rt) = runtime().lock() {
                 let busy_ids: HashSet<String> = snaps
@@ -455,9 +511,11 @@ pub fn tick_heartbeat_and_idle_watch(s: &mut WatchmanState, now: f64) -> bool {
                 });
 
                 for snap in &snaps {
-                    let watched = proxy_cfg
-                        .as_ref()
-                        .is_some_and(|cfg| project_watches_agent(cfg, &snap.cwd));
+                    // Wake crashed agents and idle leads whenever heartbeat is enabled OR proxy `watch_agent` is on.
+                    let watched = hb_enabled
+                        || proxy_cfg
+                            .as_ref()
+                            .is_some_and(|cfg| project_watches_agent(cfg, &snap.cwd));
                     if snap.busy {
                         let threshold_ms = if snap.has_background_work {
                             SILENT_WAITING_MS
@@ -507,10 +565,10 @@ pub fn tick_heartbeat_and_idle_watch(s: &mut WatchmanState, now: f64) -> bool {
                             let log = rt.resume_log.entry(snap.id.clone()).or_default();
                             match check_auto_resume(log, now_ms) {
                                 Some(attempt) => {
-                                    resume_nudges.push((
-                                        snap.id.clone(),
-                                        CONTINUE_PROMPT.into(),
-                                        Some((
+                                    resume_nudges.push(IdleNudge {
+                                        sid: snap.id.clone(),
+                                        prompt: CONTINUE_PROMPT.into(),
+                                        notice: Some((
                                             NoticeKind::Info,
                                             format!(
                                                 "Resuming \"{}\" (attempt {attempt} of {MAX_RESUMES})",
@@ -519,13 +577,13 @@ pub fn tick_heartbeat_and_idle_watch(s: &mut WatchmanState, now: f64) -> bool {
                                             "The agent process stopped mid-turn; idle watch resumed it."
                                                 .into(),
                                         )),
-                                    ));
+                                    });
                                 }
                                 None => {
-                                    resume_nudges.push((
-                                        snap.id.clone(),
-                                        String::new(),
-                                        Some((
+                                    resume_nudges.push(IdleNudge {
+                                        sid: snap.id.clone(),
+                                        prompt: String::new(),
+                                        notice: Some((
                                             NoticeKind::Error,
                                             "An agent keeps stopping mid-turn".into(),
                                             format!(
@@ -533,20 +591,28 @@ pub fn tick_heartbeat_and_idle_watch(s: &mut WatchmanState, now: f64) -> bool {
                                                 snap.title
                                             ),
                                         )),
-                                    ));
+                                    });
                                 }
                             }
                         }
                     }
 
+                    // Prefer freshly polled `awaitingLead` over cached UI state when checking idle leads.
+                    let (lead_prompt_opt, lead_key_opt) = fresh_leads
+                        .get(&snap.id)
+                        .cloned()
+                        .unwrap_or_else(|| {
+                            (
+                                snap.awaiting_lead_prompt.clone(),
+                                snap.awaiting_lead_key.clone(),
+                            )
+                        });
                     if watched
                         && !snap.has_active_workers
-                        && let Some(ref lead_prompt) = snap.awaiting_lead_prompt
+                        && let Some(ref lead_prompt) = lead_prompt_opt
                         && !lead_prompt.trim().is_empty()
                     {
-                        let key = snap
-                            .awaiting_lead_key
-                            .clone()
+                        let key = lead_key_opt
                             .unwrap_or_else(|| lead_prompt.trim().to_string());
                         let st = rt.hb_states.entry(snap.id.clone()).or_default();
                         if st.lead_idle_key != key {
@@ -557,7 +623,11 @@ pub fn tick_heartbeat_and_idle_watch(s: &mut WatchmanState, now: f64) -> bool {
                         if now_ms.saturating_sub(since) >= LEAD_IDLE_MS && st.lead_woken_key != key
                         {
                             st.lead_woken_key = key;
-                            resume_nudges.push((snap.id.clone(), lead_prompt.clone(), None));
+                            resume_nudges.push(IdleNudge {
+                                sid: snap.id.clone(),
+                                prompt: lead_prompt.clone(),
+                                notice: None,
+                            });
                         }
                     }
                 }
@@ -578,13 +648,21 @@ pub fn tick_heartbeat_and_idle_watch(s: &mut WatchmanState, now: f64) -> bool {
                     for (title, body) in silent_notices {
                         st.push_notice(NoticeKind::Info, title, Some(body), Some("idle-watch"));
                     }
-                    for (sid, prompt, notice) in resume_nudges {
-                        if let Some((kind, title, body)) = notice {
+                    for nudge in resume_nudges {
+                        if let Some((kind, title, body)) = nudge.notice {
                             st.push_notice(kind, title, Some(body), Some("idle-watch"));
                         }
-                        if !prompt.is_empty() {
-                            app_log_line("idle_watch.resume", &format!("sid={sid} origin={ORIGIN_IDLE_WATCH}"));
-                            dispatch_automated_session_nudge(st, &sid, prompt, ORIGIN_IDLE_WATCH);
+                        if !nudge.prompt.is_empty() {
+                            app_log_line(
+                                "idle_watch.resume",
+                                &format!("sid={} origin={ORIGIN_IDLE_WATCH}", nudge.sid),
+                            );
+                            dispatch_automated_session_nudge(
+                                st,
+                                &nudge.sid,
+                                nudge.prompt,
+                                ORIGIN_IDLE_WATCH,
+                            );
                         }
                     }
                     true
@@ -594,4 +672,59 @@ pub fn tick_heartbeat_and_idle_watch(s: &mut WatchmanState, now: f64) -> bool {
     }
 
     false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Verifies that heartbeat/idle-watch automated wake dispatches a turn to a non-focused
+    /// background Codex session instead of being swallowed by `sync_active_session_context()`,
+    /// while preserving the active tab's composer draft and selected model untouched.
+    /// Topic: tests
+    #[test]
+    fn heartbeat_wake_dispatches_to_background_codex_without_losing_active_draft() {
+        let mut s = WatchmanState::default();
+        s.sessions.push(SessionRecord {
+            id: "sess-active".into(),
+            title: "Active Tab".into(),
+            agent: "agy".into(),
+            model: "gemini-4-neon".into(),
+            project_path: "D:/Projects/Watchman-RUST".into(),
+            provider_session_id: Some("ps-active".into()),
+            turn_gen: 1,
+            ..SessionRecord::default()
+        });
+        s.sessions.push(SessionRecord {
+            id: "sess-codex".into(),
+            title: "Niyam Codex".into(),
+            agent: "codex".into(),
+            model: "gpt-6.2-sol".into(),
+            project_path: "D:/Projects/niyam".into(),
+            provider_session_id: Some("ps-codex".into()),
+            turn_gen: 2,
+            ..SessionRecord::default()
+        });
+        s.active_session = 0;
+        s.session_input_owner_id = "sess-active".into();
+        s.session_input = rune::TextEdit::new("owner typing in active tab");
+        s.selected_agent = "agy".into();
+        s.selected_model = "gemini-4-neon".into();
+
+        let ok = dispatch_automated_session_nudge(
+            &mut s,
+            "sess-codex",
+            "Heartbeat check (automated, from Watchman, not the owner):\nContinue.".into(),
+            ORIGIN_HEARTBEAT,
+        );
+        assert!(ok, "background Codex session must receive automated wake turn");
+        assert_eq!(s.sessions[1].turns.len(), 1);
+        assert!(s.sessions[1].turns[0].user_prompt.contains("Heartbeat check"));
+        assert!(s.sessions[1].turns[0].metrics_tooltip.contains(ORIGIN_HEARTBEAT));
+        assert_eq!(s.active_session, 0);
+        assert_eq!(s.session_input_owner_id, "sess-active");
+        assert_eq!(s.session_input.text, "owner typing in active tab");
+        assert_eq!(s.selected_agent, "agy");
+        assert_eq!(s.selected_model, "gemini-4-neon");
+    }
 }
