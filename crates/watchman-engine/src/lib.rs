@@ -229,10 +229,13 @@ pub use agents::{
     parse_watchman_research_tool_blocks, run_chat_research_pipeline, window_to_days,
     save_personal_assistant_settings, trigger_personal_daily_briefing,
     trigger_personal_watch_collect, undo_personal_action,
-    ScheduledSocialPost, SocialGrowthSnapshot, SocialGrowthTopic, delete_personal_social_schedule,
-    draft_personal_social_post, fetch_personal_connectors_context, fetch_personal_social_growth,
+    // Export Social Growth draft, niche config, and card-queueing helpers alongside existing exports.
+    ScheduledSocialPost, SocialGrowthConfigPatch, SocialGrowthDraft, SocialGrowthSnapshot,
+    SocialGrowthTopic, delete_personal_social_schedule, draft_personal_social_post,
+    fetch_personal_connectors_context, fetch_personal_social_growth,
     fetch_personal_social_schedule, flush_personal_social_schedule, post_personal_research_signals,
-    refresh_personal_social_growth, save_personal_social_growth_config,
+    queue_personal_social_draft_card, refresh_personal_social_growth,
+    save_personal_social_growth_config, save_personal_social_growth_niche_config,
     schedule_personal_social_post,
     IncodeServeAddress, book_personal_calendar_event, clear_audit_findings_live,
     fetch_design_backgrounds, fetch_design_palette, fetch_engine_tool_schema,
@@ -245,10 +248,14 @@ pub use agents::{
     run_insi_http_check, run_personal_email_cleanup,
     run_personal_judge, sync_incode_provider_keys, sync_project_secret_values,
     update_personal_x_growth_config,
-    // Re-export full Watchman Operator catalog & extended Uma tools at the crate root.
-    OPERATOR_ACTIONS, UMA_OPERATOR_TOOLS_PROMPT, build_proactive_uma_topic_context,
-    execute_uma_extra_tool, is_operator_action, is_uma_extra_tool, maybe_autosave_explainer_note,
-    normalize_spoken_uma_prompt, record_uma_topic_learning, resolve_option_disambiguation,
+    // Re-export full Watchman Operator catalog, extended Uma tools, and project/outreach context helpers.
+    OPERATOR_ACTIONS, UMA_OPERATOR_TOOLS_PROMPT, build_outreach_leads_mermaid_graph,
+    build_outreach_platform_queries, build_proactive_uma_topic_context,
+    build_project_memory_pitch_brief, build_uma_projects_and_outreach_context,
+    build_uma_projects_and_outreach_context_with, execute_uma_extra_tool, is_operator_action,
+    is_uma_extra_tool, maybe_autosave_explainer_note, normalize_spoken_uma_prompt,
+    outreach_audience_label, record_uma_topic_learning, resolve_option_disambiguation,
+    synthesize_outreach_prospect_query,
     OptionVisualSpec, PageBackgroundPreset, PaletteSwatches, ReplyJudgeInput, ReplyJudgeIssue,
     ReplyJudgeVerdict, cached_design_backgrounds, cached_design_palette, colour_of_name,
     design_visuals_version, format_background_picks,
@@ -293,11 +300,13 @@ pub use app::{
     mark_voice_command_checked, normalise_voice_phrase, save_personal_phrases_store,
     voice_command_def, wake_word_preset, watchman_activity_presets,
 };
-// Re-export topic-linked `watchman.redb` local relational store helpers including lock eviction and linked migration.
+// Re-export topic-linked `watchman.redb` local relational store helpers including outreach project targeting.
 pub use local_db::{
-    AskedDnaHistoryStore, close_local_db, load_asked_dna_history, local_db_load_or_migrate,
+    AskedDnaHistoryStore, OUTREACH_AUDIENCE_OPTIONS, OUTREACH_SOURCE_OPTIONS,
+    OutreachProjectTargeting, close_local_db, load_asked_dna_history,
+    load_outreach_project_targeting, local_db_load_or_migrate,
     local_db_load_or_migrate_with_links, local_db_save_and_index, query_local_records_by_topic,
-    save_asked_dna_history, watchman_local_db_dir,
+    save_asked_dna_history, save_outreach_project_targeting, watchman_local_db_dir,
 };
 pub use permissions::{
     PermissionCheck, enable_all_permission_plan, enable_required_permission_plan,

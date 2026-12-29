@@ -13,9 +13,10 @@
 use rune::{El, TextEdit, col, el, row, text};
 use rune_kit::Kit;
 use watchman_icons as ic;
+// Import wrap_row and mermaid_diagram_card for Outreach targeting chips and live Lead Network Graph.
 use watchman_kit::{
     ButtonKind, ButtonSize, badge, button, chip_button, form_surface, glass_card, glass_divider,
-    glass_icon, glass_input, segment_button, segmented_tray,
+    glass_icon, glass_input, mermaid_diagram_card, segment_button, segmented_tray, wrap_row,
 };
 use watchman_theme::{WatchmanTheme, dim, typo};
 
@@ -659,8 +660,165 @@ fn playbook_view(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit) -> El {
         ))
 }
 
+/// Renders the Settings › DNA › Agent › Outreach panel including project promotion selectors,
+/// target audience roles (Users, Developers, Investors/VCs, Design Partners), pitch brief,
+/// cadence controls, and the live prospects database.
+/// Topic: outreach targeting
 fn outreach_view(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit) -> El {
     let o = &s.dna.outreach;
+
+    // Project & Audience targeting card telling Uma WHICH projects she promotes and WHO she scouts.
+    let mut proj_chips: Vec<El> = Vec::new();
+    for (idx, proj) in s.engine.projects.iter().enumerate() {
+        let p_path = proj.path.clone();
+        let active = s
+            .dna
+            .outreach_target_projects
+            .iter()
+            .any(|sel| sel.eq_ignore_ascii_case(&p_path) || sel.eq_ignore_ascii_case(&proj.name));
+        proj_chips.push(chip_button(
+            t,
+            format!("dna-outreach-proj-{idx}"),
+            proj.name.clone(),
+            None,
+            active,
+            format!("Toggle {} as an outreach project", proj.name),
+            move |st: &mut WatchmanState| st.toggle_outreach_target_project_action(p_path.clone()),
+        ));
+    }
+    let mut aud_chips: Vec<El> = Vec::new();
+    for (key, label) in watchman_engine::OUTREACH_AUDIENCE_OPTIONS {
+        let key_s = (*key).to_string();
+        let active = s
+            .dna
+            .outreach_target_audiences
+            .iter()
+            .any(|a| a.eq_ignore_ascii_case(key));
+        aud_chips.push(chip_button(
+            t,
+            format!("dna-outreach-aud-{key}"),
+            *label,
+            None,
+            active,
+            format!("Toggle {label} target audience"),
+            move |st: &mut WatchmanState| st.toggle_outreach_target_audience_action(key_s.clone()),
+        ));
+    }
+    // Build clickable research platform source chips (LinkedIn, X, GitHub, HN, Reddit).
+    let mut src_chips: Vec<El> = Vec::new();
+    for (key, label) in watchman_engine::OUTREACH_SOURCE_OPTIONS {
+        let key_s = (*key).to_string();
+        let active = s.dna.outreach_target_sources.is_empty()
+            || s.dna
+                .outreach_target_sources
+                .iter()
+                .any(|x| x.eq_ignore_ascii_case(key));
+        src_chips.push(chip_button(
+            t,
+            format!("dna-outreach-src-{key}"),
+            *label,
+            None,
+            active,
+            format!("Toggle {label} research source"),
+            move |st: &mut WatchmanState| st.toggle_outreach_target_source_action(key_s.clone()),
+        ));
+    }
+    // Render project selector, target audience roles, research platforms, pitch brief, and live LinkedIn/X query inputs.
+    let target_body = col()
+        .w_full()
+        .gap(10.0)
+        .child(
+            col()
+                .w_full()
+                .gap(4.0)
+                .child(
+                    text(if s.dna.outreach_target_projects.is_empty() {
+                        "Projects Uma promotes (none selected = all active projects):"
+                    } else {
+                        "Projects Uma promotes in outreach & project-memory pitches:"
+                    })
+                    .font(typo::small())
+                    .color(t.content_muted),
+                )
+                .child(if proj_chips.is_empty() {
+                    text("Add a project in the left rail to target it for outreach.")
+                        .font(typo::small())
+                        .color(t.content_faint)
+                } else {
+                    wrap_row(6.0).children(proj_chips)
+                }),
+        )
+        .child(
+            col()
+                .w_full()
+                .gap(4.0)
+                .child(
+                    text("Who Uma is looking for (Users, Developers, Investors / VCs, Design Partners):")
+                        .font(typo::small())
+                        .color(t.content_muted),
+                )
+                .child(wrap_row(6.0).children(aud_chips)),
+        )
+        .child(
+            col()
+                .w_full()
+                .gap(4.0)
+                .child(
+                    text("Research platforms (LinkedIn dorks, X, GitHub, Hacker News, Reddit):")
+                        .font(typo::small())
+                        .color(t.content_muted),
+                )
+                .child(wrap_row(6.0).children(src_chips)),
+        )
+        .child(
+            row()
+                .w_full()
+                .center_y()
+                .gap(8.0)
+                .child(el().grow(1.0).min_w(0.0).child(glass_input(
+                    t,
+                    kit,
+                    "dna-outreach-pitch-in",
+                    &s.dna.outreach_pitch_brief,
+                    "Offer / pitch summary synced with Inagent (click Fill from Project Memory or type)…",
+                    Some(&ic::SPARKLES),
+                    |st: &mut WatchmanState| &mut st.dna.outreach_pitch_brief,
+                )))
+                .child(button(
+                    t,
+                    "dna-outreach-fill-mem-btn",
+                    "Fill from Project Memory",
+                    ButtonKind::Secondary,
+                    ButtonSize::Sm,
+                    Some(&ic::BRAIN),
+                    None,
+                    Some("Pull facts, roadmap & LinkedIn/X queries from live Inmem project memory"),
+                    |st: &mut WatchmanState| st.fill_outreach_pitch_from_memory_action(),
+                )),
+        )
+        .child(
+            row()
+                .w_full()
+                .gap(8.0)
+                .child(el().grow(1.0).min_w(0.0).child(glass_input(
+                    t,
+                    kit,
+                    "dna-outreach-li-queries-in",
+                    &s.dna.outreach_linkedin_queries,
+                    "LinkedIn dork queries (;-separated, live from Inagent)…",
+                    Some(&ic::SEARCH),
+                    |st: &mut WatchmanState| &mut st.dna.outreach_linkedin_queries,
+                )))
+                .child(el().grow(1.0).min_w(0.0).child(glass_input(
+                    t,
+                    kit,
+                    "dna-outreach-x-queries-in",
+                    &s.dna.outreach_x_queries,
+                    "X / Twitter search queries (;-separated, live from Inagent)…",
+                    Some(&ic::SEARCH),
+                    |st: &mut WatchmanState| &mut st.dna.outreach_x_queries,
+                ))),
+        );
 
     let hb_bar = row()
         .w_full()
@@ -871,8 +1029,18 @@ fn outreach_view(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit) -> El {
                                         .font(typo::body_medium())
                                         .color(t.content),
                                     )
+                                    // Show source platform, Knowledge Graph link, and DNA sync badges on every lead.
                                     .child(badge(t, format!("fit {}", lead.fit_score), t.accent))
                                     .child(badge(t, lead.status.clone(), t.sage))
+                                    .children((!lead.source.is_empty()).then(|| {
+                                        badge(t, lead.source.clone(), t.content_muted)
+                                    }))
+                                    .children(lead.graph_node_id.as_ref().map(|_| {
+                                        badge(t, "Graph", t.accent)
+                                    }))
+                                    .children(lead.dna_synced.then(|| {
+                                        badge(t, "DNA", t.sage)
+                                    }))
                                     .children((!company_meta.is_empty()).then(|| {
                                         text(company_meta)
                                             .font(typo::small())
@@ -959,15 +1127,92 @@ fn outreach_view(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit) -> El {
         leads_col = leads_col.child(glass_card(t, plist));
     }
 
+    // Render live Lead Network Graph (Projects -> Sources -> Leads) with direct jump to Memory Graph.
+    let graphed_count = o
+        .prospects
+        .iter()
+        .filter(|p| p.graph_node_id.is_some())
+        .count();
+    let dna_synced_count = o.prospects.iter().filter(|p| p.dna_synced).count();
+    let proj_labels: Vec<String> = if s.dna.outreach_target_projects.is_empty() {
+        s.engine
+            .projects
+            .iter()
+            .take(2)
+            .map(|p| p.name.clone())
+            .collect()
+    } else {
+        s.dna
+            .outreach_target_projects
+            .iter()
+            .map(|sel| {
+                s.engine
+                    .projects
+                    .iter()
+                    .find(|p| p.path.eq_ignore_ascii_case(sel) || p.name.eq_ignore_ascii_case(sel))
+                    .map(|p| p.name.clone())
+                    .unwrap_or_else(|| sel.clone())
+            })
+            .collect()
+    };
+    let lead_graph_card = (!o.prospects.is_empty()).then(|| {
+        let mm_src =
+            watchman_engine::build_outreach_leads_mermaid_graph(&proj_labels, &o.prospects);
+        let graph_body = col()
+            .w_full()
+            .gap(8.0)
+            .child(
+                row()
+                    .w_full()
+                    .center_y()
+                    .justify_between()
+                    .gap(8.0)
+                    .child(
+                        row()
+                            .center_y()
+                            .gap(6.0)
+                            .child(badge(
+                                t,
+                                format!("{graphed_count}/{} graphed", o.prospects.len()),
+                                t.accent,
+                            ))
+                            .child(badge(
+                                t,
+                                format!("{dna_synced_count} DNA synced"),
+                                t.sage,
+                            )),
+                    )
+                    .child(button(
+                        t,
+                        "dna-outreach-open-graph-btn",
+                        "Open Knowledge Graph",
+                        ButtonKind::Secondary,
+                        ButtonSize::Xs,
+                        Some(&ic::GIT_BRANCH),
+                        None,
+                        Some("Open Memory › Graph to inspect all lead nodes & relationships"),
+                        |st: &mut WatchmanState| st.open_outreach_knowledge_graph_action(),
+                    )),
+            )
+            .child(mermaid_diagram_card(t, "dna-outreach-lead-graph", &mm_src));
+        form_surface(t, Some("Outreach Lead Network Graph"), graph_body)
+    });
+
     col()
         .w_full()
         .gap(16.0)
         .child(hb_bar)
         .child(form_surface(
             t,
+            Some("Outreach Projects, Research Sources & Target Audience"),
+            target_body,
+        ))
+        .child(form_surface(
+            t,
             Some("Booking Link, Timezone & Anti-Spam Cooldown"),
             cfg_body,
         ))
+        .children(lead_graph_card)
         .child(form_surface(
             t,
             Some(&format!("Tracked Outreach Leads Database ({})", o.prospects.len())),

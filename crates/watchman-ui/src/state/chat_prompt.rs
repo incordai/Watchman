@@ -896,6 +896,13 @@ fn dispatch_chat_llm_turn_inner(
     let cached_live_weather = s.uma.live_context.as_ref().and_then(|c| c.weather.clone());
     let cached_profile_place = s.uma.user_profile.place.clone();
     let cached_research_template = s.uma.research_template.clone();
+    // Snapshot active projects from `s.engine.projects` so Uma Chat & Outreach know what the owner builds.
+    let owner_projects: Vec<(String, String)> = s
+        .engine
+        .projects
+        .iter()
+        .map(|p| (p.name.clone(), p.path.clone()))
+        .collect();
     let open_coding_sessions: Vec<watchman_engine::CodingSessionSummary> = s
         .sessions
         .iter()
@@ -1135,6 +1142,15 @@ fn dispatch_chat_llm_turn_inner(
                 last_reply_topic.as_deref(),
             ) {
                 inst_blocks.push(topic_ctx);
+            }
+            // Inject active owner projects, Outreach Lead targets, and live project memory digests.
+            if let Some(proj_outreach_ctx) =
+                watchman_engine::build_uma_projects_and_outreach_context(
+                    &owner_projects,
+                    &prompt_for_cli,
+                )
+            {
+                inst_blocks.push(proj_outreach_ctx);
             }
             if !dna_inputs.cu_active {
                 let coding_snap =

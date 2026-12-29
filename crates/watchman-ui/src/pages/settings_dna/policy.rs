@@ -15,33 +15,174 @@ use watchman_theme::{WatchmanTheme, typo};
 
 use crate::state::WatchmanState;
 
-pub fn company_view(t: &WatchmanTheme) -> El {
-    form_surface(
-        t,
-        Some("Company DNA"),
-        col()
-            .key("dna-panel-company")
-            .w_full()
-            .gap(10.0)
-            .child(
+/// Renders live Workspace Projects & Brand/Outreach DNA in Settings › DNA › Company
+/// (replaces the old static "Coming soon" placeholder so every DNA tab reflects live state).
+/// Topic: dna page wiring
+pub fn company_view(s: &WatchmanState, t: &WatchmanTheme) -> El {
+    let mut proj_col = col().w_full().gap(8.0);
+    if s.engine.projects.is_empty() {
+        proj_col = proj_col.child(
+            text("No projects registered yet. Add a project in the workspace rail to track its memory and promote it in Outreach DNA.")
+                .font(typo::small())
+                .color(t.content_faint)
+                .wrap(),
+        );
+    } else {
+        let mut list = col().w_full();
+        for (idx, proj) in s.engine.projects.iter().enumerate() {
+            if idx > 0 {
+                list = list.child(glass_divider(t));
+            }
+            let p_path = proj.path.clone();
+            let promoted = s.dna.outreach_target_projects.is_empty()
+                || s.dna
+                    .outreach_target_projects
+                    .iter()
+                    .any(|sel| sel.eq_ignore_ascii_case(&p_path) || sel.eq_ignore_ascii_case(&proj.name));
+            list = list.child(
                 row()
+                    .key(format!("dna-comp-proj-{idx}"))
+                    .w_full()
+                    .px(12.0)
+                    .py(8.0)
+                    .center_y()
+                    .justify_between()
+                    .gap(10.0)
+                    .child(
+                        col()
+                            .grow(1.0)
+                            .min_w(0.0)
+                            .gap(2.0)
+                            .child(
+                                row()
+                                    .center_y()
+                                    .gap(6.0)
+                                    .child(glass_icon(t, &ic::FOLDER, 14.0, t.accent))
+                                    .child(
+                                        text(proj.name.clone())
+                                            .font(typo::body_medium())
+                                            .color(t.content),
+                                    )
+                                    .child(badge(
+                                        t,
+                                        if promoted { "Outreach Active" } else { "Internal Only" },
+                                        if promoted { t.sage } else { t.content_muted },
+                                    )),
+                            )
+                            .child(
+                                text(proj.path.clone())
+                                    .font(typo::mono())
+                                    .color(t.content_faint)
+                                    .truncate(),
+                            ),
+                    )
+                    .child(button(
+                        t,
+                        format!("dna-comp-toggle-{idx}"),
+                        if promoted { "Target" } else { "Promote" },
+                        if promoted {
+                            ButtonKind::Secondary
+                        } else {
+                            ButtonKind::Ghost
+                        },
+                        ButtonSize::Xs,
+                        None,
+                        None,
+                        Some("Toggle whether Uma promotes this project in Outreach & Leads"),
+                        move |st: &mut WatchmanState| {
+                            st.toggle_outreach_target_project_action(p_path.clone());
+                        },
+                    )),
+            );
+        }
+        proj_col = proj_col.child(glass_card(t, list));
+    }
+
+    let work_fields: Vec<&watchman_engine::DnaIdentityRecord> = s
+        .dna
+        .snapshot
+        .dna_identity
+        .iter()
+        .filter(|f| {
+            let g = f.group.to_ascii_lowercase();
+            matches!(g.as_str(), "work" | "plans" | "profile") && !f.value.trim().is_empty()
+        })
+        .take(8)
+        .collect();
+    let mut brand_col = col().w_full().gap(6.0);
+    if work_fields.is_empty() {
+        brand_col = brand_col.child(
+            text("Run Observer or edit your Identity › Work & Plans fields to populate your live founder/company context.")
+                .font(typo::small())
+                .color(t.content_faint)
+                .wrap(),
+        );
+    } else {
+        for f in work_fields {
+            brand_col = brand_col.child(
+                row()
+                    .w_full()
                     .center_y()
                     .gap(8.0)
-                    .child(glass_icon(t, &ic::BUILDING, 16.0, t.accent))
+                    .child(badge(t, f.field_id.clone(), t.accent))
                     .child(
-                        text("Shared Organization & Department DNA")
-                            .font(typo::body_medium())
-                            .color(t.content),
-                    )
-                    .child(badge(t, "Coming soon", t.accent)),
-            )
-            .child(
-                text("Shared organization DNA for companies and departments — brand voice, compliance rules, team playbooks, and per-department memory boundaries stored in Inmem's redb graph — is coming soon.")
-                    .font(typo::small())
-                    .color(t.content_muted)
-                    .wrap(),
-            ),
-    )
+                        text(f.value.clone())
+                            .font(typo::small())
+                            .color(t.content_secondary)
+                            .wrap(),
+                    ),
+            );
+        }
+    }
+
+    col()
+        .key("dna-panel-company")
+        .w_full()
+        .gap(16.0)
+        .child(form_surface(
+            t,
+            Some(&format!(
+                "Active Workspace Projects & Outreach Scope ({})",
+                s.engine.projects.len()
+            )),
+            col()
+                .w_full()
+                .gap(10.0)
+                .child(
+                    row()
+                        .w_full()
+                        .center_y()
+                        .justify_between()
+                        .gap(8.0)
+                        .child(
+                            text("Uma automatically shares live project memory and outreach targeting for every active project below.")
+                                .font(typo::small())
+                                .color(t.content_muted)
+                                .wrap(),
+                        )
+                        .child(button(
+                            t,
+                            "dna-comp-open-outreach",
+                            "Open Outreach & Leads",
+                            ButtonKind::Secondary,
+                            ButtonSize::Xs,
+                            Some(&ic::SPARKLES),
+                            None,
+                            None,
+                            |st: &mut WatchmanState| {
+                                st.dna.top_tab = crate::state::dna::DnaTopTab::Agent;
+                                st.dna.agent_sub_tab =
+                                    crate::state::dna::DnaAgentSubTab::Outreach;
+                            },
+                        )),
+                )
+                .child(proj_col),
+        ))
+        .child(form_surface(
+            t,
+            Some("Founder & Company Operating Context (Live dna.redb)"),
+            brand_col,
+        ))
 }
 
 pub fn policy_view(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit) -> El {

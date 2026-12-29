@@ -72,6 +72,8 @@ const DNA_TOP_TABS: [SettingsTabDef; 4] = [
     },
 ];
 
+/// Renders the Settings › DNA page across User, Agent, Company, and Policy tabs.
+/// Topic: dna page wiring
 pub fn view(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit, overlays: &mut Vec<El>) -> El {
     let top_bar = row()
         .w_full()
@@ -174,7 +176,8 @@ pub fn view(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit, overlays: &mut Vec<
     let body = match s.dna.top_tab {
         DnaTopTab::User => user_tab(s, t, kit, overlays).key("dna-panel-user"),
         DnaTopTab::Agent => agent::view(s, t, kit),
-        DnaTopTab::Company => policy::company_view(t),
+        // Pass full WatchmanState into live Company & Projects DNA view.
+        DnaTopTab::Company => policy::company_view(s, t),
         DnaTopTab::Policy => policy::policy_view(s, t, kit),
     };
 

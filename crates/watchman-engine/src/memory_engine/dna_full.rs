@@ -309,32 +309,139 @@ pub struct DnaAuditEntryRecord {
     pub denied_reason: Option<String>,
 }
 
+/// Null-tolerant string deserializer so explicit JSON `null` (e.g. `booking_link: null`)
+/// deserializes as `""` instead of failing the entire parent snapshot.
+/// Topic: dna page wiring
+fn deserialize_null_string<'de, D>(deserializer: D) -> Result<String, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Ok(Option::<String>::deserialize(deserializer)?.unwrap_or_default())
+}
+
+/// Null-tolerant Vec deserializer so explicit JSON `null` arrays deserialize as `Vec::new()`.
+/// Topic: dna page wiring
+fn deserialize_null_vec<'de, D, T>(deserializer: D) -> Result<Vec<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    Ok(Option::<Vec<T>>::deserialize(deserializer)?.unwrap_or_default())
+}
+
+/// Null- and float-tolerant `u32` deserializer so JSON `null` or `83.0` never breaks DNA snapshots.
+/// Topic: dna page wiring
+fn deserialize_null_u32<'de, D>(deserializer: D) -> Result<u32, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let val = Value::deserialize(deserializer)?;
+    let n = val
+        .as_u64()
+        .map(|v| v as f64)
+        .or_else(|| val.as_f64())
+        .or_else(|| val.as_i64().map(|v| v as f64))
+        .or_else(|| val.as_str().and_then(|s| s.trim().parse::<f64>().ok()))
+        .unwrap_or(0.0);
+    Ok(n.max(0.0).round() as u32)
+}
+
+/// Null-tolerant `usize` deserializer.
+/// Topic: dna page wiring
+fn deserialize_null_usize<'de, D>(deserializer: D) -> Result<usize, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let val = Value::deserialize(deserializer)?;
+    let n = val
+        .as_u64()
+        .map(|v| v as usize)
+        .or_else(|| val.as_f64().map(|v| v.max(0.0).round() as usize))
+        .unwrap_or(0);
+    Ok(n)
+}
+
+/// Null-tolerant `bool` deserializer.
+/// Topic: dna page wiring
+fn deserialize_null_bool<'de, D>(deserializer: D) -> Result<bool, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Ok(Option::<bool>::deserialize(deserializer)?.unwrap_or(false))
+}
+
+/// Complete User DNA snapshot across all 7 `dna.redb` tables plus completion percentage.
+/// Topic: dna page wiring
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct DnaSnapshotRecord {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_null_vec")]
     pub dna_identity: Vec<DnaIdentityRecord>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_null_vec")]
     pub dna_platform_voice: Vec<DnaPlatformVoiceRecord>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_null_vec")]
     pub dna_relationships: Vec<DnaRelationshipRecord>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_null_vec")]
     pub dna_interests_holdings: Vec<DnaHoldingRecord>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_null_vec")]
     pub dna_learning_map: Vec<DnaLearningRecord>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_null_vec")]
     pub dna_events_episodic: Vec<DnaEpisodicRecord>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_null_vec")]
     pub dna_access_grants: Vec<DnaAccessGrantRecord>,
-    #[serde(default)]
+    // `inmem` returns `completion_pct` as a float (`83.0`); coerce float/int/null cleanly.
+    #[serde(default, deserialize_with = "deserialize_pct_u32")]
     pub completion_pct: u32,
 }
 
+/// Fault-tolerantly parses a table array from a DNA snapshot JSON object so one malformed row
+/// never wipes out the rest of the table or other DNA tabs.
+/// Topic: dna page wiring
+fn parse_dna_table_rows<T: for<'de> Deserialize<'de>>(snap_val: &Value, key: &str) -> Vec<T> {
+    snap_val
+        .get(key)
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|item| serde_json::from_value::<T>(item.clone()).ok())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Parses a live `GET /v1/memory/dna/snapshot` JSON payload into [`DnaSnapshotRecord`].
+/// Replaces strict whole-struct `serde_json::from_value` which failed silently whenever
+/// `completion_pct` was a float (`83.0`) or any optional field was `null`.
+/// Topic: dna page wiring
+pub fn parse_dna_snapshot_value(val: &Value) -> DnaSnapshotRecord {
+    let snap_val = val.get("snapshot").unwrap_or(val);
+    let completion_pct = snap_val
+        .get("completion_pct")
+        .and_then(|v| {
+            v.as_f64()
+                .or_else(|| v.as_u64().map(|n| n as f64))
+                .or_else(|| v.as_str().and_then(|s| s.trim().parse::<f64>().ok()))
+        })
+        .map(|n| n.clamp(0.0, 100.0).round() as u32)
+        .unwrap_or(0);
+    DnaSnapshotRecord {
+        dna_identity: parse_dna_table_rows(snap_val, "dna_identity"),
+        dna_platform_voice: parse_dna_table_rows(snap_val, "dna_platform_voice"),
+        dna_relationships: parse_dna_table_rows(snap_val, "dna_relationships"),
+        dna_interests_holdings: parse_dna_table_rows(snap_val, "dna_interests_holdings"),
+        dna_learning_map: parse_dna_table_rows(snap_val, "dna_learning_map"),
+        dna_events_episodic: parse_dna_table_rows(snap_val, "dna_events_episodic"),
+        dna_access_grants: parse_dna_table_rows(snap_val, "dna_access_grants"),
+        completion_pct,
+    }
+}
+
+/// Fetches and fault-tolerantly parses the full User DNA snapshot from `inmem :9180`.
+/// Topic: dna page wiring
 pub fn fetch_dna_snapshot_full() -> Result<DnaSnapshotRecord, String> {
     let agent = client_with_timeout(5_000);
     let tok = read_owner_token();
     let val = get_json(&agent, &engine_api::dna::snapshot(), tok.as_deref())?;
-    let snap_val = val.get("snapshot").cloned().unwrap_or(val);
-    serde_json::from_value(snap_val).map_err(|e| e.to_string())
+    Ok(parse_dna_snapshot_value(&val))
 }
 
 pub fn put_dna_entry_typed(
@@ -1322,59 +1429,85 @@ pub fn query_ai_dna_guidance_block(situation: &str, limit: usize) -> Option<Stri
 
 // ═══════════════════════ 5. AGENT OUTREACH & LEADS DNA (`inagent`) ═══════════════════════
 
+/// Default outreach link/video/doc attachment included in `OutreachConfigRecord`.
+/// Topic: outreach targeting
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OutreachAttachmentRecord {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_null_string")]
     pub kind: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_null_string")]
     pub label: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_null_string")]
     pub url: String,
 }
 
+/// Outreach Lead configuration synced with `inagent` plus LinkedIn/X queries and project targeting.
+/// Null-tolerant deserializers handle `booking_link: null` and `owner_timezone: null` cleanly.
+/// Topic: outreach targeting
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OutreachConfigRecord {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_null_string")]
     pub booking_link: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_null_string")]
     pub owner_timezone: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_null_string")]
+    pub offer_summary: String,
+    #[serde(default, deserialize_with = "deserialize_null_bool")]
+    pub background_prospecting_enabled: bool,
+    #[serde(default, deserialize_with = "deserialize_null_vec")]
+    pub linkedin_dork_queries: Vec<String>,
+    #[serde(default, deserialize_with = "deserialize_null_vec")]
+    pub x_developer_queries: Vec<String>,
+    #[serde(default, deserialize_with = "deserialize_null_u32")]
     pub min_cooldown_hours: u32,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_null_u32")]
     pub max_touches: u32,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_null_u32")]
     pub daily_cap_email: u32,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_null_u32")]
     pub daily_cap_x_dm: u32,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_null_u32")]
     pub daily_cap_linkedin_dm: u32,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_null_vec")]
     pub default_attachments: Vec<OutreachAttachmentRecord>,
+    #[serde(default, deserialize_with = "deserialize_null_vec")]
+    pub target_projects: Vec<String>,
+    #[serde(default, deserialize_with = "deserialize_null_vec")]
+    pub target_audiences: Vec<String>,
+    #[serde(default, deserialize_with = "deserialize_null_vec")]
+    pub target_sources: Vec<String>,
+    #[serde(default, deserialize_with = "deserialize_null_string")]
+    pub pitch_brief: String,
 }
 
+/// Aggregated Outreach Lead counters returned by `inagent :9186`.
+/// Topic: outreach targeting
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OutreachStatsRecord {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_null_usize")]
     pub total_leads: usize,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_null_usize")]
     pub replied_count: usize,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_null_usize")]
     pub meetings_drafted: usize,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_null_usize")]
     pub suppressed_count: usize,
 }
 
+/// Single Outreach Lead record returned by `inagent` including source platform, DNA sync,
+/// and Knowledge Graph node link (`graph_node_id`). Null-tolerant on every scalar field.
+/// Topic: outreach targeting
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OutreachProspectRecord {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_null_string")]
     pub id: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_null_string")]
     pub name: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_null_string")]
     pub role: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_null_string")]
     pub company: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_null_string")]
     pub company_domain: String,
     #[serde(default)]
     pub email: Option<String>,
@@ -1383,17 +1516,31 @@ pub struct OutreachProspectRecord {
     #[serde(default)]
     pub linkedin_url: Option<String>,
     #[serde(default)]
+    pub github_url: Option<String>,
+    #[serde(default)]
     pub website_url: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_null_string")]
+    pub source: String,
+    #[serde(default, deserialize_with = "deserialize_null_string")]
+    pub signal_reason: String,
+    #[serde(default, deserialize_with = "deserialize_null_string")]
+    pub preferred_channel: String,
+    #[serde(default, deserialize_with = "deserialize_null_string")]
     pub status: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_null_u32")]
     pub fit_score: u32,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_null_u32")]
     pub touch_count: u32,
+    #[serde(default, deserialize_with = "deserialize_null_bool")]
+    pub dna_synced: bool,
+    #[serde(default)]
+    pub graph_node_id: Option<String>,
     #[serde(default)]
     pub last_reply_summary: Option<String>,
 }
 
+/// Top-level Outreach DNA snapshot combining config, stats, prospects, and send route.
+/// Topic: outreach targeting
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OutreachDnaSnapshotRecord {
     #[serde(default)]
@@ -1402,26 +1549,60 @@ pub struct OutreachDnaSnapshotRecord {
     pub config: OutreachConfigRecord,
     #[serde(default)]
     pub stats: OutreachStatsRecord,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_null_vec")]
     pub prospects: Vec<OutreachProspectRecord>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_null_string")]
     pub active_send_route: String,
 }
 
+/// Fault-tolerantly parses `GET /v1/personal/outreach/dna` so explicit JSON `null` values
+/// (`booking_link: null`, `owner_timezone: null`, etc.) never drop leads or config.
+/// Topic: outreach targeting
+pub fn parse_outreach_dna_value(val: &Value) -> OutreachDnaSnapshotRecord {
+    let config = val
+        .get("config")
+        .cloned()
+        .and_then(|v| serde_json::from_value::<OutreachConfigRecord>(v).ok())
+        .unwrap_or_default();
+    let stats = val
+        .get("stats")
+        .cloned()
+        .and_then(|v| serde_json::from_value::<OutreachStatsRecord>(v).ok())
+        .unwrap_or_default();
+    let prospects = val
+        .get("prospects")
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|item| serde_json::from_value::<OutreachProspectRecord>(item.clone()).ok())
+                .collect()
+        })
+        .unwrap_or_default();
+    let active_send_route = val
+        .pointer("/email_access/active_send_route")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    OutreachDnaSnapshotRecord {
+        last_reply_heartbeat_unix: val.get("last_reply_heartbeat_unix").and_then(Value::as_i64),
+        config,
+        stats,
+        prospects,
+        active_send_route,
+    }
+}
+
+/// Fetches live Outreach DNA config, stats, and tracked prospects from `inagent :9186`.
+/// Topic: outreach targeting
 pub fn fetch_outreach_dna_full() -> Result<OutreachDnaSnapshotRecord, String> {
     let agent = client_with_timeout(5_000);
     let val = get_json(&agent, &engine_api::inagent::outreach_dna(), None)?;
-    let mut rec: OutreachDnaSnapshotRecord =
-        serde_json::from_value(val.clone()).unwrap_or_default();
-    if let Some(route) = val
-        .pointer("/email_access/active_send_route")
-        .and_then(Value::as_str)
-    {
-        rec.active_send_route = route.to_string();
-    }
-    Ok(rec)
+    Ok(parse_outreach_dna_value(&val))
 }
 
+/// Persists Outreach DNA cadence settings plus live project/audience/source targeting
+/// and editable LinkedIn/X queries to `inagent :9186`.
+/// Topic: outreach targeting
 pub fn update_outreach_dna_config(
     booking_link: &str,
     owner_timezone: &str,
@@ -1440,32 +1621,64 @@ pub fn update_outreach_dna_config(
             "url": attach_url.trim(),
         })]
     };
+    // Include user-configured outreach project/audience/source targeting and editable LinkedIn/X
+    // queries from Settings (never overwriting live `inagent` queries with hardcoded defaults).
+    let local_targeting = crate::load_outreach_project_targeting();
+    let mut payload = serde_json::Map::new();
+    payload.insert("booking_link".into(), json!(booking_link.trim()));
+    payload.insert("owner_timezone".into(), json!(owner_timezone.trim()));
+    payload.insert("min_cooldown_hours".into(), json!(min_cooldown_hours.clamp(12, 720)));
+    payload.insert("max_touches".into(), json!(max_touches.clamp(1, 5)));
+    payload.insert("default_attachments".into(), json!(attachments));
+    payload.insert("target_projects".into(), json!(local_targeting.target_projects));
+    payload.insert("target_audiences".into(), json!(local_targeting.target_audiences));
+    payload.insert("target_sources".into(), json!(local_targeting.target_sources));
+    if !local_targeting.pitch_brief.trim().is_empty() {
+        payload.insert("offer_summary".into(), json!(local_targeting.pitch_brief.trim()));
+        payload.insert("pitch_brief".into(), json!(local_targeting.pitch_brief.trim()));
+    }
+    if !local_targeting.linkedin_queries.is_empty() {
+        payload.insert(
+            "linkedin_dork_queries".into(),
+            json!(local_targeting.linkedin_queries),
+        );
+    }
+    if !local_targeting.x_queries.is_empty() {
+        payload.insert("x_developer_queries".into(), json!(local_targeting.x_queries));
+    }
     let agent = client_with_timeout(6_000);
     post_json(
         &agent,
         &engine_api::inagent::outreach_config(),
-        json!({
-            "booking_link": booking_link.trim(),
-            "owner_timezone": owner_timezone.trim(),
-            "min_cooldown_hours": min_cooldown_hours.clamp(12, 720),
-            "max_touches": max_touches.clamp(1, 5),
-            "default_attachments": attachments,
-        }),
+        Value::Object(payload),
         None,
     )?;
     Ok(())
 }
 
+/// Runs live multi-platform prospect discovery via `inagent` (`POST /v1/personal/outreach/prospect`)
+/// across the owner's selected research sources (LinkedIn, X, GitHub, HN, Reddit).
+/// Topic: outreach targeting
 pub fn run_outreach_prospect_query(query: &str) -> Result<Value, String> {
     let q = query.trim();
     if q.is_empty() {
         return Err("Enter a search query (e.g. \"CTO AI coding tools\") to find leads.".into());
     }
+    let targeting = crate::load_outreach_project_targeting();
+    let sources: Vec<String> = if targeting.target_sources.is_empty() {
+        crate::OUTREACH_SOURCE_OPTIONS
+            .iter()
+            .map(|(k, _)| (*k).to_string())
+            .collect()
+    } else {
+        targeting.target_sources
+    };
     let agent = client_with_timeout(20_000);
     post_json(
         &agent,
         &engine_api::inagent::outreach_prospect(),
         json!({
+            "sources": sources,
             "queries": [q],
             "limit_per_query": 10,
             "auto_enrich": true,
@@ -1666,5 +1879,78 @@ mod tests {
         let notes = write_media_sharing_policy("aliases: Mom", "allow");
         assert_eq!(read_media_sharing_policy(&notes), "allow");
         assert!(notes.contains("aliases: Mom"));
+    }
+
+    /// Verifies live `inmem :9180` DNA snapshot payloads (`completion_pct: 83.0` float) and live
+    /// `inagent :9186` Outreach DNA payloads (`booking_link: null`, `owner_timezone: null`)
+    /// deserialize cleanly without dropping holdings, contacts, or prospects.
+    /// Topic: tests
+    #[test]
+    fn parses_live_float_completion_and_null_outreach_fields() {
+        let dna_json = json!({
+            "scope_id": "personal",
+            "snapshot": {
+                "completion_pct": 83.0,
+                "dna_interests_holdings": [
+                    {
+                        "id": "hold-btc",
+                        "kind": "stock",
+                        "symbol": "BTC",
+                        "name": "Bitcoin",
+                        "status": "holding",
+                        "locked_by_owner": true,
+                        "source": "owner_edit",
+                        "watch_rules": { "pct_move_24h": 6.0, "breaking_news_alerts": true }
+                    }
+                ],
+                "dna_relationships": [
+                    {
+                        "contact_id": "c-1",
+                        "display_name": "Alex",
+                        "relation": "contact",
+                        "channels": {}
+                    }
+                ]
+            }
+        });
+        let snap = parse_dna_snapshot_value(&dna_json);
+        assert_eq!(snap.completion_pct, 83);
+        assert_eq!(snap.dna_interests_holdings.len(), 1);
+        assert_eq!(snap.dna_interests_holdings[0].symbol, "BTC");
+        assert_eq!(snap.dna_relationships.len(), 1);
+
+        let outreach_json = json!({
+            "ok": true,
+            "config": {
+                "booking_link": null,
+                "owner_timezone": null,
+                "offer_summary": "Watchman local-first AI workspace",
+                "background_prospecting_enabled": true,
+                "linkedin_dork_queries": ["site:linkedin.com/in/ \"CTO\""],
+                "x_developer_queries": ["\"claude code\" developer"],
+                "min_cooldown_hours": 72,
+                "max_touches": 3
+            },
+            "stats": { "total_leads": 37, "replied_count": 0, "meetings_drafted": 0 },
+            "prospects": [
+                {
+                    "id": "lead-1",
+                    "name": "Thomas Connor",
+                    "role": "CTO",
+                    "company": "Acme",
+                    "source": "linkedin_dork",
+                    "fit_score": 86,
+                    "dna_synced": true,
+                    "graph_node_id": "n-123"
+                }
+            ]
+        });
+        let out = parse_outreach_dna_value(&outreach_json);
+        assert_eq!(out.config.booking_link, "");
+        assert_eq!(out.config.offer_summary, "Watchman local-first AI workspace");
+        assert_eq!(out.config.linkedin_dork_queries.len(), 1);
+        assert_eq!(out.stats.total_leads, 37);
+        assert_eq!(out.prospects.len(), 1);
+        assert_eq!(out.prospects[0].graph_node_id.as_deref(), Some("n-123"));
     }
 }

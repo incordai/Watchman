@@ -548,6 +548,9 @@ fn controls_drawer(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit) -> El {
         .child(body)
 }
 
+/// Renders the Social Growth Copilot & Scheduler drawer with editable niche rules,
+/// live auto-researched drafts, trends, manual draft editor, and schedule queue.
+/// Topic: social growth
 fn growth_drawer(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit) -> El {
     let g = &s.uma.growth;
     let header_right = row()
@@ -637,6 +640,188 @@ fn growth_drawer(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit) -> El {
                     .take(4)
                     .map(|bt| badge(t, bt.clone(), t.sage)),
             ))
+    });
+
+    // Editable Niche Research & Watch Rules card (hydrated live from `inagent`, never hardcoded).
+    let niche_card = neu_outset(
+        col()
+            .w_full()
+            .px(10.0)
+            .py(8.0)
+            .gap(6.0)
+            .child(
+                row()
+                    .w_full()
+                    .center_y()
+                    .justify_between()
+                    .gap(6.0)
+                    .child(
+                        text("NICHE RESEARCH & WATCH RULES")
+                            .font(typo::section_title())
+                            .color(t.content_faint),
+                    )
+                    .child(
+                        row()
+                            .center_y()
+                            .gap(4.0)
+                            .child(button(
+                                t,
+                                "uma-growth-fill-proj-btn",
+                                "Fill from Projects",
+                                ButtonKind::Ghost,
+                                ButtonSize::Xs,
+                                Some(&ic::BRAIN),
+                                None,
+                                Some("Seed niche topics from active workspace projects & outreach audiences"),
+                                |st: &mut WatchmanState| st.uma_fill_social_niche_from_projects(),
+                            ))
+                            .child(button(
+                                t,
+                                "uma-growth-save-niche-btn",
+                                if s.uma.growth_busy {
+                                    "Researching…"
+                                } else {
+                                    "Save Niche & Research"
+                                },
+                                ButtonKind::Primary,
+                                ButtonSize::Xs,
+                                Some(&ic::SPARKLES),
+                                None,
+                                Some("PUT /personal/social/growth/config + live trend & draft sweep"),
+                                |st: &mut WatchmanState| st.uma_save_social_growth_niche_config(),
+                            )),
+                    ),
+            )
+            .child(glass_input(
+                t,
+                kit,
+                "uma-growth-niche-in",
+                &s.uma.growth_niche_input,
+                "Your niche topics (comma-separated, e.g. AI coding agents, Rust, local-first dev tools)…",
+                // Use `ic::TAGS` (hugeicons static name) for the niche topics field.
+                Some(&ic::TAGS),
+                |st: &mut WatchmanState| &mut st.uma.growth_niche_input,
+            ))
+            .child(
+                row()
+                    .w_full()
+                    .gap(6.0)
+                    .child(el().grow(1.0).min_w(0.0).child(glass_input(
+                        t,
+                        kit,
+                        "uma-growth-monitored-in",
+                        &s.uma.growth_monitored_input,
+                        "Monitored accounts (@handle1, @handle2)…",
+                        Some(&ic::USERS),
+                        |st: &mut WatchmanState| &mut st.uma.growth_monitored_input,
+                    )))
+                    .child(el().grow(1.0).min_w(0.0).child(glass_input(
+                        t,
+                        kit,
+                        "uma-growth-criteria-in",
+                        &s.uma.growth_criteria_input,
+                        "Semantic watch rules (;-separated)…",
+                        Some(&ic::SEARCH),
+                        |st: &mut WatchmanState| &mut st.uma.growth_criteria_input,
+                    ))),
+            ),
+        t,
+        8.0,
+    );
+
+    // Live auto-researched niche drafts from `inagent` (`cross_platform_drafts` + `x_growth.draft_suggestions`).
+    let ready_drafts_section = (!g.drafts.is_empty()).then(|| {
+        let mut dc = col().w_full().gap(5.0).child(
+            text(format!("READY NICHE DRAFTS ({})", g.drafts.len()))
+                .font(typo::section_title())
+                .color(t.content_faint),
+        );
+        for (idx, draft) in g.drafts.iter().take(6).enumerate() {
+            dc = dc.child(neu_outset(
+                col()
+                    .key(format!("uma-growth-ready-draft-{idx}"))
+                    .w_full()
+                    .px(9.0)
+                    .py(7.0)
+                    .gap(5.0)
+                    .child(
+                        row()
+                            .w_full()
+                            .center_y()
+                            .justify_between()
+                            .gap(6.0)
+                            .child(
+                                row()
+                                    .center_y()
+                                    .gap(5.0)
+                                    .child(badge(t, draft.platform.to_uppercase(), t.accent))
+                                    .children((!draft.style.is_empty()).then(|| {
+                                        badge(t, draft.style.clone(), t.sage)
+                                    }))
+                                    .children((!draft.hook_topic.is_empty()).then(|| {
+                                        badge(t, draft.hook_topic.clone(), t.content_muted)
+                                    })),
+                            )
+                            .child(
+                                row()
+                                    .center_y()
+                                    .gap(4.0)
+                                    .child(button(
+                                        t,
+                                        format!("uma-growth-use-draft-{idx}"),
+                                        "Edit",
+                                        ButtonKind::Ghost,
+                                        ButtonSize::Xs,
+                                        None,
+                                        None,
+                                        Some("Load draft into editor below"),
+                                        move |st: &mut WatchmanState| st.uma_use_social_draft(idx),
+                                    ))
+                                    .child(button(
+                                        t,
+                                        format!("uma-growth-queue-draft-{idx}"),
+                                        "Queue Card",
+                                        ButtonKind::Secondary,
+                                        ButtonSize::Xs,
+                                        None,
+                                        None,
+                                        Some("Queue approval card in Daily Chat feed"),
+                                        move |st: &mut WatchmanState| {
+                                            st.uma_queue_social_draft_card(idx);
+                                        },
+                                    ))
+                                    .child(button(
+                                        t,
+                                        format!("uma-growth-sched-draft-{idx}"),
+                                        "+2h",
+                                        ButtonKind::Primary,
+                                        ButtonSize::Xs,
+                                        None,
+                                        None,
+                                        Some("Quick-schedule this niche draft 2 hours from now"),
+                                        move |st: &mut WatchmanState| {
+                                            st.uma_quick_schedule_social_draft(idx);
+                                        },
+                                    )),
+                            ),
+                    )
+                    .child(
+                        text(draft.draft_text.clone())
+                            .font(typo::small())
+                            .color(t.content)
+                            .wrap(),
+                    )
+                    .children((!draft.why_it_works.is_empty()).then(|| {
+                        text(draft.why_it_works.clone())
+                            .font(typo::small())
+                            .color(t.content_faint)
+                            .wrap()
+                    })),
+                t,
+                8.0,
+            ));
+        }
+        dc
     });
 
     let draft_card = neu_outset(
@@ -894,10 +1079,11 @@ fn growth_drawer(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit) -> El {
         sc
     });
 
+    // Mount niche research config + ready auto-researched drafts ahead of manual editor & queue.
     let body = col()
         .key("uma-growth-body")
         .w_full()
-        .max_h(420.0)
+        .max_h(460.0)
         .scroll(ScrollSpec::default())
         .px(12.0)
         .py(10.0)
@@ -910,7 +1096,12 @@ fn growth_drawer(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit) -> El {
                 .color(t.accent)
                 .wrap()
         }))
+        .child(el().key("uma-growth-niche-card").w_full().child(niche_card))
         .children(best_times_el.map(|b| el().key("uma-growth-best-times").w_full().child(b)))
+        .children(
+            ready_drafts_section
+                .map(|rd| el().key("uma-growth-ready-drafts").w_full().child(rd)),
+        )
         .child(el().key("uma-growth-draft-card").w_full().child(draft_card))
         .children(scheduled_section.map(|sc| el().key("uma-growth-sched-sec").w_full().child(sc)))
         .child(el().key("uma-growth-topics-col").w_full().child(topics_col));

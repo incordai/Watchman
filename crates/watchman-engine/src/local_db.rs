@@ -272,6 +272,77 @@ pub fn save_asked_dna_history(store: &AskedDnaHistoryStore) {
     );
 }
 
+/// Canonical audience target options that Uma's Outreach Lead can scout for on selected projects.
+/// Topic: outreach targeting
+pub const OUTREACH_AUDIENCE_OPTIONS: &[(&str, &str)] = &[
+    ("users", "Users / Early Adopters"),
+    ("developers", "Developers / Builders"),
+    ("investors_vc", "Investors / VCs"),
+    ("design_partners", "Design Partners / Enterprise"),
+    ("community", "Creators / Community"),
+];
+
+/// Canonical research source platforms Uma's Outreach Lead scans via `inagent` + `inbrowse`.
+/// Topic: outreach targeting
+pub const OUTREACH_SOURCE_OPTIONS: &[(&str, &str)] = &[
+    ("linkedin", "LinkedIn"),
+    ("x", "X / Twitter"),
+    ("github", "GitHub"),
+    ("hn", "Hacker News"),
+    ("reddit", "Reddit"),
+];
+
+/// Persisted Outreach Lead project & target-audience preferences stored in `watchman.redb`
+/// so Uma always knows which projects she is promoting, which platforms she scans, and who she scouts.
+/// Topic: outreach targeting
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OutreachProjectTargeting {
+    /// Selected project paths/names to promote (empty = all registered active projects).
+    #[serde(default)]
+    pub target_projects: Vec<String>,
+    /// Selected audience keys from [`OUTREACH_AUDIENCE_OPTIONS`].
+    #[serde(default)]
+    pub target_audiences: Vec<String>,
+    /// Selected research sources from [`OUTREACH_SOURCE_OPTIONS`] (empty = all 5 sources).
+    #[serde(default)]
+    pub target_sources: Vec<String>,
+    /// Concise pitch or goal describing what Uma should look for and communicate (`offer_summary`).
+    #[serde(default)]
+    pub pitch_brief: String,
+    /// User-edited LinkedIn dork queries synced live with `inagent` (`linkedin_dork_queries`).
+    #[serde(default)]
+    pub linkedin_queries: Vec<String>,
+    /// User-edited X / Twitter search queries synced live with `inagent` (`x_developer_queries`).
+    #[serde(default)]
+    pub x_queries: Vec<String>,
+}
+
+/// Loads persisted Outreach Lead project & audience targeting from `watchman.redb`.
+/// Topic: outreach targeting
+pub fn load_outreach_project_targeting() -> OutreachProjectTargeting {
+    let Some(dir) = watchman_local_db_dir() else {
+        return OutreachProjectTargeting::default();
+    };
+    local_db_load_or_migrate::<OutreachProjectTargeting>(&dir, "outreach_project_targeting", None)
+        .unwrap_or_default()
+}
+
+/// Saves Outreach Lead project & audience targeting into `watchman.redb` indexed under
+/// the canonical outreach targeting topic ID.
+/// Topic: outreach targeting
+pub fn save_outreach_project_targeting(cfg: &OutreachProjectTargeting) -> Result<(), String> {
+    let Some(dir) = watchman_local_db_dir() else {
+        return Err("Local Watchman data directory is unavailable.".into());
+    };
+    let tid = crate::topic_id_for("outreach project targeting");
+    local_db_save_and_index(
+        &dir,
+        "outreach_project_targeting",
+        cfg,
+        &[(tid, "outreach_project_targeting".into())],
+    )
+}
+
 /// Queries `watchman_topic_index` for all `(table_name, row_id)` records linked to
 /// a canonical `t-<24hex>` `topic_id` via an O(log N + K) B-tree prefix range scan.
 ///

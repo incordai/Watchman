@@ -160,6 +160,8 @@ pub struct PendingCuConfirm {
     pub expires_at_unix: i64,
 }
 
+/// Reactive UI state for Uma Chat, Daily Briefing feed, Social Growth Copilot, and side panes.
+/// Topic: social growth
 pub struct UmaChatState {
     // Workspaces & daily rollover
     pub workspaces: Vec<ChatWorkspaceGroup>,
@@ -274,6 +276,10 @@ pub struct UmaChatState {
     pub growth_loading: bool,
     pub growth_busy: bool,
     pub growth_platform: String,
+    // Editable niche research inputs hydrated live from `inagent` config.
+    pub growth_niche_input: TextEdit,
+    pub growth_monitored_input: TextEdit,
+    pub growth_criteria_input: TextEdit,
     pub growth_topic_input: TextEdit,
     pub growth_draft_input: TextEdit,
     pub growth_when_input: TextEdit,
@@ -287,6 +293,8 @@ pub struct UmaChatState {
 }
 
 impl Default for UmaChatState {
+    /// Initializes Uma Chat state with today's workspace, default filters, and live Social Growth buffers.
+    /// Topic: social growth
     fn default() -> Self {
         let (today, _slot) = watchman_engine::current_date_and_slot();
         let now_unix = watchman_engine::current_unix_ms() / 1000;
@@ -389,6 +397,10 @@ impl Default for UmaChatState {
             growth_loading: false,
             growth_busy: false,
             growth_platform: "x".into(),
+            // Start empty; hydrated from live `inagent` config on drawer open.
+            growth_niche_input: TextEdit::default(),
+            growth_monitored_input: TextEdit::default(),
+            growth_criteria_input: TextEdit::default(),
             growth_topic_input: TextEdit::default(),
             growth_draft_input: TextEdit::default(),
             growth_when_input: TextEdit::default(),
@@ -1586,239 +1598,7 @@ impl WatchmanState {
         }
     }
 
-    pub fn uma_load_social_growth(&mut self, force_refresh: bool) {
-        let Some(handle) = self.app_handle.clone() else {
-            self.uma.growth_loading = false;
-            self.uma.growth_notice = Some(if force_refresh {
-                "Social growth refresh queued.".into()
-            } else {
-                "Loaded Social Growth Copilot.".into()
-            });
-            return;
-        };
-        self.uma.growth_loading = true;
-        self.uma.growth_notice = None;
-        let _ = rune::task::spawn("watchman-uma-social-growth", move || {
-            let res = if force_refresh {
-                watchman_engine::refresh_personal_social_growth()
-            } else {
-                watchman_engine::fetch_personal_social_growth()
-            };
-            let ctx = watchman_engine::fetch_personal_connectors_context().ok();
-            let ctx_summary = ctx
-                .and_then(|v| {
-                    v.get("summary")
-                        .and_then(|x| x.as_str())
-                        .map(String::from)
-                        .or_else(|| {
-                            v.get("connected")
-                                .and_then(|x| x.as_array())
-                                .map(|a| format!("{} connector(s) in context", a.len()))
-                        })
-                })
-                .unwrap_or_default();
-            handle.update_if(move |s, _| {
-                s.uma.growth_loading = false;
-                if !ctx_summary.is_empty() {
-                    s.uma.connectors_context_summary = ctx_summary;
-                }
-                match res {
-                    Ok(snap) => {
-                        s.uma.growth = snap;
-                        if force_refresh {
-                            s.uma.growth_notice = Some("Refreshed social trends & schedule.".into());
-                        }
-                    }
-                    Err(e) => {
-                        s.uma.growth_notice = Some(format!("Social growth offline: {e}"));
-                    }
-                }
-                true
-            });
-        });
-    }
-
-    pub fn uma_toggle_social_growth_enabled(&mut self) {
-        let next = !self.uma.growth.enabled;
-        self.uma.growth.enabled = next;
-        let platforms = if self.uma.growth.platforms.is_empty() {
-            vec!["x".into(), "linkedin".into(), "reddit".into()]
-        } else {
-            self.uma.growth.platforms.clone()
-        };
-        let Some(handle) = self.app_handle.clone() else {
-            self.uma.growth_notice = Some(if next {
-                "Social Growth Copilot enabled.".into()
-            } else {
-                "Social Growth Copilot paused.".into()
-            });
-            return;
-        };
-        self.uma.growth_busy = true;
-        let _ = rune::task::spawn("watchman-uma-growth-config", move || {
-            let res = watchman_engine::save_personal_social_growth_config(next, &platforms);
-            handle.update_if(move |s, _| {
-                s.uma.growth_busy = false;
-                match res {
-                    Ok(()) => {
-                        s.uma.growth_notice = Some(if next {
-                            "Social Growth Copilot enabled.".into()
-                        } else {
-                            "Social Growth Copilot paused.".into()
-                        });
-                    }
-                    Err(e) => {
-                        s.uma.growth_notice = Some(format!("Config update failed: {e}"));
-                    }
-                }
-                true
-            });
-        });
-    }
-
-    pub fn uma_draft_social_post(&mut self, topic_override: Option<String>) {
-        let topic = topic_override
-            .unwrap_or_else(|| self.uma.growth_topic_input.text.trim().to_string());
-        if topic.is_empty() {
-            self.uma.growth_notice = Some("Enter a topic or click Draft on a trend first.".into());
-            return;
-        }
-        let platform = self.uma.growth_platform.clone();
-        self.uma.growth_topic_input = TextEdit::new(&topic);
-        let Some(handle) = self.app_handle.clone() else {
-            let preview = format!("[{}] Draft on: {}", platform.to_uppercase(), topic);
-            self.uma.growth_draft_input = TextEdit::new(&preview);
-            self.uma.growth_notice = Some("Draft prepared.".into());
-            return;
-        };
-        self.uma.growth_busy = true;
-        self.uma.growth_notice = None;
-        let _ = rune::task::spawn("watchman-uma-social-draft", move || {
-            let res = watchman_engine::draft_personal_social_post(&platform, &topic);
-            handle.update_if(move |s, _| {
-                s.uma.growth_busy = false;
-                match res {
-                    Ok(draft) => {
-                        s.uma.growth_draft_input = TextEdit::new(&draft);
-                        s.uma.growth_notice = Some(format!("Draft ready for {}.", platform.to_uppercase()));
-                    }
-                    Err(e) => {
-                        s.uma.growth_notice = Some(format!("Draft failed: {e}"));
-                    }
-                }
-                true
-            });
-        });
-    }
-
-    pub fn uma_schedule_social_post(&mut self) {
-        let text = self.uma.growth_draft_input.text.trim().to_string();
-        if text.is_empty() {
-            self.uma.growth_notice = Some("Write or generate a post draft before scheduling.".into());
-            return;
-        }
-        let platform = self.uma.growth_platform.clone();
-        let when = self.uma.growth_when_input.text.trim().to_string();
-        let Some(handle) = self.app_handle.clone() else {
-            self.uma.growth.scheduled.push(watchman_engine::ScheduledSocialPost {
-                id: format!("sched-{}", self.next_id),
-                platform,
-                text,
-                scheduled_at: if when.is_empty() { "Next peak window".into() } else { when },
-                status: "scheduled".into(),
-            });
-            self.next_id += 1;
-            self.uma.growth_draft_input = TextEdit::default();
-            self.uma.growth_notice = Some("Post scheduled.".into());
-            return;
-        };
-        self.uma.growth_busy = true;
-        let _ = rune::task::spawn("watchman-uma-social-schedule", move || {
-            let when_opt = (!when.is_empty()).then_some(when.as_str());
-            let res = watchman_engine::schedule_personal_social_post(&platform, &text, when_opt);
-            let list = watchman_engine::fetch_personal_social_schedule().ok();
-            handle.update_if(move |s, _| {
-                s.uma.growth_busy = false;
-                if let Some(items) = list {
-                    s.uma.growth.scheduled = items;
-                }
-                match res {
-                    Ok(()) => {
-                        s.uma.growth_draft_input = TextEdit::default();
-                        s.uma.growth_when_input = TextEdit::default();
-                        s.uma.growth_notice = Some("Post added to schedule queue.".into());
-                    }
-                    Err(e) => s.uma.growth_notice = Some(format!("Schedule failed: {e}")),
-                }
-                true
-            });
-        });
-    }
-
-    pub fn uma_delete_scheduled_post(&mut self, id: String) {
-        self.uma.growth.scheduled.retain(|p| p.id != id);
-        let Some(handle) = self.app_handle.clone() else {
-            self.uma.growth_notice = Some("Removed scheduled post.".into());
-            return;
-        };
-        let _ = rune::task::spawn("watchman-uma-social-schedule-del", move || {
-            let res = watchman_engine::delete_personal_social_schedule(&id);
-            let list = watchman_engine::fetch_personal_social_schedule().ok();
-            handle.update_if(move |s, _| {
-                if let Some(items) = list {
-                    s.uma.growth.scheduled = items;
-                }
-                if let Err(e) = res {
-                    s.uma.growth_notice = Some(format!("Delete failed: {e}"));
-                }
-                true
-            });
-        });
-    }
-
-    pub fn uma_flush_scheduled_posts(&mut self) {
-        let Some(handle) = self.app_handle.clone() else {
-            self.uma.growth_notice = Some("Flush scheduled queue triggered.".into());
-            return;
-        };
-        self.uma.growth_busy = true;
-        let _ = rune::task::spawn("watchman-uma-social-schedule-flush", move || {
-            let res = watchman_engine::flush_personal_social_schedule();
-            let list = watchman_engine::fetch_personal_social_schedule().ok();
-            handle.update_if(move |s, _| {
-                s.uma.growth_busy = false;
-                if let Some(items) = list {
-                    s.uma.growth.scheduled = items;
-                }
-                match res {
-                    Ok(n) => s.uma.growth_notice = Some(format!("Flushed {n} due post(s).")),
-                    Err(e) => s.uma.growth_notice = Some(format!("Flush failed: {e}")),
-                }
-                true
-            });
-        });
-    }
-
-    pub fn uma_push_research_signal(&mut self, signal: String) {
-        let clean = signal.trim().to_string();
-        if clean.is_empty() {
-            return;
-        }
-        let Some(handle) = self.app_handle.clone() else {
-            self.uma.growth_notice = Some(format!("Added research signal: {clean}"));
-            return;
-        };
-        let _ = rune::task::spawn("watchman-uma-research-signal", move || {
-            let res = watchman_engine::post_personal_research_signals(std::slice::from_ref(&clean));
-            handle.update_if(move |s, _| {
-                match res {
-                    Ok(_) => s.uma.growth_notice = Some(format!("Pinned \"{clean}\" to research radar.")),
-                    Err(e) => s.uma.growth_notice = Some(format!("Signal save failed: {e}")),
-                }
-                true
-            });
-        });
-    }
+    // Social Growth Copilot handlers moved to `state/social_growth.rs` to keep `uma_chat.rs` modular.
 
     // ── Chat User Profile Onboarding Strip (`ProfileCard`) ───────────────────
 

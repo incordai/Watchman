@@ -144,6 +144,8 @@ impl DnaAgentSubTab {
     }
 }
 
+/// Reactive UI state for Settings › DNA across User, Agent (Playbook & Outreach), Company, and Policy tabs.
+/// Topic: dna page wiring
 pub struct DnaPageState {
     pub top_tab: DnaTopTab,
     pub user_sub_tab: DnaUserSubTab,
@@ -220,7 +222,7 @@ pub struct DnaPageState {
     pub ai_refine_do: TextEdit,
     pub ai_refine_avoid: TextEdit,
 
-    // Agent Outreach & Leads (`inagent`)
+    // Agent Outreach & Leads (`inagent` + persisted project/audience targeting in `watchman.redb`)
     pub outreach: OutreachDnaSnapshotRecord,
     pub outreach_busy: bool,
     pub outreach_booking_link: TextEdit,
@@ -230,6 +232,13 @@ pub struct DnaPageState {
     pub outreach_attach_kind: String,
     pub outreach_attach_label: TextEdit,
     pub outreach_attach_url: TextEdit,
+    pub outreach_target_projects: Vec<String>,
+    pub outreach_target_audiences: Vec<String>,
+    // Research platform filters (LinkedIn/X/GitHub/HN/Reddit) and editable LinkedIn/X queries.
+    pub outreach_target_sources: Vec<String>,
+    pub outreach_pitch_brief: TextEdit,
+    pub outreach_linkedin_queries: TextEdit,
+    pub outreach_x_queries: TextEdit,
     pub outreach_prospect_query: TextEdit,
     pub outreach_enrich_site: TextEdit,
 
@@ -245,6 +254,8 @@ pub struct DnaPageState {
 }
 
 impl Default for DnaPageState {
+    /// Initializes Settings › DNA state and hydrates persisted Outreach project targeting from `watchman.redb`.
+    /// Topic: dna page wiring
     fn default() -> Self {
         Self {
             top_tab: DnaTopTab::User,
@@ -316,6 +327,7 @@ impl Default for DnaPageState {
             ai_refine_do: TextEdit::default(),
             ai_refine_avoid: TextEdit::default(),
 
+            // Seed outreach project, audience, source & query targeting from local `watchman.redb`.
             outreach: OutreachDnaSnapshotRecord::default(),
             outreach_busy: false,
             outreach_booking_link: TextEdit::default(),
@@ -325,6 +337,25 @@ impl Default for DnaPageState {
             outreach_attach_kind: "video".into(),
             outreach_attach_label: TextEdit::new("Watchman Demo"),
             outreach_attach_url: TextEdit::default(),
+            outreach_target_projects: watchman_engine::load_outreach_project_targeting()
+                .target_projects,
+            outreach_target_audiences: watchman_engine::load_outreach_project_targeting()
+                .target_audiences,
+            outreach_target_sources: watchman_engine::load_outreach_project_targeting()
+                .target_sources,
+            outreach_pitch_brief: TextEdit::new(
+                watchman_engine::load_outreach_project_targeting().pitch_brief,
+            ),
+            outreach_linkedin_queries: TextEdit::new(
+                watchman_engine::load_outreach_project_targeting()
+                    .linkedin_queries
+                    .join("; "),
+            ),
+            outreach_x_queries: TextEdit::new(
+                watchman_engine::load_outreach_project_targeting()
+                    .x_queries
+                    .join("; "),
+            ),
             outreach_prospect_query: TextEdit::default(),
             outreach_enrich_site: TextEdit::default(),
 
@@ -402,10 +433,17 @@ impl WatchmanState {
             app.update_if(move |st, _| {
                 st.dna.loading = false;
                 st.dna.loaded = true;
-                if let Ok(s) = snap {
-                    st.profile.people = s.dna_relationships.clone();
-                    st.dna.snapshot = s;
-                    st.host.dna_present = true;
+                // Surface snapshot errors instead of silently keeping empty tables.
+                match snap {
+                    Ok(s) => {
+                        st.profile.people = s.dna_relationships.clone();
+                        st.dna.snapshot = s;
+                        st.host.dna_present = true;
+                        st.dna.error = None;
+                    }
+                    Err(e) => {
+                        st.dna.error = Some(format!("DNA snapshot load failed: {e}"));
+                    }
                 }
                 if let Ok(pack) = ai_pack {
                     st.dna.ai_pack_version = pack.pack_version;
@@ -448,6 +486,25 @@ impl WatchmanState {
                             st.dna.outreach_attach_label = TextEdit::new(&att.label);
                         }
                         st.dna.outreach_attach_url = TextEdit::new(&att.url);
+                    }
+                    // Hydrate live Inagent offer_summary & LinkedIn/X queries when local inputs are empty
+                    // so Settings reflects the live backend without hardcoding defaults.
+                    if st.dna.outreach_pitch_brief.text.trim().is_empty()
+                        && !o.config.offer_summary.trim().is_empty()
+                    {
+                        st.dna.outreach_pitch_brief = TextEdit::new(&o.config.offer_summary);
+                    }
+                    if st.dna.outreach_linkedin_queries.text.trim().is_empty()
+                        && !o.config.linkedin_dork_queries.is_empty()
+                    {
+                        st.dna.outreach_linkedin_queries =
+                            TextEdit::new(o.config.linkedin_dork_queries.join("; "));
+                    }
+                    if st.dna.outreach_x_queries.text.trim().is_empty()
+                        && !o.config.x_developer_queries.is_empty()
+                    {
+                        st.dna.outreach_x_queries =
+                            TextEdit::new(o.config.x_developer_queries.join("; "));
                     }
                     st.dna.outreach = o;
                 }
@@ -758,6 +815,8 @@ impl WatchmanState {
 
     // ── Holdings & Learning Quick Add (`dna.redb`) ───────────────────────────
 
+    /// Persists a new Holding or Watchlist item to `dna.redb` and reloads the live snapshot.
+    /// Topic: dna page wiring
     pub fn add_dna_holding_action(&mut self) {
         let sym = self.dna.holding_symbol.text.trim().to_uppercase();
         let name = self.dna.holding_name.text.trim().to_string();
@@ -782,15 +841,18 @@ impl WatchmanState {
         };
         std::thread::spawn(move || {
             let res = add_dna_holding_entry(&id, &kind, &sym, &label, &status, pct);
-            let snap = fetch_dna_snapshot_full().ok();
+            let snap = fetch_dna_snapshot_full();
             app.update_if(move |st, _| {
-                if let Some(s) = snap {
+                if let Ok(s) = snap {
                     st.dna.snapshot = s;
                 }
                 match res {
                     Ok(()) => {
+                        // Confirm holding persisted in dna.redb and clear inputs.
                         st.dna.holding_symbol = TextEdit::default();
                         st.dna.holding_name = TextEdit::default();
+                        st.dna.error = None;
+                        st.dna.notice = Some(format!("Saved \"{label}\" to Holdings & Watchlist."));
                     }
                     Err(e) => st.dna.error = Some(e),
                 }
@@ -799,6 +861,8 @@ impl WatchmanState {
         });
     }
 
+    /// Persists a new Learning Map topic to `dna.redb` and reloads the live snapshot.
+    /// Topic: dna page wiring
     pub fn add_dna_learning_action(&mut self) {
         let domain = self.dna.learning_domain.text.trim().to_string();
         if domain.is_empty() {
@@ -812,15 +876,18 @@ impl WatchmanState {
         };
         std::thread::spawn(move || {
             let res = add_dna_learning_entry(&id, &domain, &level, &goal);
-            let snap = fetch_dna_snapshot_full().ok();
+            let snap = fetch_dna_snapshot_full();
             app.update_if(move |st, _| {
-                if let Some(s) = snap {
+                if let Ok(s) = snap {
                     st.dna.snapshot = s;
                 }
                 match res {
                     Ok(()) => {
+                        // Confirm learning track persisted in dna.redb and clear inputs.
                         st.dna.learning_domain = TextEdit::default();
                         st.dna.learning_goal = TextEdit::default();
+                        st.dna.error = None;
+                        st.dna.notice = Some(format!("Saved \"{domain}\" to Learning Map."));
                     }
                     Err(e) => st.dna.error = Some(e),
                 }
@@ -1135,7 +1202,167 @@ impl WatchmanState {
         });
     }
 
+    /// Toggles a workspace project in Uma's Outreach Lead promotion list and persists to `watchman.redb`.
+    /// Parses semicolon/newline-separated search query strings into a clean Vec.
+    /// Topic: outreach targeting
+    fn parse_query_list(raw: &str) -> Vec<String> {
+        raw.split([';', '\n'])
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .collect()
+    }
+
+    /// Builds the current `OutreachProjectTargeting` snapshot from live UI state.
+    /// Topic: outreach targeting
+    fn current_outreach_targeting(&self) -> watchman_engine::OutreachProjectTargeting {
+        watchman_engine::OutreachProjectTargeting {
+            target_projects: self.dna.outreach_target_projects.clone(),
+            target_audiences: self.dna.outreach_target_audiences.clone(),
+            target_sources: self.dna.outreach_target_sources.clone(),
+            pitch_brief: self.dna.outreach_pitch_brief.text.trim().to_string(),
+            linkedin_queries: Self::parse_query_list(&self.dna.outreach_linkedin_queries.text),
+            x_queries: Self::parse_query_list(&self.dna.outreach_x_queries.text),
+        }
+    }
+
+    /// Topic: outreach targeting
+    pub fn toggle_outreach_target_project_action(&mut self, project_path: String) {
+        if let Some(pos) = self
+            .dna
+            .outreach_target_projects
+            .iter()
+            .position(|p| p.eq_ignore_ascii_case(&project_path))
+        {
+            self.dna.outreach_target_projects.remove(pos);
+        } else {
+            self.dna.outreach_target_projects.push(project_path);
+        }
+        let targeting = self.current_outreach_targeting();
+        let _ = watchman_engine::save_outreach_project_targeting(&targeting);
+    }
+
+    /// Toggles an outreach target audience role (Users, Developers, Investors/VCs, Design Partners, Community)
+    /// and persists immediately to `watchman.redb`.
+    /// Topic: outreach targeting
+    pub fn toggle_outreach_target_audience_action(&mut self, audience_key: String) {
+        if let Some(pos) = self
+            .dna
+            .outreach_target_audiences
+            .iter()
+            .position(|a| a.eq_ignore_ascii_case(&audience_key))
+        {
+            self.dna.outreach_target_audiences.remove(pos);
+        } else {
+            self.dna.outreach_target_audiences.push(audience_key);
+        }
+        let targeting = self.current_outreach_targeting();
+        let _ = watchman_engine::save_outreach_project_targeting(&targeting);
+    }
+
+    /// Toggles an outreach research platform source (LinkedIn, X, GitHub, HN, Reddit)
+    /// and persists immediately to `watchman.redb`.
+    /// Topic: outreach targeting
+    pub fn toggle_outreach_target_source_action(&mut self, source_key: String) {
+        if self.dna.outreach_target_sources.is_empty() {
+            // Seed all known sources first so unchecking one leaves the rest active.
+            self.dna.outreach_target_sources = watchman_engine::OUTREACH_SOURCE_OPTIONS
+                .iter()
+                .map(|(k, _)| (*k).to_string())
+                .collect();
+        }
+        if let Some(pos) = self
+            .dna
+            .outreach_target_sources
+            .iter()
+            .position(|s| s.eq_ignore_ascii_case(&source_key))
+        {
+            if self.dna.outreach_target_sources.len() > 1 {
+                self.dna.outreach_target_sources.remove(pos);
+            }
+        } else {
+            self.dna.outreach_target_sources.push(source_key);
+        }
+        let targeting = self.current_outreach_targeting();
+        let _ = watchman_engine::save_outreach_project_targeting(&targeting);
+    }
+
+    /// Navigates straight to Memory › Graph so the user can inspect all synced Outreach lead
+    /// nodes and relationships inside the interactive Knowledge Graph.
+    /// Topic: outreach targeting
+    pub fn open_outreach_knowledge_graph_action(&mut self) {
+        self.navigate(super::Page::Memory);
+        self.select_memory_tab(super::memory_notes::MemoryTab::Graph);
+    }
+
+    /// Loads live facts & roadmap summaries from `inmem` for the selected outreach project(s)
+    /// to pre-fill Uma's Outreach Pitch / Goal brief and LinkedIn/X queries in one click.
+    /// Topic: outreach targeting
+    pub fn fill_outreach_pitch_from_memory_action(&mut self) {
+        let Some(app) = self.app_handle.clone() else {
+            return;
+        };
+        let selected = self.dna.outreach_target_projects.clone();
+        let base_targeting = self.current_outreach_targeting();
+        let projects: Vec<(String, String)> = if selected.is_empty() {
+            // Read active projects from `self.engine.projects` (previously referenced nonexistent `self.projects`).
+            self.engine
+                .projects
+                .iter()
+                .take(3)
+                .map(|p| (p.name.clone(), p.path.clone()))
+                .collect()
+        } else {
+            self.engine
+                .projects
+                .iter()
+                .filter(|p| {
+                    selected
+                        .iter()
+                        .any(|s| s.eq_ignore_ascii_case(&p.path) || s.eq_ignore_ascii_case(&p.name))
+                })
+                .map(|p| (p.name.clone(), p.path.clone()))
+                .collect()
+        };
+        self.dna.outreach_busy = true;
+        std::thread::spawn(move || {
+            let brief = watchman_engine::build_project_memory_pitch_brief(&projects);
+            let mut updated = base_targeting;
+            if !brief.trim().is_empty() {
+                updated.pitch_brief = brief.clone();
+            }
+            let (li_q, x_q) =
+                watchman_engine::build_outreach_platform_queries(&updated, &projects);
+            app.update_if(move |st, _| {
+                st.dna.outreach_busy = false;
+                if !brief.trim().is_empty() {
+                    st.dna.outreach_pitch_brief = TextEdit::new(&brief);
+                }
+                if !li_q.is_empty() {
+                    st.dna.outreach_linkedin_queries = TextEdit::new(li_q.join("; "));
+                }
+                if !x_q.is_empty() {
+                    st.dna.outreach_x_queries = TextEdit::new(x_q.join("; "));
+                }
+                let targeting = st.current_outreach_targeting();
+                let _ = watchman_engine::save_outreach_project_targeting(&targeting);
+                st.dna.notice = Some(if brief.trim().is_empty() {
+                    "Generated LinkedIn/X queries from selected projects & audiences.".into()
+                } else {
+                    "Filled outreach pitch & LinkedIn/X queries from live project memory.".into()
+                });
+                true
+            });
+        });
+    }
+
+    /// Saves Outreach Lead project targeting, target audiences, research sources, live LinkedIn/X
+    /// queries, pitch brief, and `inagent` cadence config.
+    /// Topic: outreach targeting
     pub fn save_outreach_config_action(&mut self) {
+        let targeting = self.current_outreach_targeting();
+        let _ = watchman_engine::save_outreach_project_targeting(&targeting);
+
         let link = self.dna.outreach_booking_link.text.clone();
         let tz = self.dna.outreach_timezone.text.clone();
         let hrs = self.dna.outreach_cooldown_hrs.text.trim().parse().unwrap_or(72);
@@ -1156,7 +1383,7 @@ impl WatchmanState {
                     st.dna.outreach = o;
                 }
                 match res {
-                    Ok(()) => st.dna.notice = Some("Saved Outreach DNA config.".into()),
+                    Ok(()) => st.dna.notice = Some("Saved Outreach DNA & project targeting.".into()),
                     Err(e) => st.dna.error = Some(e),
                 }
                 true
@@ -1164,10 +1391,23 @@ impl WatchmanState {
         });
     }
 
+    /// Discovers outreach leads using the typed query or automatically synthesizes one from
+    /// selected projects, target audiences (Users/Developers/VCs), and pitch brief when blank.
+    /// Topic: outreach targeting
     pub fn discover_outreach_leads_action(&mut self) {
-        let q = self.dna.outreach_prospect_query.text.trim().to_string();
+        let targeting = self.current_outreach_targeting();
+        let _ = watchman_engine::save_outreach_project_targeting(&targeting);
+        let mut q = self.dna.outreach_prospect_query.text.trim().to_string();
         if q.is_empty() {
-            return;
+            // Read active projects from `self.engine.projects` for prospect query synthesis.
+            let projects: Vec<(String, String)> = self
+                .engine
+                .projects
+                .iter()
+                .map(|p| (p.name.clone(), p.path.clone()))
+                .collect();
+            q = watchman_engine::synthesize_outreach_prospect_query(&targeting, &projects);
+            self.dna.outreach_prospect_query = TextEdit::new(&q);
         }
         let Some(app) = self.app_handle.clone() else {
             return;

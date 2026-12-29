@@ -43,6 +43,8 @@ pub mod session_orch;
 pub mod session_orch_loops;
 pub mod settings_deep;
 pub mod shell_phase7;
+// Modular Social Growth Copilot reactive state (niche research, ready drafts, scheduling).
+pub mod social_growth;
 pub mod studio_browser;
 pub mod sys_settings;
 pub mod task_board;
