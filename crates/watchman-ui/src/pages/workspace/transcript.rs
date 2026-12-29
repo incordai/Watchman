@@ -43,6 +43,7 @@ fn split_handoff_divider_label(label: &str) -> (&str, Option<&str>) {
 /// 2. Collapsible `WorkFoldLine` -> vertical connector rail `ActivityPhaseGroup` -> `PhaseStep`
 /// 3. Borderless `Markdown` assistant reply directly on the translucent glass canvas
 /// 4. Icon-only Turn Action Footer with hover tooltips
+///
 /// Topic: transcript rendering
 pub(super) fn turn_view(
     s: &WatchmanState,

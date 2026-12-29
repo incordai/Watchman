@@ -902,6 +902,28 @@ try {
     }
     Record-Proof "42.watchman_cli.browser_host_origin_gate_and_stdio_frame" $bhOk $bhDetail
 
+    # 43. Hook Pre-Tool: transparent `inmem trim -- ...` auto-rewrite on noisy CLI (`cargo test`) via `updatedInput`,
+    # while skipping piped/unsafe commands (`cargo test | head`) cleanly.
+    $trimHookReq = @{
+        hook_event_name = "PreToolUse"
+        session_id      = $sid
+        cwd             = $tmpRepo
+        tool_name       = "Bash"
+        tool_input      = @{ command = "cargo test --workspace" }
+    } | ConvertTo-Json -Depth 6 -Compress
+    $trimHookRes = Run-InmemHook "hook pre-tool" $trimHookReq
+    $pipeHookReq = @{
+        hook_event_name = "PreToolUse"
+        session_id      = $sid
+        cwd             = $tmpRepo
+        tool_name       = "Bash"
+        tool_input      = @{ command = "cargo test --workspace | head -n 5" }
+    } | ConvertTo-Json -Depth 6 -Compress
+    $pipeHookRes = Run-InmemHook "hook pre-tool" $pipeHookReq
+    $rewroteNoisy = ($trimHookRes.ExitCode -eq 0) -and ($trimHookRes.Stdout -match 'trim -- cargo test --workspace')
+    $skippedPipe = ($pipeHookRes.ExitCode -eq 0) -and ($pipeHookRes.Stdout -notmatch 'trim -- cargo test')
+    Record-Proof "43.hook.pre_tool_auto_trims_noisy_cli_and_skips_unsafe" ($rewroteNoisy -and $skippedPipe) "noisy_rewritten=$rewroteNoisy pipe_skipped=$skippedPipe"
+
 } finally {
     if ($proc -and -not $proc.HasExited) {
         try {

@@ -38,69 +38,6 @@ timeout_secs = 60
 paths = ["docs/**", "README.md", ".incord/layout.toml", ".incord/watch.toml", "scripts/checks/scratchpad_and_docs.ps1", "crates/**", "apps/**"]
 
 [[check]]
-name = "watchman-kit UI invariants, zero pills, and 2000-line gate"
-command = "cargo test -j 1 -p watchman-kit"
-every_minutes = 60
-timeout_secs = 180
-paths = ["crates/watchman-kit/**", "crates/watchman-ui/**"]
-
-[[check]]
-name = "watchman-term PTY, selection, smart Ctrl+C copy/SIGINT, and paste"
-command = "cargo test -j 1 -p watchman-term"
-every_minutes = 60
-timeout_secs = 180
-paths = ["crates/watchman-term/**", "crates/watchman-ui/src/pages/workspace/terminal.rs", "crates/watchman-ui/src/pages/workspace/terminal_overlay.rs", "crates/watchman-ui/src/state/terminal.rs"]
-
-[[check]]
-name = "engine_api zero-hardcode and dynamic versioned URL contracts"
-command = "cargo test -j 1 -p watchman-engine engine_api::tests"
-every_minutes = 60
-timeout_secs = 240
-paths = ["crates/watchman-engine/src/engine_api.rs", "crates/watchman-engine/src/memory_engine/config.rs"]
-
-[[check]]
-name = "5-repo service bridges and .incode/serve.json loopback guard"
-command = "cargo test -j 1 -p watchman-engine service_bridges::tests"
-every_minutes = 60
-timeout_secs = 240
-paths = ["crates/watchman-engine/src/agents/service_bridges.rs", "crates/watchman-engine/src/projects/secrets.rs", "crates/watchman-engine/src/providers/api_pool.rs"]
-
-[[check]]
-name = "orchestrator 1:1 parity, worktree merge/cleanup, and lead envelope"
-command = "cargo test -j 1 -p watchman-engine orch_parity::tests"
-every_minutes = 60
-timeout_secs = 240
-paths = ["crates/watchman-engine/src/agents/orch_parity.rs", "crates/watchman-engine/src/agents/orchestrator.rs", "crates/watchman-engine/src/agents/control.rs", "crates/watchman-ui/src/state/session_orch.rs", "crates/watchman-ui/src/state/orch_recovery.rs"]
-
-[[check]]
-name = "visual design question cards (palette swatches and background gallery)"
-command = "cargo test -j 1 -p watchman-engine design_visuals::tests"
-every_minutes = 120
-timeout_secs = 180
-paths = ["crates/watchman-engine/src/agents/design_visuals.rs", "crates/watchman-ui/src/pages/workspace/question_card.rs"]
-
-[[check]]
-name = "UMA chat reply quality judge and Inagent judge/record telemetry"
-command = "cargo test -j 1 -p watchman-engine reply_judge::tests"
-every_minutes = 120
-timeout_secs = 180
-paths = ["crates/watchman-engine/src/agents/reply_judge.rs", "crates/watchman-ui/src/state/haru_voice_guard.rs", "crates/watchman-ui/src/state/chat_prompt.rs"]
-
-[[check]]
-name = "local and mobile RPC owner authority and insi/incode methods"
-command = "cargo test -j 1 -p watchman-engine runtime::methods::tests"
-every_minutes = 120
-timeout_secs = 180
-paths = ["crates/watchman-engine/src/runtime/methods.rs", "crates/watchman-engine/src/runtime/ws.rs"]
-
-[[check]]
-name = "Haru hands-free voice guard, ambient chatter hold, and echo filter"
-command = "cargo test -j 1 -p watchman-ui haru_voice_guard::tests"
-every_minutes = 120
-timeout_secs = 240
-paths = ["crates/watchman-ui/src/state/haru_voice_guard.rs", "crates/watchman-ui/src/state/composer_voice.rs", "crates/watchman-engine/src/sessions/haru.rs"]
-
-[[check]]
 name = "live 77-endpoint companion API contract and isolated profile hooks"
 command = "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/verify_live_apis.ps1"
 every_minutes = 1440

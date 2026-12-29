@@ -1050,6 +1050,7 @@ pub(super) fn context_menu_overlay(s: &WatchmanState, t: &WatchmanTheme) -> Opti
         ))
         .child(el().w_full().py(3.0).child(glass_divider(t)));
 
+    // Directory-only creation entries open inline creation anchored to the right-clicked folder.
     if is_dir {
         body = body
             .child(explorer_menu_row(
@@ -1061,8 +1062,9 @@ pub(super) fn context_menu_overlay(s: &WatchmanState, t: &WatchmanTheme) -> Opti
                 false,
                 move |st| {
                     st.ws.explorer_context_menu = None;
+                    st.ws.selected_path = Some(rel_new_file.clone());
                     st.ws.expanded_dirs.insert(rel_new_file.clone());
-                    st.start_create_fs_entry(rel_new_file.clone(), false);
+                    st.start_create_fs_entry(false);
                 },
             ))
             .child(explorer_menu_row(
@@ -1074,8 +1076,9 @@ pub(super) fn context_menu_overlay(s: &WatchmanState, t: &WatchmanTheme) -> Opti
                 false,
                 move |st| {
                     st.ws.explorer_context_menu = None;
+                    st.ws.selected_path = Some(rel_new_dir.clone());
                     st.ws.expanded_dirs.insert(rel_new_dir.clone());
-                    st.start_create_fs_entry(rel_new_dir.clone(), true);
+                    st.start_create_fs_entry(true);
                 },
             ));
     }
