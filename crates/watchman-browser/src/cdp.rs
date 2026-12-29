@@ -259,6 +259,8 @@ impl MouseButton {
     }
 }
 
+/// Commands sent from UI/agent callers into a live CDP browser tab worker thread.
+/// Topic: browser cdp
 pub(crate) enum TabCmd {
     Navigate(String),
     Back,
@@ -299,6 +301,8 @@ pub(crate) enum TabCmd {
         reply: mpsc::Sender<Result<Vec<(String, PathBuf)>, String>>,
     },
     ReadPage(mpsc::Sender<Result<BrowserPageRead, String>>),
+    /// Reads the active tab's interactive DOM as a compact annotated element snapshot (`ANNOTATED_DOM_JS`).
+    ReadAnnotatedDom(mpsc::Sender<Result<crate::design_js::AnnotatedDomSnapshot, String>>),
     ClickElement {
         ref_id: Option<usize>,
         selector: Option<String>,
@@ -633,6 +637,9 @@ impl BrowserTabClient {
         self.send_wait(|reply| TabCmd::CaptureDevicePack { out_dir: screenshot_dir(), devices, reply }, 20, "capturing device pack")
     }
     pub fn read_page(&self) -> Result<BrowserPageRead, String> { self.send_wait(TabCmd::ReadPage, 5, "reading page") }
+    /// Evaluates `ANNOTATED_DOM_JS` and returns a compact indexed interactive element snapshot.
+    /// Topic: browser cdp
+    pub fn read_annotated_dom(&self) -> Result<crate::design_js::AnnotatedDomSnapshot, String> { self.send_wait(TabCmd::ReadAnnotatedDom, 5, "reading annotated DOM") }
     pub fn click_element(&self, ref_id: Option<usize>, selector: Option<String>) -> Result<String, String> {
         self.send_wait(|reply| TabCmd::ClickElement { ref_id, selector, reply }, 5, "clicking element")
     }
@@ -863,6 +870,14 @@ impl BrowserTabHandle {
             .map_err(|_| "Timed out reading page".to_string())?
     }
 
+    /// Evaluates `ANNOTATED_DOM_JS` over CDP on this tab handle for compact vision/DOM inspection.
+    /// Topic: browser cdp
+    pub fn read_annotated_dom(&self) -> Result<crate::design_js::AnnotatedDomSnapshot, String> {
+        let (tx, rx) = mpsc::channel();
+        self.tx.send(TabCmd::ReadAnnotatedDom(tx)).map_err(|_| "Browser tab closed".to_string())?;
+        rx.recv_timeout(Duration::from_secs(5)).map_err(|_| "Timed out reading annotated DOM".to_string())?
+    }
+
     pub fn click_element(&self, ref_id: Option<usize>, selector: Option<String>) -> Result<String, String> {
         let (tx, rx) = mpsc::channel();
         self.tx
@@ -1037,6 +1052,9 @@ fn decode_jpeg_to_rgba(jpeg_bytes: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
     Some((w, h, rgba))
 }
 
+/// Runs the dedicated Chromium DevTools Protocol WebSocket loop for one browser tab,
+/// forwarding screencast frames, input events, picker hooks, and `ReadPage`/`ReadAnnotatedDom` queries.
+/// Topic: browser cdp
 #[allow(clippy::too_many_arguments)]
 fn run_tab_loop(
     port: u16,
@@ -1379,6 +1397,12 @@ fn run_tab_loop(
                         &wake,
                     )
                     .and_then(|s| serde_json::from_str::<BrowserPageRead>(&s).map_err(|e| e.to_string()));
+                    let _ = reply.send(res);
+                }
+                TabCmd::ReadAnnotatedDom(reply) => {
+                    // Evaluate `ANNOTATED_DOM_JS` via CDP to return numbered interactive landmarks.
+                    let res = eval_string(&mut cdp, crate::design_js::ANNOTATED_DOM_JS, &pixels, &state, &wake)
+                        .and_then(|s| crate::design_js::parse_annotated_dom_json(&s));
                     let _ = reply.send(res);
                 }
                 TabCmd::ClickElement {

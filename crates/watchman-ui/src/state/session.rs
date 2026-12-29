@@ -904,6 +904,8 @@ impl WatchmanState {
         }
 
         let roadmap_on = self.agents_full.roadmap_on;
+        // Track prompt-cache prefix stability on every live turn dispatch (`session_hooks.rs`).
+        self.record_turn_prefix_stability(&session_id, &format!("{norm_agent}:{model}:{planning}"), &format!("{operator_now}:{research_on}:{whiteboard_on}"));
         if let Some(handle) = self.app_handle.clone() {
             if let Some((occasion, h_sid, h_psid, h_title, h_prompt, h_reply, h_files, h_topics)) = switch_handoff {
                 super::session_fallback::spawn_verified_handoff_for_session(
@@ -1786,8 +1788,8 @@ impl WatchmanState {
                 context_pct: 0,
                 context_tokens: 0,
                 cache_last_used_ms: 0,
-                cache_spell_acted: false,
-                cache_warm: false,
+                // Initialize prompt-cache prefix stability fields cleanly on restored sessions.
+                cache_spell_acted: false, cache_warm: false, prefix_stability: Default::default(), last_prefix_status: None,
                 review_open: false,
                 edited_files: saved.edited_files,
                 subagents: Vec::new(),

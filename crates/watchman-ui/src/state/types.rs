@@ -732,6 +732,10 @@ pub struct SessionRecord {
     pub cache_last_used_ms: i64,
     pub cache_spell_acted: bool,
     pub cache_warm: bool,
+    /// Prompt-cache prefix stability tracker (`watchman_engine::evaluate_prefix_stability`).
+    pub prefix_stability: watchman_engine::PrefixStabilityState,
+    /// Most recent prefix-stability evaluation (`Cold` / `Stable` / `Busted`).
+    pub last_prefix_status: Option<watchman_engine::CachePrefixStatus>,
     pub review_open: bool,
     /// Only files actually edited by THIS session (exact `SessionReview.tsx` checkpoint semantics —
     /// never the whole repository's unrelated `git status` dirty files).

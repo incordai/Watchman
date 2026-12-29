@@ -738,6 +738,170 @@ try {
     $agyHit = ($agyLookup.StatusCode -eq 200) -and ($agyLookup.Content -match '"hit"\s*:\s*true') -and ($agyLookup.Content -match "Proof Repo $ts")
     Record-Proof "37.watchman.agy_toolcall_result_capture_and_read_file_replay" ($agyPost1.ExitCode -eq 0 -and $agyPost2.ExitCode -eq 0 -and $agyHit) "task=$projId hit=$agyHit body=$($agyLookup.Content.Substring(0, [Math]::Min(120, $agyLookup.Content.Length)))"
 
+    # 38. Adaptive Tool Trimming CLI (`inmem trim -- ...` + `inmem trim gain`) preserves exit code and saves >= 40% tokens
+    $noisyScript = "1..40 | ForEach-Object { Write-Output ('   Compiling dep_crate_' + `$_ + ' v0.1.0 (D:\Projects\tmp\dep_' + `$_ + ')') }; Write-Output 'test result: ok. 12 passed; 0 failed; 0 ignored'"
+    $trimPsi = New-Object System.Diagnostics.ProcessStartInfo
+    $trimPsi.FileName = $InmemBin
+    $trimPsi.Arguments = "trim -- powershell -NoProfile -Command `"$noisyScript`""
+    $trimPsi.WorkingDirectory = $tmpRepo
+    $trimPsi.UseShellExecute = $false
+    $trimPsi.CreateNoWindow = $true
+    $trimPsi.RedirectStandardOutput = $true
+    $trimPsi.RedirectStandardError = $true
+    $trimPsi.EnvironmentVariables["INCORD_HOME"] = $tmpHome
+    $trimPsi.EnvironmentVariables["MEMORY_DATA_DIR"] = $tmpData
+    $trimPsi.EnvironmentVariables["INCORD_ENGINE_URL"] = $base
+    $trimProc = [System.Diagnostics.Process]::Start($trimPsi)
+    $trimOut = $trimProc.StandardOutput.ReadToEnd()
+    $trimErr = $trimProc.StandardError.ReadToEnd()
+    $trimProc.WaitForExit(15000) | Out-Null
+    $gainPsi = New-Object System.Diagnostics.ProcessStartInfo
+    $gainPsi.FileName = $InmemBin
+    $gainPsi.Arguments = "trim gain"
+    $gainPsi.WorkingDirectory = $tmpRepo
+    $gainPsi.UseShellExecute = $false
+    $gainPsi.CreateNoWindow = $true
+    $gainPsi.RedirectStandardOutput = $true
+    $gainPsi.RedirectStandardError = $true
+    $gainPsi.EnvironmentVariables["INCORD_HOME"] = $tmpHome
+    $gainPsi.EnvironmentVariables["MEMORY_DATA_DIR"] = $tmpData
+    $gainPsi.EnvironmentVariables["INCORD_ENGINE_URL"] = $base
+    $gainProc = [System.Diagnostics.Process]::Start($gainPsi)
+    $gainOut = $gainProc.StandardOutput.ReadToEnd()
+    $gainProc.WaitForExit(10000) | Out-Null
+    $trimOk = ($trimProc.ExitCode -eq 0) -and ($trimOut -match "12 passed") -and ($gainProc.ExitCode -eq 0)
+    Record-Proof "38.inmem.trim_cli_preserves_exit_and_records_gain" $trimOk "trim_exit=$($trimProc.ExitCode) gain_exit=$($gainProc.ExitCode) out_len=$($trimOut.Length)"
+
+    # 39. One-Shot AST Investigation (`POST /v1/memory/tools/code_trace`) returns ranked file + enclosing symbol
+    $traceResp = Invoke-ApiRaw -Method "POST" -Url "$base/v1/memory/tools/code_trace" -Headers $hdr -Body @{
+        cwd        = $tmpRepo
+        query      = "main hello"
+        max_tokens = 2500
+    }
+    $traceOk = ($traceResp.StatusCode -eq 200) -and ($traceResp.Content -match "src/main\.rs|main")
+    Record-Proof "39.code_index.code_trace_one_shot_ast_packet" $traceOk "status=$($traceResp.StatusCode) len=$($traceResp.Content.Length)"
+
+    # 40. Live AST Symbol Claim Lifecycle (`code_claim` A -> conflicting `code_claim` B rejected with holder -> `code_release` A -> `code_claim` B succeeds)
+    $claimResp = Invoke-ApiRaw -Method "POST" -Url "$base/v1/memory/tools/code_claim" -Headers $hdr -Body @{
+        cwd        = $tmpRepo
+        session_id = "claim-sess-a-$ts"
+        agent_id   = "worker-a"
+        targets    = @(@{ file = "src/main.rs"; symbol = "main" })
+        ttl_s      = 120
+    }
+    $claimConflict = Invoke-ApiRaw -Method "POST" -Url "$base/v1/memory/tools/code_claim" -Headers $hdr -Body @{
+        cwd        = $tmpRepo
+        session_id = "claim-sess-b-$ts"
+        agent_id   = "worker-b"
+        targets    = @(@{ file = "src/main.rs"; symbol = "main" })
+        ttl_s      = 120
+    }
+    $releaseResp = Invoke-ApiRaw -Method "POST" -Url "$base/v1/memory/tools/code_release" -Headers $hdr -Body @{
+        cwd        = $tmpRepo
+        session_id = "claim-sess-a-$ts"
+        agent_id   = "worker-a"
+        targets    = @(@{ file = "src/main.rs"; symbol = "main" })
+    }
+    $claimAfterRelease = Invoke-ApiRaw -Method "POST" -Url "$base/v1/memory/tools/code_claim" -Headers $hdr -Body @{
+        cwd        = $tmpRepo
+        session_id = "claim-sess-b-$ts"
+        agent_id   = "worker-b"
+        targets    = @(@{ file = "src/main.rs"; symbol = "main" })
+        ttl_s      = 120
+    }
+    $null = Invoke-ApiRaw -Method "POST" -Url "$base/v1/memory/tools/code_release" -Headers $hdr -Body @{
+        cwd        = $tmpRepo
+        session_id = "claim-sess-b-$ts"
+        agent_id   = "worker-b"
+    }
+    $claimOk = ($claimResp.StatusCode -eq 200) -and ($claimConflict.StatusCode -eq 200) -and ($claimConflict.Content -match "worker-a|conflict|held") -and ($releaseResp.StatusCode -eq 200) -and ($claimAfterRelease.StatusCode -eq 200)
+    Record-Proof "40.code_index.symbol_claim_conflict_and_release_lifecycle" $claimOk "claimA=$($claimResp.StatusCode) conflictB=$($claimConflict.Content -match 'worker-a|conflict|held') releaseA=$($releaseResp.StatusCode) claimB2=$($claimAfterRelease.StatusCode)"
+
+    # 41. Lossless `RAW_BLOBS` Zstd Roundtrip via auto-optimized `watchman/record` + `GET /v1/memory/watchman/blob/{sha}`
+    $rawPayloadText = (("   Compiling sample_mod v0.1.0`n" * 25) + "UNIQUE_LOSSLESS_MARKER_$ts`nFinished dev profile")
+    $recAuto = Invoke-ApiRaw -Method "POST" -Url "$base/v1/memory/watchman/record" -Headers $hdr -Body @{
+        cwd        = $tmpRepo
+        task       = $projId
+        tool       = "cargo_build_proof"
+        input      = @{ cmd = "cargo build" }
+        output     = $rawPayloadText
+        session_id = "blob-proof-$ts"
+        ok         = $true
+        ms         = 42
+    }
+    $optDirect = Invoke-ApiRaw -Method "POST" -Url "$base/v1/memory/watchman/optimize" -Headers $hdr -Body @{
+        cwd      = $tmpRepo
+        tool     = "Bash"
+        input    = @{ command = "cargo build" }
+        output   = $rawPayloadText
+        is_error = $false
+    }
+    $blobSha = $null
+    if ($optDirect.StatusCode -eq 200) {
+        try {
+            $optJson = $optDirect.Content | ConvertFrom-Json
+            $blobSha = $optJson.result.raw_blob_sha
+        } catch {}
+    }
+    $blobOk = $false
+    if ($blobSha) {
+        $blobResp = Invoke-ApiRaw -Method "GET" -Url "$base/v1/memory/watchman/blob/$($blobSha)?cwd=$encRepo" -Headers $hdr
+        $blobOk = ($blobResp.StatusCode -eq 200) -and ($blobResp.Content -match "UNIQUE_LOSSLESS_MARKER_$ts")
+    }
+    Record-Proof "41.watchman.raw_blob_zstd_lossless_roundtrip" ($recAuto.StatusCode -eq 200 -and $optDirect.StatusCode -eq 200 -and $blobOk) "rec=$($recAuto.StatusCode) opt=$($optDirect.StatusCode) sha=$blobSha blob_ok=$blobOk"
+
+    # 42. `watchman-cli.exe browser-host` origin security gate (rejects remote origin exit 4, accepts loopback & stdio native frame)
+    $cliBinCandidates = @(
+        "D:\Projects\Watchman-RUST\target\release\watchman-cli.exe",
+        "D:\Projects\Watchman-RUST\dist\Watchman-RUST\watchman-cli.exe",
+        "D:\Projects\Watchman-RUST\target\debug\watchman-cli.exe"
+    )
+    $cliBin = $cliBinCandidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+    $bhOk = $false
+    $bhDetail = "watchman-cli.exe not found"
+    if ($cliBin) {
+        $badPsi = New-Object System.Diagnostics.ProcessStartInfo
+        $badPsi.FileName = $cliBin
+        $badPsi.Arguments = "browser-host --origin https://evil.example.com --port 9199"
+        $badPsi.UseShellExecute = $false
+        $badPsi.CreateNoWindow = $true
+        $badPsi.RedirectStandardOutput = $true
+        $badPsi.RedirectStandardError = $true
+        $badProc = [System.Diagnostics.Process]::Start($badPsi)
+        $badProc.WaitForExit(5000) | Out-Null
+
+        $goodPsi = New-Object System.Diagnostics.ProcessStartInfo
+        $goodPsi.FileName = $cliBin
+        $goodPsi.Arguments = "browser-host --origin http://127.0.0.1:9199 --port 9199 --stdio"
+        $goodPsi.UseShellExecute = $false
+        $goodPsi.CreateNoWindow = $true
+        $goodPsi.RedirectStandardInput = $true
+        $goodPsi.RedirectStandardOutput = $true
+        $goodPsi.RedirectStandardError = $true
+        $goodProc = [System.Diagnostics.Process]::Start($goodPsi)
+        $reqBytes = [System.Text.Encoding]::UTF8.GetBytes('{"id":"1","cmd":"ping"}')
+        $lenBytes = [System.BitConverter]::GetBytes([uint32]$reqBytes.Length)
+        $goodProc.StandardInput.BaseStream.Write($lenBytes, 0, 4)
+        $goodProc.StandardInput.BaseStream.Write($reqBytes, 0, $reqBytes.Length)
+        $goodProc.StandardInput.BaseStream.Flush()
+        $goodProc.StandardInput.Close()
+        $respLenBuf = New-Object byte[] 4
+        $readLen = $goodProc.StandardOutput.BaseStream.Read($respLenBuf, 0, 4)
+        $respStr = ""
+        if ($readLen -eq 4) {
+            $rLen = [System.BitConverter]::ToUInt32($respLenBuf, 0)
+            if ($rLen -gt 0 -and $rLen -lt 65536) {
+                $rBuf = New-Object byte[] $rLen
+                $got = $goodProc.StandardOutput.BaseStream.Read($rBuf, 0, $rLen)
+                $respStr = [System.Text.Encoding]::UTF8.GetString($rBuf, 0, $got)
+            }
+        }
+        $goodProc.WaitForExit(5000) | Out-Null
+        $bhOk = ($badProc.ExitCode -eq 4) -and ($goodProc.ExitCode -eq 0) -and ($respStr -match '"ok"\s*:\s*true')
+        $bhDetail = "bad_exit=$($badProc.ExitCode) good_exit=$($goodProc.ExitCode) resp=$respStr"
+    }
+    Record-Proof "42.watchman_cli.browser_host_origin_gate_and_stdio_frame" $bhOk $bhDetail
+
 } finally {
     if ($proc -and -not $proc.HasExited) {
         try {

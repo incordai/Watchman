@@ -463,12 +463,46 @@ impl WatchmanState {
         }
     }
 
+    /// Evaluates prompt-cache prefix stability before sending a session turn, logging a diagnostic
+    /// warning whenever the static system/tool prefix or model changes mid-session and busts cache.
+    /// Topic: session cache
+    pub fn record_turn_prefix_stability(
+        &mut self,
+        session_id: &str,
+        system_prefix: &str,
+        tool_defs: &str,
+    ) -> Option<watchman_engine::CachePrefixStatus> {
+        let sess = self.sessions.iter_mut().find(|x| x.id == session_id)?;
+        // Pass provider, model, and combined static prefix to match `evaluate_prefix_stability`'s 4-arg API.
+        let combined_prefix = format!("{system_prefix}\0{tool_defs}");
+        let status = watchman_engine::evaluate_prefix_stability(
+            &mut sess.prefix_stability,
+            &sess.agent,
+            &sess.model,
+            &combined_prefix,
+        );
+        sess.last_prefix_status = Some(status.clone());
+        if let watchman_engine::CachePrefixStatus::Busted { reason } = status {
+            watchman_engine::app_log_line(
+                "cache.prefix_bust",
+                &format!(
+                    "sid={} agent={} model={} reason={} busts={}",
+                    sess.id, sess.agent, sess.model, reason, sess.prefix_stability.busts
+                ),
+            );
+        }
+        Some(status)
+    }
+
     /// Minute-timer sweep matching `cacheGuard.ts` `expirySweep`: triggers auto-handoff-and-clear
-    /// or auto-compact 5 minutes before the 1-hour cache expires on large contexts (>= 50k tokens).
+    /// or auto-compact 5 minutes before the 1-hour cache expires on large contexts (>= 50k tokens),
+    /// and hibernates idle sessions (>= 30 min idle with no active subagents) so their next turn
+    /// resumes cleanly from Incord's compact `session/packet` instead of a cold provider transcript.
     /// Topic: session cache
     pub fn sweep_cache_guard(&mut self, now_ms: i64) {
         let mut clears = Vec::new();
         let mut compacts = Vec::new();
+        let mut hibernates = Vec::new();
         for (idx, sess) in self.sessions.iter().enumerate() {
             match watchman_engine::evaluate_expiry_action(
                 sess.cache_last_used_ms,
@@ -480,7 +514,21 @@ impl WatchmanState {
             ) {
                 Some(watchman_engine::ExpiryActionKind::ClearWithHandoff) => clears.push(idx),
                 Some(watchman_engine::ExpiryActionKind::Compact) => compacts.push(idx),
-                None => {}
+                None => {
+                    let has_active_subagents = sess.subagents.iter().any(|sa| sa.active)
+                        || sess.orch_run.as_ref().is_some_and(|r| r.status == "active");
+                    if sess.provider_session_id.is_some()
+                        && watchman_engine::should_hibernate_idle_session(
+                            sess.busy,
+                            has_active_subagents,
+                            sess.cache_last_used_ms,
+                            now_ms,
+                            watchman_engine::IDLE_HIBERNATION_TTL_MS,
+                        )
+                    {
+                        hibernates.push(idx);
+                    }
+                }
             }
         }
         for idx in clears {
@@ -488,6 +536,28 @@ impl WatchmanState {
         }
         for idx in compacts {
             self.compact_or_clear_session(idx, false);
+        }
+        for idx in hibernates {
+            if let Some(sess) = self.sessions.get_mut(idx) {
+                let prev_psid = sess.provider_session_id.take();
+                if let Some(ref cid) = prev_psid
+                    && !cid.trim().is_empty()
+                    && !sess.memory_session_ids.iter().any(|x| x == cid)
+                {
+                    sess.memory_session_ids.push(cid.clone());
+                }
+                sess.cache_warm = false;
+                sess.memory_primed_agent = None;
+                watchman_engine::app_log_line(
+                    "session.hibernated",
+                    &format!(
+                        "sid={} prev_provider_sid={}",
+                        sess.id,
+                        prev_psid.as_deref().unwrap_or("-")
+                    ),
+                );
+                super::session::persist_session_local(sess);
+            }
         }
     }
 
@@ -1014,5 +1084,48 @@ mod tests {
         apply_polled_usage_snapshot(&mut st, FooterUsageSnapshot::default(), recovered);
         assert_eq!(st.account_headroom_percent("codex", "default", "gpt-6.2-sol"), Some(90));
         assert!(st.proactive_fallback_at_98("codex", "gpt-6.2-sol", "default").is_none());
+    }
+
+    /// Verifies Wave 6 live wiring: `record_turn_prefix_stability` transitions Cold -> Stable -> Busted
+    /// and `sweep_cache_guard` hibernates idle sessions past `IDLE_HIBERNATION_TTL_MS` while archiving
+    /// their provider session id into `memory_session_ids`.
+    /// Topic: tests
+    #[test]
+    fn prefix_stability_and_idle_session_hibernation_wire_into_session_state() {
+        let mut st = WatchmanState::default();
+        let sid = "sess-wave6-test".to_string();
+        let now = 10_000_000_000i64;
+        st.sessions.push(crate::state::SessionRecord {
+            id: sid.clone(),
+            agent: "codex".into(),
+            model: "gpt-6.2-sol".into(),
+            provider_session_id: Some("prov-conv-42".into()),
+            cache_warm: true,
+            cache_last_used_ms: now - watchman_engine::IDLE_HIBERNATION_TTL_MS - 5_000,
+            ..crate::state::SessionRecord::default()
+        });
+        // Verify FirstTurn -> Hit -> Busted { reason } transitions and `busts` counter increment.
+        assert_eq!(
+            st.record_turn_prefix_stability(&sid, "sys-v1", "tools-v1"),
+            Some(watchman_engine::CachePrefixStatus::FirstTurn)
+        );
+        assert_eq!(
+            st.record_turn_prefix_stability(&sid, "sys-v1", "tools-v1"),
+            Some(watchman_engine::CachePrefixStatus::Hit)
+        );
+        assert_eq!(
+            st.record_turn_prefix_stability(&sid, "sys-v2-changed", "tools-v1"),
+            Some(watchman_engine::CachePrefixStatus::Busted {
+                reason: "prefix_mutated"
+            })
+        );
+        let sess_before = st.sessions.iter().find(|x| x.id == sid).unwrap();
+        assert_eq!(sess_before.prefix_stability.busts, 1);
+
+        st.sweep_cache_guard(now);
+        let sess_after = st.sessions.iter().find(|x| x.id == sid).unwrap();
+        assert!(sess_after.provider_session_id.is_none());
+        assert!(!sess_after.cache_warm);
+        assert!(sess_after.memory_session_ids.iter().any(|x| x == "prov-conv-42"));
     }
 }

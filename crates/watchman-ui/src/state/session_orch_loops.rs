@@ -57,6 +57,9 @@ pub(crate) fn cancel_orch_loop(run_id: &str) {
     }
 }
 
+/// Projects orchestration task snapshots into sidebar `SubagentRun` rows, marking only
+/// actively running/starting tasks as `active` so queued and failed workers stay static.
+/// Topic: orchestration ui
 pub(crate) fn tasks_to_subagents(tasks: &[watchman_engine::OrchTaskSnapshot]) -> Vec<SubagentRun> {
     tasks
         .iter()
@@ -70,7 +73,8 @@ pub(crate) fn tasks_to_subagents(tasks: &[watchman_engine::OrchTaskSnapshot]) ->
             type_name: t.harness.clone(),
             model: t.model.clone(),
             brief: t.files.join(", "),
-            active: matches!(t.status.as_str(), "running" | "starting" | "queued"),
+            // Only actively running/starting workers animate; queued tasks stay calm and static.
+            active: matches!(t.status.as_str(), "running" | "starting" | "in_progress"),
             failed: matches!(t.status.as_str(), "failed" | "error"),
             open: t.error.is_some(),
             steps: Vec::new(),
@@ -1539,5 +1543,37 @@ mod project_isolation_tests {
         assert_eq!(s.session_input.text, "hi");
         assert_eq!(s.selected_agent, "antigravity");
         assert_eq!(s.selected_model, "gemini-pro-orchestrator");
+    }
+
+    /// Verifies `tasks_to_subagents` marks ONLY actively running/starting workers as `active`,
+    /// keeping `"queued"` and `"failed"` workers static in the sidebar Worktrees tree.
+    /// Topic: tests
+    #[test]
+    fn tasks_to_subagents_marks_only_running_workers_active() {
+        let tasks = vec![
+            watchman_engine::OrchTaskSnapshot {
+                task_id: "t-run".into(),
+                title: "Running worker".into(),
+                status: "running".into(),
+                ..watchman_engine::OrchTaskSnapshot::default()
+            },
+            watchman_engine::OrchTaskSnapshot {
+                task_id: "t-q".into(),
+                title: "Queued worker".into(),
+                status: "queued".into(),
+                ..watchman_engine::OrchTaskSnapshot::default()
+            },
+            watchman_engine::OrchTaskSnapshot {
+                task_id: "t-fail".into(),
+                title: "Failed worker".into(),
+                status: "failed".into(),
+                error: Some("boom".into()),
+                ..watchman_engine::OrchTaskSnapshot::default()
+            },
+        ];
+        let subs = tasks_to_subagents(&tasks);
+        assert!(subs[0].active && !subs[0].failed);
+        assert!(!subs[1].active && !subs[1].failed);
+        assert!(!subs[2].active && subs[2].failed);
     }
 }

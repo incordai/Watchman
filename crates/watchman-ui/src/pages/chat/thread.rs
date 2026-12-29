@@ -281,15 +281,8 @@ pub fn view(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit, overlays: &mut Vec<
         };
         let stream_txt = s.uma.streaming_reply_text.trim();
         if !stream_txt.is_empty() {
-            // Allow selecting and copying streaming assistant markdown immediately.
-            let live_md = Markdown::new(stream_txt)
-                .selectable(true)
-                .wrap_anywhere(true)
-                .on_link(|st: &mut WatchmanState, url| {
-                    st.open_link_in_watchman_browser(url.to_string());
-                })
-                .build(kit)
-                .key("chat-streaming-md");
+            // Render streaming UMA markdown with native GPU Mermaid diagram cards when complete fences appear.
+            let live_md = render_chat_markdown_with_mermaid(stream_txt, t, kit, "chat-streaming-md");
             let stream_footer = row()
                 .w_full()
                 .min_w(0.0)
@@ -469,15 +462,13 @@ fn message_bubble(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit, msg: &ChatMes
             ))
     } else {
         let visible_md = watchman_engine::without_reply_topic(&msg.markdown, false);
-        // Enable native selection and copy across Markdown blocks in settled UMA messages.
-        let md_body = Markdown::new(&visible_md)
-            .selectable(true)
-            .wrap_anywhere(true)
-            .on_link(|st: &mut WatchmanState, url| {
-                st.open_link_in_watchman_browser(url.to_string());
-            })
-            .build(kit)
-            .key(format!("md-{}", msg.id));
+        // Render settled UMA messages with native GPU Mermaid cards alongside selectable Markdown.
+        let md_body = render_chat_markdown_with_mermaid(
+            &visible_md,
+            t,
+            kit,
+            &format!("md-{}", msg.id),
+        );
         let author_icon = if msg.author.trim().is_empty() {
             &ic::SPARKLES
         } else {
@@ -530,5 +521,75 @@ fn message_bubble(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit, msg: &ChatMes
             t,
             12.0,
         )
+    }
+}
+
+/// Renders Markdown content in UMA Chat while replacing fenced `mermaid` blocks with native
+/// GPU-drawn flowchart/diagram cards (`watchman_kit::mermaid_diagram_card`) and keeping all
+/// surrounding prose selectable with clickable Watchman Browser links.
+/// Topic: chat thread
+fn render_chat_markdown_with_mermaid(
+    src: &str,
+    t: &WatchmanTheme,
+    kit: &Kit,
+    key_prefix: &str,
+) -> El {
+    let segments = watchman_kit::split_markdown_and_mermaid(src);
+    if !segments
+        .iter()
+        .any(|seg| matches!(seg, watchman_kit::MdSegment::Mermaid(_)))
+    {
+        return Markdown::new(src)
+            .selectable(true)
+            .wrap_anywhere(true)
+            .on_link(|st: &mut WatchmanState, url| {
+                st.open_link_in_watchman_browser(url.to_string());
+            })
+            .build(kit)
+            .key(key_prefix.to_string());
+    }
+    let mut stack = col()
+        .key(key_prefix.to_string())
+        .w_full()
+        .min_w(0.0)
+        .gap(8.0);
+    for (idx, seg) in segments.into_iter().enumerate() {
+        match seg {
+            watchman_kit::MdSegment::Markdown(md_chunk) => {
+                if !md_chunk.trim().is_empty() {
+                    stack = stack.child(
+                        Markdown::new(&md_chunk)
+                            .selectable(true)
+                            .wrap_anywhere(true)
+                            .on_link(|st: &mut WatchmanState, url| {
+                                st.open_link_in_watchman_browser(url.to_string());
+                            })
+                            .build(kit)
+                            .key(format!("{key_prefix}-md-{idx}")),
+                    );
+                }
+            }
+            watchman_kit::MdSegment::Mermaid(code) => {
+                stack = stack.child(watchman_kit::mermaid_diagram_card(
+                    t,
+                    format!("{key_prefix}-mermaid-{idx}"),
+                    &code,
+                ));
+            }
+        }
+    }
+    stack
+}
+
+#[cfg(test)]
+mod tests {
+    /// Verifies UMA Chat splits fenced `mermaid` diagrams into native GPU card segments.
+    /// Topic: tests
+    #[test]
+    fn chat_markdown_splits_mermaid_segments() {
+        let md = "Architecture:\n```mermaid\nflowchart TD\n  UI --> Engine\n```\nDone.";
+        let segs = watchman_kit::split_markdown_and_mermaid(md);
+        assert!(segs.iter().any(|s| matches!(s, watchman_kit::MdSegment::Mermaid(c) if c.contains("UI --> Engine"))));
+        assert!(segs.iter().any(|s| matches!(s, watchman_kit::MdSegment::Markdown(t) if t.contains("Done."))));
     }
 }

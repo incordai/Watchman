@@ -296,14 +296,41 @@ pub fn view(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit) -> El {
                     }
                 }
                 if !cleaned.is_empty() {
-                    // Enable native drag selection and copy in Note Markdown previews.
-                    pcol = pcol.child(
-                        Markdown::new(&cleaned)
-                            .selectable(true)
-                            .wrap_anywhere(true)
-                            .build(kit)
-                            .key("note-md-preview"),
-                    );
+                    // Render Note Markdown previews with native GPU Mermaid diagram cards when fenced
+                    // ```mermaid blocks are present, keeping all surrounding Markdown selectable.
+                    let segments = watchman_kit::split_markdown_and_mermaid(&cleaned);
+                    if segments.iter().any(|seg| matches!(seg, watchman_kit::MdSegment::Mermaid(_))) {
+                        for (seg_idx, seg) in segments.into_iter().enumerate() {
+                            match seg {
+                                watchman_kit::MdSegment::Markdown(md_chunk) => {
+                                    if !md_chunk.trim().is_empty() {
+                                        pcol = pcol.child(
+                                            Markdown::new(&md_chunk)
+                                                .selectable(true)
+                                                .wrap_anywhere(true)
+                                                .build(kit)
+                                                .key(format!("note-md-preview-{seg_idx}")),
+                                        );
+                                    }
+                                }
+                                watchman_kit::MdSegment::Mermaid(src) => {
+                                    pcol = pcol.child(watchman_kit::mermaid_diagram_card(
+                                        t,
+                                        format!("note-mermaid-{seg_idx}"),
+                                        &src,
+                                    ));
+                                }
+                            }
+                        }
+                    } else {
+                        pcol = pcol.child(
+                            Markdown::new(&cleaned)
+                                .selectable(true)
+                                .wrap_anywhere(true)
+                                .build(kit)
+                                .key("note-md-preview"),
+                        );
+                    }
                 }
                 for (idx, (alt, img_path)) in extract_local_markdown_images(body_text)
                     .into_iter()
@@ -429,5 +456,16 @@ mod tests {
         assert_eq!(imgs.len(), 2);
         assert_eq!(imgs[0], ("Shot".into(), "C:/tmp/note-1.png".into()));
         assert_eq!(imgs[1], ("Photo".into(), "/tmp/pic.webp".into()));
+    }
+
+    /// Notes Preview must split fenced `mermaid` blocks into native `MdSegment::Mermaid` cards
+    /// while preserving surrounding prose for selectable Markdown rendering.
+    /// Topic: tests
+    #[test]
+    fn notes_preview_splits_mermaid_blocks_for_gpu_cards() {
+        let md = "# Spec\n\n```mermaid\ngraph LR\n  A[Start] --> B[End]\n```\n\nSummary.";
+        let segs = watchman_kit::split_markdown_and_mermaid(md);
+        assert!(segs.iter().any(|s| matches!(s, watchman_kit::MdSegment::Mermaid(src) if src.contains("A[Start]"))));
+        assert!(segs.iter().any(|s| matches!(s, watchman_kit::MdSegment::Markdown(txt) if txt.contains("Summary."))));
     }
 }

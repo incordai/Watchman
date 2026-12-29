@@ -17,7 +17,8 @@ use std::time::Instant;
 
 use serde_json::json;
 
-use super::protocol_agy::{AgyStreamParser, agy_mode_args};
+// Import `agy_effective_mode_args` so Orchestrator Leads and sandboxed workers avoid interactive shell prompts.
+use super::protocol_agy::{AgyStreamParser, agy_effective_mode_args};
 use super::protocol_claude::ClaudeStreamParser;
 use super::protocol_codex::run_codex_turn;
 use crate::agents::{os_sandbox, wag_runtime};
@@ -813,7 +814,19 @@ fn run_agy_turn(
         args.push("--model".into());
         args.push(model.clone());
     }
-    for flag in agy_mode_args(req.proxy_level, req.planning) {
+    // Detect whether this turn runs an `insbx`-confined worker or an Orchestrator Lead holding a
+    // control grant; previously both inherited `--mode accept-edits` (proxy_level 2), which caused
+    // headless `agy` to auto-deny `run_command` (`watchman-cli.exe control` / `cargo test`).
+    let is_worker = os_sandbox::get_worker_scratch_dir(&req.session_id).is_some()
+        || wag_runtime::get_worker_wag_env(&req.session_id).is_some();
+    let is_lead_orchestrator =
+        crate::agents::control::get_lead_control_env(&req.session_id).is_some();
+    for flag in agy_effective_mode_args(
+        req.proxy_level,
+        req.planning,
+        is_worker,
+        is_lead_orchestrator,
+    ) {
         args.push(flag.into());
     }
     if let Some(ref cid) = req.provider_session_id
@@ -822,8 +835,6 @@ fn run_agy_turn(
         args.push("--conversation".into());
         args.push(cid.clone());
     }
-    let is_worker = os_sandbox::get_worker_scratch_dir(&req.session_id).is_some()
-        || wag_runtime::get_worker_wag_env(&req.session_id).is_some();
     let sandbox_required = is_worker_sandbox_required(&req.session_id);
     // 1:1 with original Watchman (`antigravityCli.ts:84-99` + `sandbox_pool.rs`):
     // ONLY orchestration workers (`is_worker` or `sandbox_required`, non-planning) run inside
@@ -1305,6 +1316,7 @@ fn run_simple_cli_turn(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use super::super::protocol_agy::agy_mode_args;
 
     #[test]
     fn routes_cli_harnesses_locally_and_incode_apis_to_inmem() {

@@ -242,3 +242,53 @@ pub fn spawn_os_tray_and_hotkeys(handle: AppHandle<WatchmanState>) {
         }
     });
 }
+
+/// CLI launch flags parsed by `watchman-desktop` (including `--single-panel` quick-window mode).
+/// Topic: desktop launch
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct DesktopLaunchOptions {
+    pub single_panel: bool,
+}
+
+impl DesktopLaunchOptions {
+    /// Returns the initial logical window size `(width, height)` for the active launch mode.
+    /// Topic: desktop launch
+    pub fn window_size(self) -> (f32, f32) {
+        if self.single_panel {
+            (640.0, 720.0)
+        } else {
+            (1280.0, 800.0)
+        }
+    }
+}
+
+/// Parses `watchman-desktop` CLI launch flags from an iterator of argument strings.
+/// Topic: desktop launch
+pub fn parse_launch_flags<I, S>(args: I) -> DesktopLaunchOptions
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<str>,
+{
+    let single_panel = args
+        .into_iter()
+        .any(|a| a.as_ref().trim() == "--single-panel");
+    DesktopLaunchOptions { single_panel }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Verifies `--single-panel` switches the initial desktop window to compact 640x720 mode.
+    /// Topic: tests
+    #[test]
+    fn parses_single_panel_launch_flag_and_window_size() {
+        let default_opts = parse_launch_flags(["watchman.exe"]);
+        assert!(!default_opts.single_panel);
+        assert_eq!(default_opts.window_size(), (1280.0, 800.0));
+
+        let single_opts = parse_launch_flags(["watchman.exe", "--single-panel"]);
+        assert!(single_opts.single_panel);
+        assert_eq!(single_opts.window_size(), (640.0, 720.0));
+    }
+}

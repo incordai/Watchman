@@ -1571,6 +1571,8 @@ mod project_board_view_tests {
             cache_last_used_ms: 0,
             cache_spell_acted: false,
             cache_warm: false,
+            prefix_stability: Default::default(),
+            last_prefix_status: None,
             review_open: false,
             edited_files: Vec::new(),
             subagents: Vec::new(),

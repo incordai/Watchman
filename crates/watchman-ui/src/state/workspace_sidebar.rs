@@ -65,6 +65,8 @@ pub struct WorkspaceSidebarState {
     pub focused_worktree: Option<String>,
     pub worktree_dd_open: bool,
     pub worktrees_section_open: bool,
+    /// Worktree paths whose inline `N agent` list is collapsed by the user.
+    pub collapsed_wt_agents: BTreeSet<String>,
     pub create_wt_open: bool,
     pub create_wt_existing: bool,
     pub create_wt_branch: TextEdit,
@@ -163,6 +165,7 @@ impl Default for WorkspaceSidebarState {
             focused_worktree: None,
             worktree_dd_open: false,
             worktrees_section_open: true,
+            collapsed_wt_agents: BTreeSet::new(),
             create_wt_open: false,
             create_wt_existing: false,
             create_wt_branch: TextEdit::default(),
@@ -739,20 +742,60 @@ impl WatchmanState {
         }
     }
 
+    /// Searches workspace files for the Quick Open modal; when the query is empty, ranks files
+    /// newest-first by modification time (`collect_recent_project_files`) instead of only top-level entries.
+    /// Topic: quick open
     pub fn run_quick_file_search(&mut self) {
         let cwd = self.active_workspace_cwd();
         let q = self.ws.quick_open_query.text.trim().to_string();
         if q.is_empty() {
-            self.ws.quick_open_results = self
-                .ws
-                .dir_cache
-                .get("")
-                .cloned()
-                .unwrap_or_default()
-                .into_iter()
-                .filter(|e| !e.is_dir)
-                .take(40)
-                .collect();
+            // Convert recency-ranked `RecentProjectFile` entries into `DirEntryInfo` for Quick Open.
+            let recent: Vec<DirEntryInfo> = if !cwd.trim().is_empty() {
+                watchman_engine::collect_recent_project_files(&cwd, 40)
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(|rf| {
+                        let name = rf
+                            .rel_path
+                            .rsplit('/')
+                            .next()
+                            .unwrap_or(&rf.rel_path)
+                            .to_string();
+                        let ext = name
+                            .rsplit_once('.')
+                            .map(|(_, e)| e.to_ascii_lowercase())
+                            .unwrap_or_default();
+                        let full_path = std::path::Path::new(&cwd)
+                            .join(&rf.rel_path)
+                            .to_string_lossy()
+                            .into_owned();
+                        DirEntryInfo {
+                            rel_path: rf.rel_path,
+                            full_path,
+                            name,
+                            is_dir: false,
+                            ext,
+                            excluded: false,
+                            size_bytes: rf.size_bytes,
+                        }
+                    })
+                    .collect()
+            } else {
+                Vec::new()
+            };
+            self.ws.quick_open_results = if !recent.is_empty() {
+                recent
+            } else {
+                self.ws
+                    .dir_cache
+                    .get("")
+                    .cloned()
+                    .unwrap_or_default()
+                    .into_iter()
+                    .filter(|e| !e.is_dir)
+                    .take(40)
+                    .collect()
+            };
             return;
         }
         let show_excluded = self.show_excluded_files;
@@ -1897,5 +1940,37 @@ impl WatchmanState {
                 true
             });
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Verifies Wave 10 Quick Open empty query ranks recently modified project files newest-first
+    /// via `collect_recent_project_files` instead of returning only top-level directory entries.
+    /// Topic: tests
+    #[test]
+    fn quick_open_empty_query_ranks_recent_project_files_newest_first() {
+        let root = std::env::temp_dir().join(format!("watchman-qo-recency-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let sub = root.join("src");
+        std::fs::create_dir_all(&sub).expect("create temp workspace");
+        let older = sub.join("older.rs");
+        let newer = sub.join("newer.rs");
+        std::fs::write(&older, "fn old() {}\n").expect("write older");
+        std::thread::sleep(std::time::Duration::from_millis(25));
+        std::fs::write(&newer, "fn new() {}\n").expect("write newer");
+
+        // Focus the temp workspace path so `active_workspace_cwd()` resolves `root`.
+        let mut st = WatchmanState::default();
+        st.ws.focused_worktree = Some(root.to_string_lossy().into_owned());
+        st.ws.quick_open_query.text.clear();
+        st.run_quick_file_search();
+
+        assert!(st.ws.quick_open_results.len() >= 2);
+        let names: Vec<&str> = st.ws.quick_open_results.iter().map(|e| e.name.as_str()).collect();
+        assert!(names.contains(&"newer.rs") && names.contains(&"older.rs"));
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

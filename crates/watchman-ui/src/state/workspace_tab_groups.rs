@@ -290,6 +290,9 @@ impl WatchmanState {
                 cache_last_used_ms: 0,
                 cache_spell_acted: false,
                 cache_warm: false,
+                // Initialize prompt-cache prefix stability tracking for new tab-group sessions.
+                prefix_stability: Default::default(),
+                last_prefix_status: None,
                 review_open: false,
                 edited_files: Vec::new(),
                 subagents: Vec::new(),

@@ -305,13 +305,16 @@ pub fn wrap_agy_sandbox_args_with_profile(
         args.push(common.to_string());
     }
 
-    let (agy_cli_dir, extra_env) = match profile_dir {
+    let (kept_dirs, extra_env) = match profile_dir {
         Some(dir) => {
-            let cli_dir = dir
-                .join(".gemini")
-                .join("antigravity-cli")
-                .to_string_lossy()
-                .into_owned();
+            let cli_dir = dir.join(".gemini").join("antigravity-cli");
+            let profile_cfg_dir = dir.join(".gemini").join("config");
+            let profile_projects_dir = dir.join(".gemini").join("projects");
+            // Pre-create isolated Antigravity config/projects dirs on the host before `insbx`
+            // runs so Go's `os.MkdirAll` never walks up into untraversable parent folders on Windows.
+            let _ = fs::create_dir_all(&cli_dir);
+            let _ = fs::create_dir_all(profile_cfg_dir.join("projects"));
+            let _ = fs::create_dir_all(&profile_projects_dir);
             let dir_s = dir.to_string_lossy().into_owned();
             let mut env_pairs = vec![
                 ("HOME".to_string(), dir_s.clone()),
@@ -324,19 +327,28 @@ pub fn wrap_agy_sandbox_args_with_profile(
             {
                 env_pairs.push(("INCORD_HOME".to_string(), inc.to_string_lossy().into_owned()));
             }
-            (cli_dir, env_pairs)
+            (
+                vec![
+                    cli_dir.to_string_lossy().into_owned(),
+                    profile_cfg_dir.to_string_lossy().into_owned(),
+                    profile_projects_dir.to_string_lossy().into_owned(),
+                ],
+                env_pairs,
+            )
         }
         None => (
-            expand_home("~/.gemini/antigravity-cli", home.as_deref()),
+            vec![
+                expand_home("~/.gemini/antigravity-cli", home.as_deref()),
+                expand_home("~/.gemini/config", home.as_deref()),
+            ],
             Vec::new(),
         ),
     };
-    let config_dir = expand_home("~/.gemini/config", home.as_deref());
 
-    args.push("--keep-w".into());
-    args.push(agy_cli_dir);
-    args.push("--keep-w".into());
-    args.push(config_dir);
+    for keep_dir in kept_dirs {
+        args.push("--keep-w".into());
+        args.push(keep_dir);
+    }
 
     args.push("--set-env".into());
     args.push(format!("{AGY_FILE_MODE_KEY}={AGY_FILE_MODE_VAL}"));
@@ -580,6 +592,36 @@ mod tests {
             &args[dash + 1..],
             ["C:/agy/agy.exe", "--input-format=stream-json", "--model", "gemini"]
         );
+    }
+
+    /// Named Antigravity profiles must grant `--keep-w` on the profile's own `.gemini/config`
+    /// and `.gemini/projects` (and pre-create `.gemini/config/projects`) so `insbx` workers
+    /// never fail `os.MkdirAll` against an ungranted parent `provider-accounts/antigravity` dir.
+    /// Topic: tests
+    #[test]
+    fn wraps_named_agy_profile_with_profile_config_keep_w_and_precreates_projects() {
+        let profile = std::env::temp_dir().join(format!("watchman-agy-prof-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&profile);
+        fs::create_dir_all(&profile).expect("create temp profile");
+        let (_, args) = wrap_agy_sandbox_args_with_profile(
+            Path::new("C:/Watchman/insbx.exe"),
+            "D:/repo-wt",
+            Some("D:/repo/.git"),
+            Some(&profile),
+            Path::new("C:/agy/agy.exe"),
+            &["--input-format=stream-json".into()],
+        );
+        let norm_profile = profile.to_string_lossy().replace('\\', "/");
+        assert!(profile.join(".gemini").join("config").join("projects").is_dir());
+        assert!(args.windows(2).any(|w| {
+            w[0] == "--keep-w"
+                && w[1].replace('\\', "/") == format!("{norm_profile}/.gemini/config")
+        }));
+        assert!(args.windows(2).any(|w| {
+            w[0] == "--keep-w"
+                && w[1].replace('\\', "/") == format!("{norm_profile}/.gemini/antigravity-cli")
+        }));
+        let _ = fs::remove_dir_all(&profile);
     }
 
     #[test]

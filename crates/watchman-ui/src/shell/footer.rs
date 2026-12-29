@@ -70,6 +70,9 @@ const SOCIAL_LINKS: [SocialLink; 5] = [
     },
 ];
 
+/// Renders the full-width Watchman bottom usage footer (provider quota chip, live adaptive
+/// token-gain badge, social links, privacy mask, resource meter, Tasks, and Terminal toggles).
+/// Topic: usage footer
 pub fn view(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit, overlays: &mut Vec<El>) -> El {
     let is_session = s.page == Page::Workspace;
     let is_chat = s.page == Page::Chat;
@@ -100,6 +103,37 @@ pub fn view(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit, overlays: &mut Vec<
                 false,
                 |s: &mut WatchmanState| s.refresh_usage(),
             ));
+        // Surface live adaptive tool-trimming savings badge when tokens have been saved; clicking opens Memory › Tool records.
+        let saved_tok = s
+            .mem
+            .records_gain
+            .as_ref()
+            .map(|g| g.est_saved_tokens)
+            .unwrap_or(0);
+        if !narrow && saved_tok > 0 {
+            let lbl = if saved_tok >= 1_000 {
+                format!("saved {:.1}k tok", saved_tok as f64 / 1_000.0)
+            } else {
+                format!("saved {saved_tok} tok")
+            };
+            left = left.child(
+                row()
+                    .key("footer-token-gain")
+                    .role("button")
+                    .px(6.0)
+                    .h(20.0)
+                    .center_y()
+                    .gap(4.0)
+                    .radius(dim::RADIUS_CHIP)
+                    .hover(t.selection_subtle)
+                    .help("Adaptive tool output trimming savings — click to open Memory › Tool records")
+                    .on_press(|st: &mut WatchmanState| {
+                        st.mem.memory_tab = crate::state::MemoryTab::ToolRecords;
+                        st.navigate(Page::Memory);
+                    })
+                    .child(text(lbl).font(typo::badge()).color(t.sage)),
+            );
+        }
     }
 
     left = left.child(feedback_popover(s, t, kit, overlays));
@@ -1871,4 +1905,27 @@ fn footer_flat_item(
         .on_press(on_press)
         .child(glass_icon(t, glyph, 13.0, fg))
         .child(text(label).font(typo::small()).color(fg))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Verifies `footer::view` renders cleanly with positive adaptive token-gain savings without panicking.
+    /// Topic: tests
+    #[test]
+    fn footer_renders_with_live_token_gain_savings() {
+        let mut s = WatchmanState {
+            page: Page::Workspace,
+            ..WatchmanState::default()
+        };
+        s.mem.records_gain = Some(watchman_engine::WatchmanGainSummary {
+            est_saved_tokens: 12_400,
+            ..watchman_engine::WatchmanGainSummary::default()
+        });
+        let t = WatchmanTheme::resolve(watchman_theme::AppearanceParams::default());
+        let kit = Kit::neutral(true);
+        let mut overlays = Vec::new();
+        let _el = view(&s, &t, &kit, &mut overlays);
+    }
 }

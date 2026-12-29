@@ -20,7 +20,8 @@ mod phase_tests;
 #[cfg(test)]
 mod phase_tests_ext;
 
-fn build_spec() -> AppSpec<WatchmanState> {
+// Build AppSpec using parsed launch options so `--single-panel` opens a focused 640x720 window.
+fn build_spec(launch: os_hooks::DesktopLaunchOptions) -> AppSpec<WatchmanState> {
     AppSpec::<WatchmanState> {
         poll: Some(poll),
         on_key: Some(on_key),
@@ -60,10 +61,13 @@ fn build_spec() -> AppSpec<WatchmanState> {
         ],
         fonts: watchman_ui::WATCHMAN_FONTS,
         families: watchman_ui::WATCHMAN_FAMILIES,
-        ..AppSpec::new("Watchman", (1280.0, 800.0), WatchmanState::default, view)
+        ..AppSpec::new("Watchman", launch.window_size(), WatchmanState::default, view)
     }
 }
 
+/// Entry point for the native Rune GPU Watchman desktop application (single-instance lock,
+/// `--single-panel` launch flag, transparent Acrylic window, and background runtime/SSE startup).
+/// Topic: desktop launch
 fn main() {
     let prev_hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
@@ -81,9 +85,10 @@ fn main() {
         return;
     }
 
+    let launch = os_hooks::parse_launch_flags(std::env::args());
     let init_boot = WatchmanState::default();
     let init_backdrop = if init_boot.body_glass { WindowBackdrop::Acrylic } else { WindowBackdrop::None };
-    let app = App::new(build_spec())
+    let app = App::new(build_spec(launch))
         .keep_running()
         .color_scheme(init_boot.appearance)
         .window_options(WindowOptions::default().transparent(true))
@@ -98,6 +103,7 @@ fn main() {
     let bg_handle = handle.clone();
     app.init(move || WatchmanState {
         app_handle: Some(handle),
+        rail_open: !launch.single_panel,
         ..WatchmanState::default()
     })
     .on_ready(move |_| {

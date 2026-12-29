@@ -184,9 +184,13 @@ pub(super) fn view(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit, overlays: &m
     }
 
     // 3. Worktrees Section (matches `WorktreesSection.tsx`: shown ONLY for the selected project
-    //    when >=2 worktrees exist or an agent is working IN THIS PROJECT).
+    //    when >=2 user worktrees exist or an agent is working IN THIS PROJECT).
     let visible_wt_count = if worktrees_match_project {
-        s.ws.worktrees.iter().filter(|w| !w.is_missing).count()
+        s.ws
+            .worktrees
+            .iter()
+            .filter(|w| !w.is_missing && !is_internal_orch_worktree(w))
+            .count()
     } else {
         0
     };
@@ -369,8 +373,37 @@ fn toolbar_view(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit, overlays: &mut 
         .child(filter_pop)
 }
 
+/// Returns true for internal orchestrator worker worktrees (`mc/orch-*`, `mc-orch-*`, or
+/// `.incord/worktrees/*`) so they nest cleanly inside the project's single Worktree box instead
+/// of duplicating a second empty worktree card below it.
+/// Topic: workspace sidebar ui
+fn is_internal_orch_worktree(wt: &WorktreeInfo) -> bool {
+    if wt.is_main {
+        return false;
+    }
+    let br = wt.branch.trim().to_ascii_lowercase();
+    let norm_path = wt.path.trim().replace('\\', "/").to_ascii_lowercase();
+    let folder = norm_path
+        .rsplit('/')
+        .find(|s| !s.is_empty())
+        .unwrap_or("");
+    // Match only orchestrator worker worktrees (`mc/orch-*`, `orch/*`, `mc-orch-*`),
+    // preserving user-created Watchman worktrees that also live inside `.incord/worktrees/`.
+    br.starts_with("mc/orch-") || br.starts_with("orch/") || folder.starts_with("mc-orch-")
+}
+
+/// Renders the collapsible Worktrees section in the Sessions sidebar, keeping internal
+/// orchestrator worktrees folded into the single main project box.
+/// Topic: workspace sidebar ui
 fn worktrees_section(s: &WatchmanState, t: &WatchmanTheme) -> El {
-    let visible: Vec<&WorktreeInfo> = s.ws.worktrees.iter().filter(|w| !w.is_missing).collect();
+    // Keep internal orchestrator worker worktrees folded into the single main project box;
+    // user-created Git worktrees continue to render as their own cards.
+    let visible: Vec<&WorktreeInfo> = s
+        .ws
+        .worktrees
+        .iter()
+        .filter(|w| !w.is_missing && !is_internal_orch_worktree(w))
+        .collect();
     let count = visible.len();
     let chevron = if s.ws.worktrees_section_open {
         &ic::CHEVRON_DOWN
@@ -545,12 +578,17 @@ fn worktree_card(s: &WatchmanState, t: &WatchmanTheme, idx: usize, wt: &Worktree
             })
         }));
 
+    // Only animate the outer worktree header mascot when the inline agent list is collapsed
+    // (or empty), so an actively working agent does not show duplicate jumping mascots in one box.
+    let agents_collapsed = s.ws.collapsed_wt_agents.contains(&wt.path);
+    let header_mascot_working = wt_working && (wt_agents.is_empty() || agents_collapsed);
+
     // Row 1: project mascot/logo + folder name + diff stat (or `changed`)
     let mut top = row()
         .w_full()
         .center_y()
         .gap(6.0)
-        .child(project_mark_active(s, t, &proj_path, 14.0, wt_working))
+        .child(project_mark_active(s, t, &proj_path, 14.0, header_mascot_working))
         .child(
             el().grow(1.0).min_w(0.0).child(
                 text(folder_name)
@@ -656,6 +694,12 @@ fn worktree_card(s: &WatchmanState, t: &WatchmanTheme, idx: usize, wt: &Worktree
             agent_count,
             if agent_count == 1 { "agent" } else { "agents" }
         );
+        let toggle_wt_key = wt.path.clone();
+        let toggle_chevron = if agents_collapsed {
+            &ic::CHEVRON_RIGHT
+        } else {
+            &ic::CHEVRON_DOWN
+        };
         let mut agents_col = col()
             .key(format!("wt-agents-box-{idx}"))
             .w_full()
@@ -665,21 +709,39 @@ fn worktree_card(s: &WatchmanState, t: &WatchmanTheme, idx: usize, wt: &Worktree
             .gap(3.0)
             .child(el().w_full().h(t.hair).fill(t.stroke))
             .child(
+                // Make the `N agent` chevron row interactive so clicking shows/hides the worker list.
                 row()
+                    .key(format!("wt-agents-toggle-{idx}"))
+                    .role("button")
+                    .label(if agents_collapsed {
+                        "Show agents in worktree"
+                    } else {
+                        "Hide agents in worktree"
+                    })
                     .w_full()
                     .px(4.0)
-                    .pt(2.0)
+                    .py(2.0)
                     .center_y()
                     .justify_between()
+                    .radius(4.0)
+                    .hover(t.selection_subtle)
+                    .on_press(move |s: &mut WatchmanState| {
+                        if !s.ws.collapsed_wt_agents.remove(&toggle_wt_key) {
+                            s.ws.collapsed_wt_agents.insert(toggle_wt_key.clone());
+                        }
+                    })
                     .child(
                         text(header_lbl)
                             .font(typo::badge())
                             .color(t.content_faint),
                     )
-                    .child(glass_icon(t, &ic::CHEVRON_DOWN, 10.5, t.content_faint)),
+                    .child(glass_icon(t, toggle_chevron, 10.5, t.content_faint)),
             );
 
         for (a_idx, agent) in wt_agents {
+            if agents_collapsed {
+                break;
+            }
             let doing_raw = if agent.busy {
                 if !agent.active_activity.is_empty() {
                     agent.active_activity.as_str()
@@ -1217,6 +1279,8 @@ mod project_scoping_tests {
             cache_last_used_ms: 0,
             cache_spell_acted: false,
             cache_warm: false,
+            prefix_stability: Default::default(),
+            last_prefix_status: None,
             review_open: false,
             edited_files: Vec::new(),
             subagents: Vec::new(),
@@ -1283,5 +1347,62 @@ mod project_scoping_tests {
             rt.find("sess-card-0").is_none(),
             "Alpha session must NOT appear under Beta"
         );
+    }
+
+    /// Verifies internal orchestrator worktrees fold into one single project box and that
+    /// clicking the `N agent` chevron toggles visibility of inline agents and subagents.
+    /// Topic: tests
+    #[test]
+    fn orch_worktrees_collapse_to_one_box_and_agent_chevron_toggles_visibility() {
+        let mut s = WatchmanState {
+            page: Page::Workspace,
+            workspace_tab: WorkspaceTab::Sessions,
+            ..WatchmanState::default()
+        };
+        s.ws.loaded_cwd = r"D:\Work\Niyam".into();
+        s.engine.projects = vec![ProjectItem {
+            id: "niyam".into(),
+            name: "niyam".into(),
+            path: r"D:\Work\Niyam".into(),
+            branch: "main".into(),
+            branches: vec!["main".into()],
+            pinned: false,
+            additions: 0,
+            deletions: 0,
+        }];
+        s.ws.worktrees = vec![
+            watchman_engine::WorktreeInfo {
+                path: r"D:\Work\Niyam".into(),
+                branch: "main".into(),
+                is_main: true,
+                dirty: true,
+                ..watchman_engine::WorktreeInfo::default()
+            },
+            watchman_engine::WorktreeInfo {
+                path: r"D:\Work\Niyam\.incord\worktrees\mc-orch-01TEST".into(),
+                branch: "mc/orch-01TEST".into(),
+                is_main: false,
+                dirty: true,
+                ..watchman_engine::WorktreeInfo::default()
+            },
+        ];
+        let mut lead = make_session("lead-1", "Niyam Lead", r"D:\Work\Niyam");
+        lead.busy = true;
+        s.sessions = vec![lead];
+
+        let mut rt = Runtime::new(s, crate::shell::view, (1280.0, 800.0), Env::new(true, 1.0));
+        rt.frame(0.0);
+        // Only one Worktree box should render (main); the internal `mc-orch-*` worktree must not create box #2.
+        assert!(rt.find("ws-wt-card-0").is_some());
+        assert!(rt.find("ws-wt-card-1").is_none());
+        assert!(rt.find("wt-agent-0-0").is_some());
+
+        // Clicking the `1 agent` chevron must hide the inline agent list; clicking again restores it.
+        rt.click("wt-agents-toggle-0");
+        rt.frame(0.016);
+        assert!(rt.find("wt-agent-0-0").is_none());
+        rt.click("wt-agents-toggle-0");
+        rt.frame(0.032);
+        assert!(rt.find("wt-agent-0-0").is_some());
     }
 }

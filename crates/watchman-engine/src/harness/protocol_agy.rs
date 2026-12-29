@@ -9,6 +9,8 @@ use serde_json::{Value, json};
 
 use super::runner::{HarnessStreamEvent, HarnessSubagentEvent, HarnessToolKind, is_safe_id};
 
+/// Maps Watchman proxy level and planning flag to Antigravity CLI permission flags.
+/// Topic: harness protocol
 pub(crate) fn agy_mode_args(proxy_level: u8, planning: bool) -> Vec<&'static str> {
     if planning {
         return vec!["--mode", "plan", "--sandbox"];
@@ -19,6 +21,25 @@ pub(crate) fn agy_mode_args(proxy_level: u8, planning: bool) -> Vec<&'static str
         // Ask me (0) and Supervised (1) must never pass `--mode accept-edits` (`antigravityCliProtocol.ts`).
         _ => Vec::new(),
     }
+}
+
+/// Computes Antigravity CLI permission flags for normal sessions, planning turns,
+/// Orchestrator Leads (which must invoke `watchman-cli.exe control`), and `insbx`-confined
+/// orchestration workers (which must run build/test commands inside their sandboxed worktree).
+/// Topic: harness protocol
+pub(crate) fn agy_effective_mode_args(
+    proxy_level: u8,
+    planning: bool,
+    is_worker: bool,
+    is_lead_orchestrator: bool,
+) -> Vec<&'static str> {
+    if planning {
+        return vec!["--mode", "plan", "--sandbox"];
+    }
+    if is_worker || is_lead_orchestrator {
+        return vec!["--dangerously-skip-permissions"];
+    }
+    agy_mode_args(proxy_level, false)
 }
 
 /// Maps an Antigravity tool call name to its Watchman tool kind and display verb.
@@ -423,5 +444,29 @@ mod tests {
             e,
             HarnessStreamEvent::Metrics { context_used: Some(184000), .. }
         )));
+    }
+
+    /// Orchestration leads and `insbx`-confined workers must receive `--dangerously-skip-permissions`
+    /// so headless `agy` never denies `watchman-cli.exe control` or `cargo test`, while planning
+    /// turns remain strictly sandboxed in plan mode.
+    /// Topic: tests
+    #[test]
+    fn orchestration_lead_and_worker_use_non_interactive_agy_permissions() {
+        assert_eq!(
+            agy_effective_mode_args(2, true, true, true),
+            vec!["--mode", "plan", "--sandbox"]
+        );
+        assert_eq!(
+            agy_effective_mode_args(2, false, false, false),
+            vec!["--mode", "accept-edits"]
+        );
+        assert_eq!(
+            agy_effective_mode_args(2, false, false, true),
+            vec!["--dangerously-skip-permissions"]
+        );
+        assert_eq!(
+            agy_effective_mode_args(2, false, true, false),
+            vec!["--dangerously-skip-permissions"]
+        );
     }
 }

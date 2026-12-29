@@ -832,7 +832,9 @@ pub fn install_desktop_app_tool_dispatcher(handle: rune::AppHandle<WatchmanState
                     true
                 });
             }
+            // Route both raw `browser.read` and compact `browser.read_annotated` through CDP.
             "browser.read"
+            | "browser.read_annotated"
             | "browser.click"
             | "browser.type"
             | "browser.console"
@@ -881,8 +883,41 @@ pub fn install_desktop_app_tool_dispatcher(handle: rune::AppHandle<WatchmanState
                 };
                 return match act.as_str() {
                     "browser.read" => {
-                        let page = client.read_page()?;
-                        Ok(json!({ "tab": tab_id, "page": page }))
+                        let wants_annotated = input
+                            .get("format")
+                            .and_then(Value::as_str)
+                            .is_some_and(|f| f.eq_ignore_ascii_case("annotated"));
+                        if wants_annotated {
+                            // Support compact annotated DOM snapshots (`ANNOTATED_DOM_JS`) to cut vision tokens.
+                            let snap = client.read_annotated_dom()?;
+                            let compact = watchman_browser::format_annotated_dom_compact(&snap);
+                            Ok(json!({
+                                "tab": tab_id,
+                                "format": "annotated",
+                                "url": snap.url,
+                                "title": snap.title,
+                                "count": snap.items.len(),
+                                "compact": compact,
+                                "items": snap.items,
+                            }))
+                        } else {
+                            let page = client.read_page()?;
+                            Ok(json!({ "tab": tab_id, "page": page }))
+                        }
+                    }
+                    "browser.read_annotated" => {
+                        // Direct action alias returning the compact indexed interactive DOM snapshot.
+                        let snap = client.read_annotated_dom()?;
+                        let compact = watchman_browser::format_annotated_dom_compact(&snap);
+                        Ok(json!({
+                            "tab": tab_id,
+                            "format": "annotated",
+                            "url": snap.url,
+                            "title": snap.title,
+                            "count": snap.items.len(),
+                            "compact": compact,
+                            "items": snap.items,
+                        }))
                     }
                     "browser.click" => {
                         let ref_id = input

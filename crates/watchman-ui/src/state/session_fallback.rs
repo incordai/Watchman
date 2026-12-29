@@ -218,6 +218,8 @@ pub fn classify_turn_failure(err: &str) -> TurnFailureKind {
                 "exited before returning",
                 "exited before completing",
                 "exited early",
+                "failed to start conversation",
+                "cannot create a file when that file already exists",
                 "failed to run",
                 "process is not running",
                 "empty response",
@@ -669,11 +671,15 @@ pub fn run_incode_turn_with_fallback(
     )
 }
 
-// ── Live Sentence-Streaming TTS Buffer ───────────────────────────────────────
+// ── Live Sentence-Streaming TTS Buffer (backed by `watchman_engine::SentenceQueue`) ──
 
+/// Per-turn incremental TTS sentence buffer backed by `watchman_engine::SentenceQueue`
+/// so streaming replies speak sentence-by-sentence without splitting abbreviations or code fences.
+/// Topic: voice playback
 #[derive(Default)]
 struct LiveTtsTurnBuffer {
-    pending: String,
+    header_buf: String,
+    queue: watchman_engine::SentenceQueue,
     streamed_any: bool,
     checked_topic_header: bool,
     in_code_fence: bool,
@@ -686,35 +692,39 @@ fn live_tts_buffers() -> &'static Mutex<HashMap<(String, u64), LiveTtsTurnBuffer
     LIVE_TTS_BUFFERS.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
-fn find_sentence_split_end(text: &str) -> Option<usize> {
-    let bytes = text.as_bytes();
-    for (i, ch) in text.char_indices() {
-        let next_idx = i + ch.len_utf8();
-        if ch == '\n' {
-            return Some(next_idx);
-        }
-        if matches!(ch, '.' | '!' | '?') {
-            if next_idx >= bytes.len() {
+/// Filters fenced code blocks out of sentences produced by `SentenceQueue` so code dumps are never spoken.
+/// Topic: voice playback
+fn filter_spoken_sentence(buf: &mut LiveTtsTurnBuffer, sentence: String) -> Option<String> {
+    let trimmed = sentence.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if trimmed.contains("```") {
+        let mut out_lines = Vec::new();
+        for line in trimmed.lines() {
+            if line.trim_start().starts_with("```") {
+                buf.in_code_fence = !buf.in_code_fence;
                 continue;
             }
-            let next_byte = bytes[next_idx];
-            if next_byte.is_ascii_whitespace() {
-                // Avoid splitting on numbered list prefixes like "1. " or short decimals.
-                let prefix = text[..i].trim();
-                let is_short_num = !prefix.is_empty()
-                    && prefix.len() <= 3
-                    && prefix.bytes().all(|b| b.is_ascii_digit());
-                if !is_short_num {
-                    return Some(next_idx);
-                }
+            if !buf.in_code_fence {
+                out_lines.push(line);
             }
         }
+        let joined = out_lines.join(" ");
+        let clean = joined.trim();
+        return (!clean.is_empty()).then(|| clean.to_string());
     }
-    None
+    if buf.in_code_fence {
+        None
+    } else {
+        Some(trimmed.to_string())
+    }
 }
 
-/// Buffers streaming `TextDelta` chunks and returns any newly completed sentences ready for
-/// immediate TTS enqueue, skipping hidden `Topic:` headers and fenced code blocks.
+/// Buffers streaming `TextDelta` chunks via `watchman_engine::SentenceQueue` and returns any
+/// newly completed sentences ready for immediate TTS enqueue, preserving abbreviations (`e.g.`,
+/// `Dr.`, `v1.2`) and skipping hidden `Topic:` headers and fenced code blocks.
+/// Topic: voice playback
 pub fn push_live_tts_delta(session_id: &str, turn_id: u64, delta: &str) -> Vec<String> {
     if delta.is_empty() {
         return Vec::new();
@@ -725,47 +735,43 @@ pub fn push_live_tts_delta(session_id: &str, turn_id: u64, delta: &str) -> Vec<S
     let buf = map
         .entry((session_id.to_string(), turn_id))
         .or_default();
-    buf.pending.push_str(delta);
+
+    let feed = if !buf.checked_topic_header {
+        buf.header_buf.push_str(delta);
+        let trimmed_start = buf.header_buf.trim_start();
+        if trimmed_start.starts_with("Topic:") || trimmed_start.starts_with("topic:") {
+            if let Some(nl) = buf.header_buf.find('\n') {
+                buf.header_buf.drain(..=nl);
+                buf.checked_topic_header = true;
+                std::mem::take(&mut buf.header_buf)
+            } else {
+                return Vec::new();
+            }
+        } else if buf.header_buf.len() >= 8 || buf.header_buf.contains('\n') {
+            buf.checked_topic_header = true;
+            std::mem::take(&mut buf.header_buf)
+        } else {
+            return Vec::new();
+        }
+    } else {
+        delta.to_string()
+    };
 
     let mut ready = Vec::new();
-    loop {
-        if !buf.checked_topic_header {
-            let trimmed_start = buf.pending.trim_start();
-            if trimmed_start.starts_with("Topic:") || trimmed_start.starts_with("topic:") {
-                if let Some(nl) = buf.pending.find('\n') {
-                    buf.pending.drain(..=nl);
-                    buf.checked_topic_header = true;
-                    continue;
-                }
-                break;
-            } else if buf.pending.len() >= 8 || buf.pending.contains('\n') {
-                buf.checked_topic_header = true;
-            } else {
-                break;
-            }
+    for s in buf.queue.push_delta(&feed) {
+        if let Some(clean) = filter_spoken_sentence(buf, s) {
+            buf.streamed_any = true;
+            ready.push(clean);
         }
-
-        let Some(split_at) = find_sentence_split_end(&buf.pending) else {
-            break;
-        };
-        let chunk: String = buf.pending.drain(..split_at).collect();
-        let trimmed = chunk.trim();
-        if trimmed.starts_with("```") {
-            buf.in_code_fence = !buf.in_code_fence;
-            continue;
-        }
-        if buf.in_code_fence || trimmed.is_empty() {
-            continue;
-        }
-        buf.streamed_any = true;
-        ready.push(trimmed.to_string());
     }
     ready
 }
 
-/// Flushes any remaining un-spoken tail at turn completion.
+/// Flushes any remaining un-spoken tail from `SentenceQueue` at turn completion.
 /// - If sentences were already streamed live, returns ONLY the remaining tail (never repeats!).
 /// - If nothing was streamed live, returns `Some(full_reply)` for standard turn-end TTS.
+///
+/// Topic: voice playback
 pub fn flush_live_tts_remainder(
     session_id: &str,
     turn_id: u64,
@@ -776,13 +782,13 @@ pub fn flush_live_tts_remainder(
         .ok()
         .and_then(|mut map| map.remove(&(session_id.to_string(), turn_id)));
     match removed {
-        Some(buf) if buf.streamed_any => {
-            let tail = buf.pending.trim();
-            if tail.is_empty() || buf.in_code_fence || tail.starts_with("```") {
-                None
-            } else {
-                Some(tail.to_string())
+        Some(mut buf) if buf.streamed_any => {
+            if !buf.header_buf.is_empty() {
+                let rem = std::mem::take(&mut buf.header_buf);
+                let _ = buf.queue.push_delta(&rem);
             }
+            let tail = buf.queue.finish()?;
+            filter_spoken_sentence(&mut buf, tail)
         }
         _ => {
             let clean = full_reply.trim();
@@ -1943,12 +1949,23 @@ mod tests {
         let sid = "test-tts-stream";
         let tid = 999;
         clear_live_tts_buffer(sid, tid);
-        let s1 = push_live_tts_delta(sid, tid, "Topic: test\nFirst sentence. Second ");
-        assert_eq!(s1, vec!["First sentence."]);
+        let s1 = push_live_tts_delta(sid, tid, "Topic: test\nUse e.g. Dr. Smith in v1.2 now. Second ");
+        assert_eq!(s1, vec!["Use e.g. Dr. Smith in v1.2 now."]);
         let s2 = push_live_tts_delta(sid, tid, "sentence! Tail");
         assert_eq!(s2, vec!["Second sentence!"]);
-        let rem = flush_live_tts_remainder(sid, tid, "First sentence. Second sentence! Tail");
+        let rem = flush_live_tts_remainder(sid, tid, "Use e.g. Dr. Smith in v1.2 now. Second sentence! Tail");
         assert_eq!(rem.as_deref(), Some("Tail"));
+    }
+
+    /// Startup/sandbox failures like Antigravity's `failed to start conversation` must classify
+    /// as fallback-eligible (`CrashedEmpty`) so workers automatically fail over instead of stalling.
+    /// Topic: tests
+    #[test]
+    fn antigravity_startup_mkdir_error_classifies_as_fallback_eligible() {
+        let err = "Antigravity: failed to start conversation: mkdir provider-accounts\\antigravity: Cannot create a file when that file already exists.";
+        let kind = classify_turn_failure(err);
+        assert_eq!(kind, TurnFailureKind::CrashedEmpty);
+        assert!(kind.is_fallback_eligible());
     }
 
     #[test]

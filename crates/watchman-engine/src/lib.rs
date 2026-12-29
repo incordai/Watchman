@@ -85,7 +85,8 @@ pub use account::{
     start_cloud_sync, stop_cloud_sync, validate_server_origin,
 };
 pub use app::{
-    CachedRgbaImage, SPOKEN_WORD_LIMIT, clean_speakable_text, get_or_fetch_remote_thumbnail,
+    CachedRgbaImage, SPOKEN_WORD_LIMIT, SentenceQueue, clean_speakable_text,
+    get_or_fetch_remote_thumbnail,
     get_or_fetch_site_favicon, get_or_fetch_site_favicon_with_title, is_tool_or_markup_noise,
     remote_media_cache_version, resolve_favicon_host, resolve_favicon_host_with_title,
     spoken_summary_for_tts,
