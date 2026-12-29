@@ -161,6 +161,8 @@ pub(super) fn turn_view(
         grid
     });
 
+    let user_ts = (!turn.timestamp.trim().is_empty() && turn.timestamp != "now")
+        .then(|| turn.timestamp.clone());
     let user_bubble = row()
         .key(format!("turn-user-{}", turn.id))
         .w_full()
@@ -171,7 +173,7 @@ pub(super) fn turn_view(
                 .max_w(576.0)
                 .px(14.0)
                 .py(10.0)
-                .gap(8.0)
+                .gap(6.0)
                 .children(att_row)
                 // Make user prompt text natively selectable and copyable inside the transcript group.
                 .child(
@@ -180,7 +182,14 @@ pub(super) fn turn_view(
                         .color(t.content)
                         .selectable(true)
                         .wrap(),
-                ),
+                )
+                // Show real date & time on every user message bubble inside the coding session.
+                .children(user_ts.map(|ts| {
+                    row()
+                        .w_full()
+                        .justify_end()
+                        .child(text(ts).font(typo::badge()).color(t.content_faint))
+                })),
             t,
             12.0,
         ));
@@ -502,7 +511,8 @@ pub(super) fn turn_view(
                         .font(typo::small())
                         .color(t.content_faint),
                 )
-                .children((!turn.duration.is_empty()).then(|| {
+                // Hide placeholder `"…"`/`".."` duration strings so settled turns never show `now · ..`.
+                .children((!turn.duration.is_empty() && turn.duration != "…" && turn.duration != "..").then(|| {
                     row()
                         .gap(6.0)
                         .child(text("·").font(typo::small()).color(t.content_faint))

@@ -11,16 +11,19 @@ use serde_json::{Value, json};
 
 // Import exact engine helpers for extended Uma operator tools, project memory access, and learning.
 use crate::{
-    AppToolContext, OUTREACH_AUDIENCE_OPTIONS, OutreachProjectTargeting,
-    apply_surgical_section_edit, client_with_timeout, create_git_worktree, current_unix_ms,
-    dispatch_app_tool_action, draft_outreach_lead, engine_api, enrich_outreach_lead,
-    fetch_chat_request_block, fetch_dna_snapshot_full, fetch_live_agent_peers,
-    fetch_live_terminal_agents, fetch_outreach_dna_full, fetch_station_ram_states, get_json,
-    inbrowse_capabilities, inbrowse_dork, inbrowse_extract, inbrowse_health, inbrowse_snapshot,
-    list_git_worktrees, load_note_revisions, load_notes, load_outreach_project_targeting,
-    post_json, put_dna_entry_typed, query_ai_kb_full, read_owner_token, record_note_revision,
-    refine_ai_dna_rule, resolve_project_subfolder, run_outreach_prospect_query, save_note_full,
-    send_agent_peer_message, suppress_outreach_lead, topic_id_for, update_outreach_dna_config,
+    // Import Prospect Intelligence Graph (`prospect_graph.redb`) separated Investor/User query helpers.
+    AppToolContext, BiQueryFilter, BiSegment, OUTREACH_AUDIENCE_OPTIONS, OutreachProjectTargeting,
+    apply_surgical_section_edit, bi_graph_stats, client_with_timeout, create_git_worktree,
+    current_unix_ms, dispatch_app_tool_action, draft_outreach_lead, engine_api,
+    enrich_outreach_lead, fetch_chat_request_block, fetch_dna_snapshot_full,
+    fetch_live_agent_peers, fetch_live_terminal_agents, fetch_outreach_dna_full,
+    fetch_station_ram_states, get_json, inbrowse_capabilities, inbrowse_dork, inbrowse_extract,
+    inbrowse_health, inbrowse_snapshot, list_git_worktrees, load_note_revisions, load_notes,
+    load_outreach_project_targeting, post_json, put_dna_entry_typed, query_ai_kb_full,
+    read_owner_token, record_note_revision, refine_ai_dna_rule, resolve_project_subfolder,
+    run_bi_delta_refresh, run_outreach_prospect_query, save_note_full, search_bi_investors,
+    search_bi_opportunities, search_bi_organizations, send_agent_peer_message,
+    suppress_outreach_lead, sync_bi_to_inmem_graph, topic_id_for, update_outreach_dna_config,
 };
 use crate::memory_engine::{derive_owner_input_topic, query_ai_dna_guidance_block};
 
@@ -102,7 +105,8 @@ pub const OPERATOR_ACTIONS: &[&str] = &[
 ];
 
 /// Prompt instruction block injected into Uma Chat telling her she has unrestricted
-/// Watchman Operator access across every page, panel, tool, and companion service.
+/// Watchman Operator access across every page, panel, tool, and companion service,
+/// including strictly separated Investor vs. User/Company Prospect Graph queries.
 ///
 /// Topic: uma operator and tools
 pub const UMA_OPERATOR_TOOLS_PROMPT: &str = "\
@@ -120,6 +124,9 @@ profile.get/update, outreach.status/prospect/enrich/draft/config/suppress, \
 tabs.list/open/close/group, minibar.toggle, voice.toggle_hands_free, live.open, \
 plus terminal.*, browser.*, project.create/open, orchestration.propose/delegate.\n\
 - Direct tools: project_list, project_memory_context, project_facts, project_roadmap, \
+bi_stats, bi_search_investors (INVESTORS/VCs ONLY — never mix with users), \
+bi_search_users (USER/CUSTOMER COMPANIES ONLY — never mix with investors), \
+bi_search_opportunities, bi_refresh, bi_sync_graph, \
 social_growth_status, social_growth_refresh, social_growth_config, social_growth_draft, \
 outreach_status, outreach_prospect, outreach_enrich, outreach_draft, outreach_config, outreach_suppress, \
 inbrowse_health, inbrowse_capabilities, inbrowse_snapshot, inbrowse_extract, inbrowse_dork, \
@@ -146,6 +153,13 @@ pub fn is_uma_extra_tool(tool_name: &str) -> bool {
             | "project_memory_context"
             | "project_facts"
             | "project_roadmap"
+            // Register separated Investor vs. User Prospect Intelligence Graph tools for Uma.
+            | "bi_stats"
+            | "bi_search_investors"
+            | "bi_search_users"
+            | "bi_search_opportunities"
+            | "bi_refresh"
+            | "bi_sync_graph"
             | "social_growth_status"
             | "social_growth_refresh"
             | "social_growth_config"
@@ -298,6 +312,126 @@ pub fn execute_uma_extra_tool(tool: &str, query: &str, args: &Value) -> Result<S
                 tok.as_deref(),
             )?;
             Ok(format!("### project_roadmap ({cwd})\n```json\n{v}\n```"))
+        }
+        // Prospect Intelligence Graph (`prospect_graph.redb`) tools with strict Investor vs. User separation.
+        "bi_stats" => {
+            let st = bi_graph_stats(None)?;
+            Ok(format!(
+                "### bi_stats (prospect_graph.redb — Investors & Users strictly separated)\n```json\n{}\n```",
+                serde_json::to_string_pretty(&st).unwrap_or_default()
+            ))
+        }
+        "bi_search_investors" => {
+            // Query ONLY `bi_investors` (VCs/funds) — never mixed with customer companies.
+            let q = {
+                let s = arg_str(args, &["query", "q", "sector", "stage", "geo"]);
+                if s.is_empty() { query.to_string() } else { s }
+            };
+            let limit = args.get("limit").and_then(Value::as_u64).unwrap_or(15) as usize;
+            let min_score = args.get("min_score").and_then(Value::as_u64).unwrap_or(0) as u32;
+            let hits = search_bi_investors(
+                None,
+                &BiQueryFilter {
+                    query: q.clone(),
+                    segment: Some(BiSegment::Funding),
+                    hiring_only: false,
+                    ai_only: false,
+                    min_score,
+                    limit,
+                },
+            )?;
+            let body = json!({
+                "pool": "investors",
+                "count": hits.len(),
+                "investors": hits,
+            });
+            Ok(format!(
+                "### bi_search_investors (POOL: INVESTORS ONLY | q={q})\n```json\n{}\n```",
+                serde_json::to_string_pretty(&body).unwrap_or_default()
+            ))
+        }
+        "bi_search_users" => {
+            // Query ONLY `bi_organizations` (users/customer companies) — never mixed with investors.
+            let q = {
+                let s = arg_str(args, &["query", "q", "industry", "tag", "geo"]);
+                if s.is_empty() { query.to_string() } else { s }
+            };
+            let seg = if arg_str(args, &["segment"]).eq_ignore_ascii_case("partnerships") {
+                Some(BiSegment::Partnerships)
+            } else {
+                Some(BiSegment::Sales)
+            };
+            let hiring_only = args.get("hiring_only").and_then(Value::as_bool).unwrap_or(false);
+            let ai_only = args.get("ai_only").and_then(Value::as_bool).unwrap_or(false);
+            let limit = args.get("limit").and_then(Value::as_u64).unwrap_or(15) as usize;
+            let min_score = args.get("min_score").and_then(Value::as_u64).unwrap_or(0) as u32;
+            let hits = search_bi_organizations(
+                None,
+                &BiQueryFilter {
+                    query: q.clone(),
+                    segment: seg,
+                    hiring_only,
+                    ai_only,
+                    min_score,
+                    limit,
+                },
+            )?;
+            let body = json!({
+                "pool": "users_customers",
+                "count": hits.len(),
+                "organizations": hits,
+            });
+            Ok(format!(
+                "### bi_search_users (POOL: USERS / CUSTOMER COMPANIES ONLY | q={q})\n```json\n{}\n```",
+                serde_json::to_string_pretty(&body).unwrap_or_default()
+            ))
+        }
+        "bi_search_opportunities" => {
+            // Search live hiring/funding/AI-adoption signals across `bi_opportunities`.
+            let q = {
+                let s = arg_str(args, &["query", "q", "event_type"]);
+                if s.is_empty() { query.to_string() } else { s }
+            };
+            let limit = args.get("limit").and_then(Value::as_u64).unwrap_or(15) as usize;
+            let min_score = args.get("min_score").and_then(Value::as_u64).unwrap_or(0) as u32;
+            let hits = search_bi_opportunities(
+                None,
+                &BiQueryFilter {
+                    query: q.clone(),
+                    segment: None,
+                    hiring_only: false,
+                    ai_only: false,
+                    min_score,
+                    limit,
+                },
+            )?;
+            Ok(format!(
+                "### bi_search_opportunities (q={q})\n```json\n{}\n```",
+                serde_json::to_string_pretty(&hits).unwrap_or_default()
+            ))
+        }
+        "bi_refresh" => {
+            // Trigger an incremental delta refresh from YC, Dealroom, HN, and ATS boards.
+            let rep = run_bi_delta_refresh(None)?;
+            Ok(format!(
+                "### bi_refresh (incremental delta)\n```json\n{}\n```",
+                serde_json::to_string_pretty(&rep).unwrap_or_default()
+            ))
+        }
+        "bi_sync_graph" => {
+            // Sync top Investors and Users/Companies separately into Inmem Knowledge Graph.
+            let scope = {
+                let s = arg_str(args, &["scope"]);
+                if s.is_empty() { "personal".to_string() } else { s }
+            };
+            let max_inv = args.get("investors").and_then(Value::as_u64).unwrap_or(50) as usize;
+            let max_users = args.get("users").and_then(Value::as_u64).unwrap_or(50) as usize;
+            let max_opps = args.get("opps").and_then(Value::as_u64).unwrap_or(40) as usize;
+            let rep = sync_bi_to_inmem_graph(None, &scope, max_inv, max_users, max_opps)?;
+            Ok(format!(
+                "### bi_sync_graph (Inmem Knowledge Graph sync — pools kept separate)\n```json\n{}\n```",
+                serde_json::to_string_pretty(&rep).unwrap_or_default()
+            ))
         }
         // Map exact `OutreachConfigRecord`, project targeting, and `OutreachProspectRecord` fields for Uma.
         "outreach_status" => {

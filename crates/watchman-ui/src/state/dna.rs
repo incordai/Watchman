@@ -7,20 +7,22 @@
 use std::collections::HashSet;
 
 use rune::TextEdit;
+// Import Prospect Intelligence Graph stats, delta refresh, and Inmem sync actions.
 use watchman_engine::{
-    AiDnaExemplarRecord, AiKbHitRecord, AiKbStatusRecord, DnaAccessGrantRecord,
+    AiDnaExemplarRecord, AiKbHitRecord, AiKbStatusRecord, BiStats, DnaAccessGrantRecord,
     DnaAuditEntryRecord, DnaSnapshotRecord, OutreachDnaSnapshotRecord, PermanentSoulRecord,
-    SoulEmotionRecord, add_dna_holding_entry, add_dna_learning_entry, delete_dna_entry_typed,
-    draft_outreach_lead, enrich_outreach_lead, fetch_ai_dna_pack, fetch_ai_kb_status_full,
-    fetch_ai_soul_full, fetch_dna_audit_list, fetch_dna_grants_list, fetch_dna_snapshot_full,
-    fetch_outreach_dna_full, fix_all_missing_whatsapp_codes, infer_country_dial_code,
-    inspect_whatsapp_contact_phone, make_dna_slug_id, normalize_whatsapp_e164, parse_csv_tokens,
-    query_ai_kb_full, refine_ai_dna_rule, revoke_dna_grant_typed, run_outreach_prospect_query,
-    save_ai_soul_full, save_contact_whatsapp_number, save_dna_grant_typed, save_dna_identity_entry,
+    SoulEmotionRecord, add_dna_holding_entry, add_dna_learning_entry, bi_graph_stats,
+    delete_dna_entry_typed, draft_outreach_lead, enrich_outreach_lead, fetch_ai_dna_pack,
+    fetch_ai_kb_status_full, fetch_ai_soul_full, fetch_dna_audit_list, fetch_dna_grants_list,
+    fetch_dna_snapshot_full, fetch_outreach_dna_full, fix_all_missing_whatsapp_codes,
+    infer_country_dial_code, inspect_whatsapp_contact_phone, make_dna_slug_id,
+    normalize_whatsapp_e164, parse_csv_tokens, query_ai_kb_full, refine_ai_dna_rule,
+    revoke_dna_grant_typed, run_bi_delta_refresh, run_outreach_prospect_query, save_ai_soul_full,
+    save_contact_whatsapp_number, save_dna_grant_typed, save_dna_identity_entry,
     set_dna_contact_tone_notes, set_dna_entry_locked, suppress_outreach_lead,
-    sync_people_contacts_live, trigger_outreach_heartbeat, update_dna_relationship_identity,
-    update_dna_relationship_relation, update_outreach_dna_config, write_media_sharing_policy,
-    write_relationship_aliases,
+    sync_bi_to_inmem_graph, sync_people_contacts_live, trigger_outreach_heartbeat,
+    update_dna_relationship_identity, update_dna_relationship_relation, update_outreach_dna_config,
+    write_media_sharing_policy, write_relationship_aliases,
 };
 use watchman_kit::NoticeKind;
 
@@ -242,6 +244,10 @@ pub struct DnaPageState {
     pub outreach_prospect_query: TextEdit,
     pub outreach_enrich_site: TextEdit,
 
+    // Portable Prospect Intelligence Graph (`prospect_graph.redb`) — Investors & Users strictly separated
+    pub bi_stats: BiStats,
+    pub bi_busy: bool,
+
     // Policy: Data Protection Grants & Audit Log
     pub grants: Vec<DnaAccessGrantRecord>,
     pub audit: Vec<DnaAuditEntryRecord>,
@@ -359,6 +365,10 @@ impl Default for DnaPageState {
             outreach_prospect_query: TextEdit::default(),
             outreach_enrich_site: TextEdit::default(),
 
+            // Initialize portable Prospect Intelligence Graph counters before async refresh.
+            bi_stats: BiStats::default(),
+            bi_busy: false,
+
             grants: Vec::new(),
             audit: Vec::new(),
             audit_filter: "all".into(),
@@ -427,6 +437,8 @@ impl WatchmanState {
             let soul = fetch_ai_soul_full();
             let kb = fetch_ai_kb_status_full();
             let outreach = fetch_outreach_dna_full();
+            // Load separated Investor/User counts from local `prospect_graph.redb`.
+            let bi_stats = bi_graph_stats(None);
             let grants = fetch_dna_grants_list();
             let audit = fetch_dna_audit_list(50);
 
@@ -513,6 +525,10 @@ impl WatchmanState {
                 }
                 if let Ok(a) = audit {
                     st.dna.audit = a;
+                }
+                // Apply refreshed `prospect_graph.redb` counts to Settings › DNA › Agent › Outreach.
+                if let Ok(bs) = bi_stats {
+                    st.dna.bi_stats = bs;
                 }
                 true
             });
@@ -1506,6 +1522,78 @@ impl WatchmanState {
         });
     }
 
+    /// Runs an incremental delta refresh on `prospect_graph.redb` (YC changes, Dealroom live signals,
+    /// HN Who-is-Hiring, ATS boards) off-thread and updates separated Investor vs. User counts.
+    /// Topic: prospect intelligence graph
+    pub fn refresh_bi_graph_action(&mut self) {
+        if self.dna.bi_busy {
+            return;
+        }
+        let Some(app) = self.app_handle.clone() else {
+            return;
+        };
+        self.dna.bi_busy = true;
+        self.dna.error = None;
+        std::thread::spawn(move || {
+            let res = run_bi_delta_refresh(None);
+            app.update_if(move |st, _| {
+                st.dna.bi_busy = false;
+                match res {
+                    Ok(rep) => {
+                        // Use exact `BiStats` field names (`investors`, `organizations`, `opportunities`).
+                        st.dna.bi_stats = rep.stats.clone();
+                        st.dna.notice = Some(format!(
+                            "Prospect Graph refreshed: {} Investors (VCs) · {} Users/Companies · {} Signals.",
+                            rep.stats.investors,
+                            rep.stats.organizations,
+                            rep.stats.opportunities
+                        ));
+                    }
+                    Err(e) => st.dna.error = Some(format!("Prospect Graph refresh failed: {e}")),
+                }
+                true
+            });
+        });
+    }
+
+    /// Syncs top-scored Investors (`pool=investors`) and Users/Customer Companies (`pool=users_customers`)
+    /// strictly separated into Inmem's live Knowledge Graph (`POST /v1/memory/graph/nodes`).
+    /// Topic: prospect intelligence graph
+    pub fn sync_bi_to_inmem_action(&mut self) {
+        if self.dna.bi_busy {
+            return;
+        }
+        let Some(app) = self.app_handle.clone() else {
+            return;
+        };
+        self.dna.bi_busy = true;
+        self.dna.error = None;
+        std::thread::spawn(move || {
+            let res = sync_bi_to_inmem_graph(None, "personal", 75, 75, 50);
+            let stats = bi_graph_stats(None).ok();
+            app.update_if(move |st, _| {
+                st.dna.bi_busy = false;
+                if let Some(bs) = stats {
+                    st.dna.bi_stats = bs;
+                }
+                match res {
+                    Ok(rep) => {
+                        // Use exact `BiSyncReport` field names (`investors_synced`, `organizations_synced`, `opportunities_synced`).
+                        st.dna.notice = Some(format!(
+                            "Synced to Inmem Graph (pools separate): +{} Investors · +{} Users/Companies · +{} Signals ({} skipped existing).",
+                            rep.investors_synced,
+                            rep.organizations_synced,
+                            rep.opportunities_synced,
+                            rep.skipped_existing
+                        ));
+                    }
+                    Err(e) => st.dna.error = Some(format!("Inmem Graph sync failed: {e}")),
+                }
+                true
+            });
+        });
+    }
+
     // ── Policy: Data Protection Protocol Grants & Audit Log (`dna.redb`) ─────
 
     pub fn toggle_grant_table(&mut self, table_id: &str) {
@@ -1570,5 +1658,23 @@ impl WatchmanState {
                 true
             });
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Verifies `DnaPageState` initializes portable `prospect_graph.redb` stats cleanly
+    /// with separate investor and organization counters ready for async hydration.
+    /// Topic: tests
+    #[test]
+    fn dna_page_state_initializes_separated_bi_stats() {
+        let dna = DnaPageState::default();
+        assert!(!dna.bi_busy);
+        assert_eq!(dna.bi_stats.investors, 0);
+        assert_eq!(dna.bi_stats.organizations, 0);
+        assert_eq!(dna.bi_stats.opportunities, 0);
+        assert_eq!(dna.bi_stats.synced_graph_nodes, 0);
     }
 }

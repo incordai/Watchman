@@ -26,6 +26,8 @@ pub mod account;
 pub mod agent_email;
 pub mod agents;
 pub mod app;
+// Export portable Business Intelligence & Prospect Knowledge Graph (`prospect_graph.redb`) module.
+pub mod bi_graph;
 pub mod browser;
 pub mod documents;
 pub mod engine_api;
@@ -53,6 +55,16 @@ pub(crate) use http::{
 };
 
 pub use memory_engine::is_refused_project_folder;
+// Re-export Prospect Intelligence Graph (`prospect_graph.redb`) types, collectors, and separated Investor/User queries.
+pub use bi_graph::{
+    BI_DB_FILENAME, BiGraphEdge, BiGraphStore, BiIngestReport, BiInvestor, BiOpportunity,
+    BiOrganization, BiQueryFilter, BiQueryHits, BiRepresentative, BiSegment, BiSourceCursor,
+    BiStats, BiSyncReport, bi_edges_for, bi_graph_stats, default_bi_db_path, ingest_ats_job_boards,
+    normalize_domain, run_bi_delta_refresh, run_bi_delta_refresh_if_due, run_bi_full_build,
+    score_investor_funding, score_organization_partnerships, score_organization_sales,
+    search_bi_investors, search_bi_opportunities, search_bi_organizations, slugify,
+    sync_bi_to_inmem_graph,
+};
 pub use projects::{
     RepoEnsureOutcome, ensure_project_repository, sync_project_env_secrets_once,
 };
@@ -744,21 +756,25 @@ pub use sessions::{
     query_session_index, save_session_index, set_session_archived,
 };
 pub use task_board::{
+    // Re-export rich worker subtask struct and orch-aware loader for zero-404 Task Board rendering.
     RealTestResult, RealTestSpec, RepoMapResult, SCRATCHPAD_KINDS, TaskBoardListResult,
-    TaskBoardSnapshot, TaskBoardState, TaskBoardSummary, TaskChecklistItem, TaskGateResult,
-    TaskHandoff, TaskReview, TaskScratchpadEntry, TaskTraceEvent, active_task_id_for_project,
-    append_task_board_scratchpad, build_active_task_blackboard_prompt,
+    TaskBoardSnapshot, TaskBoardState, TaskBoardSummary, TaskBoardWorkerItem, TaskChecklistItem,
+    TaskGateResult, TaskHandoff, TaskReview, TaskScratchpadEntry, TaskTraceEvent,
+    active_task_id_for_project, append_task_board_scratchpad, build_active_task_blackboard_prompt,
     format_project_board_agent_guide, format_task_blackboard_block, get_task_board,
-    is_task_list_tool_name, list_task_boards, log_task_board_trace, open_task_board,
-    parse_legacy_task_list_from_text, parse_task_snapshot, parse_task_state, project_board_id,
-    record_task_board_test_result, refresh_task_board_repo_map, run_task_board_gate,
-    send_agent_board_message_live, set_active_task_id_for_project, submit_task_board_review,
-    task_list_progress_label, update_task_board_state, write_task_board_handoff,
+    get_task_board_with_hint, is_task_list_tool_name, list_task_boards, log_task_board_trace,
+    open_task_board, parse_legacy_task_list_from_text, parse_task_snapshot, parse_task_state,
+    project_board_id, record_task_board_test_result, refresh_task_board_repo_map,
+    run_task_board_gate, send_agent_board_message_live, set_active_task_id_for_project,
+    submit_task_board_review, task_list_progress_label, update_task_board_state,
+    write_task_board_handoff,
 };
 pub use usage::{
+    // Re-export real per-message date+time and elapsed duration formatters.
     ApiCreditItem, FooterUsageSnapshot, ProviderUsageItem, UsageGroup, UsageWindow,
-    current_unix_ms, format_reset_countdown_ms, format_reset_duration_ms, parse_reset_timestamp_ms,
-    poll_footer_usage,
+    current_unix_ms, format_elapsed_duration, format_local_datetime_from_unix,
+    format_local_datetime_now, format_reset_countdown_ms, format_reset_duration_ms,
+    parse_reset_timestamp_ms, poll_footer_usage,
 };
 
 #[cfg(test)]

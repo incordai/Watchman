@@ -546,6 +546,9 @@ impl WatchmanState {
         self.next_id = self.next_id.max(next_free.saturating_add(1));
     }
 
+    /// Dispatches a Planning, Research, or Drafting orchestration stage job for the active session
+    /// and updates the session turn with real local timestamps and elapsed duration on completion.
+    /// Topic: orchestrator
     pub(crate) fn dispatch_orch_stage_job(
         &mut self,
         sess_idx: usize,
@@ -578,7 +581,8 @@ impl WatchmanState {
                 sess.title = prompt.chars().take(44).collect();
             }
             sess.turn_gen = sess.turn_gen.wrapping_add(1);
-            sess.updated = "now".into();
+            // Record real local date+time on orchestration stage jobs instead of `"now"`.
+            sess.updated = watchman_engine::format_local_datetime_now();
             sess.turns.push(SessionTurn {
                 id: turn_id,
                 agent: "orchestrator".into(),
@@ -599,8 +603,9 @@ impl WatchmanState {
                 subagents: Vec::new(),
                 assistant_markdown: String::new(),
                 pending: true,
-                timestamp: "now".into(),
-                duration: "…".into(),
+                // Record real local date+time for this orchestration stage turn.
+                timestamp: watchman_engine::format_local_datetime_now(),
+                duration: String::new(),
                 metrics_tooltip: format!("Orchestrator · {stage_label}"),
                 copied: false,
             });
@@ -871,7 +876,8 @@ impl WatchmanState {
             sess.model = model.clone();
             sess.busy = true;
             sess.status_done = false;
-            sess.updated = "now".into();
+            // Record real local date+time on orchestration stage jobs instead of `"now"`.
+            sess.updated = watchman_engine::format_local_datetime_now();
             sess.active_activity = if docs_only {
                 "Drafting document plan…".into()
             } else {
@@ -920,8 +926,9 @@ impl WatchmanState {
                 last_turn.subagents.clear();
                 last_turn.assistant_markdown.clear();
                 last_turn.pending = true;
-                last_turn.timestamp = "now".into();
-                last_turn.duration = "…".into();
+                // Record real local date+time on proposal retry turn instead of `"now"`.
+                last_turn.timestamp = watchman_engine::format_local_datetime_now();
+                last_turn.duration = String::new();
                 last_turn.metrics_tooltip = format!("Orchestrator · {agent}");
                 last_turn.copied = false;
             } else {
@@ -937,8 +944,9 @@ impl WatchmanState {
                     subagents: Vec::new(),
                     assistant_markdown: String::new(),
                     pending: true,
-                    timestamp: "now".into(),
-                    duration: "…".into(),
+                    // Record real local date+time on new proposal turn instead of `"now"`.
+                    timestamp: watchman_engine::format_local_datetime_now(),
+                    duration: String::new(),
                     metrics_tooltip: format!("Orchestrator · {agent}"),
                     copied: false,
                 });

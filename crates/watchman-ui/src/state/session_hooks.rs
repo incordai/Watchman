@@ -795,12 +795,13 @@ pub(crate) fn apply_polled_usage_snapshot(
 /// Topic: session cache
 pub(crate) fn push_handoff_divider(sess: &mut super::SessionRecord, label: impl Into<String>) {
     let div_id = sess.turns.last().map(|t| t.id + 1).unwrap_or(1);
+    // Stamp handoff divider with real local date+time instead of hardcoded `"now"`.
     sess.turns.push(super::SessionTurn {
         id: div_id,
         agent: "divider".into(),
         work_summary: label.into(),
         pending: false,
-        timestamp: "now".into(),
+        timestamp: watchman_engine::format_local_datetime_now(),
         ..super::SessionTurn::default()
     });
 }

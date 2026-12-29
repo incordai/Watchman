@@ -7,9 +7,12 @@ use watchman_engine::{TaskBoardSnapshot, TaskBoardSummary};
 
 use super::WatchmanState;
 
+// Default to `Overview` so opening the Task Board immediately displays the task goal,
+// required tests, acceptance checklist, and every worker subtask with accurate live status.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum TaskBoardTab {
     #[default]
+    Overview,
     Scratchpad,
     Handoffs,
     Reviews,
@@ -17,7 +20,15 @@ pub enum TaskBoardTab {
 }
 
 impl TaskBoardTab {
-    pub const ALL: [Self; 4] = [Self::Scratchpad, Self::Handoffs, Self::Reviews, Self::Trace];
+    /// Ordered list of Task Board drawer tabs shown in the header tab strip.
+    /// Topic: task board
+    pub const ALL: [Self; 5] = [
+        Self::Overview,
+        Self::Scratchpad,
+        Self::Handoffs,
+        Self::Reviews,
+        Self::Trace,
+    ];
 }
 
 pub struct TaskBoardUiState {
@@ -44,6 +55,8 @@ pub struct TaskBoardUiState {
 }
 
 impl Default for TaskBoardUiState {
+    /// Constructs default Task Board drawer state opened to the `Overview` tab.
+    /// Topic: task board
     fn default() -> Self {
         Self {
             tasks: Vec::new(),
@@ -55,7 +68,7 @@ impl Default for TaskBoardUiState {
             error_guide: None,
             notice: None,
             empty_guide: None,
-            tab: TaskBoardTab::Scratchpad,
+            tab: TaskBoardTab::Overview,
             creating: false,
             task_picker_open: false,
             kind_picker_open: false,
@@ -84,6 +97,8 @@ impl WatchmanState {
         self.task_board.kind_picker_open = false;
     }
 
+    /// Reloads the project's Task Board list and selects the preferred or active run snapshot.
+    /// Topic: task board
     pub fn refresh_task_board(&mut self, preferred_id: Option<String>) {
         let cwd = self.active_workspace_cwd();
         if cwd.trim().is_empty() {
@@ -94,6 +109,7 @@ impl WatchmanState {
             );
             return;
         }
+        let explicit_pref = preferred_id.is_some();
         let target_pref = preferred_id
             .or_else(|| watchman_engine::active_task_id_for_project(&cwd))
             .or_else(|| self.task_board.selected_id.clone());
@@ -106,16 +122,36 @@ impl WatchmanState {
         };
         let _ = rune::task::spawn("watchman-task-board-load", move || {
             let listed = watchman_engine::list_task_boards(&cwd);
+            // Auto-prefer an active/running task over a stale saved `stopped` task unless the
+            // owner explicitly clicked that specific task in the dropdown.
+            let has_live_active = listed.tasks.iter().any(|t| {
+                matches!(t.status.as_str(), "active" | "running" | "waiting_approval")
+            });
             let resolved = if listed.error.is_some() {
                 None
             } else {
                 target_pref
-                    .filter(|id| listed.tasks.iter().any(|t| t.task_id == *id))
+                    .filter(|id| {
+                        listed.tasks.iter().any(|t| {
+                            t.task_id == *id
+                                && (explicit_pref
+                                    || !has_live_active
+                                    || matches!(
+                                        t.status.as_str(),
+                                        "active" | "running" | "waiting_approval" | "paused"
+                                    ))
+                        })
+                    })
                     .or_else(|| listed.tasks.first().map(|t| t.task_id.clone()))
             };
             let snap = resolved.as_deref().and_then(|id| {
                 watchman_engine::set_active_task_id_for_project(&cwd, Some(id));
-                watchman_engine::get_task_board(&cwd, id)
+                let is_orch_only = listed
+                    .tasks
+                    .iter()
+                    .find(|t| t.task_id == id)
+                    .is_some_and(|t| t.is_orch_only);
+                watchman_engine::get_task_board_with_hint(&cwd, id, is_orch_only)
             });
             handle.update_if(move |s, _| {
                 s.task_board.loading = false;
@@ -135,6 +171,8 @@ impl WatchmanState {
         });
     }
 
+    /// Switches the Task Board drawer to the requested task or orchestration run ID.
+    /// Topic: task board
     pub fn select_task_board(&mut self, task_id: String) {
         self.task_board.task_picker_open = false;
         let clean = task_id.trim().to_string();
@@ -153,8 +191,15 @@ impl WatchmanState {
             self.task_board.loading = false;
             return;
         };
+        let is_orch_only = self
+            .task_board
+            .tasks
+            .iter()
+            .find(|t| t.task_id == clean)
+            .is_some_and(|t| t.is_orch_only);
         let _ = rune::task::spawn("watchman-task-board-select", move || {
-            let snap = watchman_engine::get_task_board(&cwd, &clean);
+            // Respect `is_orch_only` so selecting an orch run skips the redundant `/v1/memory/tasks` 404.
+            let snap = watchman_engine::get_task_board_with_hint(&cwd, &clean, is_orch_only);
             handle.update_if(move |s, _| {
                 s.task_board.loading = false;
                 s.task_board.snapshot = snap;
@@ -341,5 +386,20 @@ impl WatchmanState {
                 true
             });
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Verifies the Task Board opens on `Overview` by default so goal, required tests,
+    /// acceptance criteria, and all worker subtasks are immediately visible.
+    /// Topic: tests
+    #[test]
+    fn task_board_ui_state_defaults_to_overview_tab() {
+        let tb = TaskBoardUiState::default();
+        assert_eq!(tb.tab, TaskBoardTab::Overview);
+        assert_eq!(TaskBoardTab::ALL.len(), 5);
     }
 }

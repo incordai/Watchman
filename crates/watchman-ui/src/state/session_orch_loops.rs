@@ -1060,6 +1060,7 @@ fn spawn_orch_turn_thread(launch: OrchTurnLaunch) {
                 serde_json::json!({ "fact": "turn_started", "session_id": &sid }),
             );
             let mut ui_turn_meta: Option<(u64, u64)> = None;
+            let lead_turn_started = std::time::Instant::now();
             if is_lead {
                 let (tx_meta, rx_meta) = std::sync::mpsc::channel::<(u64, u64)>();
                 let lead_u = lead_sid.clone();
@@ -1085,8 +1086,9 @@ fn spawn_orch_turn_thread(launch: OrchTurnLaunch) {
                                 subagents: sess.subagents.clone(),
                                 assistant_markdown: String::new(),
                                 pending: true,
-                                timestamp: "now".into(),
-                                duration: "…".into(),
+                                // Record real local date+time on every orchestrator lead turn.
+                                timestamp: watchman_engine::format_local_datetime_now(),
+                                duration: String::new(),
                                 metrics_tooltip: "Orchestrator lead".into(),
                                 copied: false,
                             });
@@ -1359,12 +1361,19 @@ fn spawn_orch_turn_thread(launch: OrchTurnLaunch) {
                         let l_id = lead_sid.clone();
                         let txt_u = txt.clone();
                         let cid_u = slot.provider_session_id.clone();
+                        // Compute real elapsed duration and completion timestamp so settled lead
+                        // turns never remain stuck on `now · ..`.
+                        let elapsed_lbl = watchman_engine::format_elapsed_duration(
+                            lead_turn_started.elapsed().as_secs_f32(),
+                        );
+                        let settled_ts = watchman_engine::format_local_datetime_now();
                         handle.update_if(move |s, _| {
                             if let Some(sess) = s.sessions.iter_mut().find(|x| x.id == l_id)
                                 && sess.turn_gen == tgen
                             {
                                 sess.busy = false;
                                 sess.active_activity.clear();
+                                sess.updated = settled_ts.clone();
                                 sess.cache_warm = true;
                                 sess.cache_last_used_ms = watchman_engine::current_unix_ms();
                                 sess.cache_spell_acted = false;
@@ -1374,7 +1383,9 @@ fn spawn_orch_turn_thread(launch: OrchTurnLaunch) {
                                 if let Some(tr) = sess.turns.iter_mut().rev().find(|t| t.id == tid) {
                                     tr.pending = false;
                                     tr.work_open = false;
-                                    tr.work_summary = "Orchestrator lead done".into();
+                                    tr.timestamp = settled_ts;
+                                    tr.duration = elapsed_lbl.clone();
+                                    tr.work_summary = format!("Orchestrator lead done ({elapsed_lbl})");
                                     if tr.assistant_markdown.trim().is_empty() && !txt_u.is_empty() {
                                         tr.assistant_markdown = txt_u;
                                     }
@@ -1390,17 +1401,24 @@ fn spawn_orch_turn_thread(launch: OrchTurnLaunch) {
                     if let Some((tgen, tid)) = ui_turn_meta {
                         let l_id = lead_sid.clone();
                         let e_u = e.clone();
+                        let elapsed_lbl = watchman_engine::format_elapsed_duration(
+                            lead_turn_started.elapsed().as_secs_f32(),
+                        );
+                        let failed_ts = watchman_engine::format_local_datetime_now();
                         handle.update_if(move |s, _| {
                             if let Some(sess) = s.sessions.iter_mut().find(|x| x.id == l_id)
                                 && sess.turn_gen == tgen
                             {
                                 sess.busy = false;
                                 sess.active_activity.clear();
+                                sess.updated = failed_ts.clone();
                                 if let Some(tr) = sess.turns.iter_mut().rev().find(|t| t.id == tid) {
                                     // Always surface the exact failure reason + actionable next step
                                     // even when partial assistant markdown was already streamed.
                                     tr.pending = false;
                                     tr.work_open = false;
+                                    tr.timestamp = failed_ts;
+                                    tr.duration = elapsed_lbl;
                                     let short_err: String = e_u
                                         .lines()
                                         .next()

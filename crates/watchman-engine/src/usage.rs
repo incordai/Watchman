@@ -7,10 +7,12 @@
 //!
 //! Zero mock data: every percentage and balance comes live from the real CLI or API.
 
+// Import OnceLock for caching the host's local UTC offset once per process.
 use std::fs;
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::OnceLock;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde_json::{Value, json};
@@ -54,6 +56,124 @@ impl UsageWindow {
     pub fn chip_label(&self, now: i64) -> String {
         self.reset_duration_label(now)
             .unwrap_or_else(|| self.label.clone())
+    }
+}
+
+/// Returns the host's local UTC offset in seconds (cached once per process; pure safe Rust).
+/// Topic: message timestamps
+fn local_utc_offset_secs() -> i64 {
+    static OFFSET: OnceLock<i64> = OnceLock::new();
+    *OFFSET.get_or_init(|| {
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            let mut cmd = Command::new("powershell.exe");
+            cmd.args([
+                "-NoProfile",
+                "-Command",
+                "[int][System.TimeZoneInfo]::Local.GetUtcOffset([DateTime]::UtcNow).TotalSeconds",
+            ])
+            .creation_flags(0x0800_0000)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null());
+            if let Ok(out) = cmd.output()
+                && let Ok(s) = String::from_utf8(out.stdout)
+                && let Ok(v) = s.trim().parse::<i64>()
+            {
+                return v;
+            }
+            0
+        }
+        #[cfg(not(windows))]
+        {
+            if let Ok(out) = Command::new("date")
+                .arg("+%z")
+                .stdin(Stdio::null())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::null())
+                .output()
+                && let Ok(s) = String::from_utf8(out.stdout)
+            {
+                let t = s.trim();
+                if t.len() == 5 {
+                    let sign = if t.starts_with('-') { -1 } else { 1 };
+                    if let (Ok(hh), Ok(mm)) = (t[1..3].parse::<i64>(), t[3..5].parse::<i64>()) {
+                        return sign * (hh * 3600 + mm * 60);
+                    }
+                }
+            }
+            0
+        }
+    })
+}
+
+/// Formats a Unix epoch timestamp (seconds) with a given UTC offset into a human-readable
+/// local date & time label (e.g. `"Dec 29, 2:43 PM"`). Pure Howard Hinnant civil-date math.
+/// Topic: message timestamps
+pub fn format_local_datetime_with_offset(unix_secs: i64, offset_secs: i64) -> String {
+    const MONTHS: [&str; 12] = [
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+    ];
+    let local = unix_secs.saturating_add(offset_secs);
+    let days = local.div_euclid(86_400);
+    let secs_of_day = local.rem_euclid(86_400);
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = (z - era * 146_097) as u64;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month_idx = (if mp < 10 { mp + 3 } else { mp - 9 }).saturating_sub(1) as usize;
+    let month = MONTHS.get(month_idx).copied().unwrap_or("Jan");
+
+    let hour24 = (secs_of_day / 3_600) as u32;
+    let minute = ((secs_of_day % 3_600) / 60) as u32;
+    let (ampm, hour12) = match hour24 {
+        0 => ("AM", 12),
+        1..=11 => ("AM", hour24),
+        12 => ("PM", 12),
+        _ => ("PM", hour24 - 12),
+    };
+    format!("{month} {day}, {hour12}:{minute:02} {ampm}")
+}
+
+/// Formats a Unix epoch timestamp (seconds) into the user's local date & time (`"Dec 29, 2:43 PM"`).
+/// Topic: message timestamps
+pub fn format_local_datetime_from_unix(unix_secs: i64) -> String {
+    if unix_secs <= 0 {
+        return String::new();
+    }
+    format_local_datetime_with_offset(unix_secs, local_utc_offset_secs())
+}
+
+/// Returns the current local date & time string (e.g. `"Dec 29, 2:43 PM"`) for per-message timestamps.
+/// Topic: message timestamps
+pub fn format_local_datetime_now() -> String {
+    let now_secs = current_unix_ms() / 1000;
+    format_local_datetime_with_offset(now_secs, local_utc_offset_secs())
+}
+
+/// Formats a turn elapsed duration cleanly (`"14.2s"`, `"1m 12s"`, `"1h 4m"`).
+/// Topic: message timestamps
+pub fn format_elapsed_duration(secs: f32) -> String {
+    if !secs.is_finite() || secs < 0.0 {
+        return "0.0s".into();
+    }
+    if secs < 60.0 {
+        format!("{secs:.1}s")
+    } else {
+        let total = secs.round() as u64;
+        let mins = total / 60;
+        let rem_s = total % 60;
+        if mins < 60 {
+            format!("{mins}m {rem_s}s")
+        } else {
+            let hrs = mins / 60;
+            let rem_m = mins % 60;
+            format!("{hrs}h {rem_m}m")
+        }
     }
 }
 
@@ -1040,5 +1160,24 @@ gpt-oss-120b\tGPT-OSS 120B
         assert_eq!(models[1].label, "Claude Sonnet 4.6");
         assert_eq!(models[2].value, "gpt-oss-120b");
         assert_eq!(models[2].label, "GPT-OSS 120B");
+    }
+
+    /// Verifies exact local date+time formatting (e.g. `Dec 29, 2:43 PM`) and human elapsed durations.
+    /// Topic: tests
+    #[test]
+    fn formats_local_datetime_and_elapsed_duration_accurately() {
+        // 2026-12-29T20:43:00Z with UTC-6 (-21600s) => Dec 29, 2:43 PM
+        let unix_secs = parse_reset_timestamp_ms("2026-12-29T20:43:00Z").expect("iso") / 1000;
+        assert_eq!(
+            format_local_datetime_with_offset(unix_secs, -6 * 3600),
+            "Dec 29, 2:43 PM"
+        );
+        assert_eq!(
+            format_local_datetime_with_offset(unix_secs, 0),
+            "Dec 29, 8:43 PM"
+        );
+        assert_eq!(format_elapsed_duration(14.24), "14.2s");
+        assert_eq!(format_elapsed_duration(72.0), "1m 12s");
+        assert_eq!(format_elapsed_duration(3840.0), "1h 4m");
     }
 }

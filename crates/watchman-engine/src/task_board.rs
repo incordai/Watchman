@@ -12,6 +12,8 @@ use crate::{client_with_timeout, engine_api, get_json, post_json, read_owner_tok
 
 pub const SCRATCHPAD_KINDS: [&str; 5] = ["note", "fact", "decision", "command", "blocker"];
 
+/// Summary row for a Task Blackboard or orchestration run displayed in the Task Board picker.
+/// Topic: task board
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct TaskBoardSummary {
     pub task_id: String,
@@ -25,6 +27,10 @@ pub struct TaskBoardSummary {
     pub active_agent: Option<String>,
     pub active_account: Option<String>,
     pub updated_at: Option<String>,
+    // True when this entry came from `/v1/orch/runs` without a separate `/v1/memory/tasks` record
+    // so the drawer fetches `/v1/orch/runs/{id}` directly without triggering a noisy HTTP 404.
+    #[serde(default)]
+    pub is_orch_only: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -140,10 +146,40 @@ pub struct RealTestResult {
     pub ran_at: Option<String>,
 }
 
+/// Rich per-worker subtask view displayed directly on the Task Board Overview & Workers panels
+/// (title, live status, assigned harness/model, scoped files, required test command, acceptance
+/// checklist, and latest output/error).
+/// Topic: task board
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TaskBoardWorkerItem {
+    pub task_id: String,
+    pub title: String,
+    pub status: String,
+    pub accepted: bool,
+    pub harness: String,
+    pub model: String,
+    pub prompt: String,
+    pub test: Option<String>,
+    pub acceptance: Vec<String>,
+    pub files: Vec<String>,
+    pub result: String,
+    pub error: Option<String>,
+    pub updated_at: Option<String>,
+}
+
+/// Complete typed Task Blackboard snapshot combining task state, plan, acceptance criteria,
+/// live worker subtasks, scratchpad, handoffs, real tests, gates, reviews, and trace events.
+/// Topic: task board
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct TaskBoardSnapshot {
     pub state: TaskBoardState,
     pub plan: Option<String>,
+    // Acceptance criteria defined on the task blackboard or aggregated from orchestration workers.
+    #[serde(default)]
+    pub acceptance: Vec<String>,
+    // Live orchestration worker subtasks (populated from `/v1/orch/runs/{id}` when linked).
+    #[serde(default)]
+    pub worker_tasks: Vec<TaskBoardWorkerItem>,
     pub scratchpad_tail: Vec<TaskScratchpadEntry>,
     pub handoffs: Vec<TaskHandoff>,
     pub reviews: Vec<TaskReview>,
@@ -229,6 +265,8 @@ pub fn parse_task_state(v: &Value) -> Option<TaskBoardState> {
     })
 }
 
+/// Parses an `inmem` Task Blackboard JSON payload into a typed [`TaskBoardSnapshot`].
+/// Topic: task board
 pub fn parse_task_snapshot(v: &Value) -> Option<TaskBoardSnapshot> {
     let state = parse_task_state(v.get("state").unwrap_or(v))?;
 
@@ -382,9 +420,22 @@ pub fn parse_task_snapshot(v: &Value) -> Option<TaskBoardSnapshot> {
         })
         .unwrap_or_default();
 
+    // Parse acceptance criteria from either top-level `acceptance` or `state.acceptance`.
+    let acceptance = {
+        let top = str_list(v, "acceptance");
+        if !top.is_empty() {
+            top
+        } else {
+            v.get("state")
+                .map(|st| str_list(st, "acceptance"))
+                .unwrap_or_default()
+        }
+    };
     Some(TaskBoardSnapshot {
         state,
         plan: opt_str(v, "plan"),
+        acceptance,
+        worker_tasks: Vec::new(),
         scratchpad_tail,
         handoffs,
         reviews,
@@ -443,12 +494,13 @@ pub fn list_task_boards(cwd: &str) -> TaskBoardListResult {
                         active_agent: opt_str(item, "active_agent"),
                         active_account: opt_str(item, "active_account"),
                         updated_at: opt_str(item, "updated_at"),
+                        is_orch_only: false,
                     });
                 }
             }
             // Also merge live/recent Orchestration Runs (`/v1/orch/runs?cwd=...`) that do not yet
             // have an explicit `/v1/memory/tasks` blackboard entry so the Task Board dropdown
-            // never shows "No tasks yet" when orchestration runs exist for this project.
+            // never shows "No tasks yet" and never duplicates an already-mirrored run.
             if let Ok(runs_v) = get_json(&client, &engine_api::orch::runs(cwd), tok.as_deref()) {
                 let runs_arr = runs_v
                     .get("runs")
@@ -459,10 +511,14 @@ pub fn list_task_boards(cwd: &str) -> TaskBoardListResult {
                         let Some(rid) = opt_str(run, "run_id").or_else(|| opt_str(run, "id")) else {
                             continue;
                         };
-                        if tasks.iter().any(|t| t.task_id == rid) {
+                        let rtitle = str_or(run, "title", &rid);
+                        let st = str_or(run, "status", "active");
+                        if tasks.iter().any(|t| {
+                            t.task_id == rid
+                                || (t.title.eq_ignore_ascii_case(&rtitle) && t.status == st)
+                        }) {
                             continue;
                         }
-                        let st = str_or(run, "status", "active");
                         // Never mark stopped/cancelled/failed orch runs as `escalated`: that
                         // stage is reserved for real memory-task approval gates.
                         let stage = match st.as_str() {
@@ -472,7 +528,7 @@ pub fn list_task_boards(cwd: &str) -> TaskBoardListResult {
                             _ => "implement",
                         };
                         tasks.push(TaskBoardSummary {
-                            title: str_or(run, "title", &rid),
+                            title: rtitle,
                             task_id: rid,
                             stage: stage.to_string(),
                             status: st,
@@ -487,6 +543,7 @@ pub fn list_task_boards(cwd: &str) -> TaskBoardListResult {
                             active_agent: opt_str(run, "lead_harness"),
                             active_account: None,
                             updated_at: opt_str(run, "updated_at").or_else(|| opt_str(run, "created_at")),
+                            is_orch_only: true,
                         });
                     }
                 }
@@ -515,24 +572,93 @@ pub fn list_task_boards(cwd: &str) -> TaskBoardListResult {
     }
 }
 
-/// `GET /memory/tasks/{id}?cwd=<path>`, falling back to `GET /v1/orch/runs/{id}?cwd=<path>`
-/// so orchestration runs without a legacy blackboard directory still open cleanly in the drawer.
+/// Parses worker tasks, required tests, and acceptance criteria from an `/v1/orch/runs/{id}` JSON object.
 /// Topic: task board
-pub fn get_task_board(cwd: &str, task_id: &str) -> Option<TaskBoardSnapshot> {
-    if cwd.trim().is_empty() || task_id.trim().is_empty() {
-        return None;
+fn extract_orch_run_workers_and_tests(
+    run: &Value,
+) -> (
+    Vec<TaskBoardWorkerItem>,
+    Vec<RealTestSpec>,
+    Vec<RealTestResult>,
+    Vec<String>,
+) {
+    let mut workers = Vec::new();
+    let mut specs = Vec::new();
+    let mut results = Vec::new();
+    let mut acceptance = Vec::new();
+    if let Some(arr) = run.get("tasks").and_then(Value::as_array) {
+        for item in arr {
+            let tid = str_or(item, "task_id", "task");
+            let ttitle = str_or(item, "title", &tid);
+            let tst = str_or(item, "status", "queued");
+            let accepted = item.get("accepted").and_then(Value::as_bool).unwrap_or(false);
+            let harness = str_or(item, "harness", "worker");
+            let model = str_or(item, "model", "");
+            let prompt = str_or(item, "prompt", "");
+            let test_cmd = opt_str(item, "test");
+            let acc = str_list(item, "acceptance");
+            let files = str_list(item, "files");
+            let result = str_or(item, "result", "");
+            let err_txt = opt_str(item, "error");
+            let updated_at = opt_str(item, "updated_at");
+
+            for a in &acc {
+                if !acceptance.contains(a) {
+                    acceptance.push(a.clone());
+                }
+            }
+            if let Some(ref cmd) = test_cmd {
+                let spec_id = format!("worker-test-{tid}");
+                specs.push(RealTestSpec {
+                    id: spec_id.clone(),
+                    title: format!("{ttitle} — required test"),
+                    target_component: files.first().cloned().unwrap_or_default(),
+                    command: cmd.clone(),
+                    expected_behavior: acc.first().cloned().unwrap_or_else(|| "Exit 0 with real proof".into()),
+                });
+                if matches!(tst.as_str(), "completed" | "done" | "accepted" | "merged" | "failed") {
+                    let passed = accepted || matches!(tst.as_str(), "completed" | "done" | "accepted" | "merged");
+                    results.push(RealTestResult {
+                        test_id: spec_id,
+                        command: cmd.clone(),
+                        exit_code: if passed { 0 } else { 1 },
+                        passed,
+                        observed_output: if !result.is_empty() {
+                            result.chars().take(280).collect()
+                        } else {
+                            err_txt.clone().unwrap_or_default()
+                        },
+                        tested_by_agent: harness.clone(),
+                        tested_by_account: (!model.is_empty()).then_some(model.clone()),
+                        ran_at: updated_at.clone(),
+                    });
+                }
+            }
+            workers.push(TaskBoardWorkerItem {
+                task_id: tid,
+                title: ttitle,
+                status: tst,
+                accepted,
+                harness,
+                model,
+                prompt,
+                test: test_cmd,
+                acceptance: acc,
+                files,
+                result,
+                error: err_txt,
+                updated_at,
+            });
+        }
     }
-    let client = client_with_timeout(5_000);
-    let tok = read_owner_token();
-    if let Ok(v) = get_json(&client, &engine_api::memory::task(task_id, cwd), tok.as_deref())
-        && let Some(snap) = parse_task_snapshot(&v)
-    {
-        return Some(snap);
-    }
-    // Fallback: synthesize a live TaskBoardSnapshot from `/v1/orch/runs/{task_id}` when an
-    // orchestration run predates automatic task-board mirroring.
-    let rv = get_json(&client, &engine_api::orch::run(task_id, cwd), tok.as_deref()).ok()?;
-    let run = rv.get("run").unwrap_or(&rv);
+    (workers, specs, results, acceptance)
+}
+
+/// Synthesizes a full, rich [`TaskBoardSnapshot`] (Goal, Workers, Tests, Acceptance, Scratchpad, Trace)
+/// directly from an `/v1/orch/runs/{id}` JSON payload.
+/// Topic: task board
+fn synthesize_snapshot_from_orch_run(cwd: &str, task_id: &str, rv: &Value) -> TaskBoardSnapshot {
+    let run = rv.get("run").unwrap_or(rv);
     let rid = opt_str(run, "run_id")
         .or_else(|| opt_str(run, "id"))
         .unwrap_or_else(|| task_id.to_string());
@@ -543,53 +669,50 @@ pub fn get_task_board(cwd: &str, task_id: &str) -> Option<TaskBoardSnapshot> {
         "failed" => "failed",
         _ => "implement",
     };
-    // Map every orchestration worker task into both a scratchpad summary entry and a trace event.
+    let (worker_tasks, real_tests, test_results, acceptance) =
+        extract_orch_run_workers_and_tests(run);
     let mut scratchpad_tail = Vec::new();
     let mut recent_trace = Vec::new();
-    let mut task_count = 0u32;
-    if let Some(arr) = run.get("tasks").and_then(Value::as_array) {
-        for item in arr {
-            task_count = task_count.saturating_add(1);
-            let tid = str_or(item, "task_id", "task");
-            let ttitle = str_or(item, "title", &tid);
-            let tst = str_or(item, "status", "queued");
-            let harness = opt_str(item, "harness");
-            let model = opt_str(item, "model");
-            let err_txt = opt_str(item, "error").unwrap_or_default();
-            let body = if err_txt.is_empty() {
-                format!(
-                    "[{tst}] {ttitle} ({})",
-                    model.as_deref().or(harness.as_deref()).unwrap_or("worker")
-                )
-            } else {
-                format!("[{tst}] {ttitle} — {err_txt}")
-            };
-            scratchpad_tail.push(TaskScratchpadEntry {
-                id: Some(tid.clone()),
-                ts: opt_str(item, "updated_at"),
-                agent: harness.clone().unwrap_or_else(|| "worker".into()),
-                account: model.clone(),
-                kind: if tst == "failed" { "blocker".into() } else { "fact".into() },
-                body,
-                refs: opt_str(item, "worktree_path").into_iter().collect(),
-            });
-            recent_trace.push(TaskTraceEvent {
-                ts: opt_str(item, "updated_at"),
-                event: format!("{tst}: {ttitle}"),
-                agent: harness,
-                account: None,
-                model,
-                latency_ms: None,
-                tokens: None,
-                cost_usd: None,
-            });
+    let mut done_count = 0u32;
+    let total_count = worker_tasks.len() as u32;
+    for w in &worker_tasks {
+        if w.accepted || matches!(w.status.as_str(), "completed" | "done" | "accepted" | "merged") {
+            done_count = done_count.saturating_add(1);
         }
+        let body = if let Some(ref e) = w.error {
+            format!("[{}] {} — {e}", w.status, w.title)
+        } else if !w.result.is_empty() {
+            let short: String = w.result.trim().chars().take(240).collect();
+            format!("[{}] {} — {short}", w.status, w.title)
+        } else {
+            format!("[{}] {} ({} · {})", w.status, w.title, w.harness, w.model)
+        };
+        scratchpad_tail.push(TaskScratchpadEntry {
+            id: Some(w.task_id.clone()),
+            ts: w.updated_at.clone(),
+            agent: w.harness.clone(),
+            account: (!w.model.is_empty()).then_some(w.model.clone()),
+            kind: if w.status == "failed" { "blocker".into() } else { "fact".into() },
+            body,
+            refs: w.files.clone(),
+        });
+        recent_trace.push(TaskTraceEvent {
+            ts: w.updated_at.clone(),
+            event: format!("{}: {}", w.status, w.title),
+            agent: Some(w.harness.clone()),
+            account: None,
+            model: (!w.model.is_empty()).then_some(w.model.clone()),
+            latency_ms: None,
+            tokens: None,
+            cost_usd: None,
+        });
     }
-    // Assemble the synthesized TaskBoardState from the live orchestration run metadata.
     let state = TaskBoardState {
         task_id: rid.clone(),
         title: str_or(run, "title", &rid),
-        goal: opt_str(run, "goal").or_else(|| opt_str(run, "summary")),
+        goal: opt_str(run, "goal")
+            .or_else(|| opt_str(run, "request"))
+            .or_else(|| opt_str(run, "summary")),
         project_id: None,
         project_root: Some(cwd.to_string()),
         lead_agent: opt_str(run, "lead_harness"),
@@ -598,11 +721,11 @@ pub fn get_task_board(cwd: &str, task_id: &str) -> Option<TaskBoardSnapshot> {
         orchestrator_run_id: Some(rid),
         stage: stage.to_string(),
         status,
-        iteration: task_count,
-        max_iterations: 0,
+        iteration: done_count,
+        max_iterations: total_count,
         cost_usd: 0.0,
         max_cost_usd: 0.0,
-        repeated_failures: 0,
+        repeated_failures: worker_tasks.iter().filter(|w| w.status == "failed").count() as u32,
         active_agent: opt_str(run, "lead_harness"),
         active_account: opt_str(run, "lead_model"),
         implementer_agent: None,
@@ -610,19 +733,80 @@ pub fn get_task_board(cwd: &str, task_id: &str) -> Option<TaskBoardSnapshot> {
         updated_at: opt_str(run, "updated_at"),
         created_at: opt_str(run, "created_at"),
     };
-    Some(TaskBoardSnapshot {
+    TaskBoardSnapshot {
         state,
-        plan: opt_str(run, "summary"),
+        plan: opt_str(run, "summary").or_else(|| opt_str(run, "plan")),
+        acceptance,
+        worker_tasks,
         scratchpad_tail,
         handoffs: Vec::new(),
         reviews: Vec::new(),
         recent_trace,
         gates: Vec::new(),
-        real_tests: Vec::new(),
-        test_results: Vec::new(),
+        real_tests,
+        test_results,
         repo_map_exists: false,
         next_step: Some("Live orchestration run mirrored onto the Task Board.".into()),
-    })
+    }
+}
+
+/// Fetches a full [`TaskBoardSnapshot`] while respecting `is_orch_only` so orchestration-only runs
+/// query `/v1/orch/runs/{id}` directly without generating a spurious HTTP 404 on `/v1/memory/tasks/{id}`,
+/// and enriches linked memory tasks with live orchestration worker subtasks, tests, and acceptance checks.
+/// Topic: task board
+pub fn get_task_board_with_hint(
+    cwd: &str,
+    task_id: &str,
+    is_orch_only: bool,
+) -> Option<TaskBoardSnapshot> {
+    if cwd.trim().is_empty() || task_id.trim().is_empty() {
+        return None;
+    }
+    let client = client_with_timeout(5_000);
+    let tok = read_owner_token();
+    if is_orch_only
+        && let Ok(rv) = get_json(&client, &engine_api::orch::run(task_id, cwd), tok.as_deref())
+    {
+        return Some(synthesize_snapshot_from_orch_run(cwd, task_id, &rv));
+    }
+    if let Ok(v) = get_json(&client, &engine_api::memory::task(task_id, cwd), tok.as_deref())
+        && let Some(mut snap) = parse_task_snapshot(&v)
+    {
+        // Enrich memory tasks linked to an orchestration run with live worker subtasks & required tests.
+        let linked_run_id = snap
+            .state
+            .orchestrator_run_id
+            .clone()
+            .unwrap_or_else(|| snap.state.task_id.clone());
+        if let Ok(rv) = get_json(
+            &client,
+            &engine_api::orch::run(&linked_run_id, cwd),
+            tok.as_deref(),
+        ) {
+            let run = rv.get("run").unwrap_or(&rv);
+            let (workers, specs, results, acc) = extract_orch_run_workers_and_tests(run);
+            if !workers.is_empty() {
+                snap.worker_tasks = workers;
+            }
+            if snap.real_tests.is_empty() {
+                snap.real_tests = specs;
+                snap.test_results = results;
+            }
+            if snap.acceptance.is_empty() {
+                snap.acceptance = acc;
+            }
+        }
+        return Some(snap);
+    }
+    let rv = get_json(&client, &engine_api::orch::run(task_id, cwd), tok.as_deref()).ok()?;
+    Some(synthesize_snapshot_from_orch_run(cwd, task_id, &rv))
+}
+
+/// `GET /memory/tasks/{id}?cwd=<path>`, falling back to `GET /v1/orch/runs/{id}?cwd=<path>`
+/// so orchestration runs without a legacy blackboard directory still open cleanly in the drawer.
+/// Topic: task board
+pub fn get_task_board(cwd: &str, task_id: &str) -> Option<TaskBoardSnapshot> {
+    get_task_board_with_hint(cwd, task_id, false)
 }
 
 /// `POST /memory/tasks`.
@@ -1285,5 +1469,57 @@ mod tests {
         assert!(send_agent_board_message_live("", "owner", "hi").is_err());
         let guide = format_project_board_agent_guide(r"D:\ClientA\app").expect("guide");
         assert!(guide.contains(&bid_a) && guide.contains("kind: \"completed\""));
+    }
+
+    /// Verifies that synthesizing a TaskBoardSnapshot from an orchestration run populates
+    /// worker subtasks, required tests, acceptance criteria, and accurate done/total worker counts.
+    /// Topic: tests
+    #[test]
+    fn synthesize_snapshot_from_orch_run_populates_workers_tests_and_acceptance() {
+        let rv = json!({
+            "run": {
+                "run_id": "run-123",
+                "title": "Complete Niyam M1",
+                "goal": "Prove all Lean theorems cleanly",
+                "status": "active",
+                "lead_harness": "agy",
+                "lead_model": "gemini-4-carbon",
+                "tasks": [
+                    {
+                        "task_id": "t1",
+                        "title": "Fix proof runner",
+                        "status": "completed",
+                        "accepted": true,
+                        "harness": "agy",
+                        "model": "gemini-4-neon",
+                        "test": "cargo test -p niyam-proof --locked",
+                        "acceptance": ["All 18 Lean tests pass"],
+                        "files": ["crates/niyam-proof/src/lib.rs"],
+                        "result": "18 passed, 0 failed"
+                    },
+                    {
+                        "task_id": "t2",
+                        "title": "Optimize runtime",
+                        "status": "running",
+                        "accepted": false,
+                        "harness": "codex",
+                        "model": "gpt-6.2-sol",
+                        "test": "cargo test --workspace",
+                        "acceptance": ["Zero clippy warnings"],
+                        "files": ["crates/niyam-runtime/src/lib.rs"],
+                        "result": ""
+                    }
+                ]
+            }
+        });
+        let snap = synthesize_snapshot_from_orch_run("D:/Projects/niyam", "run-123", &rv);
+        assert_eq!(snap.worker_tasks.len(), 2);
+        assert_eq!(snap.real_tests.len(), 2);
+        assert_eq!(snap.test_results.len(), 1);
+        assert!(snap.test_results[0].passed);
+        assert_eq!(snap.acceptance.len(), 2);
+        assert_eq!(snap.state.iteration, 1);
+        assert_eq!(snap.state.max_iterations, 2);
+        assert_eq!(snap.state.goal.as_deref(), Some("Prove all Lean theorems cleanly"));
     }
 }

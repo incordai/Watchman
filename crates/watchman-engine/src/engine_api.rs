@@ -89,6 +89,11 @@ pub mod memory {
     pub fn search() -> String {
         inmem_api_url("memory/search")
     }
+    /// Canonical Inmem Knowledge Graph node upsert/list endpoint (`POST/GET /v1/memory/graph/nodes`).
+    /// Topic: prospect intelligence graph
+    pub fn graph_nodes() -> String {
+        inmem_api_url("memory/graph/nodes")
+    }
     pub fn session_temp() -> String {
         inmem_api_url("memory/session/temp")
     }

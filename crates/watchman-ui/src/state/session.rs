@@ -687,7 +687,7 @@ impl WatchmanState {
                     subagents: Vec::new(),
                     assistant_markdown: "Choose where to create this project folder and what to name it in the popup — Watchman will start inside your chosen folder as soon as you create it.".into(),
                     pending: false,
-                    timestamp: "now".into(),
+                    timestamp: watchman_engine::format_local_datetime_now(),
                     duration: "0.0s".into(),
                     metrics_tooltip: String::new(),
                     copied: false,
@@ -869,7 +869,7 @@ impl WatchmanState {
             history_msgs.push(("user".into(), agent_prompt.clone()));
             sess.busy = true;
             sess.status_done = false;
-            sess.updated = "now".into();
+            sess.updated = watchman_engine::format_local_datetime_now();
             // Surface explicit "Preparing handoff…" status on cold-session or provider-switch restarts.
             sess.active_activity = if cold_restart || switch_handoff.is_some() {
                 "Preparing handoff & loading session memory packet…".into()
@@ -896,8 +896,8 @@ impl WatchmanState {
                 subagents: Vec::new(),
                 assistant_markdown: String::new(),
                 pending: true,
-                timestamp: "now".into(),
-                duration: "…".into(),
+                timestamp: watchman_engine::format_local_datetime_now(),
+                duration: String::new(),
                 metrics_tooltip: format!("{agent} · {}", self.proxy_level.short_label()),
                 copied: false,
             });

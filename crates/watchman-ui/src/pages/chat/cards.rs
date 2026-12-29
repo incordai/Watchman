@@ -13,8 +13,9 @@ use watchman_engine::{
     extract_weather_from_card, patch_weather_summary_text, personal_briefing_health_and_life_tips,
 };
 use watchman_icons as ic;
+// Drop unused `glass_divider` import after simplifying Computer Use card to a compact single line.
 use watchman_kit::{
-    ButtonKind, ButtonSize, badge, button, chip_button, glass_divider, glass_icon, glass_input,
+    ButtonKind, ButtonSize, badge, button, chip_button, glass_icon, glass_input,
     glass_textarea, icon_button, neu_inset, neu_outset, neu_raised, wrap_row,
 };
 use watchman_theme::{WatchmanTheme, typo};
@@ -1093,125 +1094,140 @@ fn briefing_or_watch_card(s: &WatchmanState, t: &WatchmanTheme, card: &ActivityC
     )
 }
 
-/// Inline Computer Use Execution Card directly inside the unified UMA chat stream!
+/// Formats a compact, human-readable single-line Computer Use action description without raw JSON.
+/// Topic: computer use ui
+fn compact_cu_action_summary(run: &ComputerUseRunCard) -> String {
+    if let Some(step) = run.steps.last() {
+        let tgt = step.target.trim();
+        let verb = match step.tool.as_str() {
+            "open_app" => "Opened",
+            "open_url" | "navigate" => "Opened",
+            "click" => "Clicked",
+            "type" | "type_text" => "Typed in",
+            "key" | "hotkey" => "Pressed",
+            "screenshot" | "capture" => "Captured",
+            "scroll" => "Scrolled",
+            _ => step.tool.as_str(),
+        };
+        if !tgt.is_empty() {
+            return format!("{verb} {tgt}");
+        }
+        return verb.to_string();
+    }
+    if run.status == CuRunStatus::WaitingConfirm {
+        return format!("Confirm: {}", run.prompt.trim());
+    }
+    let clean = run.prompt.trim();
+    if clean.is_empty() {
+        "Running desktop action…".into()
+    } else {
+        clean.chars().take(72).collect()
+    }
+}
+
+/// Compact single-line Inline Computer Use indicator directly inside the unified UMA chat stream
+/// (clean summary + status badge + real date/time; zero raw JSON dumps and zero nonsensical Undo button).
+/// Topic: computer use ui
 pub fn computer_use_run_card(t: &WatchmanTheme, run: &ComputerUseRunCard) -> El {
     let (status_label, status_color) = match run.status {
-        CuRunStatus::WaitingConfirm => ("Waiting confirmation", t.accent),
-        CuRunStatus::Running => ("Running via incu", t.accent),
-        CuRunStatus::Verified => ("Verified", t.sage),
+        CuRunStatus::WaitingConfirm => ("Confirm", t.accent),
+        CuRunStatus::Running => ("Running…", t.accent),
+        CuRunStatus::Verified => ("Done", t.sage),
         CuRunStatus::Stopped => ("Stopped", t.content_muted),
         CuRunStatus::Undone => ("Undone", t.content_secondary),
         CuRunStatus::Failed => ("Failed", t.danger),
     };
     let rid_stop = run.id.clone();
-    let rid_undo = run.id.clone();
     let can_stop = matches!(run.status, CuRunStatus::Running | CuRunStatus::WaitingConfirm);
-    let can_undo = run.status == CuRunStatus::Verified && run.reversible_note.is_some();
+    let summary = compact_cu_action_summary(run);
+    let time_lbl = if run.created_at_unix > 0 {
+        watchman_engine::format_local_datetime_from_unix(run.created_at_unix)
+    } else {
+        String::new()
+    };
 
-    let mut steps_col = col().w_full().gap(4.0);
-    for (i, step) in run.steps.iter().enumerate() {
-        steps_col = steps_col.child(neu_inset(
-            row()
-                .key(format!("uma-cu-step-{}-{i}", run.id))
-                .w_full()
-                .px(8.0)
-                .py(6.0)
-                .gap(8.0)
-                .center_y()
-                .child(badge(
-                    t,
-                    step.tool.clone(),
-                    if step.ok { t.sage } else { t.danger },
-                ))
-                .child(
-                    col()
-                        .grow(1.0)
-                        .min_w(0.0)
-                        .gap(1.0)
-                        .child(text(step.target.clone()).font(typo::small()).color(t.content).truncate())
-                        .child(
-                            text(step.output.clone())
-                                .font(typo::badge())
-                                .color(t.content_muted)
-                                .wrap(),
-                        ),
-                ),
-            t,
-            7.0,
-        ));
-    }
-
-    neu_raised(
-        col()
+    neu_outset(
+        row()
             .key(format!("uma-cu-card-{}", run.id))
             .w_full()
-            .px(14.0)
-            .py(12.0)
-            .gap(7.0)
+            .px(12.0)
+            .py(8.0)
+            .center_y()
+            .justify_between()
+            .gap(8.0)
             .child(
                 row()
-                    .w_full()
+                    .grow(1.0)
+                    .min_w(0.0)
                     .center_y()
-                    .justify_between()
+                    .gap(7.0)
+                    .child(glass_icon(t, &ic::CURSOR_CLICK, 13.0, t.accent))
                     .child(
-                        row()
-                            .center_y()
-                            .gap(6.0)
-                            .child(glass_icon(t, &ic::CURSOR_CLICK, 14.0, t.accent))
-                            .child(badge(t, "Computer Use · incu", t.content_secondary))
-                            .child(badge(t, status_label, status_color)),
+                        text(format!("Computer Use · {summary}"))
+                            .key("uma-cu-prompt")
+                            .font(typo::small())
+                            .color(t.content)
+                            .selectable(true)
+                            .truncate(),
                     )
-                    .child(
-                        row()
-                            .gap(6.0)
-                            .children(can_stop.then(|| {
-                                button(
-                                    t,
-                                    format!("uma-cu-stop-{}", run.id),
-                                    "Stop",
-                                    ButtonKind::Danger,
-                                    ButtonSize::Xs,
-                                    Some(&ic::STOP_SQUARE),
-                                    None,
-                                    None,
-                                    move |st: &mut WatchmanState| st.uma_stop_cu_run(rid_stop.clone()),
-                                )
-                            }))
-                            .children(can_undo.then(|| {
-                                button(
-                                    t,
-                                    format!("uma-cu-undo-{}", run.id),
-                                    "Undo Action",
-                                    ButtonKind::Secondary,
-                                    ButtonSize::Xs,
-                                    Some(&ic::REFRESH),
-                                    None,
-                                    None,
-                                    move |st: &mut WatchmanState| st.uma_undo_cu_run(rid_undo.clone()),
-                                )
-                            })),
-                    ),
+                    .child(badge(t, status_label, status_color)),
             )
             .child(
-                text(run.prompt.clone())
-                    .key("uma-cu-prompt")
-                    .font(typo::label())
-                    .color(t.content)
-                    .wrap(),
-            )
-            .children(run.steps.is_empty().then(|| {
-                text(if run.status == CuRunStatus::WaitingConfirm {
-                    "Awaiting safety confirmation above the composer before executing."
-                } else {
-                    "Dispatching desktop/browser action via incu :9189…"
-                })
-                .key("uma-cu-empty-status")
-                .font(typo::small())
-                .color(t.content_muted)
-            }))
-            .children((!run.steps.is_empty()).then_some(steps_col.key("uma-cu-steps")))
-            .children((!run.steps.is_empty()).then(|| glass_divider(t).key("uma-cu-div"))),
+                row()
+                    .shrink_by(0.0)
+                    .center_y()
+                    .gap(6.0)
+                    .children((!time_lbl.is_empty()).then(|| {
+                        text(time_lbl)
+                            .font(typo::badge())
+                            .color(t.content_faint)
+                    }))
+                    .children(can_stop.then(|| {
+                        button(
+                            t,
+                            format!("uma-cu-stop-{}", run.id),
+                            "Stop",
+                            ButtonKind::Danger,
+                            ButtonSize::Xs,
+                            Some(&ic::STOP_SQUARE),
+                            None,
+                            None,
+                            move |st: &mut WatchmanState| st.uma_stop_cu_run(rid_stop.clone()),
+                        )
+                    })),
+            ),
         t,
-        12.0,
+        10.0,
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use watchman_engine::ComputerUseStepResult;
+
+    /// Verifies compact single-line Computer Use formatting hides raw JSON and builds
+    /// a clean human-readable action label (e.g. `"Opened Brave Browser"`).
+    /// Topic: tests
+    #[test]
+    fn compact_cu_summary_formats_clean_single_line_without_raw_json() {
+        let run = ComputerUseRunCard {
+            id: "cu-1".into(),
+            prompt: "opne brave bruser".into(),
+            status: CuRunStatus::Verified,
+            created_at_unix: 1_798_576_000,
+            safety: None,
+            steps: vec![ComputerUseStepResult {
+                tool: "open_app".into(),
+                target: "Brave Browser".into(),
+                output: "{\"app\":\"Brave\",\"opened\":true}".into(),
+                ok: true,
+                reversible_note: None,
+            }],
+            reversible_note: Some("Close Brave".into()),
+        };
+        let label = compact_cu_action_summary(&run);
+        assert_eq!(label, "Opened Brave Browser");
+        assert!(!label.contains('{'));
+    }
 }

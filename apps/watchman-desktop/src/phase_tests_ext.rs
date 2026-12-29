@@ -801,6 +801,7 @@ fn phase23_task_board_drawer_all_tabs_and_actions() {
             active_agent: Some("claude".into()),
             active_account: Some("work".into()),
             updated_at: Some("19:40:00".into()),
+            is_orch_only: false,
         }];
         s.task_board.snapshot = Some(TaskBoardSnapshot {
             state: TaskBoardState {
@@ -828,6 +829,8 @@ fn phase23_task_board_drawer_all_tabs_and_actions() {
                 created_at: None,
             },
             plan: Some("# Plan".into()),
+            acceptance: Vec::new(),
+            worker_tasks: Vec::new(),
             scratchpad_tail: vec![TaskScratchpadEntry {
                 id: Some("sp-1".into()),
                 ts: Some("19:39:00".into()),
@@ -907,14 +910,18 @@ fn phase23_task_board_drawer_all_tabs_and_actions() {
     });
     rt.frame(0.016);
 
-    // Stage strip + Approve / Resume buttons visible when waiting_approval
+    // Stage strip + Approve / Resume buttons visible when waiting_approval; drawer opens on Overview
     assert!(rt.find("task-stage-strip").is_some());
     assert!(rt.find("task-board-approve-btn").is_some());
     assert!(rt.find("task-board-resume-btn").is_some());
+    assert_eq!(rt.state.task_board.tab, TaskBoardTab::Overview);
+
+    // Switch through Scratchpad -> Handoffs -> Reviews & Gates -> Trace
+    click(&mut rt, "task-tab-scratchpad");
+    assert_eq!(rt.state.task_board.tab, TaskBoardTab::Scratchpad);
     assert!(rt.find("task-sp-0").is_some());
     assert!(rt.find("task-pad-body-in").is_some());
 
-    // Switch through Handoffs -> Reviews & Gates -> Trace
     click(&mut rt, "task-tab-handoffs");
     assert_eq!(rt.state.task_board.tab, TaskBoardTab::Handoffs);
     assert!(rt.find("task-ho-0").is_some());

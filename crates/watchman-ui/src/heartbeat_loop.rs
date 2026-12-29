@@ -22,7 +22,7 @@ use watchman_engine::agents::heartbeat_runtime::{
 };
 use watchman_engine::{
     ProxyConfig, app_log_line, current_unix_ms, fetch_proxy_config_live, fetch_wag_full_snapshot,
-    orch_fetch_run_view, same_project_ref,
+    orch_fetch_run_view, run_bi_delta_refresh_if_due, same_project_ref,
 };
 use watchman_kit::NoticeKind;
 
@@ -36,8 +36,10 @@ const ORIGIN_IDLE_WATCH: &str = "automated:idle-watch";
 const USAGE_ACTIVE_REFRESH_SECS: f64 = 60.0;
 /// Idle auto-refresh cadence when no sessions or orchestration runs are active (5m).
 const USAGE_IDLE_REFRESH_SECS: f64 = 300.0;
+/// Periodic check interval for `prospect_graph.redb` incremental delta watch (30m; inner 6h cursor guard).
+const BI_DELTA_CHECK_SECS: f64 = 1800.0;
 
-/// Process-local scheduler state for heartbeat, idle-watch, WAG identity, and provider usage refresh timers.
+/// Process-local scheduler state for heartbeat, idle-watch, WAG identity, BI graph watch, and provider usage refresh timers.
 /// Topic: heartbeat loop
 #[derive(Default)]
 struct LoopRuntime {
@@ -45,9 +47,11 @@ struct LoopRuntime {
     last_idle_secs: Option<f64>,
     last_wag_secs: Option<f64>,
     last_usage_secs: Option<f64>,
+    last_bi_delta_secs: Option<f64>,
     hb_in_flight: bool,
     idle_in_flight: bool,
     wag_in_flight: bool,
+    bi_delta_in_flight: bool,
     hb_states: HashMap<String, SessionHeartbeatState>,
     silent_progress: HashMap<String, (String, i64, bool, String)>,
     // Per-session sliding-window wake timestamps and last observed progress mark (`check_wake_budget`).
@@ -372,6 +376,52 @@ pub fn tick_heartbeat_and_idle_watch(s: &mut WatchmanState, now: f64) -> bool {
     });
     if due_usage {
         s.refresh_usage();
+    }
+
+    // 0b. Periodic incremental delta watch for `prospect_graph.redb` (checks every 30m; inner 6h cursor guard).
+    let due_bi_delta = runtime().lock().ok().is_some_and(|mut rt| {
+        let elapsed_ok = match rt.last_bi_delta_secs {
+            None => {
+                rt.last_bi_delta_secs = Some(now);
+                false
+            }
+            Some(prev) => now - prev >= BI_DELTA_CHECK_SECS,
+        };
+        if elapsed_ok && !rt.bi_delta_in_flight {
+            rt.last_bi_delta_secs = Some(now);
+            rt.bi_delta_in_flight = true;
+            true
+        } else {
+            false
+        }
+    });
+    if due_bi_delta {
+        let h_bi = handle.clone();
+        let _ = rune::task::spawn("watchman-bi-delta-watch", move || {
+            let res = run_bi_delta_refresh_if_due();
+            if let Ok(mut rt) = runtime().lock() {
+                rt.bi_delta_in_flight = false;
+            }
+            if let Ok(Some(rep)) = res {
+                // Log incremental delta counts using exact `BiStats` fields (`investors`, `organizations`).
+                app_log_line(
+                    "bi_graph.delta_watch",
+                    &format!(
+                        "orgs=+{} inv=+{} opps=+{} total_inv={} total_orgs={}",
+                        rep.added_or_updated_orgs,
+                        rep.added_or_updated_investors,
+                        rep.added_or_updated_opps,
+                        rep.stats.investors,
+                        rep.stats.organizations
+                    ),
+                );
+                let stats = rep.stats;
+                h_bi.update_if(move |st, _| {
+                    st.dna.bi_stats = stats;
+                    true
+                });
+            }
+        });
     }
 
     // 1. 15-second live refresh of WAG Identity snapshot when viewing Settings › Agents › Identity

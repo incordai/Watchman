@@ -5,7 +5,10 @@
 
 #![deny(unsafe_code)]
 
+// Import Mutex/OnceLock and TcpStream for single-flight companion port checks (prevents `:9185` EADDRINUSE).
+use std::net::{SocketAddr, TcpStream};
 use std::process::{Command, Stdio};
+use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
@@ -504,27 +507,55 @@ pub fn ensure_incu_running() -> Result<(), String> {
     Err("incu started but did not answer health check in time".into())
 }
 
+/// Single-flight guard preventing concurrent threads from spawning duplicate `insi errors serve` instances.
+/// Topic: companion services
+static INSI_ERRORS_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+
+/// Returns true when a loopback TCP listener is already bound at `addr` (e.g. `127.0.0.1:9185`).
+/// Topic: companion services
+fn loopback_port_is_listening(addr: &str) -> bool {
+    addr.parse::<SocketAddr>()
+        .ok()
+        .is_some_and(|sa| TcpStream::connect_timeout(&sa, Duration::from_millis(180)).is_ok())
+}
+
 /// Ensures local `insi errors serve` (`127.0.0.1:9185`) is running as a managed child of Watchman
-/// (`insiErrors.ts::ensureInsiErrorsServer` 1:1).
+/// (`insiErrors.ts::ensureInsiErrorsServer` 1:1), serialized with a single-flight lock so concurrent
+/// callers never race and fail with `os error 10048` (address already in use).
+/// Topic: companion services
 pub fn ensure_insi_errors_running() -> Result<(), String> {
+    let _guard = INSI_ERRORS_LOCK
+        .get_or_init(|| Mutex::new(()))
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
     const IMAGES: &[&str] = &["insi.exe", "insi-x86_64-pc-windows-msvc.exe"];
     let client = client_with_timeout(crate::DEFAULT_PROBE_TIMEOUT_MS);
     let health = engine_api::insi_errors::health();
+    let addr = crate::insi_errors_bind_addr();
     let bin = find_local_binary("insi");
-    if client
+    let health_ok = client
         .get(&health)
         .call()
-        .is_ok_and(|r| r.status().as_u16() < 500)
-    {
-        if crate::app::reaper::has_managed_child_named(IMAGES) || bin.is_none() {
+        .is_ok_and(|r| r.status().as_u16() < 500);
+    if health_ok || loopback_port_is_listening(&addr) {
+        // Reuse an already-healthy `insi errors serve` listener instead of spawning a second
+        // process on the same loopback port (fixes `bind 127.0.0.1:9185: os error 10048`).
+        if health_ok || crate::app::reaper::has_managed_child_named(IMAGES) || bin.is_none() {
             return Ok(());
         }
         let _ = crate::app::reaper::terminate_orphaned_subapps(IMAGES);
-        std::thread::sleep(Duration::from_millis(200));
+        for _ in 0..8 {
+            if !loopback_port_is_listening(&addr) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(150));
+        }
+        if loopback_port_is_listening(&addr) {
+            return Ok(());
+        }
     }
     let bin = bin
         .ok_or_else(|| "insi binary not found in Watchman binaries or PATH".to_string())?;
-    let addr = crate::insi_errors_bind_addr();
     let mut cmd = Command::new(bin);
     cmd.args(["errors", "serve", "--addr", &addr]);
     spawn_detached_logged("insi", &mut cmd)?;
@@ -617,4 +648,20 @@ pub fn incu_telemetry() -> Result<Value, String> {
     let client = client_with_timeout(5_000);
     let tok = read_owner_token();
     get_json(&client, &engine_api::incu::telemetry(), tok.as_deref())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Verifies loopback port probe rejects invalid addresses and detects an active listener.
+    /// Topic: tests
+    #[test]
+    fn loopback_port_probe_detects_bound_listener() {
+        assert!(!loopback_port_is_listening("not-a-socket-addr"));
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind ephemeral port");
+        let addr = listener.local_addr().expect("local addr").to_string();
+        assert!(loopback_port_is_listening(&addr));
+        drop(listener);
+    }
 }

@@ -652,8 +652,9 @@ pub(crate) fn send_chat_impl(s: &mut WatchmanState) {
             th.messages.push(ChatMessage {
                 id: msg_id,
                 from_user: true,
+                // Record real local date+time on team chat messages instead of `"now"`.
                 author: "You (Team)".into(),
-                timestamp: "now".into(),
+                timestamp: watchman_engine::format_local_datetime_from_unix(now_unix),
                 created_at_unix: now_unix,
                 markdown: msg_text.clone(),
                 attachments: Vec::new(),
@@ -741,8 +742,9 @@ pub(crate) fn send_chat_impl(s: &mut WatchmanState) {
         thread.messages.push(ChatMessage {
             id: msg_id,
             from_user: true,
+            // Record real local date+time on user UMA chat messages instead of `"now"`.
             author: "You".into(),
-            timestamp: "now".into(),
+            timestamp: watchman_engine::format_local_datetime_from_unix(now_unix),
             created_at_unix: now_unix,
             markdown: content_for_cli.clone(),
             attachments: attached.clone(),
@@ -1094,7 +1096,8 @@ fn dispatch_chat_llm_turn_inner(
                         summary: None,
                         recipient: None,
                         contact_key: None,
-                        timestamp: Some("now".into()),
+                        // Record real local date+time on inline weather watch cards.
+                        timestamp: Some(watchman_engine::format_local_datetime_from_unix(now_s)),
                         created_at_unix: now_s,
                         card_id: None,
                         payload_sha256: None,
@@ -1746,8 +1749,9 @@ fn dispatch_chat_llm_turn_inner(
                             thread.messages.push(ChatMessage {
                                 id: msg_id + 1,
                                 from_user: false,
+                                // Record real local date+time on settled UMA assistant replies.
                                 author: reply_model,
-                                timestamp: "now".into(),
+                                timestamp: watchman_engine::format_local_datetime_from_unix(reply_unix),
                                 created_at_unix: reply_unix,
                                 markdown: final_stored_md,
                                 attachments: Vec::new(),
@@ -1896,54 +1900,21 @@ pub(crate) fn enqueue_busy_session_followup(
 
     if let Some(action) = classify_busy_followup_local(&raw_prompt, &recent_files) {
         let front = action == "steer";
-        let depth = push_session_followup(
-            &session_id,
-            QueuedSessionTurn {
-                raw_prompt,
-                attachments,
-            },
-            front,
-        );
-        s.push_notice(
-            NoticeKind::Info,
-            if front {
-                format!("Prioritized steering follow-up ({depth} queued)")
-            } else {
-                format!("Queued follow-up ({depth} in queue)")
-            },
-            Some("Will run automatically as soon as the current turn finishes.".into()),
-            Some("haru"),
-        );
+        let depth = push_session_followup(&session_id, QueuedSessionTurn { raw_prompt, attachments }, front);
+        let msg = if front { format!("Prioritized steering follow-up ({depth} queued)") } else { format!("Queued follow-up ({depth} in queue)") };
+        s.push_notice(NoticeKind::Info, msg, Some("Will run automatically as soon as the current turn finishes.".into()), Some("haru"));
         return;
     }
 
     if let Some(handle) = s.app_handle.clone() {
         let sid_bg = session_id.clone();
         let prompt_bg = raw_prompt.clone();
-        s.push_notice(
-            NoticeKind::Info,
-            "Queued follow-up (Haru routing…)",
-            Some("Will run automatically when the active turn settles.".into()),
-            Some("haru"),
-        );
+        s.push_notice(NoticeKind::Info, "Queued follow-up (Haru routing…)", Some("Will run automatically when the active turn settles.".into()), Some("haru"));
         let _ = rune::task::spawn("watchman-haru-busy-route", move || {
-            let action = request_haru_busy_route(&sid_bg, &cwd, &prompt_bg, &recent_files);
-            let front = action == "steer";
-            push_session_followup(
-                &sid_bg,
-                QueuedSessionTurn {
-                    raw_prompt,
-                    attachments,
-                },
-                front,
-            );
+            let front = request_haru_busy_route(&sid_bg, &cwd, &prompt_bg, &recent_files) == "steer";
+            push_session_followup(&sid_bg, QueuedSessionTurn { raw_prompt, attachments }, front);
             handle.update_if(move |st, _| {
-                if st
-                    .sessions
-                    .iter()
-                    .find(|x| x.id == sid_bg)
-                    .is_some_and(|x| !x.busy)
-                {
+                if st.sessions.iter().find(|x| x.id == sid_bg).is_some_and(|x| !x.busy) {
                     drain_session_followup_queue(st, &sid_bg);
                     return true;
                 }
@@ -1951,25 +1922,14 @@ pub(crate) fn enqueue_busy_session_followup(
             });
         });
     } else {
-        push_session_followup(
-            &session_id,
-            QueuedSessionTurn {
-                raw_prompt,
-                attachments,
-            },
-            false,
-        );
+        push_session_followup(&session_id, QueuedSessionTurn { raw_prompt, attachments }, false);
     }
 }
 
 /// Auto-drains the next queued follow-up for `session_id` right after a turn settles.
 pub(crate) fn drain_session_followup_queue(s: &mut WatchmanState, session_id: &str) {
-    let Some(next) = pop_session_followup(session_id) else {
-        return;
-    };
-    let Some(idx) = s.sessions.iter().position(|x| x.id == session_id) else {
-        return;
-    };
+    let Some(next) = pop_session_followup(session_id) else { return; };
+    let Some(idx) = s.sessions.iter().position(|x| x.id == session_id) else { return; };
     if s.sessions[idx].busy {
         push_session_followup(session_id, next, true);
         return;
@@ -1989,3 +1949,21 @@ pub(crate) use super::haru_voice_guard::{
     SessionIntakeOutcome, last_session_reply_topic, run_session_haru_intake,
     spawn_session_compact_state_sync,
 };
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Verifies `send_chat_impl` stamps real local date+time on newly sent messages instead of `"now"`.
+    /// Topic: tests
+    #[test]
+    fn send_chat_impl_records_real_local_datetime_timestamp() {
+        let mut st = WatchmanState::default();
+        st.ensure_today_uma_chat();
+        st.chat_input = TextEdit::new("hello uma");
+        send_chat_impl(&mut st);
+        let msg = st.chat_threads[0].messages.first().expect("msg added");
+        assert_ne!(msg.timestamp, "now");
+        assert!(msg.timestamp.contains(':'));
+    }
+}

@@ -427,9 +427,17 @@ pub fn view(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit, overlays: &mut Vec<
         .child(composer::view(s, t, kit, overlays))
 }
 
-/// Renders a single selectable user or assistant message bubble in the UMA chat stream.
+/// Renders a single selectable user or assistant message bubble in the UMA chat stream,
+/// always displaying the message's real local date & time (never hardcoded `"now"`).
 /// Topic: chat thread
 fn message_bubble(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit, msg: &ChatMessage) -> El {
+    let display_ts = if msg.created_at_unix > 0 {
+        watchman_engine::format_local_datetime_from_unix(msg.created_at_unix)
+    } else if !msg.timestamp.trim().is_empty() && msg.timestamp != "now" {
+        msg.timestamp.clone()
+    } else {
+        String::new()
+    };
     if msg.from_user {
         row()
             .key(format!("msg-{}", msg.id))
@@ -456,7 +464,13 @@ fn message_bubble(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit, msg: &ChatMes
                             .color(t.content)
                             .selectable(true)
                             .wrap(),
-                    ),
+                    )
+                    .children((!display_ts.is_empty()).then(|| {
+                        row()
+                            .w_full()
+                            .justify_end()
+                            .child(text(display_ts).font(typo::badge()).color(t.content_faint))
+                    })),
                 t,
                 12.0,
             ))
@@ -499,7 +513,7 @@ fn message_bubble(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit, msg: &ChatMes
                                 ))
                                 .child(text(msg.author.clone()).font(typo::small()).color(t.content_secondary)),
                         )
-                        .child(text(msg.timestamp.clone()).font(typo::badge()).color(t.content_faint)),
+                        .child(text(display_ts).font(typo::badge()).color(t.content_faint)),
                 )
                 .child(md_body)
                 .children((!msg.visual_cards.is_empty()).then(|| {

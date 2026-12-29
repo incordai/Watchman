@@ -114,6 +114,180 @@ fn help_line_for_namespace(namespace: &str) -> String {
     }
 }
 
+/// Executes `watchman-cli bi <build|refresh|stats|query|sync-graph>` commands against
+/// `prospect_graph.redb`, enforcing strict separation between Investors (`--pool investors`)
+/// and Users/Customer Companies (`--pool users`).
+/// Topic: prospect intelligence graph
+fn run_bi_command(args: &[String]) -> i32 {
+    let sub = args.first().map(String::as_str).unwrap_or("stats");
+    let flag_val = |flag: &str| -> Option<String> {
+        args.windows(2)
+            .find(|w| w[0] == flag)
+            .map(|w| w[1].clone())
+    };
+    let db_path = flag_val("--db")
+        .or_else(|| flag_val("--output"))
+        .map(std::path::PathBuf::from);
+    let db_ref = db_path.as_deref();
+
+    match sub {
+        "build" => match watchman_engine::run_bi_full_build(db_ref) {
+            Ok(rep) => {
+                println!("{}", serde_json::to_string_pretty(&rep).unwrap_or_default());
+                0
+            }
+            Err(e) => {
+                eprintln!("watchman-cli bi build failed: {e}");
+                1
+            }
+        },
+        "refresh" => match watchman_engine::run_bi_delta_refresh(db_ref) {
+            Ok(rep) => {
+                println!("{}", serde_json::to_string_pretty(&rep).unwrap_or_default());
+                0
+            }
+            Err(e) => {
+                eprintln!("watchman-cli bi refresh failed: {e}");
+                1
+            }
+        },
+        "stats" => match watchman_engine::bi_graph_stats(db_ref) {
+            Ok(st) => {
+                println!("{}", serde_json::to_string_pretty(&st).unwrap_or_default());
+                0
+            }
+            Err(e) => {
+                eprintln!("watchman-cli bi stats failed: {e}");
+                1
+            }
+        },
+        "query" => {
+            let pool = flag_val("--pool")
+                .unwrap_or_else(|| "users".into())
+                .to_ascii_lowercase();
+            let q = flag_val("--q")
+                .or_else(|| flag_val("--query"))
+                .unwrap_or_default();
+            let limit = flag_val("--limit")
+                .and_then(|s| s.parse::<usize>().ok())
+                .unwrap_or(15);
+            let min_score = flag_val("--min-score")
+                .and_then(|s| s.parse::<u32>().ok())
+                .unwrap_or(0);
+            let hiring_only = args.iter().any(|a| a == "--hiring");
+            let ai_only = args.iter().any(|a| a == "--ai");
+            let segment = match flag_val("--segment")
+                .unwrap_or_default()
+                .to_ascii_lowercase()
+                .as_str()
+            {
+                "partnerships" => Some(watchman_engine::BiSegment::Partnerships),
+                "funding" => Some(watchman_engine::BiSegment::Funding),
+                _ => Some(watchman_engine::BiSegment::Sales),
+            };
+            let filter = watchman_engine::BiQueryFilter {
+                query: q,
+                segment,
+                hiring_only,
+                ai_only,
+                min_score,
+                limit,
+            };
+            match pool.as_str() {
+                "investors" | "investor" | "vc" | "vcs" => {
+                    match watchman_engine::search_bi_investors(db_ref, &filter) {
+                        Ok(rows) => {
+                            let out = json!({
+                                "pool": "investors",
+                                "count": rows.len(),
+                                "investors": rows,
+                            });
+                            println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
+                            0
+                        }
+                        Err(e) => {
+                            eprintln!("watchman-cli bi query investors failed: {e}");
+                            1
+                        }
+                    }
+                }
+                "users" | "user" | "customers" | "orgs" | "companies" => {
+                    match watchman_engine::search_bi_organizations(db_ref, &filter) {
+                        Ok(rows) => {
+                            let out = json!({
+                                "pool": "users_customers",
+                                "count": rows.len(),
+                                "organizations": rows,
+                            });
+                            println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
+                            0
+                        }
+                        Err(e) => {
+                            eprintln!("watchman-cli bi query users failed: {e}");
+                            1
+                        }
+                    }
+                }
+                "opportunities" | "opps" | "signals" => {
+                    match watchman_engine::search_bi_opportunities(db_ref, &filter) {
+                        Ok(rows) => {
+                            let out = json!({
+                                "pool": "opportunities",
+                                "count": rows.len(),
+                                "opportunities": rows,
+                            });
+                            println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
+                            0
+                        }
+                        Err(e) => {
+                            eprintln!("watchman-cli bi query opportunities failed: {e}");
+                            1
+                        }
+                    }
+                }
+                other => {
+                    eprintln!(
+                        "watchman-cli bi query: --pool must be `investors`, `users`, or `opportunities` (got `{other}`; Investors and Users are strictly separated)"
+                    );
+                    2
+                }
+            }
+        }
+        "sync-graph" => {
+            let scope = flag_val("--scope").unwrap_or_else(|| "personal".into());
+            let max_inv = flag_val("--investors")
+                .and_then(|s| s.parse::<usize>().ok())
+                .unwrap_or(75);
+            let max_users = flag_val("--users")
+                .and_then(|s| s.parse::<usize>().ok())
+                .unwrap_or(75);
+            let max_opps = flag_val("--opps")
+                .and_then(|s| s.parse::<usize>().ok())
+                .unwrap_or(50);
+            match watchman_engine::sync_bi_to_inmem_graph(db_ref, &scope, max_inv, max_users, max_opps)
+            {
+                Ok(rep) => {
+                    println!("{}", serde_json::to_string_pretty(&rep).unwrap_or_default());
+                    0
+                }
+                Err(e) => {
+                    eprintln!("watchman-cli bi sync-graph failed: {e}");
+                    1
+                }
+            }
+        }
+        _ => {
+            println!("watchman-cli bi — Prospect Intelligence Graph (`prospect_graph.redb`)");
+            println!("  watchman-cli bi build [--output <file.redb>]");
+            println!("  watchman-cli bi refresh [--db <file.redb>]");
+            println!("  watchman-cli bi stats [--db <file.redb>]");
+            println!("  watchman-cli bi query --pool investors|users|opportunities [--q <text>] [--limit N] [--hiring] [--ai]");
+            println!("  watchman-cli bi sync-graph [--scope personal] [--investors 75] [--users 75] [--opps 50]");
+            0
+        }
+    }
+}
+
 /// Executes a `watchman-cli app` or `watchman-cli control` JSON RPC command.
 /// Topic: watchman cli
 fn run_control_command(namespace: &str, args: &[String]) -> i32 {
@@ -534,6 +708,13 @@ fn main() {
                 }
             }
         }
+        // Dispatch portable Prospect Intelligence Graph (`prospect_graph.redb`) build/refresh/query/sync commands.
+        "bi" => {
+            let code = run_bi_command(&args[1..]);
+            if code != 0 {
+                std::process::exit(code);
+            }
+        }
         "browser-host" => {
             // Supports both `--stdio` 4-byte LE native-messaging framing and `--check-origin` preflight validation.
             if args.iter().any(|a| a == "--stdio") {
@@ -598,6 +779,8 @@ fn main() {
             println!("watchman-cli — Pure-Rust Watchman control & RPC client (0 MCP)");
             println!("  watchman-cli control <ACTION> [--json J] Lead Agent orchestration control bridge");
             println!("  watchman-cli app <ACTION> [--json J]     Operator app bridge");
+            // Document portable Prospect Intelligence Graph subcommand.
+            println!("  watchman-cli bi <build|refresh|stats|query|sync-graph>");
             println!("  watchman-cli browser-host --check-origin <url> [--action <act>]");
             println!("  watchman-cli doctor                      Diagnose host, services, permissions & CLIs");
             println!("  watchman-cli versions [--remote]         Check installed & latest CLI harness versions");

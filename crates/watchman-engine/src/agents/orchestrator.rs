@@ -1699,16 +1699,22 @@ pub fn extract_plan_title(text: &str) -> String {
 }
 
 /// Persists an owner-approved plan decision into `inmem` (`POST /v1/memory/lesson_write`).
+/// Includes the required non-empty `why` field for `decision` lessons so `inmem` never returns HTTP 400.
+/// Topic: orchestration plan memory
 pub fn save_plan_decision_memory(plan_markdown: &str, cwd: &str, session_id: &str) {
     let title = extract_plan_title(plan_markdown);
     let summary: String = plan_markdown.trim().chars().take(1_800).collect();
+    let reason = format!(
+        "Owner explicitly reviewed and approved implementation plan \"{title}\" in Watchman session {session_id}"
+    );
     let _ = super::agent_memory::write_agent_lesson(
         "decision",
         json!({
             "topic": format!("plan: {title}"),
             "title": format!("Approved plan: {title}"),
             "decision": summary,
-            "context": format!("Owner approved implementation plan in Watchman session {session_id}"),
+            "why": reason,
+            "context": reason,
         }),
         cwd,
         Some("watchman-session"),

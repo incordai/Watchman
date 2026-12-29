@@ -107,6 +107,9 @@ fn read_json_and_raw(resp: &mut ureq::http::Response<ureq::Body>) -> (String, Va
     (raw, parsed)
 }
 
+/// Logs HTTP request errors and slow-request timings to `watchman.log`, suppressing noisy
+/// offline loopback probes and intentional `?timeout_s=` long-polls.
+/// Topic: http client
 fn log_http_result(method: &str, url: &str, status: Option<u16>, started: std::time::Instant, err: Option<&str>) {
     let ms = started.elapsed().as_millis();
     if let Some(e) = err {
@@ -130,7 +133,8 @@ fn log_http_result(method: &str, url: &str, status: Option<u16>, started: std::t
                 status.unwrap_or(200)
             ),
         );
-    } else if ms >= 1_500 {
+    // Skip false `http.slow` noise for intentional long-polling endpoints (`?timeout_s=...`).
+    } else if ms >= 1_500 && !url.contains("timeout_s=") {
         crate::app::app_log_line(
             "http.slow",
             &format!(

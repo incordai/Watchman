@@ -289,7 +289,33 @@ pub fn wrap_agy_sandbox_args(
     wrap_agy_sandbox_args_with_profile(insbx, cwd, git_common, None, agy_bin, agy_args)
 }
 
-/// Same as [`wrap_agy_sandbox_args`], also supporting a named isolated Antigravity account profile dir.
+/// Resolves the shared project-scoped tools directory (`<project_root>/.incord/temp/tools`)
+/// from a main checkout or `.incord/worktrees/<name>` path so toolchains installed by the Lead
+/// (e.g. Lean, Zig, pinned compilers) remain accessible to every `insbx` sandboxed worker instead
+/// of failing `Access is denied` under private `%USERPROFILE%\.*`.
+/// Topic: worker sandbox
+pub fn resolve_project_shared_tools_dir(cwd: &str, git_common: Option<&str>) -> Option<PathBuf> {
+    if let Some(common) = git_common.map(str::trim).filter(|s| !s.is_empty()) {
+        let p = Path::new(common);
+        if let Some(root) = p.parent().filter(|r| r.join(".incord").is_dir()) {
+            return Some(root.join(".incord").join("temp").join("tools"));
+        }
+    }
+    let c = Path::new(cwd.trim());
+    if c.join(".incord").is_dir() {
+        return Some(c.join(".incord").join("temp").join("tools"));
+    }
+    // Worktree layout: `<project_root>/.incord/worktrees/<wt_name>`
+    c.parent()
+        .and_then(|p| p.parent())
+        .and_then(|p| p.parent())
+        .filter(|root| root.join(".incord").is_dir())
+        .map(|root| root.join(".incord").join("temp").join("tools"))
+}
+
+/// Same as [`wrap_agy_sandbox_args`], also supporting a named isolated Antigravity account profile dir
+/// and mounting `<project_root>/.incord/temp/tools` (`WATCHMAN_TOOLS_DIR`) for shared toolchains.
+/// Topic: worker sandbox
 pub fn wrap_agy_sandbox_args_with_profile(
     insbx: &Path,
     cwd: &str,
@@ -303,6 +329,12 @@ pub fn wrap_agy_sandbox_args_with_profile(
     if let Some(common) = git_common.map(str::trim).filter(|s| !s.is_empty()) {
         args.push("-w".into());
         args.push(common.to_string());
+    }
+    let shared_tools = resolve_project_shared_tools_dir(cwd, git_common);
+    if let Some(ref tools_dir) = shared_tools {
+        let _ = fs::create_dir_all(tools_dir);
+        args.push("-w".into());
+        args.push(tools_dir.to_string_lossy().into_owned());
     }
 
     let (kept_dirs, extra_env) = match profile_dir {
@@ -367,6 +399,11 @@ pub fn wrap_agy_sandbox_args_with_profile(
         let ps_cache = std::env::temp_dir().join("watchman-ps-module-cache");
         args.push("--set-env".into());
         args.push(format!("PSModuleAnalysisCachePath={}", ps_cache.display()));
+    }
+    if let Some(ref tools_dir) = shared_tools {
+        // Expose `<project_root>/.incord/temp/tools` to sandboxed workers via `WATCHMAN_TOOLS_DIR`.
+        args.push("--set-env".into());
+        args.push(format!("WATCHMAN_TOOLS_DIR={}", tools_dir.display()));
     }
     for (k, v) in extra_env {
         args.push("--set-env".into());

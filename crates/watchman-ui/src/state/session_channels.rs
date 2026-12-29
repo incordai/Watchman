@@ -367,8 +367,9 @@ impl WatchmanState {
             th.messages.push(super::ChatMessage {
                 id: msg_id + 1,
                 from_user: false,
+                // Record real local date+time on browser-pane chat replies instead of `"now"`.
                 author: "Uma".into(),
-                timestamp: "now".into(),
+                timestamp: watchman_engine::format_local_datetime_from_unix(reply_unix),
                 created_at_unix: reply_unix,
                 markdown: reply_md,
                 attachments: Vec::new(),

@@ -1198,10 +1198,90 @@ fn outreach_view(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit) -> El {
         form_surface(t, Some("Outreach Lead Network Graph"), graph_body)
     });
 
+    // Portable Prospect Intelligence Graph (`prospect_graph.redb`) card with strict Investor vs. User separation.
+    let bs = &s.dna.bi_stats;
+    let bi_card_body = col()
+        .w_full()
+        .gap(8.0)
+        .child(
+            row()
+                .w_full()
+                .center_y()
+                .justify_between()
+                .gap(8.0)
+                .child(
+                    // Display strictly separated Investor vs. User/Company counts using exact `BiStats` fields.
+                    wrap_row(6.0)
+                        .child(badge(
+                            t,
+                            format!("Investors (VCs): {}", bs.investors),
+                            t.accent,
+                        ))
+                        .child(badge(
+                            t,
+                            format!("Users / Companies: {}", bs.organizations),
+                            t.sage,
+                        ))
+                        .child(badge(
+                            t,
+                            format!("Live Signals: {}", bs.opportunities),
+                            t.content_muted,
+                        ))
+                        .child(badge(
+                            t,
+                            format!("Edges: {}", bs.edges),
+                            t.content_faint,
+                        ))
+                        .child(badge(
+                            t,
+                            format!("Inmem Graph Nodes: {}", bs.synced_graph_nodes),
+                            t.content_faint,
+                        )),
+                )
+                .child(
+                    row()
+                        .center_y()
+                        .gap(6.0)
+                        .child(button(
+                            t,
+                            "dna-bi-refresh-btn",
+                            if s.dna.bi_busy { "Refreshing…" } else { "Refresh New Data" },
+                            ButtonKind::Secondary,
+                            ButtonSize::Xs,
+                            Some(&ic::REFRESH_CW),
+                            None,
+                            Some("Fetch incremental deltas from YC, Dealroom, HN & ATS boards into prospect_graph.redb"),
+                            |st: &mut WatchmanState| st.refresh_bi_graph_action(),
+                        ))
+                        .child(button(
+                            t,
+                            "dna-bi-sync-btn",
+                            "Sync to Graph",
+                            ButtonKind::Primary,
+                            ButtonSize::Xs,
+                            Some(&ic::GIT_BRANCH),
+                            None,
+                            Some("Sync top Investors and Users/Companies separately into Inmem Knowledge Graph"),
+                            |st: &mut WatchmanState| st.sync_bi_to_inmem_action(),
+                        )),
+                ),
+        )
+        .child(
+            text("Investors (VCs/Funds) and Users/Customer Companies are stored in strictly separate redb tables (`bi_investors` vs `bi_organizations`) and synced with distinct `pool` tags. Watchman automatically refreshes deltas every 6 hours.")
+                .font(typo::small())
+                .color(t.content_faint)
+                .wrap(),
+        );
+
     col()
         .w_full()
         .gap(16.0)
         .child(hb_bar)
+        .child(form_surface(
+            t,
+            Some("Prospect Intelligence Graph (prospect_graph.redb — Investors & Users Separated)"),
+            bi_card_body,
+        ))
         .child(form_surface(
             t,
             Some("Outreach Projects, Research Sources & Target Audience"),
@@ -1218,4 +1298,29 @@ fn outreach_view(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit) -> El {
             Some(&format!("Tracked Outreach Leads Database ({})", o.prospects.len())),
             leads_col,
         ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Verifies Settings › DNA › Agent › Outreach renders separated Prospect Intelligence Graph
+    /// counters (`investors` vs `organizations`) cleanly without panicking.
+    /// Topic: tests
+    #[test]
+    fn outreach_view_renders_separated_prospect_graph_card() {
+        let mut s = WatchmanState::default();
+        s.dna.agent_sub_tab = DnaAgentSubTab::Outreach;
+        s.dna.bi_stats.investors = 3120;
+        s.dna.bi_stats.organizations = 7450;
+        s.dna.bi_stats.opportunities = 1850;
+        s.dna.bi_stats.edges = 4200;
+        s.dna.bi_stats.synced_graph_nodes = 200;
+        // Resolve theme & neutral dark kit via canonical WatchmanTheme/Kit constructors.
+        let t = WatchmanTheme::resolve(watchman_theme::AppearanceParams::default());
+        let kit = Kit::neutral(true);
+        let _el = view(&s, &t, &kit);
+        assert_eq!(s.dna.bi_stats.investors, 3120);
+        assert_eq!(s.dna.bi_stats.organizations, 7450);
+    }
 }

@@ -13,9 +13,10 @@
 
 use rune::{Color, El, ScrollSpec, col, el, row, text};
 use rune_kit::{Kit, Placement};
+// Import `TaskBoardSnapshot` and `TaskBoardWorkerItem` for the rich Overview tab.
 use watchman_engine::{
-    RealTestResult, RealTestSpec, SCRATCHPAD_KINDS, TaskGateResult, TaskHandoff, TaskReview,
-    TaskScratchpadEntry, TaskTraceEvent,
+    RealTestResult, RealTestSpec, SCRATCHPAD_KINDS, TaskBoardSnapshot, TaskBoardWorkerItem,
+    TaskGateResult, TaskHandoff, TaskReview, TaskScratchpadEntry, TaskTraceEvent,
 };
 use watchman_icons as ic;
 use watchman_kit::{
@@ -425,14 +426,33 @@ pub fn overlay(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit, overlays: &mut V
                         t.content_muted,
                     ))
                     .child(el().grow(1.0))
+                    // Show human-readable worker progress (`X/Y workers done`) instead of confusing
+                    // `iter 4/0 · $0.000/$0.000` whenever max_cost_usd is unconfigured.
                     .child(
-                        text(format!(
-                            "iter {}/{} · {}/{}",
-                            st.iteration,
-                            st.max_iterations,
-                            format_cost(st.cost_usd),
-                            format_cost(st.max_cost_usd)
-                        ))
+                        text(if !snap.worker_tasks.is_empty() {
+                            let done = snap
+                                .worker_tasks
+                                .iter()
+                                .filter(|w| {
+                                    w.accepted
+                                        || matches!(
+                                            w.status.as_str(),
+                                            "completed" | "done" | "accepted" | "merged"
+                                        )
+                                })
+                                .count();
+                            format!("{done}/{} workers done", snap.worker_tasks.len())
+                        } else if st.max_iterations > 0 || st.max_cost_usd > 0.0 {
+                            format!(
+                                "iter {}/{} · {}/{}",
+                                st.iteration,
+                                st.max_iterations,
+                                format_cost(st.cost_usd),
+                                format_cost(st.max_cost_usd)
+                            )
+                        } else {
+                            format!("step {}", st.iteration)
+                        })
                         .font(typo::mono())
                         .color(t.content_muted),
                     ),
@@ -530,22 +550,33 @@ pub fn overlay(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit, overlays: &mut V
             );
         }
 
+        // Surface 5 clear tabs with `Overview` first so goal, required tests, acceptance criteria,
+        // and all worker subtasks are immediately visible on open.
         let review_count = snap.real_tests.len() + snap.reviews.len() + snap.gates.len();
-        let tab_defs: [(TaskBoardTab, &'static str, String); 4] = [
+        let tab_defs: [(TaskBoardTab, &'static str, String); 5] = [
+            (
+                TaskBoardTab::Overview,
+                "task-tab-overview",
+                if snap.worker_tasks.is_empty() {
+                    "Overview".to_string()
+                } else {
+                    format!("Overview ({})", snap.worker_tasks.len())
+                },
+            ),
+            (
+                TaskBoardTab::Reviews,
+                "task-tab-reviews",
+                format!("Tests & Gates ({review_count})"),
+            ),
             (
                 TaskBoardTab::Scratchpad,
                 "task-tab-scratchpad",
-                format!("Scratchpad ({})", snap.scratchpad_tail.len()),
+                format!("Notes ({})", snap.scratchpad_tail.len()),
             ),
             (
                 TaskBoardTab::Handoffs,
                 "task-tab-handoffs",
                 format!("Handoffs ({})", snap.handoffs.len()),
-            ),
-            (
-                TaskBoardTab::Reviews,
-                "task-tab-reviews",
-                format!("Reviews & Gates ({review_count})"),
             ),
             (
                 TaskBoardTab::Trace,
@@ -561,7 +592,7 @@ pub fn overlay(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit, overlays: &mut V
                 col()
                     .key(key)
                     .role("button")
-                    .px(9.0)
+                    .px(8.0)
                     .py(6.0)
                     .gap(4.0)
                     .hover(t.selection_subtle)
@@ -580,6 +611,7 @@ pub fn overlay(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit, overlays: &mut V
         }
 
         let tab_body = match tb.tab {
+            TaskBoardTab::Overview => overview_tab(t, snap),
             TaskBoardTab::Scratchpad => scratchpad_tab(s, t, kit, overlays, &snap.scratchpad_tail),
             TaskBoardTab::Handoffs => handoffs_tab(t, &snap.handoffs),
             TaskBoardTab::Reviews => {
@@ -910,6 +942,223 @@ pub fn overlay(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit, overlays: &mut V
             )
             .child(el().h_full().padding(12.0).child(drawer_surface)),
     )
+}
+
+/// Renders the default **Overview** tab showing everything about the active task at a glance:
+/// what the task is (title, goal, plan), required tests & acceptance criteria with live pass/fail
+/// status, and every worker subtask with model, files, required test, and result/error.
+/// Topic: task board ui
+fn overview_tab(t: &WatchmanTheme, snap: &TaskBoardSnapshot) -> El {
+    let mut out = col().w_full().gap(12.0);
+
+    // 1. Task Goal & Plan card ("What is this task?")
+    let mut goal_card = col()
+        .w_full()
+        .padding(12.0)
+        .gap(6.0)
+        .child(
+            text("TASK OBJECTIVE")
+                .font(typo::badge())
+                .color(t.content_faint),
+        )
+        .child(
+            text(snap.state.title.clone())
+                .font(typo::label())
+                .color(t.content)
+                .selectable(true)
+                .wrap(),
+        );
+    if let Some(ref g) = snap.state.goal
+        && !g.trim().is_empty()
+    {
+        goal_card = goal_card.child(
+            text(g.trim().to_string())
+                .font(typo::small())
+                .color(t.content_secondary)
+                .selectable(true)
+                .wrap(),
+        );
+    }
+    if let Some(ref p) = snap.plan
+        && !p.trim().is_empty()
+        && snap.state.goal.as_deref() != Some(p.as_str())
+    {
+        goal_card = goal_card.child(
+            text(p.trim().chars().take(600).collect::<String>())
+                .font(typo::small())
+                .color(t.content_muted)
+                .selectable(true)
+                .wrap(),
+        );
+    }
+    out = out.child(neu_raised(goal_card, t, 10.0));
+
+    // 2. Required Tests & Acceptance Criteria ("What tests & criteria must pass?")
+    if !snap.real_tests.is_empty() || !snap.acceptance.is_empty() {
+        let mut req_card = col().w_full().padding(12.0).gap(8.0).child(
+            text(format!(
+                "REQUIRED TESTS & ACCEPTANCE ({} tests · {} criteria)",
+                snap.real_tests.len(),
+                snap.acceptance.len()
+            ))
+            .font(typo::badge())
+            .color(t.content_faint),
+        );
+        for spec in &snap.real_tests {
+            let latest = snap.test_results.iter().rev().find(|r| r.test_id == spec.id);
+            let (st_lbl, st_col) = match latest {
+                Some(r) if r.passed => ("PASS", t.sage),
+                Some(_) => ("FAIL", t.danger),
+                None => ("PENDING", t.skill),
+            };
+            req_card = req_card.child(
+                col()
+                    .w_full()
+                    .gap(3.0)
+                    .child(
+                        row()
+                            .w_full()
+                            .center_y()
+                            .gap(6.0)
+                            .child(badge(t, st_lbl, st_col))
+                            .child(
+                                text(spec.title.clone())
+                                    .font(typo::small())
+                                    .color(t.content)
+                                    .wrap(),
+                            ),
+                    )
+                    .children((!spec.command.trim().is_empty()).then(|| {
+                        text(format!("$ {}", spec.command.trim()))
+                            .font(typo::mono())
+                            .color(t.content_muted)
+                            .selectable(true)
+                            .wrap()
+                    })),
+            );
+        }
+        for item in snap.acceptance.iter().take(12) {
+            req_card = req_card.child(
+                row()
+                    .w_full()
+                    .gap(6.0)
+                    .child(text("•").font(typo::small()).color(t.accent))
+                    .child(
+                        text(item.clone())
+                            .font(typo::small())
+                            .color(t.content_secondary)
+                            .selectable(true)
+                            .wrap(),
+                    ),
+            );
+        }
+        out = out.child(neu_outset(req_card, t, 10.0));
+    }
+
+    // 3. Worker Subtasks & Live Status ("What each worker is doing, its tests, and its status")
+    if !snap.worker_tasks.is_empty() {
+        let mut workers_sec = col().w_full().gap(8.0).child(
+            text(format!("WORKER SUBTASKS ({})", snap.worker_tasks.len()))
+                .font(typo::badge())
+                .color(t.content_faint),
+        );
+        for w in &snap.worker_tasks {
+            workers_sec = workers_sec.child(worker_task_overview_card(t, w));
+        }
+        out = out.child(workers_sec);
+    }
+
+    out
+}
+
+/// Renders one worker subtask card inside the Task Board Overview tab.
+/// Topic: task board ui
+fn worker_task_overview_card(t: &WatchmanTheme, w: &TaskBoardWorkerItem) -> El {
+    let st_low = w.status.to_ascii_lowercase();
+    let st_col = if w.accepted || matches!(st_low.as_str(), "completed" | "done" | "accepted" | "merged") {
+        t.sage
+    } else if matches!(st_low.as_str(), "failed" | "error" | "blocked") {
+        t.danger
+    } else if matches!(st_low.as_str(), "running" | "starting" | "in_progress") {
+        t.accent
+    } else {
+        t.content_muted
+    };
+    let status_lbl = if w.accepted {
+        "accepted".to_string()
+    } else {
+        w.status.clone()
+    };
+    let mut card = col()
+        .key(format!("tb-ov-worker-{}", w.task_id))
+        .w_full()
+        .padding(10.0)
+        .gap(5.0)
+        .child(
+            row()
+                .w_full()
+                .center_y()
+                .justify_between()
+                .gap(8.0)
+                .child(
+                    text(w.title.clone())
+                        .font(typo::label())
+                        .color(t.content)
+                        .selectable(true)
+                        .wrap(),
+                )
+                .child(badge(t, status_lbl, st_col)),
+        )
+        .child(
+            text(if w.model.is_empty() {
+                w.harness.clone()
+            } else {
+                format!("{} · {}", w.harness, w.model)
+            })
+            .font(typo::badge())
+            .color(t.content_faint),
+        );
+    if !w.files.is_empty() {
+        card = card.child(
+            text(format!("Scope: {}", w.files.join(", ")))
+                .font(typo::mono())
+                .color(t.content_faint)
+                .wrap(),
+        );
+    }
+    if let Some(ref cmd) = w.test
+        && !cmd.trim().is_empty()
+    {
+        card = card.child(
+            text(format!("Required test: {}", cmd.trim()))
+                .font(typo::mono())
+                .color(t.content_muted)
+                .selectable(true)
+                .wrap(),
+        );
+    }
+    if !w.result.trim().is_empty() {
+        let preview: String = w.result.trim().chars().take(300).collect();
+        card = card.child(
+            text(preview)
+                .font(typo::small())
+                .color(t.content_secondary)
+                .selectable(true)
+                .wrap(),
+        );
+    }
+    if let Some(ref err) = w.error
+        && !err.trim().is_empty()
+    {
+        card = card.child(
+            text(format!("Error: {}", err.trim()))
+                .font(typo::small())
+                .color(t.danger)
+                .selectable(true)
+                .wrap(),
+        );
+    }
+    neu_raised(card, t, 10.0)
 }
 
 fn scratchpad_tab(
