@@ -18,10 +18,32 @@ use crate::state::{
     SessionTurn, SettingsSection, WatchmanState,
 };
 
+/// Splits a handoff divider label around its center separator (`·`) so the UI can render a
+/// centered memory icon between the left status phrase and right continuation hint.
+/// Topic: transcript divider
+fn split_handoff_divider_label(label: &str) -> (&str, Option<&str>) {
+    if let Some((left, right)) = label.split_once(" · ") {
+        let l = left.trim();
+        let r = right.trim();
+        if !l.is_empty() && !r.is_empty() {
+            return (l, Some(r));
+        }
+    }
+    if let Some((left, right)) = label.split_once('·') {
+        let l = left.trim();
+        let r = right.trim();
+        if !l.is_empty() && !r.is_empty() {
+            return (l, Some(r));
+        }
+    }
+    (label.trim(), None)
+}
+
 /// 1. Right-aligned frosted `UserMessageBlock` (`.radius(12.0).clip_rounded(12.0)`)
 /// 2. Collapsible `WorkFoldLine` -> vertical connector rail `ActivityPhaseGroup` -> `PhaseStep`
 /// 3. Borderless `Markdown` assistant reply directly on the translucent glass canvas
 /// 4. Icon-only Turn Action Footer with hover tooltips
+/// Topic: transcript rendering
 pub(super) fn turn_view(
     s: &WatchmanState,
     sess_idx: usize,
@@ -30,27 +52,55 @@ pub(super) fn turn_view(
     t: &WatchmanTheme,
     kit: &Kit,
 ) -> El {
-    // Render handoff/compact/clear boundaries as a centered terminal divider line.
+    // Render handoff/compact/clear boundaries as a centered terminal divider line with a
+    // centered memory icon badge replacing the plain middle dot.
     if turn.agent == "divider" {
         let label = if turn.work_summary.trim().is_empty() {
             "Session handoff · continuing from fresh memory packet".to_string()
         } else {
             turn.work_summary.clone()
         };
-        return row()
+        let (left_text, right_text) = split_handoff_divider_label(&label);
+        let center_icon = el()
+            .size(22.0, 22.0)
+            .shrink_by(0.0)
+            .radius(11.0)
+            .fill(t.accent.alpha(0.12))
+            .border(t.hair, t.accent.alpha(0.28))
+            .center()
+            .help("Incord memory handoff boundary")
+            .child(glass_icon(t, &ic::BRAIN, 12.5, t.accent));
+        let mut divider = row()
             .key(format!("turn-divider-{}", turn.id))
             .w_full()
             .center_y()
-            .gap(10.0)
+            .gap(8.0)
             .py(6.0)
-            .child(el().grow(1.0).h(1.0).fill(t.stroke))
-            .child(
-                text(label)
+            .child(el().grow(1.0).h(1.0).fill(t.stroke));
+        if let Some(right) = right_text {
+            divider = divider
+                .child(
+                    text(left_text)
+                        .font(typo::badge())
+                        .color(t.content_muted)
+                        .selectable(true),
+                )
+                .child(center_icon)
+                .child(
+                    text(right)
+                        .font(typo::badge())
+                        .color(t.content_muted)
+                        .selectable(true),
+                );
+        } else {
+            divider = divider.child(center_icon).child(
+                text(left_text)
                     .font(typo::badge())
                     .color(t.content_muted)
                     .selectable(true),
-            )
-            .child(el().grow(1.0).h(1.0).fill(t.stroke));
+            );
+        }
+        return divider.child(el().grow(1.0).h(1.0).fill(t.stroke));
     }
     let att_row = (!turn.attachments.is_empty()).then(|| {
         let mut grid = col()
@@ -1712,5 +1762,25 @@ mod explain_tool_tests {
         assert!(is_hidden_thinking_step(&mk("Thinking", "plan")));
         assert!(!is_hidden_thinking_step(&mk("Read", "src/main.rs")));
         assert!(!is_hidden_thinking_step(&mk("Edit", "src/lib.rs")));
+    }
+
+    /// Handoff divider labels split cleanly around `·` so the centered memory icon replaces
+    /// the dot between left and right phrases while single-phrase labels stay intact.
+    /// Topic: tests
+    #[test]
+    fn splits_handoff_divider_label_for_centered_icon() {
+        assert_eq!(
+            split_handoff_divider_label(
+                "Session cleared with handoff · next turn loads fresh memory packet"
+            ),
+            (
+                "Session cleared with handoff",
+                Some("next turn loads fresh memory packet")
+            )
+        );
+        assert_eq!(
+            split_handoff_divider_label("Session compacted"),
+            ("Session compacted", None)
+        );
     }
 }
