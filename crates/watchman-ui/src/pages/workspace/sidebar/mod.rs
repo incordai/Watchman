@@ -24,6 +24,9 @@ use watchman_theme::{WatchmanTheme, dim, typo};
 
 use crate::state::{WatchmanState, WorkspaceTab};
 
+/// Renders the 260px Workspace Sidebar (`Sessions`, `Explorer`, `Changes`) and mounts its
+/// confirmation modals and Explorer right-click context menu overlay.
+/// Topic: workspace sidebar
 pub(crate) fn view(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit, overlays: &mut Vec<El>) -> El {
     let header = header_view(s, t, kit, overlays);
     let tabs = tabs_view(s, t);
@@ -34,6 +37,10 @@ pub(crate) fn view(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit, overlays: &m
     };
 
     push_sidebar_modals(s, t, kit, overlays);
+    // Mount the VS Code–style Explorer right-click menu overlay above the workspace when open.
+    if let Some(exp_ctx) = explorer_tab::context_menu_overlay(s, t) {
+        overlays.push(exp_ctx);
+    }
 
     col()
         .key("workspace-sidebar")

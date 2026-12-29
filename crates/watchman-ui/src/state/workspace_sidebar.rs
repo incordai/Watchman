@@ -52,6 +52,18 @@ pub enum WorkspaceViewer {
     },
 }
 
+/// Anchored right-click context menu state for a Workspace Explorer file or folder row.
+/// Topic: explorer context menu
+#[derive(Clone, Debug, PartialEq)]
+pub struct ExplorerContextMenu {
+    pub rel_path: String,
+    pub full_path: String,
+    pub name: String,
+    pub is_dir: bool,
+    pub x: f32,
+    pub y: f32,
+}
+
 /// Mutable UI state for the workspace sidebar (sessions, worktrees, explorer, git changes, and task model picker).
 /// Topic: workspace sidebar state
 pub struct WorkspaceSidebarState {
@@ -113,6 +125,7 @@ pub struct WorkspaceSidebarState {
     pub renaming_path: Option<String>,
     pub rename_entry_input: TextEdit,
     pub confirm_delete_path: Option<(String, bool)>,
+    pub explorer_context_menu: Option<ExplorerContextMenu>,
 
     // Changes tab (`GitChangesPanel.tsx`)
     pub git: GitChangesSnapshot,
@@ -205,6 +218,7 @@ impl Default for WorkspaceSidebarState {
             renaming_path: None,
             rename_entry_input: TextEdit::default(),
             confirm_delete_path: None,
+            explorer_context_menu: None,
             git: GitChangesSnapshot::default(),
             commit_message: TextEdit::default(),
             changes_search: TextEdit::default(),

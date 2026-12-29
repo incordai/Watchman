@@ -6,17 +6,20 @@
 
 #![forbid(unsafe_code)]
 
-use rune::{Color, El, Key, ScrollSpec, col, el, row, text};
+// Imports for Explorer file rows, clipboard/chat quick actions, and right-click context menu.
+use rune::{Color, El, Icon, Key, ScrollSpec, TextEdit, col, el, row, text};
 use rune_kit::Kit;
 use watchman_engine::DirEntryInfo;
 use watchman_icons as ic;
 use watchman_kit::{
-    file_type_icon, glass_divider, glass_icon, glass_input, icon_button, with_glass_pressed_edge,
+    NoticeKind, file_type_icon, glass_divider, glass_icon, glass_input, icon_button,
+    with_glass_pressed_edge, with_glass_surface_edge,
 };
 use watchman_theme::{WatchmanTheme, dim, typo};
 
 use super::git_status_color;
-use crate::state::WatchmanState;
+use crate::state::workspace_sidebar::ExplorerContextMenu;
+use crate::state::{Page, WatchmanState};
 
 pub(super) fn view(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit) -> El {
     if s.is_in_blank_new_project() {
@@ -513,6 +516,9 @@ fn append_tree_entries(
     container
 }
 
+/// Renders one Explorer tree file/folder row with inline Add-to-Chat, Copy-Path, Reveal,
+/// Rename, and Delete actions plus a VS Code–style right-click context menu.
+/// Topic: explorer context menu
 fn tree_entry_row(
     s: &WatchmanState,
     t: &WatchmanTheme,
@@ -579,14 +585,18 @@ fn tree_entry_row(
         t.content_secondary
     };
 
+    // Clone path metadata for left-click open/toggle and right-click VS Code–style context menu.
     let rel_click = entry.rel_path.clone();
     let is_dir = entry.is_dir;
+    let ctx_rel = entry.rel_path.clone();
+    let ctx_full = entry.full_path.clone();
+    let ctx_name = entry.name.clone();
 
     let mut r = row()
         .key(format!("exp-node-{}", entry.rel_path))
         .role("button")
         .label(entry.rel_path.clone())
-        .help(entry.rel_path.clone())
+        .help(format!("{} — right-click for Copy Path / Add to Chat", entry.rel_path))
         .w_full()
         .h(25.0)
         .pl(indent)
@@ -598,11 +608,25 @@ fn tree_entry_row(
         .fill(if selected { t.selection } else { Color::TRANSPARENT })
         .hover(t.selection_subtle)
         .on_press(move |s: &mut WatchmanState| {
+            s.ws.explorer_context_menu = None;
             if is_dir {
                 s.toggle_explorer_dir(rel_click.clone());
             } else {
                 s.open_workspace_file(rel_click.clone());
             }
+        })
+        .on_secondary_press(move |s: &mut WatchmanState, press, _| {
+            s.ws_tabs.tab_context_menu = None;
+            s.term.context_menu = None;
+            s.ws.selected_path = Some(ctx_rel.clone());
+            s.ws.explorer_context_menu = Some(ExplorerContextMenu {
+                rel_path: ctx_rel.clone(),
+                full_path: ctx_full.clone(),
+                name: ctx_name.clone(),
+                is_dir,
+                x: press.x,
+                y: press.y,
+            });
         });
 
     if entry.is_dir {
@@ -631,12 +655,35 @@ fn tree_entry_row(
             ),
         );
 
+    // Selected Explorer row exposes inline Add-to-Chat and Copy-Path actions alongside Reveal/Rename/Delete.
     if selected {
         let ren_rel = entry.rel_path.clone();
         let del_rel = entry.rel_path.clone();
         let del_dir = entry.is_dir;
         let rev_full = entry.full_path.clone();
+        let copy_full = entry.full_path.clone();
+        let chat_rel = entry.rel_path.clone();
         r = r
+            .child(icon_button(
+                t,
+                format!("exp-chat-{}", entry.rel_path),
+                &ic::MESSAGE_SQUARE,
+                "Add path to chat (@file)",
+                18.0,
+                false,
+                false,
+                move |s: &mut WatchmanState| add_explorer_path_to_chat(s, &chat_rel),
+            ))
+            .child(icon_button(
+                t,
+                format!("exp-copy-{}", entry.rel_path),
+                &ic::COPY,
+                "Copy path",
+                18.0,
+                false,
+                false,
+                move |s: &mut WatchmanState| copy_explorer_path(s, &copy_full, "Copied path"),
+            ))
             .child(icon_button(
                 t,
                 format!("exp-rev-{}", entry.rel_path),
@@ -684,14 +731,20 @@ fn tree_entry_row(
     }
 }
 
+/// Renders one Explorer file search result row with click-to-open and right-click context menu.
+/// Topic: explorer context menu
 fn search_result_row(s: &WatchmanState, t: &WatchmanTheme, idx: usize, entry: &DirEntryInfo) -> El {
     let rel = entry.rel_path.clone();
+    let ctx_rel = entry.rel_path.clone();
+    let ctx_full = entry.full_path.clone();
+    let ctx_name = entry.name.clone();
     let is_dir = entry.is_dir;
     let git_code = s.ws.git_status_map.get(&entry.rel_path).map(String::as_str);
 
     row()
         .key(format!("exp-sres-{idx}"))
         .role("button")
+        .help(format!("{} — right-click for Copy Path / Add to Chat", entry.rel_path))
         .w_full()
         .h(26.0)
         .px(6.0)
@@ -701,12 +754,26 @@ fn search_result_row(s: &WatchmanState, t: &WatchmanTheme, idx: usize, entry: &D
         .clip_rounded(dim::RADIUS_CHIP)
         .hover(t.selection_subtle)
         .on_press(move |s: &mut WatchmanState| {
+            s.ws.explorer_context_menu = None;
             if is_dir {
                 s.ws.explorer_search_open = false;
                 s.toggle_explorer_dir(rel.clone());
             } else {
                 s.open_workspace_file(rel.clone());
             }
+        })
+        .on_secondary_press(move |s: &mut WatchmanState, press, _| {
+            s.ws_tabs.tab_context_menu = None;
+            s.term.context_menu = None;
+            s.ws.selected_path = Some(ctx_rel.clone());
+            s.ws.explorer_context_menu = Some(ExplorerContextMenu {
+                rel_path: ctx_rel.clone(),
+                full_path: ctx_full.clone(),
+                name: ctx_name.clone(),
+                is_dir,
+                x: press.x,
+                y: press.y,
+            });
         })
         .child(file_type_icon(t, &entry.name, is_dir, false, false, 14.0))
         .child(
@@ -787,4 +854,307 @@ fn inline_create_row(
             false,
             |s: &mut WatchmanState| s.ws.creating_entry = None,
         ))
+}
+
+/// Formats a workspace-relative path as a clean `@file` chat reference with forward slashes,
+/// quoting paths containing whitespace so agents resolve the reference unambiguously.
+/// Topic: explorer context menu
+pub(crate) fn format_explorer_chat_reference(rel_path: &str) -> String {
+    let norm = rel_path.trim().replace('\\', "/");
+    if norm.contains(char::is_whitespace) {
+        format!("@\"{norm}\"")
+    } else {
+        format!("@{norm}")
+    }
+}
+
+/// Appends a formatted `@file` reference onto the active session composer text without losing
+/// any draft the owner has already typed.
+/// Topic: explorer context menu
+pub(crate) fn append_chat_reference(existing: &str, rel_path: &str) -> String {
+    let token = format_explorer_chat_reference(rel_path);
+    if existing.trim().is_empty() {
+        format!("{token} ")
+    } else if existing.ends_with(char::is_whitespace) {
+        format!("{existing}{token} ")
+    } else {
+        format!("{existing} {token} ")
+    }
+}
+
+/// Copies a full or relative Explorer path to the OS clipboard and shows a short confirmation toast.
+/// Topic: explorer context menu
+fn copy_explorer_path(s: &mut WatchmanState, path: &str, title: &str) {
+    s.ws.explorer_context_menu = None;
+    match watchman_engine::copy_to_clipboard(path) {
+        Ok(()) => s.push_notice(
+            NoticeKind::Success,
+            title,
+            Some(path.to_string()),
+            Some("explorer"),
+        ),
+        Err(err) => s.push_notice(
+            NoticeKind::Error,
+            "Could not copy path",
+            Some(err),
+            Some("explorer"),
+        ),
+    }
+}
+
+/// Inserts a workspace file or folder `@path` reference directly into the active Coding Station
+/// chat composer input.
+/// Topic: explorer context menu
+fn add_explorer_path_to_chat(s: &mut WatchmanState, rel_path: &str) {
+    s.ws.explorer_context_menu = None;
+    let next = {
+        let input = s.active_session_input_mut();
+        append_chat_reference(&input.text, rel_path)
+    };
+    *s.active_session_input_mut() = TextEdit::new(next);
+    s.push_notice(
+        NoticeKind::Info,
+        "Added to chat",
+        Some(format_explorer_chat_reference(rel_path)),
+        Some("explorer"),
+    );
+}
+
+/// Renders one VS Code–style row inside the Workspace Explorer right-click context menu.
+/// Topic: explorer context menu
+fn explorer_menu_row(
+    t: &WatchmanTheme,
+    key: &'static str,
+    glyph: &'static Icon,
+    label: &'static str,
+    shortcut: Option<&'static str>,
+    danger: bool,
+    on_press: impl Fn(&mut WatchmanState) + 'static,
+) -> El {
+    let fg = if danger { t.danger } else { t.content };
+    let icon_fg = if danger { t.danger } else { t.content_muted };
+    let mut r = row()
+        .key(key)
+        .role("menuitem")
+        .label(label)
+        .w_full()
+        .h(26.0)
+        .px(8.0)
+        .gap(8.0)
+        .center_y()
+        .radius(dim::RADIUS_CHIP)
+        .clip_rounded(dim::RADIUS_CHIP)
+        .hover(if danger {
+            t.danger.alpha(0.16)
+        } else {
+            t.selection_subtle
+        })
+        .on_press(on_press)
+        .child(glass_icon(t, glyph, 13.0, icon_fg))
+        .child(
+            el().grow(1.0)
+                .min_w(0.0)
+                .child(text(label).font(typo::small()).color(fg).truncate()),
+        );
+    if let Some(sc) = shortcut {
+        r = r.child(text(sc).font(typo::badge()).color(t.content_faint));
+    }
+    r
+}
+
+/// Renders the anchored VS Code–style right-click context menu overlay for Explorer files and
+/// folders (`Add to Chat`, `Copy Path`, `Copy Relative Path`, `Open`, `Reveal`, `Rename`, `Delete`).
+/// Topic: explorer context menu
+pub(super) fn context_menu_overlay(s: &WatchmanState, t: &WatchmanTheme) -> Option<El> {
+    if s.settings_open || s.page != Page::Workspace {
+        return None;
+    }
+    let menu = s.ws.explorer_context_menu.clone()?;
+    let rel_chat = menu.rel_path.clone();
+    let full_copy = menu.full_path.clone();
+    let rel_copy = menu.rel_path.clone();
+    let rel_open = menu.rel_path.clone();
+    let full_reveal = menu.full_path.clone();
+    let rel_new_file = menu.rel_path.clone();
+    let rel_new_dir = menu.rel_path.clone();
+    let rel_rename = menu.rel_path.clone();
+    let rel_delete = menu.rel_path.clone();
+    let is_dir = menu.is_dir;
+
+    let mut body = col()
+        .w_full()
+        .gap(2.0)
+        .child(explorer_menu_row(
+            t,
+            "exp-ctx-add-chat",
+            &ic::MESSAGE_SQUARE,
+            "Add to Chat",
+            Some("@file"),
+            false,
+            move |st| add_explorer_path_to_chat(st, &rel_chat),
+        ))
+        .child(explorer_menu_row(
+            t,
+            "exp-ctx-copy-path",
+            &ic::COPY,
+            "Copy Path",
+            None,
+            false,
+            move |st| copy_explorer_path(st, &full_copy, "Copied path"),
+        ))
+        .child(explorer_menu_row(
+            t,
+            "exp-ctx-copy-rel",
+            &ic::COPY,
+            "Copy Relative Path",
+            None,
+            false,
+            move |st| copy_explorer_path(st, &rel_copy, "Copied relative path"),
+        ))
+        .child(el().w_full().py(3.0).child(glass_divider(t)))
+        .child(explorer_menu_row(
+            t,
+            "exp-ctx-open",
+            if is_dir {
+                &ic::FOLDER_OPEN
+            } else {
+                &ic::FILE_CODE
+            },
+            if is_dir {
+                "Expand / Collapse"
+            } else {
+                "Open File"
+            },
+            None,
+            false,
+            move |st| {
+                st.ws.explorer_context_menu = None;
+                if is_dir {
+                    st.toggle_explorer_dir(rel_open.clone());
+                } else {
+                    st.open_workspace_file(rel_open.clone());
+                }
+            },
+        ))
+        .child(explorer_menu_row(
+            t,
+            "exp-ctx-reveal",
+            &ic::EXTERNAL_LINK,
+            "Reveal in File Explorer",
+            None,
+            false,
+            move |st| {
+                st.ws.explorer_context_menu = None;
+                st.reveal_workspace_path(full_reveal.clone());
+            },
+        ))
+        .child(el().w_full().py(3.0).child(glass_divider(t)));
+
+    if is_dir {
+        body = body
+            .child(explorer_menu_row(
+                t,
+                "exp-ctx-new-file",
+                &ic::FILE_PLUS,
+                "New File…",
+                None,
+                false,
+                move |st| {
+                    st.ws.explorer_context_menu = None;
+                    st.ws.expanded_dirs.insert(rel_new_file.clone());
+                    st.start_create_fs_entry(rel_new_file.clone(), false);
+                },
+            ))
+            .child(explorer_menu_row(
+                t,
+                "exp-ctx-new-folder",
+                &ic::FOLDER_PLUS,
+                "New Folder…",
+                None,
+                false,
+                move |st| {
+                    st.ws.explorer_context_menu = None;
+                    st.ws.expanded_dirs.insert(rel_new_dir.clone());
+                    st.start_create_fs_entry(rel_new_dir.clone(), true);
+                },
+            ));
+    }
+
+    body = body
+        .child(explorer_menu_row(
+            t,
+            "exp-ctx-rename",
+            &ic::PENCIL,
+            "Rename",
+            None,
+            false,
+            move |st| {
+                st.ws.explorer_context_menu = None;
+                st.start_rename_fs_entry(rel_rename.clone());
+            },
+        ))
+        .child(explorer_menu_row(
+            t,
+            "exp-ctx-delete",
+            &ic::TRASH2,
+            "Delete",
+            None,
+            true,
+            move |st| {
+                st.ws.explorer_context_menu = None;
+                st.ws.confirm_delete_path = Some((rel_delete.clone(), is_dir));
+            },
+        ));
+
+    let card = with_glass_surface_edge(
+        el().key("exp-ctx-menu").w(218.0).padding(6.0).child(body),
+        t,
+        8.0,
+        true,
+    );
+
+    let clamped_x = menu.x.clamp(8.0, 960.0);
+    let clamped_y = menu.y.clamp(40.0, 500.0);
+
+    Some(
+        el().key("exp-ctx-backdrop")
+            .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+            .on_press(|st: &mut WatchmanState| st.ws.explorer_context_menu = None)
+            .child(
+                el().pin(Some(clamped_y), None, None, Some(clamped_x))
+                    .child(card),
+            ),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Verifies `@file` chat reference formatting and non-destructive composer draft appending
+    /// for normal paths, Windows backslashes, and paths with whitespace.
+    /// Topic: tests
+    #[test]
+    fn formats_and_appends_explorer_chat_references_cleanly() {
+        assert_eq!(
+            format_explorer_chat_reference(r"src\lib.rs"),
+            "@src/lib.rs"
+        );
+        assert_eq!(
+            format_explorer_chat_reference(r"docs\My Notes.md"),
+            "@\"docs/My Notes.md\""
+        );
+        assert_eq!(
+            append_chat_reference("", "AI_PARALLEL.md"),
+            "@AI_PARALLEL.md "
+        );
+        assert_eq!(
+            append_chat_reference("Please review", "AI_PARALLEL.md"),
+            "Please review @AI_PARALLEL.md "
+        );
+        assert_eq!(
+            append_chat_reference("Please review ", "AI_PARALLEL.md"),
+            "Please review @AI_PARALLEL.md "
+        );
+    }
 }
