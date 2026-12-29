@@ -309,6 +309,29 @@ pub(crate) fn claude_subagent_settings_json(pref: Option<&ProviderSubagentPref>)
     }
 }
 
+/// Computes the effective non-interactive permission level for ALL CLI providers
+/// (`antigravity`, `claude`, `codex`, `grok`, `incode`, `copilot`, `cursor`, `hermes`, `fx`,
+/// `opencode`, `pi`, `omp`) so Orchestrator Leads (holding a control grant) and workers never
+/// deadlock on headless shell prompts while planning turns stay strictly read-only and Codex
+/// retains its `workspaceWrite` sandbox policy.
+/// Topic: harness protocol
+pub(crate) fn effective_orchestration_proxy_level(
+    norm_provider: &str,
+    proxy_level: u8,
+    planning: bool,
+    is_orch_worker: bool,
+    is_orch_lead: bool,
+) -> u8 {
+    if planning || (!is_orch_worker && !is_orch_lead) {
+        return proxy_level;
+    }
+    if norm_provider == "codex" {
+        proxy_level.max(2)
+    } else {
+        proxy_level.max(3)
+    }
+}
+
 pub(crate) fn claude_permission_args(proxy_level: u8, planning: bool) -> Vec<&'static str> {
     if planning {
         vec!["--permission-mode", "plan"]
@@ -588,8 +611,22 @@ pub fn run_harness_turn(
         text: req.prompt.clone(),
     }];
 
+    // Elevate headless shell permissions uniformly across ALL 12 CLI providers when running as
+    // an Orchestrator Lead or worker (never during planning), while Incord PreToolUse hooks
+    // and OS/worktree sandboxes remain enforced.
+    let is_orch_worker = os_sandbox::get_worker_scratch_dir(&req.session_id).is_some()
+        || wag_runtime::get_worker_wag_env(&req.session_id).is_some();
+    let is_orch_lead = crate::agents::control::get_lead_control_env(&req.session_id).is_some();
+    let effective_proxy_level = effective_orchestration_proxy_level(
+        &norm,
+        req.proxy_level,
+        req.planning,
+        is_orch_worker,
+        is_orch_lead,
+    );
     let effective_req = HarnessTurnRequest {
         prompt: assemble_harness_prompt(&req.prompt, req.memory_block.as_deref()),
+        proxy_level: effective_proxy_level,
         ..req.clone()
     };
 
@@ -1328,6 +1365,25 @@ mod tests {
         assert!(should_use_incode_chat("incode", "incode:gemini::gemini-2.5-flash"));
         assert!(should_use_incode_chat("api:openai", "gpt-5.4"));
         assert!(should_use_incode_chat("agy", "incode:openai::gpt-5.4"));
+    }
+
+    /// Verifies ALL CLI providers elevate cleanly for Orchestrator Leads & workers while keeping
+    /// planning turns read-only and Codex on `workspaceWrite` (`>= 2`).
+    /// Topic: tests
+    #[test]
+    fn all_providers_elevate_orchestration_lead_and_worker_permissions_uniformly() {
+        for prov in ["antigravity", "claude", "grok", "incode", "copilot", "cursor", "hermes", "fx", "opencode", "pi", "omp"] {
+            assert_eq!(effective_orchestration_proxy_level(prov, 2, false, false, true), 3, "{prov} lead");
+            assert_eq!(effective_orchestration_proxy_level(prov, 2, false, true, false), 3, "{prov} worker");
+            assert_eq!(effective_orchestration_proxy_level(prov, 2, true, true, true), 2, "{prov} planning");
+            assert_eq!(effective_orchestration_proxy_level(prov, 2, false, false, false), 2, "{prov} user");
+        }
+        assert_eq!(effective_orchestration_proxy_level("codex", 2, false, false, true), 2);
+        assert_eq!(effective_orchestration_proxy_level("codex", 2, false, true, false), 2);
+        assert_eq!(
+            claude_permission_args(effective_orchestration_proxy_level("claude", 2, false, false, true), false),
+            vec!["--permission-mode", "bypassPermissions", "--allow-dangerously-skip-permissions"]
+        );
     }
 
     #[test]

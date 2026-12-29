@@ -312,12 +312,16 @@ pub(crate) fn apply_isolated_account_env(cmd: &mut Command, provider: &str, prof
     let Some(dir) = profile_dir else {
         return;
     };
+    // Ensure the isolated account directory exists for ALL providers before spawning any CLI
+    // so Windows `mkdir` / config init never fails against uncreated or ungranted profile roots.
+    let _ = fs::create_dir_all(dir);
     // CRITICAL: Preserve real host `INCORD_HOME` whenever `HOME`/`USERPROFILE` is redirected to an
     // isolated provider account profile, so `inmem hook pre-tool` (Risk Guard), `session-start`,
     // `code-edit`, and `capture` ALWAYS read the real `~/.incord` auth tokens & enforcement rules!
     let real_incord = host_incord_home_dir();
     match provider {
         "claude" => {
+            let _ = fs::create_dir_all(dir.join("projects"));
             cmd.env("CLAUDE_CONFIG_DIR", dir)
                 .env("CLAUDE_SECURESTORAGE_CONFIG_DIR", dir)
                 .env_remove("ANTHROPIC_API_KEY")
@@ -331,12 +335,16 @@ pub(crate) fn apply_isolated_account_env(cmd: &mut Command, provider: &str, prof
             }
         }
         "codex" => {
+            let _ = fs::create_dir_all(dir.join("sessions"));
             cmd.env("CODEX_HOME", dir)
                 .env_remove("OPENAI_API_KEY")
                 .env_remove("CODEX_API_KEY")
                 .env_remove("CODEX_ACCESS_TOKEN");
         }
         "antigravity" => {
+            let _ = fs::create_dir_all(dir.join(".gemini").join("antigravity-cli"));
+            let _ = fs::create_dir_all(dir.join(".gemini").join("config").join("projects"));
+            let _ = fs::create_dir_all(dir.join(".gemini").join("projects"));
             ensure_isolated_agy_hooks(dir);
             cmd.env("HOME", dir)
                 .env("USERPROFILE", dir)
@@ -346,6 +354,8 @@ pub(crate) fn apply_isolated_account_env(cmd: &mut Command, provider: &str, prof
             }
         }
         "grok" => {
+            let _ = fs::create_dir_all(dir.join(".config"));
+            let _ = fs::create_dir_all(dir.join(".grok"));
             cmd.env("HOME", dir)
                 .env("USERPROFILE", dir)
                 .env_remove("XAI_API_KEY")
@@ -360,7 +370,12 @@ pub(crate) fn apply_isolated_account_env(cmd: &mut Command, provider: &str, prof
                 cmd.env("XAI_API_KEY", key.trim());
             }
         }
-        _ => {}
+        _ => {
+            cmd.env("HOME", dir).env("USERPROFILE", dir);
+            if let Some(inc) = real_incord {
+                cmd.env("INCORD_HOME", inc);
+            }
+        }
     }
 }
 
@@ -1224,6 +1239,49 @@ mod tests {
         assert_eq!(ident.plan.as_deref(), Some("Google"));
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// `apply_isolated_account_env` must pre-create isolated profile directories across
+    /// all CLI providers (Claude, Codex, Antigravity, Grok, and generic providers) before
+    /// spawning any subprocess.
+    /// Topic: tests
+    #[test]
+    fn precreates_isolated_profile_dirs_for_all_providers() {
+        let base = std::env::temp_dir().join(format!(
+            "watchman-multi-prov-prof-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&base);
+
+        let claude = base.join("claude");
+        let mut cmd = Command::new("claude");
+        apply_isolated_account_env(&mut cmd, "claude", Some(&claude));
+        assert!(claude.join("projects").is_dir());
+
+        let codex = base.join("codex");
+        let mut cmd = Command::new("codex");
+        apply_isolated_account_env(&mut cmd, "codex", Some(&codex));
+        assert!(codex.join("sessions").is_dir());
+
+        let agy = base.join("antigravity");
+        let mut cmd = Command::new("agy");
+        apply_isolated_account_env(&mut cmd, "antigravity", Some(&agy));
+        assert!(agy.join(".gemini").join("antigravity-cli").is_dir());
+        assert!(agy.join(".gemini").join("config").join("projects").is_dir());
+        assert!(agy.join(".gemini").join("projects").is_dir());
+
+        let grok = base.join("grok");
+        let mut cmd = Command::new("grok");
+        apply_isolated_account_env(&mut cmd, "grok", Some(&grok));
+        assert!(grok.join(".config").is_dir());
+        assert!(grok.join(".grok").is_dir());
+
+        let copilot = base.join("copilot");
+        let mut cmd = Command::new("copilot");
+        apply_isolated_account_env(&mut cmd, "copilot", Some(&copilot));
+        assert!(copilot.is_dir());
+
+        let _ = fs::remove_dir_all(&base);
     }
 }
 

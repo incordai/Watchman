@@ -205,6 +205,24 @@ pub(crate) fn approval_request_event(
     })
 }
 
+/// Returns `true` when a Codex JSON-RPC approval request belongs to an active
+/// orchestration lead or worker outside planning mode at `proxy_level >= 2`, so
+/// it auto-approves directly instead of stalling on interactive Owner/Proxy cards
+/// while Incord's `PreToolUse` hooks still enforce real code and secret guards.
+/// Topic: codex orchestration
+fn should_auto_approve_codex_orchestration_request(
+    method: &str,
+    proxy_level: u8,
+    planning: bool,
+    is_orch: bool,
+) -> bool {
+    method.contains("requestApproval") && !planning && proxy_level >= 2 && is_orch
+}
+
+/// Responds to Codex JSON-RPC server requests (approvals, dynamic tool calls, clock queries),
+/// routing interactive approvals through Owner Console / Proxy while letting active
+/// orchestration leads and workers auto-approve outside planning mode.
+/// Topic: codex orchestration
 fn respond_if_server_request(
     stdin: &mut impl Write,
     msg: &Value,
@@ -220,13 +238,21 @@ fn respond_if_server_request(
     let Some(method) = msg.get("method").and_then(Value::as_str) else {
         return false;
     };
+    let is_orch = crate::agents::control::get_lead_control_env(session_id).is_some()
+        || crate::agents::os_sandbox::get_worker_scratch_dir(session_id).is_some()
+        || crate::agents::wag_runtime::get_worker_wag_env(session_id).is_some();
     // Risk Guard & Channel 2 (`proxyReviewer.ts` 1:1):
     // - In Ask Me (`0`) / Supervised (`1`): raise an interactive Owner Console approval card and
     //   wait for the owner's decision (fail-closed `false` on timeout!).
-    // - In Auto-accept edits (`2`): hand Codex approval requests to `inmem`'s Proxy (`source: "forward"`).
+    // - In Auto-accept edits (`2`) for interactive sessions: hand Codex approval requests to
+    //   `inmem`'s Proxy (`source: "forward"`).
+    // - For active orchestration leads/workers (`is_orch && proxy_level >= 2 && !planning`): fall
+    //   through to `build_codex_server_response` so `watchman-cli control` and worker build/test
+    //   commands never deadlock while Incord `PreToolUse` hooks remain enforced.
     let resp = if method.contains("requestApproval")
         && !planning
         && proxy_level <= 2
+        && !should_auto_approve_codex_orchestration_request(method, proxy_level, planning, is_orch)
     {
         let params = msg.get("params");
         let target = params
@@ -1558,5 +1584,43 @@ mod tests {
         );
 
         assert!(codex_subagent_config_args(Some(&ProviderSubagentPref::default())).is_empty());
+    }
+
+    /// Orchestration leads and workers on Codex auto-approve JSON-RPC approval requests at
+    /// `proxy_level >= 2` outside planning mode, while interactive sessions and planning
+    /// mode stay strictly gated.
+    /// Topic: tests
+    #[test]
+    fn codex_orchestration_auto_approval_respects_mode_and_planning() {
+        assert!(should_auto_approve_codex_orchestration_request(
+            "item/commandExecution/requestApproval",
+            2,
+            false,
+            true,
+        ));
+        assert!(should_auto_approve_codex_orchestration_request(
+            "item/permissions/requestApproval",
+            3,
+            false,
+            true,
+        ));
+        assert!(!should_auto_approve_codex_orchestration_request(
+            "item/commandExecution/requestApproval",
+            2,
+            true,
+            true,
+        ));
+        assert!(!should_auto_approve_codex_orchestration_request(
+            "item/commandExecution/requestApproval",
+            1,
+            false,
+            true,
+        ));
+        assert!(!should_auto_approve_codex_orchestration_request(
+            "item/commandExecution/requestApproval",
+            2,
+            false,
+            false,
+        ));
     }
 }
