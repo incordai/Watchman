@@ -860,9 +860,10 @@ try {
     $bhOk = $false
     $bhDetail = "watchman-cli.exe not found"
     if ($cliBin) {
+        # Reject remote origin via `--check-origin` (must exit 4).
         $badPsi = New-Object System.Diagnostics.ProcessStartInfo
         $badPsi.FileName = $cliBin
-        $badPsi.Arguments = "browser-host --origin https://evil.example.com --port 9199"
+        $badPsi.Arguments = "browser-host --check-origin https://evil.example.com"
         $badPsi.UseShellExecute = $false
         $badPsi.CreateNoWindow = $true
         $badPsi.RedirectStandardOutput = $true
@@ -870,46 +871,39 @@ try {
         $badProc = [System.Diagnostics.Process]::Start($badPsi)
         $badProc.WaitForExit(5000) | Out-Null
 
-        $goodPsi = New-Object System.Diagnostics.ProcessStartInfo
-        $goodPsi.FileName = $cliBin
-        $goodPsi.Arguments = "browser-host --origin http://127.0.0.1:9199 --port 9199 --stdio"
-        $goodPsi.UseShellExecute = $false
-        $goodPsi.CreateNoWindow = $true
-        $goodPsi.RedirectStandardInput = $true
-        $goodPsi.RedirectStandardOutput = $true
-        $goodPsi.RedirectStandardError = $true
-        $goodProc = [System.Diagnostics.Process]::Start($goodPsi)
-        $reqBytes = [System.Text.Encoding]::UTF8.GetBytes('{"id":"1","cmd":"ping"}')
+        # Send pure binary 4-byte LE native-messaging frame via file redirection (avoids PowerShell StreamWriter BOM).
+        $bhIn = Join-Path $tmpRoot "bh_in.bin"
+        $bhOut = Join-Path $tmpRoot "bh_out.bin"
+        $reqBytes = [System.Text.Encoding]::UTF8.GetBytes('{"origin":"http://127.0.0.1:9199","action":"read"}')
         $lenBytes = [System.BitConverter]::GetBytes([uint32]$reqBytes.Length)
-        $goodProc.StandardInput.BaseStream.Write($lenBytes, 0, 4)
-        $goodProc.StandardInput.BaseStream.Write($reqBytes, 0, $reqBytes.Length)
-        $goodProc.StandardInput.BaseStream.Flush()
-        $goodProc.StandardInput.Close()
-        $respLenBuf = New-Object byte[] 4
-        $readLen = $goodProc.StandardOutput.BaseStream.Read($respLenBuf, 0, 4)
+        [System.IO.File]::WriteAllBytes($bhIn, ([byte[]]($lenBytes + $reqBytes)))
+        cmd.exe /c "`"$cliBin`" browser-host --stdio < `"$bhIn`" > `"$bhOut`"" | Out-Null
+        $goodExit = $LASTEXITCODE
         $respStr = ""
-        if ($readLen -eq 4) {
-            $rLen = [System.BitConverter]::ToUInt32($respLenBuf, 0)
-            if ($rLen -gt 0 -and $rLen -lt 65536) {
-                $rBuf = New-Object byte[] $rLen
-                $got = $goodProc.StandardOutput.BaseStream.Read($rBuf, 0, $rLen)
-                $respStr = [System.Text.Encoding]::UTF8.GetString($rBuf, 0, $got)
+        if (Test-Path $bhOut) {
+            $outBytes = [System.IO.File]::ReadAllBytes($bhOut)
+            if ($outBytes.Length -ge 4) {
+                $rLen = [System.BitConverter]::ToUInt32($outBytes, 0)
+                if ($rLen -gt 0 -and $outBytes.Length -ge (4 + $rLen)) {
+                    $respStr = [System.Text.Encoding]::UTF8.GetString($outBytes, 4, $rLen)
+                }
             }
         }
-        $goodProc.WaitForExit(5000) | Out-Null
-        $bhOk = ($badProc.ExitCode -eq 4) -and ($goodProc.ExitCode -eq 0) -and ($respStr -match '"ok"\s*:\s*true')
-        $bhDetail = "bad_exit=$($badProc.ExitCode) good_exit=$($goodProc.ExitCode) resp=$respStr"
+        $bhOk = ($badProc.ExitCode -eq 4) -and ($goodExit -eq 0) -and ($respStr -match '"ok"\s*:\s*true')
+        $bhDetail = "bad_exit=$($badProc.ExitCode) good_exit=$goodExit resp=$respStr"
     }
     Record-Proof "42.watchman_cli.browser_host_origin_gate_and_stdio_frame" $bhOk $bhDetail
 
-    # 43. Hook Pre-Tool: transparent `inmem trim -- ...` auto-rewrite on noisy CLI (`cargo test`) via `updatedInput`,
-    # while skipping piped/unsafe commands (`cargo test | head`) cleanly.
+    # 43. Hook Pre-Tool: transparent `inmem trim -- ...` auto-rewrite on noisy CLI (`git diff`) via `updatedInput`,
+    # while skipping piped/unsafe commands (`git diff | head`) cleanly.
+    # Uses `git diff` (a supported auto-trim noisy CLI family) so a concurrent background `cargo` build on the host never queues this check.
+    $null = Invoke-ApiRaw -Method "POST" -Url "$base/v1/memory/proxy/set" -Body @{ active_level = 0; mode = "off" }
     $trimHookReq = @{
         hook_event_name = "PreToolUse"
         session_id      = $sid
         cwd             = $tmpRepo
         tool_name       = "Bash"
-        tool_input      = @{ command = "cargo test --workspace" }
+        tool_input      = @{ command = "git diff" }
     } | ConvertTo-Json -Depth 6 -Compress
     $trimHookRes = Run-InmemHook "hook pre-tool" $trimHookReq
     $pipeHookReq = @{
@@ -917,12 +911,14 @@ try {
         session_id      = $sid
         cwd             = $tmpRepo
         tool_name       = "Bash"
-        tool_input      = @{ command = "cargo test --workspace | head -n 5" }
+        tool_input      = @{ command = "git diff | head -n 5" }
     } | ConvertTo-Json -Depth 6 -Compress
     $pipeHookRes = Run-InmemHook "hook pre-tool" $pipeHookReq
-    $rewroteNoisy = ($trimHookRes.ExitCode -eq 0) -and ($trimHookRes.Stdout -match 'trim -- cargo test --workspace')
-    $skippedPipe = ($pipeHookRes.ExitCode -eq 0) -and ($pipeHookRes.Stdout -notmatch 'trim -- cargo test')
-    Record-Proof "43.hook.pre_tool_auto_trims_noisy_cli_and_skips_unsafe" ($rewroteNoisy -and $skippedPipe) "noisy_rewritten=$rewroteNoisy pipe_skipped=$skippedPipe"
+    $rewroteNoisy = ($trimHookRes.ExitCode -eq 0) -and ($trimHookRes.Stdout -match 'trim -- git diff')
+    $skippedPipe = ($pipeHookRes.ExitCode -eq 0) -and ($pipeHookRes.Stdout -notmatch 'trim -- git diff')
+    $trimPrev = (($trimHookRes.Stdout + " " + $trimHookRes.Stderr) -replace "`r|`n",' ')
+    if ($trimPrev.Length -gt 120) { $trimPrev = $trimPrev.Substring(0, 120) }
+    Record-Proof "43.hook.pre_tool_auto_trims_noisy_cli_and_skips_unsafe" ($rewroteNoisy -and $skippedPipe) "noisy_rewritten=$rewroteNoisy pipe_skipped=$skippedPipe t_exit=$($trimHookRes.ExitCode) p_exit=$($pipeHookRes.ExitCode) out=$trimPrev"
 
 } finally {
     if ($proc -and -not $proc.HasExited) {
