@@ -16,8 +16,9 @@ use watchman_kit::{
 };
 use watchman_theme::{WatchmanTheme, typo};
 
-use crate::state::WatchmanState;
 use crate::state::automations::AuditorViewTab;
+use crate::state::workplace_pages::InboxSettingsTab;
+use crate::state::{AgentsFullTab, SettingsSection, WatchmanState};
 
 /// Renders the dedicated **Static Checks** panel (100% free, 0 AI tokens, ON by default).
 /// Topic: automations split
@@ -443,12 +444,33 @@ pub fn insi_view(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit) -> El {
         )
 }
 
-/// Renders Insi's standalone settings (daily budget + explicit OFF-by-default AI Research switch).
+/// Renders Insi's standalone settings (daily budget, optional AI Research toggle & model,
+/// GitHub PR/issue integration, and Run now trigger) — cleanly removed from AI Auditor.
 /// Topic: automations split
 fn insi_settings_body(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit) -> El {
     let d = &s.auto.auditor_draft;
     let research_on = d.settings.insi_research.unwrap_or(false);
-    let rows = vec![
+    let insi_badge = super::format_engine_model_badge(
+        s,
+        "auditor",
+        s.auto
+            .audit_state
+            .resolved
+            .as_ref()
+            .map(|r| r.agent.as_str())
+            .filter(|a| !a.is_empty()),
+        s.auto
+            .audit_state
+            .resolved
+            .as_ref()
+            .map(|r| r.model.as_str())
+            .filter(|m| !m.is_empty()),
+        {
+            let e = s.auto.audit_state.settings.effort.trim();
+            (!e.is_empty()).then_some(e)
+        },
+    );
+    let mut rows = vec![
         settings_row(
             t,
             "Daily limit (minutes)",
@@ -480,6 +502,116 @@ fn insi_settings_body(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit) -> El {
                 },
             ),
         ),
+        settings_row(
+            t,
+            "Insi AI model",
+            Some("Used only when Insi AI Research is turned ON (0 AI tokens when OFF)."),
+            row()
+                .center_y()
+                .gap(8.0)
+                .child(glass_icon(
+                    t,
+                    ic::resolve_provider(&insi_badge.provider_id),
+                    13.5,
+                    t.content,
+                ))
+                .child(
+                    text(insi_badge.model_label)
+                        .font(typo::small())
+                        .color(t.content_secondary),
+                )
+                .child(badge(t, insi_badge.effort_label, t.accent))
+                .child(button(
+                    t,
+                    "insi-open-bg-model",
+                    "Configure in Agents › Background",
+                    ButtonKind::Secondary,
+                    ButtonSize::Xs,
+                    Some(&ic::SETTINGS),
+                    None,
+                    None,
+                    |st: &mut WatchmanState| {
+                        st.agents_full.tab = AgentsFullTab::Background;
+                        st.open_settings(SettingsSection::Agents);
+                    },
+                )),
+        ),
     ];
-    settings_group(t, Some("Insi Settings"), rows)
+    let status_msg = s
+        .auto
+        .insi_note
+        .as_deref()
+        .filter(|m| !m.trim().is_empty())
+        .or_else(|| {
+            s.auto
+                .insi_report
+                .as_ref()
+                .map(|r| r.last_outcome.trim())
+                .filter(|m| !m.is_empty())
+        });
+    if let Some(msg) = status_msg {
+        let low = msg.to_ascii_lowercase();
+        let is_err = low.contains("fail") || low.contains("error") || low.contains("could not");
+        rows.push(
+            row()
+                .key("insi-panel-status-row")
+                .w_full()
+                .min_w(0.0)
+                .px(14.0)
+                .py(8.0)
+                .items_start()
+                .gap(8.0)
+                .child(
+                    el().mt(2.0).shrink_by(0.0).child(glass_icon(
+                        t,
+                        if is_err { &ic::ALERT_TRIANGLE } else { &ic::INFO },
+                        13.0,
+                        if is_err { t.danger } else { t.accent },
+                    )),
+                )
+                .child(
+                    text(msg.trim().to_string())
+                        .font(typo::small())
+                        .color(if is_err { t.danger } else { t.content_secondary })
+                        .grow(1.0)
+                        .min_w(0.0)
+                        .wrap(),
+                ),
+        );
+    }
+    let gh = &s.wp_pages.github_account;
+    let gh_sub = if gh.connected {
+        format!("Connected as @{}", gh.login.as_deref().unwrap_or("github"))
+    } else {
+        "Connect GitHub so Insi can open draft pull requests and read issues.".into()
+    };
+    let github_sec = settings_group(
+        t,
+        Some("GitHub"),
+        vec![settings_row(
+            t,
+            "GitHub account",
+            Some(gh_sub.as_str()),
+            button(
+                t,
+                "insi-github-manage",
+                if gh.connected { "Manage in Inbox" } else { "Connect GitHub" },
+                if gh.connected {
+                    ButtonKind::Secondary
+                } else {
+                    ButtonKind::Primary
+                },
+                ButtonSize::Xs,
+                Some(&ic::GITHUB),
+                None,
+                None,
+                |st: &mut WatchmanState| st.open_inbox_source_settings(InboxSettingsTab::Github),
+            ),
+        )],
+    );
+    col()
+        .w_full()
+        .gap(16.0)
+        .child(settings_group(t, Some("Insi Settings"), rows))
+        .child(github_sec)
 }

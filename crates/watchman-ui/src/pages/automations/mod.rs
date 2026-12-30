@@ -319,8 +319,9 @@ pub(crate) fn job_model_summary_card(
         .filter(|it| it.available && it.id != MANTHAN_TAB)
         .collect();
 
+    // Keep AI Auditor wording strictly separate from the standalone Insi panel.
     let job_words = match job_key {
-        "auditor" => "The auditor and Insi",
+        "auditor" => "AI Auditor",
         "proxy" => "The proxy, its research and its fact-checks",
         _ => "The titles and the prompt reader",
     };

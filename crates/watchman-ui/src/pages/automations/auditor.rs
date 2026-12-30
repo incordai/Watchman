@@ -1,12 +1,8 @@
-//! 1:1 `AuditorEditor.tsx` + `AuditorChat` + `InsiErrorsTab` + `InsiReport` + `GithubConnect`:
+//! Opt-in **AI Auditor** editor (`Findings` + `Settings` only):
 //! - Header (`EditorFrame`): per-folder On/Off switch, Project picker/name + Open Folder,
-//!   `Remove`, and `Save` / `Create` / `Reset` / `Cancel`
-//! - 6 Tabs (`Findings`, `Runtime errors`, `Insi checks`, `Research and development` [when
-//!   `insi_research` is on], `Issues Insi worked`, `Settings`)
-//! - Settings tab: Triggers (Cadence, Files per run, Settle minutes), Instructions (all 3
-//!   `AUDIT_GUIDELINES`), Model summary, Review (`Model reads the code`, `Rounds`,
-//!   `Pairing policy`, `Cold unanchored audit`), GitHub Connect, and Insi (`Daily limit`,
-//!   `Research`, `Run Insi now`).
+//!   `Project Board`, `Remove`, and `Save` / `Create` / `Reset` / `Cancel`
+//! - 2 AI-Auditor-only Tabs (`Findings`, `Settings`) — Insi checks, Runtime errors, Issues
+//!   worked, GitHub Connect, and Insi Settings live exclusively inside the separate **Insi** panel.
 
 #![forbid(unsafe_code)]
 
@@ -24,9 +20,8 @@ use watchman_kit::{
 };
 use watchman_theme::{WatchmanTheme, dim, typo};
 
+use crate::state::WatchmanState;
 use crate::state::automations::AuditorViewTab;
-use crate::state::workplace_pages::InboxSettingsTab;
-use crate::state::{AgentsFullTab, SettingsSection, WatchmanState};
 
 /// Renders the opt-in AI Auditor editor panel with live AI status badge and tabs.
 /// Topic: automations split
@@ -315,31 +310,30 @@ pub fn view(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit, overlays: &mut Vec<
                 ),
         );
 
-    // 6-Tab Strip using global responsive `settings_tabs` (1:1 `AUDITOR_VIEWS`):
-    // collapses inactive tabs to crisp icon-only buttons with full hover tooltips on narrow
-    // windows so `Settings` and all tabs stay 100% inside the frame.
-    let research_on = d.settings.insi_research == Some(true);
+    // Keep AI Auditor strictly scoped to AI code-review tabs (`Findings` + `Settings`).
+    // All Insi logs, runtime errors, checks, issues, and Insi settings live in the standalone Insi panel.
+    let active_tab = if is_new {
+        AuditorViewTab::Settings
+    } else if matches!(s.auto.auditor_tab, AuditorViewTab::Findings | AuditorViewTab::Settings) {
+        s.auto.auditor_tab
+    } else {
+        AuditorViewTab::Findings
+    };
     let tab_strip = (!is_new).then(|| {
-        let mut defs: Vec<SettingsTabDef> = Vec::with_capacity(6);
-        for tab in AuditorViewTab::ALL {
-            if tab == AuditorViewTab::Research && !research_on {
-                continue;
-            }
-            let glyph = match tab {
-                AuditorViewTab::Findings => &ic::CIRCLE_ALERT,
-                AuditorViewTab::Errors => &ic::ALERT_CIRCLE,
-                AuditorViewTab::Checks => &ic::SHIELD,
-                AuditorViewTab::Research => &ic::SPARKLES,
-                AuditorViewTab::Issues => &ic::WRENCH,
-                AuditorViewTab::Settings => &ic::SETTINGS,
-            };
-            defs.push(SettingsTabDef {
-                id: tab.id(),
-                label: tab.label(),
-                icon: glyph,
+        let defs = [
+            SettingsTabDef {
+                id: AuditorViewTab::Findings.id(),
+                label: AuditorViewTab::Findings.label(),
+                icon: &ic::CIRCLE_ALERT,
                 description: None,
-            });
-        }
+            },
+            SettingsTabDef {
+                id: AuditorViewTab::Settings.id(),
+                label: AuditorViewTab::Settings.label(),
+                icon: &ic::SETTINGS,
+                description: None,
+            },
+        ];
         el().key("auditor-tab-strip")
             .w_full()
             .min_w(0.0)
@@ -347,7 +341,7 @@ pub fn view(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit, overlays: &mut Vec<
                 t,
                 "auditor",
                 &defs,
-                s.auto.auditor_tab.id(),
+                active_tab.id(),
                 |st: &mut WatchmanState, id| {
                     if let Some(tab) = AuditorViewTab::ALL.into_iter().find(|t| t.id() == id) {
                         st.select_auditor_tab(tab);
@@ -356,19 +350,9 @@ pub fn view(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit, overlays: &mut Vec<
             ))
     });
 
-    let active_tab = if is_new {
-        AuditorViewTab::Settings
-    } else {
-        s.auto.auditor_tab
-    };
-
     let tab_body = match active_tab {
-        AuditorViewTab::Findings => findings_view(s, t),
-        AuditorViewTab::Errors => runtime_errors_view(s, t),
-        AuditorViewTab::Checks => insi_checks_view(s, t),
-        AuditorViewTab::Research => insi_research_view(s, t),
-        AuditorViewTab::Issues => insi_issues_view(s, t),
         AuditorViewTab::Settings => auditor_settings_view(s, t, kit, overlays),
+        _ => findings_view(s, t),
     };
 
     col()
@@ -1134,6 +1118,8 @@ pub(super) fn insi_issues_view(s: &WatchmanState, t: &WatchmanTheme) -> El {
 
 /* ── Tab 6: Auditor Settings (`AuditorEditor.tsx` 1:1) ──────────────────── */
 
+/// Renders AI Auditor's settings tab (Triggers, Instructions, AI Model, and Review) without Insi or GitHub controls.
+/// Topic: automations split
 fn auditor_settings_view(
     s: &WatchmanState,
     t: &WatchmanTheme,
@@ -1274,13 +1260,13 @@ fn auditor_settings_view(
             .collect(),
     );
 
-    // Model summary (`JobModelSummary job="auditor"` — shared card with per-provider logos + ActiveCliNote)
+    // Model summary (`JobModelSummary job="auditor"` — strictly for AI Auditor only)
     let model_sec = super::job_model_summary_card(
         s,
         t,
         "auditor",
-        "Auditor & Checker model",
-        Some("Insi shares the Auditor model configured in Settings › Agents › Background."),
+        "AI Auditor & Checker model",
+        Some("Configured in Settings › Agents › Background. Used only when AI Auditor is turned ON."),
     );
 
     // Review (LLM enabled, Rounds, Pairing policy, Cold unanchored)
@@ -1405,200 +1391,8 @@ fn auditor_settings_view(
         ],
     );
 
-    // GitHub Connect (`GithubConnect.tsx` 1:1 — unified with Settings › Inbox › GitHub)
-    let gh = &s.wp_pages.github_account;
-    let gh_sub = if gh.connected {
-        format!(
-            "Connected as @{}",
-            gh.login.as_deref().unwrap_or("github")
-        )
-    } else {
-        "Connect GitHub so Insi can open draft pull requests and read issues.".into()
-    };
-    let github_sec = settings_group(
-        t,
-        Some("GitHub"),
-        vec![settings_row(
-            t,
-            "GitHub account",
-            Some(gh_sub.as_str()),
-            button(
-                t,
-                "auditor-github-manage",
-                if gh.connected { "Manage in Inbox" } else { "Connect GitHub" },
-                if gh.connected {
-                    ButtonKind::Secondary
-                } else {
-                    ButtonKind::Primary
-                },
-                ButtonSize::Xs,
-                Some(&ic::GITHUB),
-                None,
-                None,
-                |st: &mut WatchmanState| st.open_inbox_source_settings(InboxSettingsTab::Github),
-            ),
-        )],
-    );
-
-    // Insi section (`AuditorInsiSection` 1:1 — includes shared Auditor model badge + link to Background tab)
-    let insi_badge = super::format_engine_model_badge(
-        s,
-        "auditor",
-        s.auto
-            .audit_state
-            .resolved
-            .as_ref()
-            .map(|r| r.agent.as_str())
-            .filter(|a| !a.is_empty()),
-        s.auto
-            .audit_state
-            .resolved
-            .as_ref()
-            .map(|r| r.model.as_str())
-            .filter(|m| !m.is_empty()),
-        {
-            let e = s.auto.audit_state.settings.effort.trim();
-            (!e.is_empty()).then_some(e)
-        },
-    );
-    let insi_hint = s.auto.insi_note.as_deref().unwrap_or(
-        "Insi studies this project, tries up to two fixes with tests fixed first, and keeps only what passes: a draft pull request or a local branch, never merged.",
-    );
-    let mut insi_rows = vec![
-        settings_row(
-            t,
-            "Insi model",
-            Some("Insi shares the Auditor model configured in Settings › Agents › Background."),
-            row()
-                .center_y()
-                .gap(8.0)
-                .child(glass_icon(
-                    t,
-                    ic::resolve_provider(&insi_badge.provider_id),
-                    13.5,
-                    t.content,
-                ))
-                .child(
-                    text(insi_badge.model_label)
-                        .font(typo::small())
-                        .color(t.content_secondary),
-                )
-                .child(badge(t, insi_badge.effort_label, t.accent))
-                .child(button(
-                    t,
-                    "auditor-insi-open-bg",
-                    "Configure in Agents › Background",
-                    ButtonKind::Secondary,
-                    ButtonSize::Xs,
-                    Some(&ic::SETTINGS),
-                    None,
-                    None,
-                    |st: &mut WatchmanState| {
-                        st.agents_full.tab = AgentsFullTab::Background;
-                        st.open_settings(SettingsSection::Agents);
-                    },
-                )),
-        ),
-        settings_row(
-            t,
-            "Daily limit (agent minutes)",
-            Some("Agent minutes Insi may use in each project per day. 0 turns Insi off."),
-            el().w(92.0).child(glass_input(
-                t,
-                kit,
-                "auditor-insi-mins-in",
-                &d.insi_mins_in,
-                "60",
-                None,
-                |st: &mut WatchmanState| {
-                    st.auto.auditor_draft.dirty = true;
-                    &mut st.auto.auditor_draft.insi_mins_in
-                },
-            )),
-        ),
-        settings_row(
-            t,
-            "Research",
-            Some("Off: runs tests and fixes failing checks or GitHub issues. On: also researches and proposes new work."),
-            toggle_switch(
-                t,
-                "auditor-insi-research-sw",
-                "Insi research",
-                d.settings.insi_research.unwrap_or(false),
-                |st: &mut WatchmanState| {
-                    let cur = st.auto.auditor_draft.settings.insi_research.unwrap_or(false);
-                    st.auto.auditor_draft.settings.insi_research = Some(!cur);
-                    st.auto.auditor_draft.dirty = true;
-                },
-            ),
-        ),
-    ];
-    if !d.is_new {
-        insi_rows.push(settings_row(
-            t,
-            "Run now",
-            Some(insi_hint),
-            button(
-                t,
-                "auditor-insi-run-btn",
-                if s.auto.insi_busy { "Running…" } else { "Run Insi now" },
-                ButtonKind::Secondary,
-                ButtonSize::Sm,
-                Some(if s.auto.insi_busy {
-                    &ic::LOADER_CIRCLE
-                } else {
-                    &ic::PLAY
-                }),
-                None,
-                None,
-                |st: &mut WatchmanState| st.run_insi_now_action(),
-            ),
-        ));
-        let status_msg = s
-            .auto
-            .insi_note
-            .as_deref()
-            .filter(|m| !m.trim().is_empty())
-            .or_else(|| {
-                s.auto
-                    .insi_report
-                    .as_ref()
-                    .map(|r| r.last_outcome.trim())
-                    .filter(|m| !m.is_empty())
-            });
-        if let Some(msg) = status_msg {
-            let low = msg.to_ascii_lowercase();
-            let is_err = low.contains("fail") || low.contains("error") || low.contains("could not");
-            insi_rows.push(
-                row()
-                    .key("auditor-insi-status-row")
-                    .w_full()
-                    .min_w(0.0)
-                    .px(14.0)
-                    .py(8.0)
-                    .items_start()
-                    .gap(8.0)
-                    .child(
-                        el().mt(2.0).shrink_by(0.0).child(glass_icon(
-                            t,
-                            if is_err { &ic::ALERT_TRIANGLE } else { &ic::INFO },
-                            13.0,
-                            if is_err { t.danger } else { t.accent },
-                        )),
-                    )
-                    .child(
-                        text(msg.trim().to_string())
-                            .font(typo::small())
-                            .color(if is_err { t.danger } else { t.content_secondary })
-                            .grow(1.0)
-                            .min_w(0.0)
-                            .wrap(),
-                    ),
-            );
-        }
-    }
-    let insi_sec = settings_group(t, Some("Insi"), insi_rows);
-
+    // GitHub Connect & Insi Settings live exclusively inside the standalone Insi panel
+    // (`insi_checks.rs`) so AI Auditor contains only AI code-review settings.
     col()
         .key("auditor-settings-pane")
         .w_full()
@@ -1607,8 +1401,6 @@ fn auditor_settings_view(
         .child(guidelines)
         .child(model_sec)
         .child(review_sec)
-        .child(github_sec)
-        .child(insi_sec)
 }
 
 fn sub_tab<F>(
