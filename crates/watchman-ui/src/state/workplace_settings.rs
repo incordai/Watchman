@@ -407,9 +407,52 @@ impl WatchmanState {
     // -----------------------------------------------------------------------
     // Project sites page actions
     // -----------------------------------------------------------------------
+    /// Refreshes project site metadata and secret counts off the UI thread so opening
+    /// Settings › Project sites renders immediately without blocking the click frame.
+    /// Topic: non-blocking ui
     pub fn refresh_project_sites_page(&mut self) {
-        self.host.project_sites = watchman_engine::load_project_sites();
         let projects = self.workplace_project_options();
+        if let Some(handle) = self.app_handle.clone() {
+            std::thread::spawn(move || {
+                let sites = watchman_engine::load_project_sites();
+                let mut drafts = Vec::new();
+                let mut counts = HashMap::new();
+                for proj in &projects {
+                    let key = watchman_engine::normalize_project_key(&proj.path);
+                    let saved = sites
+                        .iter()
+                        .find(|s| watchman_engine::normalize_project_key(&s.project_path) == key);
+                    let detected = watchman_engine::detect_project_site_info(&proj.path);
+                    let name = saved
+                        .map(|s| s.name.clone())
+                        .unwrap_or_else(|| detected.slug.clone());
+                    let port = saved.map(|s| s.port).unwrap_or(detected.port);
+                    let cmd = saved
+                        .map(|s| s.command.clone())
+                        .filter(|c| !c.trim().is_empty())
+                        .unwrap_or(detected.command);
+                    drafts.push((proj.path.clone(), name, port, cmd));
+                    counts.insert(
+                        proj.path.clone(),
+                        watchman_engine::list_project_secrets_full(&proj.path).len(),
+                    );
+                }
+                handle.update_if(move |s, _| {
+                    s.host.project_sites = sites;
+                    for (path, name, port, cmd) in drafts {
+                        s.workplace.site_drafts.entry(path).or_insert_with(|| SiteCardDraft {
+                            name_in: TextEdit::new(&name),
+                            port_in: TextEdit::new(port.to_string()),
+                            cmd_in: TextEdit::new(&cmd),
+                        });
+                    }
+                    s.workplace.site_secret_counts = counts;
+                    true
+                });
+            });
+            return;
+        }
+        self.host.project_sites = watchman_engine::load_project_sites();
         let mut counts = HashMap::new();
         for proj in &projects {
             let key = watchman_engine::normalize_project_key(&proj.path);
@@ -579,6 +622,9 @@ impl WatchmanState {
         self.workplace.sync_ssh_inputs_from_profile();
     }
 
+    /// Refreshes project secrets, `.env` scan, and profile off the UI thread so clicking
+    /// Settings › Secrets opens instantaneously without blocking on OS keychain or disk scans.
+    /// Topic: non-blocking ui
     pub fn refresh_project_secrets_page(&mut self) {
         let options = self.workplace_project_options();
         if (self.workplace.selected_project_path.is_empty()
@@ -594,6 +640,29 @@ impl WatchmanState {
             self.workplace.secrets_list.clear();
             self.workplace.env_scan = None;
             self.workplace.profile = ProjectProfile::default();
+            return;
+        }
+        if let Some(handle) = self.app_handle.clone() {
+            std::thread::spawn(move || {
+                let secrets_list = watchman_engine::list_project_secrets_full(&path);
+                let env_scan = Some(watchman_engine::scan_project_env_files(&path));
+                let profile = watchman_engine::load_project_profile(&path);
+                let deep_secrets = watchman_engine::list_project_secrets(&path);
+                handle.update_if(move |s, _| {
+                    if watchman_engine::normalize_project_key(&s.workplace.selected_project_path)
+                        != watchman_engine::normalize_project_key(&path)
+                    {
+                        return false;
+                    }
+                    s.workplace.secrets_list = secrets_list;
+                    s.workplace.env_scan = env_scan;
+                    s.workplace.profile = profile;
+                    s.workplace.sync_ssh_inputs_from_profile();
+                    s.workplace.sync_links_inputs_from_profile();
+                    s.deep.project_secrets = deep_secrets;
+                    true
+                });
+            });
             return;
         }
         self.workplace.secrets_list = watchman_engine::list_project_secrets_full(&path);
@@ -848,5 +917,20 @@ impl WatchmanState {
                 );
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod workplace_settings_tests {
+    use crate::state::WatchmanState;
+
+    /// Verifies project secrets refresh clears state safely when no valid project path is set.
+    /// Topic: tests
+    #[test]
+    fn refresh_project_secrets_page_handles_empty_project_cleanly() {
+        let mut st = WatchmanState::default();
+        st.workplace.selected_project_path.clear();
+        st.refresh_project_secrets_page();
+        assert!(st.workplace.secrets_list.is_empty());
     }
 }

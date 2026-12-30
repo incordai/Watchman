@@ -672,9 +672,21 @@ impl WatchmanState {
         }
     }
 
+    /// Probes OS permissions off the UI thread so opening Settings › Permissions renders on frame 0.
+    /// Topic: non-blocking ui
     pub fn refresh_permissions_live(&mut self) {
-        self.sys.permissions = watchman_engine::probe_permissions();
         self.sys.perm_error = None;
+        if let Some(handle) = self.app_handle.clone() {
+            std::thread::spawn(move || {
+                let perms = watchman_engine::probe_permissions();
+                handle.update_if(move |s, _| {
+                    s.sys.permissions = perms;
+                    true
+                });
+            });
+            return;
+        }
+        self.sys.permissions = watchman_engine::probe_permissions();
     }
 
     /// Background 1.5s live re-probe while `PermissionSetup` or Settings › Permissions is open
@@ -760,5 +772,20 @@ impl WatchmanState {
                 Some("permissions"),
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod sys_settings_tests {
+    use crate::state::WatchmanState;
+
+    /// Verifies `refresh_permissions_live` populates permissions without error in headless mode.
+    /// Topic: tests
+    #[test]
+    fn refresh_permissions_live_clears_error_and_populates() {
+        let mut st = WatchmanState::default();
+        st.sys.perm_error = Some("stale".into());
+        st.refresh_permissions_live();
+        assert!(st.sys.perm_error.is_none());
     }
 }

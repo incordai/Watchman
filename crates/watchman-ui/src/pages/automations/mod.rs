@@ -815,6 +815,8 @@ pub fn view(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit, overlays: &mut Vec<
         )
 }
 
+/// Renders one clickable sidebar automation card with full-card single-click selection and toggle switch.
+/// Topic: non-blocking ui
 #[allow(clippy::too_many_arguments)]
 fn builtin_card<FSel, FTog>(
     t: &WatchmanTheme,
@@ -834,7 +836,6 @@ where
     FTog: Fn(&mut WatchmanState, bool) + 'static,
 {
     let sw_key = format!("{key}-sw");
-    let sel_body = on_select.clone();
     let prov_icon = ic::resolve_provider(&model_badge.provider_id);
     let model_pill = row()
         .shrink_by(0.0)
@@ -853,13 +854,17 @@ where
                 .font(typo::badge())
                 .color(t.content_faint),
         );
+    // Attach `on_select` to the entire `card_base` so clicking anywhere on the card (including padding
+    // or gap) switches immediately in ONE click instead of hitting dead zones while hovered.
     let card_base = col()
         .key(key)
+        .role("button")
         .w_full()
         .min_w(0.0)
         .padding(10.0)
         .gap(5.0)
         .hover(t.selection_subtle)
+        .on_press(on_select)
         .child(
             row()
                 .w_full()
@@ -873,7 +878,6 @@ where
                         .min_w(0.0)
                         .center_y()
                         .gap(5.0)
-                        .on_press(on_select)
                         .child(glass_icon(
                             t,
                             glyph,
@@ -896,7 +900,6 @@ where
                 .w_full()
                 .min_w(0.0)
                 .gap(3.0)
-                .on_press(sel_body)
                 .child(
                     text(title)
                         .font(typo::body_medium())
@@ -1130,5 +1133,32 @@ mod tests {
         let copilot = format_engine_model_badge(&s, "titles", Some("copilot"), None, None);
         assert_eq!(copilot.model_label, "Auto");
         assert_ne!(copilot.model_label, "Incord Mini");
+    }
+
+    /// Verifies clicking anywhere on an Automations builtin card switches selection in ONE click.
+    /// Topic: tests
+    #[test]
+    fn automations_builtin_card_switches_selection_on_single_click() {
+        use rune::{Env, Runtime};
+        // Initialize state on Automations page with one audited project folder.
+        let mut st = WatchmanState {
+            page: crate::state::Page::Automations,
+            ..WatchmanState::default()
+        };
+        st.auto.audit_state.settings.folders = vec![r"D:\Projects\Demo".into()];
+        let mut rt = Runtime::new(st, crate::shell::view, (1280.0, 800.0), Env::new(true, 1.0));
+        rt.frame(0.0);
+        rt.click("auto-card-insi-0");
+        rt.frame(0.016);
+        assert_eq!(
+            rt.state.auto.selection,
+            Some(BuiltinSelection::Insi(Some(r"D:\Projects\Demo".into())))
+        );
+        rt.click("auto-card-static-0");
+        rt.frame(0.032);
+        assert_eq!(
+            rt.state.auto.selection,
+            Some(BuiltinSelection::StaticChecks(Some(r"D:\Projects\Demo".into())))
+        );
     }
 }

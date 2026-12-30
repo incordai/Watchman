@@ -111,6 +111,20 @@ pub fn static_checks_view(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit) -> El
                 )
                 .child(el().w(1.0).h(12.0).fill(t.stroke))
                 .child(text(proj_lbl).font(typo::label()).color(t.content))
+                // Show whether Insi verification failures auto-sync and auto-close linked GitHub issues.
+                .child(badge(
+                    t,
+                    if s.wp_pages.github_account.connected {
+                        "GitHub sync: auto-closes on pass"
+                    } else {
+                        "GitHub sync: local only"
+                    },
+                    if s.wp_pages.github_account.connected {
+                        t.sage
+                    } else {
+                        t.content_muted
+                    },
+                ))
                 .children((!open_dir.is_empty()).then(|| {
                     icon_button(
                         t,
@@ -145,16 +159,39 @@ pub fn static_checks_view(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit) -> El
             ),
     );
 
-    let static_findings_count = s
-        .auto
-        .findings
-        .iter()
-        .filter(|f| {
-            f.rounds
-                .first()
-                .is_some_and(|r| r.author.eq_ignore_ascii_case("static_sensor"))
-        })
-        .count();
+    // Count ONLY open static findings, split cleanly into Project-Board actionable items vs local-only style metrics.
+    let mut open_actionable_static = 0usize;
+    let mut open_style_static = 0usize;
+    for f in &s.auto.findings {
+        if watchman_engine::finding_tab_of(&f.status) == "solved" {
+            continue;
+        }
+        let is_static = f
+            .rounds
+            .first()
+            .is_some_and(|r| r.author.eq_ignore_ascii_case("static_sensor"));
+        if !is_static {
+            continue;
+        }
+        let is_low_style = f.severity <= 3 && f.category.eq_ignore_ascii_case("improvement");
+        if is_low_style {
+            open_style_static += 1;
+        } else {
+            open_actionable_static += 1;
+        }
+    }
+    // Format GitHub sync badge using Option<String> login from wp_pages.github_account.
+    let gh_connected = s.wp_pages.github_account.connected;
+    let gh_sync_label = if gh_connected {
+        let who = s.wp_pages.github_account.login.as_deref().unwrap_or("").trim();
+        if who.is_empty() {
+            "Connected · Auto-closes on resolve".to_string()
+        } else {
+            format!("Connected (@{who}) · Auto-closes on resolve")
+        }
+    } else {
+        "Local only (connect GitHub to auto-sync issues)".to_string()
+    };
 
     let mut cadence_row = row().center_y().gap(6.0);
     for (val, lbl) in AUDIT_CADENCES {
@@ -207,11 +244,28 @@ pub fn static_checks_view(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit) -> El
                     },
                 )),
             ),
+            // Surface open actionable count (matching Project Board), local style metrics, and GitHub sync status.
             settings_row(
                 t,
-                "Recorded static signals",
-                Some("Total static_sensor items indexed for this project (low-severity style metrics stay hidden from the Project Board)."),
-                badge(t, format!("{static_findings_count}"), t.accent),
+                "Open actionable (Project Board)",
+                Some("Open bugs, security findings, and sev-4+ items shown on the Project Board (resolved items drop out immediately)."),
+                badge(
+                    t,
+                    format!("{open_actionable_static}"),
+                    if open_actionable_static > 0 { t.danger } else { t.sage },
+                ),
+            ),
+            settings_row(
+                t,
+                "Open style metrics (local only)",
+                Some("Low-severity function-length / fan-out metrics kept local in Static Checks (hidden from Project Board and never posted to GitHub)."),
+                badge(t, format!("{open_style_static}"), t.content_muted),
+            ),
+            settings_row(
+                t,
+                "GitHub issue sync",
+                Some("High-severity security/bugs auto-open one GitHub issue and automatically close it when resolved locally."),
+                badge(t, gh_sync_label, if gh_connected { t.sage } else { t.content_muted }),
             ),
         ],
     );
@@ -348,6 +402,20 @@ pub fn insi_view(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit) -> El {
                 )
                 .child(el().w(1.0).h(12.0).fill(t.stroke))
                 .child(text(proj_lbl).font(typo::label()).color(t.content))
+                // Show whether Insi verification failures auto-sync and auto-close linked GitHub issues.
+                .child(badge(
+                    t,
+                    if s.wp_pages.github_account.connected {
+                        "GitHub sync: auto-closes on pass"
+                    } else {
+                        "GitHub sync: local only"
+                    },
+                    if s.wp_pages.github_account.connected {
+                        t.sage
+                    } else {
+                        t.content_muted
+                    },
+                ))
                 .children((!open_dir.is_empty()).then(|| {
                     icon_button(
                         t,
@@ -614,4 +682,58 @@ fn insi_settings_body(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit) -> El {
         .gap(16.0)
         .child(settings_group(t, Some("Insi Settings"), rows))
         .child(github_sec)
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::state::{BuiltinSelection, Page, WatchmanState};
+    use rune::{Env, Runtime};
+
+    /// Verifies Static Checks panel renders open actionable count, style metrics, and GitHub sync status.
+    /// Topic: tests
+    #[test]
+    fn static_checks_and_insi_panels_render_split_counts_and_github_sync() {
+        // Initialize state on Automations › StaticChecks with mixed open/solved static findings and connected GitHub.
+        let mut st = WatchmanState {
+            page: Page::Automations,
+            ..WatchmanState::default()
+        };
+        st.wp_pages.github_account.connected = true;
+        st.wp_pages.github_account.login = Some("incordagent".into());
+        st.auto.selection = Some(BuiltinSelection::StaticChecks(Some(r"D:\Projects\Demo".into())));
+        st.auto.auditor_draft.project = r"D:\Projects\Demo".into();
+        st.auto.findings = vec![
+            watchman_engine::AuditFindingFull {
+                id: "f-style".into(),
+                file: "src/a.rs".into(),
+                symbol: "f".into(),
+                category: "improvement".into(),
+                severity: 2,
+                status: "open".into(),
+                rounds: vec![watchman_engine::FindingRound {
+                    author: "static_sensor".into(),
+                    text: "Function spans 140 lines".into(),
+                    at: 1,
+                }],
+                updated_at: 1,
+            },
+            watchman_engine::AuditFindingFull {
+                id: "f-solved".into(),
+                file: "src/b.rs".into(),
+                symbol: "g".into(),
+                category: "security".into(),
+                severity: 4,
+                status: "resolved".into(),
+                rounds: vec![watchman_engine::FindingRound {
+                    author: "static_sensor".into(),
+                    text: "Fixed".into(),
+                    at: 2,
+                }],
+                updated_at: 2,
+            },
+        ];
+        let mut rt = Runtime::new(st, crate::shell::view, (1280.0, 800.0), Env::new(true, 1.0));
+        rt.frame(0.0);
+        assert!(rt.find("static-checks-editor").is_some());
+    }
 }

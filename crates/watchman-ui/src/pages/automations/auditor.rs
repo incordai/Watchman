@@ -884,41 +884,104 @@ pub(super) fn insi_checks_view(s: &WatchmanState, t: &WatchmanTheme) -> El {
     let Some(ref rep) = s.auto.insi_report else {
         return empty_card(t, "Asking the memory engine…".into());
     };
+    let total = rep.checks.len();
     let passed = rep.checks.iter().filter(|c| c.passed).count();
-    let mut header_txt = format!("{passed} of {} checks passed.", rep.checks.len());
+    let failed = total.saturating_sub(passed);
+    let now_s = watchman_engine::current_unix_ms() / 1000;
+    let last_ts = rep.last_at.max(rep.run_at);
+    let age_label = if last_ts > 0 {
+        let mins = now_s.saturating_sub(last_ts) / 60;
+        if mins < 2 {
+            "just now".to_string()
+        } else if mins < 60 {
+            format!("{mins}m ago")
+        } else if mins < 1440 {
+            format!("{}h ago", mins / 60)
+        } else {
+            format!("{}d ago (stale — click Run Insi now)", mins / 1440)
+        }
+    } else {
+        "never ran".to_string()
+    };
+    let stale_stuck = rep.state_status.eq_ignore_ascii_case("running")
+        && !s.auto.insi_busy
+        && last_ts > 0
+        && now_s.saturating_sub(last_ts) > 1800;
+    let (status_badge_lbl, status_badge_col) = if s.auto.insi_busy {
+        ("RUNNING".to_string(), t.accent)
+    } else if stale_stuck {
+        ("STALE · TIMED OUT".to_string(), t.danger)
+    } else if total == 0 {
+        ("IDLE".to_string(), t.content_muted)
+    } else if failed == 0 {
+        (format!("ALL PASSED · {passed}/{total}"), t.sage)
+    } else {
+        (format!("FAILED · {passed}/{total} passed ({failed} failed)"), t.danger)
+    };
+    let mut header_txt = format!("Last run: {age_label}.");
     if rep.paused {
         header_txt.push_str(" Insi is paused after three failed runs: Run Insi now clears it.");
     }
+    let summary_row = row()
+        .key("insi-checks-summary-row")
+        .w_full()
+        .min_w(0.0)
+        .flex_wrap()
+        .center_y()
+        .gap(8.0)
+        .child(badge(t, status_badge_lbl, status_badge_col))
+        .child(text(header_txt).font(typo::small()).color(t.content_secondary));
 
     let mut rows: Vec<El> = Vec::new();
-    for c in &rep.checks {
+    for (ci, c) in rep.checks.iter().enumerate() {
+        let (check_lbl, check_col) = if c.timed_out {
+            ("TIMED OUT", t.danger)
+        } else if c.passed {
+            ("PASS", t.sage)
+        } else {
+            ("FAIL", t.danger)
+        };
         rows.push(
             col()
+                .key(format!("insi-check-row-{ci}"))
                 .w_full()
+                .min_w(0.0)
                 .padding(12.0)
                 .gap(6.0)
                 .child(
                     row()
                         .w_full()
+                        .min_w(0.0)
+                        .flex_wrap()
                         .center_y()
+                        .justify_between()
                         .gap(8.0)
-                        .child(glass_icon(
-                            t,
-                            if c.passed { &ic::CHECK } else { &ic::CLOSE },
-                            14.0,
-                            if c.passed { t.sage } else { t.danger },
-                        ))
                         .child(
-                            text(if c.command.is_empty() {
-                                "(check)".to_string()
-                            } else {
-                                c.command.clone()
-                            })
-                            .font(typo::mono())
-                            .color(t.content)
-                            .truncate(),
+                            row()
+                                .min_w(0.0)
+                                .grow(1.0)
+                                .center_y()
+                                .gap(8.0)
+                                .child(glass_icon(
+                                    t,
+                                    if c.passed { &ic::CHECK } else { &ic::CLOSE },
+                                    14.0,
+                                    if c.passed { t.sage } else { t.danger },
+                                ))
+                                .child(
+                                    text(if c.command.is_empty() {
+                                        "(check)".to_string()
+                                    } else {
+                                        c.command.clone()
+                                    })
+                                    .font(typo::mono())
+                                    .color(t.content)
+                                    .grow(1.0)
+                                    .min_w(0.0)
+                                    .wrap(),
+                                ),
                         )
-                        .children(c.timed_out.then(|| badge(t, "timed out", t.danger))),
+                        .child(badge(t, check_lbl, check_col)),
                 )
                 .children((!c.output.is_empty()).then(|| {
                     text(c.output.clone())
@@ -943,7 +1006,12 @@ pub(super) fn insi_checks_view(s: &WatchmanState, t: &WatchmanTheme) -> El {
         });
     let outcome_banner = (!rep.last_outcome.trim().is_empty()).then(|| {
         let low = rep.last_outcome.to_ascii_lowercase();
-        let raw_err = low.contains("fail") || low.contains("error") || low.contains("could not");
+        let raw_err = low.contains("fail")
+            || low.contains("error")
+            || low.contains("could not")
+            || low.starts_with("stopped")
+            || low.contains("timed out")
+            || failed > 0;
         let is_err = raw_err && !resolved_on_board;
         let banner_text = if raw_err && resolved_on_board {
             format!(
@@ -1003,7 +1071,7 @@ pub(super) fn insi_checks_view(s: &WatchmanState, t: &WatchmanTheme) -> El {
         .key("auditor-checks-pane")
         .w_full()
         .gap(10.0)
-        .child(text(header_txt).font(typo::small()).color(t.content_secondary))
+        .child(summary_row)
         .children(outcome_banner)
         .child(if rows.is_empty() {
             empty_card(t, "No checks ran yet.".into())
@@ -1448,4 +1516,50 @@ fn empty_card(t: &WatchmanTheme, msg: String) -> El {
             text(msg).font(typo::small()).color(t.content_faint).wrap(),
         ),
     )
+}
+
+#[cfg(test)]
+mod insi_checks_view_tests {
+    use crate::state::{AuditorViewTab, BuiltinSelection, Page, WatchmanState};
+    use rune::{Env, Runtime};
+
+    /// Verifies `insi_checks_view` renders explicit summary and per-check PASS/FAIL rows.
+    /// Topic: tests
+    #[test]
+    fn insi_checks_view_renders_summary_and_per_check_rows() {
+        // Initialize state on Automations › Insi › Checks with a mixed 1-of-2 passing report.
+        let mut st = WatchmanState {
+            page: Page::Automations,
+            ..WatchmanState::default()
+        };
+        st.auto.selection = Some(BuiltinSelection::Insi(Some(r"D:\Projects\Demo".into())));
+        st.auto.auditor_tab = AuditorViewTab::Checks;
+        st.auto.auditor_draft.project = r"D:\Projects\Demo".into();
+        st.auto.insi_report = Some(watchman_engine::InsiReportFull {
+            run_at: 1_798_407_918,
+            last_at: 1_798_408_068,
+            last_outcome: "stopped after 16 minutes (the limit)".into(),
+            state_status: "running".into(),
+            checks: vec![
+                watchman_engine::InsiCheckItem {
+                    command: "cargo check".into(),
+                    passed: true,
+                    timed_out: false,
+                    output: String::new(),
+                },
+                watchman_engine::InsiCheckItem {
+                    command: "cargo test".into(),
+                    passed: false,
+                    timed_out: false,
+                    output: "test failed".into(),
+                },
+            ],
+            ..watchman_engine::InsiReportFull::default()
+        });
+        let mut rt = Runtime::new(st, crate::shell::view, (1280.0, 800.0), Env::new(true, 1.0));
+        rt.frame(0.0);
+        assert!(rt.find("insi-checks-summary-row").is_some());
+        assert!(rt.find("insi-check-row-0").is_some());
+        assert!(rt.find("insi-check-row-1").is_some());
+    }
 }

@@ -406,8 +406,63 @@ impl Default for WorkplacePagesState {
 impl WatchmanState {
     /* ── Team Settings Live Actions ───────────────────────────────────────── */
 
+    /// Refreshes Team, P2P bindings, owner channel, and owner key off the UI thread so clicking
+    /// Settings › Team renders immediately in one click without freezing the UI loop.
+    /// Topic: non-blocking ui
     pub fn refresh_team_settings_action(&mut self) {
         self.wp_pages.team_error = None;
+        if let Some(handle) = self.app_handle.clone() {
+            std::thread::spawn(move || {
+                let teams = watchman_engine::fetch_teams_typed();
+                let bindings = watchman_engine::fetch_p2p_bindings_live().map(|snap| {
+                    let mut any_syncing = false;
+                    for b in snap.bindings.iter().filter(|x| !x.removed) {
+                        if let Ok(peers) = watchman_engine::fetch_p2p_peers_live(&b.team_id)
+                            && peers.device_syncing(&snap.node_id)
+                        {
+                            any_syncing = true;
+                        }
+                    }
+                    (snap, any_syncing)
+                });
+                let pinned = watchman_engine::fetch_owner_channel_live().ok();
+                let key = watchman_engine::fetch_owner_key_live();
+                handle.update_if(move |s, _| {
+                    match teams {
+                        Ok(list) => {
+                            s.wp_pages.teams = list;
+                            s.wp_pages.teams_failed = false;
+                        }
+                        Err(_) => s.wp_pages.teams_failed = true,
+                    }
+                    s.wp_pages.teams_loaded = true;
+                    match bindings {
+                        Ok((snap, any_syncing)) => {
+                            s.wp_pages.bindings = snap;
+                            s.wp_pages.p2p_off = false;
+                            s.wp_pages.device_syncing = Some(any_syncing);
+                        }
+                        Err(_) => {
+                            s.wp_pages.p2p_off = true;
+                            s.wp_pages.device_syncing = Some(false);
+                        }
+                    }
+                    s.wp_pages.bindings_loaded = true;
+                    if let Some(p) = pinned {
+                        s.wp_pages.owner_channel_pinned = p;
+                    }
+                    match key {
+                        Ok(k) => {
+                            s.wp_pages.owner_key = Some(k);
+                            s.wp_pages.owner_key_failed = false;
+                        }
+                        Err(_) => s.wp_pages.owner_key_failed = true,
+                    }
+                    true
+                });
+            });
+            return;
+        }
         match watchman_engine::fetch_teams_typed() {
             Ok(list) => {
                 self.wp_pages.teams = list;
@@ -965,7 +1020,51 @@ impl WatchmanState {
 
     /* ── Inbox Settings Live Actions (1:1 + Connectors GitHub Sync) ───────── */
 
+    /// Refreshes Inbox tracker/GitHub status off the UI thread so clicking Settings › Inbox
+    /// opens immediately without blocking on HTTP or `gh` CLI probes.
+    /// Topic: non-blocking ui
     pub fn refresh_inbox_settings_action(&mut self) {
+        if let Some(handle) = self.app_handle.clone() {
+            std::thread::spawn(move || {
+                let notif_rules = watchman_engine::load_project_notification_rules();
+                let github_account = watchman_engine::fetch_inbox_github_status_live();
+                let github_cli = watchman_engine::probe_github_cli_live();
+                let gitlab_status = watchman_engine::gitlab_settings_status();
+                let ado_status = watchman_engine::ado_settings_status();
+                let jira_status = watchman_engine::jira_settings_status();
+                let linear_connected = watchman_engine::linear_settings_connected();
+                let tracker_hidden = watchman_engine::load_inbox_tracker_hidden_prefs();
+                let jira_projects = if jira_status.connected {
+                    watchman_engine::list_jira_projects_live().ok()
+                } else {
+                    None
+                };
+                let linear_teams = if linear_connected {
+                    watchman_engine::list_linear_teams_live().ok()
+                } else {
+                    None
+                };
+                handle.update_if(move |s, _| {
+                    s.wp_pages.notif_rules = notif_rules;
+                    s.wp_pages.github_account = github_account;
+                    s.wp_pages.github_cli = github_cli;
+                    s.wp_pages.github_checked = true;
+                    s.wp_pages.gitlab_status = gitlab_status;
+                    s.wp_pages.ado_status = ado_status;
+                    s.wp_pages.jira_status = jira_status;
+                    s.wp_pages.linear_connected = linear_connected;
+                    s.wp_pages.tracker_hidden = tracker_hidden;
+                    if let Some(list) = jira_projects {
+                        s.wp_pages.jira_projects = list;
+                    }
+                    if let Some(list) = linear_teams {
+                        s.wp_pages.linear_teams = list;
+                    }
+                    true
+                });
+            });
+            return;
+        }
         self.wp_pages.notif_rules = watchman_engine::load_project_notification_rules();
         self.wp_pages.github_account = watchman_engine::fetch_inbox_github_status_live();
         self.wp_pages.github_cli = watchman_engine::probe_github_cli_live();
@@ -1316,6 +1415,9 @@ impl WatchmanState {
 
     /* ── Worktrees Settings Live Actions (1:1 `WorktreesSection`) ─────────── */
 
+    /// Lists git worktrees and branches off the UI thread so clicking Settings › Worktrees
+    /// switches instantly without spawning synchronous `git` subprocesses on the click frame.
+    /// Topic: non-blocking ui
     pub fn refresh_worktrees_settings_action(&mut self) {
         if self.wp_pages.wt_project_path.is_empty() {
             self.wp_pages.wt_project_path = self.current_project_cwd();
@@ -1326,6 +1428,22 @@ impl WatchmanState {
             self.wp_pages.wt_trees.clear();
             self.wp_pages.wt_branches.clear();
             self.wp_pages.wt_loaded = true;
+            return;
+        }
+        if let Some(handle) = self.app_handle.clone() {
+            std::thread::spawn(move || {
+                let trees = watchman_engine::list_git_worktrees(&cwd);
+                let branches = watchman_engine::list_git_branches_for_worktree(&cwd);
+                handle.update_if(move |s, _| {
+                    if watchman_engine::same_project_ref(&s.wp_pages.wt_project_path, &cwd) {
+                        s.wp_pages.wt_trees = trees;
+                        s.wp_pages.wt_branches = branches;
+                        s.wp_pages.wt_loaded = true;
+                        return true;
+                    }
+                    false
+                });
+            });
             return;
         }
         self.wp_pages.wt_trees = watchman_engine::list_git_worktrees(&cwd);
@@ -1508,5 +1626,16 @@ mod archive_clear_tests {
         assert!(st.sessions.iter().all(|s| s.id != sid));
         assert!(!st.ws.archived_session_ids.contains(&sid));
         assert!(!st.ws.pinned_session_ids.contains(&sid));
+    }
+
+    /// Verifies worktrees refresh handles missing/non-existent project directory without blocking.
+    /// Topic: tests
+    #[test]
+    fn refresh_worktrees_settings_handles_missing_dir_cleanly() {
+        let mut st = WatchmanState::default();
+        st.wp_pages.wt_project_path = r"D:\Projects\__nonexistent_dir_xyz__".into();
+        st.refresh_worktrees_settings_action();
+        assert!(st.wp_pages.wt_loaded);
+        assert!(st.wp_pages.wt_trees.is_empty());
     }
 }

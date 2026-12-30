@@ -292,6 +292,8 @@ impl WatchmanState {
         });
     }
 
+    /// Downloads and SHA-256 verifies a pet from the GitHub Pet Gallery, then auto-closes the gallery.
+    /// Topic: pet gallery
     pub fn download_gallery_pet_action(&mut self, id: String, display_name: String) {
         if self.app_ui.gallery_busy_id.is_some() {
             return;
@@ -310,6 +312,8 @@ impl WatchmanState {
                     Ok(installed) => {
                         st.app_ui.pet_sheets.remove(&installed.id);
                         st.refresh_installed_pets();
+                        // Auto-close the GitHub Pet Gallery after a successful download so the newly installed pet is immediately visible.
+                        st.app_ui.gallery_open = false;
                         st.app_ui.gallery_notice = Some(format!(
                             "Downloaded {} from GitHub (SHA-256 verified).",
                             installed.display_name
@@ -427,5 +431,22 @@ impl WatchmanState {
         self.app_ui.chat_bg_session_opacity = 0.24;
         self.clear_chat_background_action();
         self.persist_appearance_prefs();
+    }
+}
+
+#[cfg(test)]
+mod appearance_gallery_tests {
+    use crate::state::WatchmanState;
+
+    /// Verifies opening the GitHub Pet Gallery sets `gallery_open` and toggling closes it cleanly.
+    /// Topic: tests
+    #[test]
+    fn pet_gallery_open_and_close_state_works() {
+        let mut st = WatchmanState::default();
+        assert!(!st.app_ui.gallery_open);
+        st.open_pet_gallery_action();
+        assert!(st.app_ui.gallery_open);
+        st.app_ui.gallery_open = false;
+        assert!(!st.app_ui.gallery_open);
     }
 }

@@ -1352,8 +1352,14 @@ fn collect_project_entries(s: &WatchmanState, proj_path: &str) -> Vec<BoardEntry
     if cache_matches_project
         && let Some(ref rep) = s.auto.insi_report
     {
-        let insi_running = s.auto.insi_busy || rep.state_status.eq_ignore_ascii_case("running");
-        // Check if a `completed` board post for THIS project already closed the previous Insi failure.
+        // Treat `state_status == "running"` as live ONLY when actively busy or recent (< 30m),
+        // so a timed-out/crashed run stuck in `running` from days ago surfaces as Pending instead of hiding.
+        let now_s = watchman_engine::current_unix_ms() / 1000;
+        let stale_stuck = rep.state_status.eq_ignore_ascii_case("running")
+            && !s.auto.insi_busy
+            && rep.last_at > 0
+            && now_s.saturating_sub(rep.last_at) > 1800;
+        let insi_running = s.auto.insi_busy || (rep.state_status.eq_ignore_ascii_case("running") && !stale_stuck);
         let insi_completed_on_board = s.auto.proxy_chat.feed.iter().any(|p| {
             p.kind == "completed"
                 && p.reply_to.starts_with("insi-")
@@ -1362,7 +1368,6 @@ fn collect_project_entries(s: &WatchmanState, proj_path: &str) -> Vec<BoardEntry
                 && (rep.last_at <= 0 || p.at >= rep.last_at)
         });
         if insi_running {
-            // While a fresh Insi run is executing, show active Running status instead of a stale Pending failure.
             let body = if !rep.last_outcome.trim().is_empty() {
                 format!(
                     "Running isolated checks on current HEAD… (previous: {})",
@@ -1387,18 +1392,30 @@ fn collect_project_entries(s: &WatchmanState, proj_path: &str) -> Vec<BoardEntry
                 card_token: None,
                 post_id: None,
             });
-        } else if !rep.last_outcome.trim().is_empty() {
-            // Only mark Pending/Needs action if the latest failed run has not already been marked Completed on this board.
+        } else if !rep.last_outcome.trim().is_empty() || !rep.checks.is_empty() {
+            // Flag failing checks (`!c.passed`) and timeout/limit-stopped outcomes as Pending Needs action.
+            let passed_n = rep.checks.iter().filter(|c| c.passed).count();
+            let total_n = rep.checks.len();
+            let any_failed_check = total_n > passed_n;
             let low = rep.last_outcome.to_ascii_lowercase();
-            let raw_err = low.contains("fail")
+            let raw_err = any_failed_check
+                || stale_stuck
+                || low.contains("fail")
                 || low.contains("error")
                 || low.contains("could not")
+                || low.starts_with("stopped")
+                || low.contains("timed out")
                 || low.starts_with("waiting");
             let is_err = raw_err && !insi_completed_on_board;
             let mut body = rep.last_outcome.trim().to_string();
             if body.ends_with(':') && !rep.state_error.trim().is_empty() {
                 body = format!("{body} {}", rep.state_error.trim());
             }
+            let summary_title = if total_n > 0 {
+                format!("Insi checks ({passed_n}/{total_n} passed)")
+            } else {
+                "Insi latest check".into()
+            };
             out.push(BoardEntry {
                 id: "pb-insi-outcome".into(),
                 at: 1_900_000_000,
@@ -1410,12 +1427,12 @@ fn collect_project_entries(s: &WatchmanState, proj_path: &str) -> Vec<BoardEntry
                 } else if raw_err && insi_completed_on_board {
                     "Completed".into()
                 } else {
-                    "Report".into()
+                    "Passed".into()
                 },
                 pending: is_err,
                 status_urgent: is_err,
                 status_ok: !is_err,
-                title: format!("Insi latest check ({} checks)", rep.checks.len()),
+                title: summary_title,
                 body,
                 tags: vec!["insi", "proxy", "coder"],
                 card_token: None,
@@ -1702,8 +1719,8 @@ mod project_board_view_tests {
         ];
 
         assert_eq!(project_board_item_count(&s, ""), 0);
-        // 1 alpha pending card + 1 open finding + 1 alpha subagent = 3
-        assert_eq!(project_board_item_count(&s, proj), 3);
+        // Exact single-source-of-truth pending count: card + open finding + subagent + pending insi + feed ask = 5.
+        assert_eq!(project_board_item_count(&s, proj), 5);
 
         let entries = collect_project_entries(&s, proj);
         assert!(entries.iter().any(|e| e.id == "pb-card-tok-alpha" && e.pending));
@@ -1863,132 +1880,78 @@ mod project_board_view_tests {
         watchman_theme::set_viewport_size(1280.0, 800.0);
     }
 
-    /// Verifies that an active Insi run (`state_status == "running"`) shows `Running` rather than
-    /// a stale `Pending / Needs action` error, and a matching `completed` board post resolves it.
+    /// Verifies live active Insi shows `Running`, stale stuck `running` timeout surfaces as Pending
+    /// `Needs action`, and a matching `completed` board post resolves it.
     /// Topic: tests
     #[test]
     fn insi_running_and_completed_board_posts_clear_stale_pending_status() {
         let proj = r"D:\Projects\Watchman-RUST";
+        let now_s = watchman_engine::current_unix_ms() / 1000;
         let mut s = WatchmanState::default();
         s.project_board.last_loaded_project = proj.into();
+        // 1. Live active run (recent timestamp) shows Running (not pending).
         s.auto.insi_report = Some(InsiReportFull {
             last_outcome: "failed (38s, draft PR allowed): ".into(),
-            last_at: 1_798_325_508,
+            last_at: now_s,
             state_status: "running".into(),
-            state_error: String::new(),
             ..Default::default()
         });
-        let entries_running = collect_project_entries(&s, proj);
-        let insi_running = entries_running
-            .iter()
-            .find(|e| e.id == "pb-insi-outcome")
-            .expect("insi entry while running");
+        let insi_running = collect_project_entries(&s, proj).into_iter().find(|e| e.id == "pb-insi-outcome").expect("insi running");
         assert_eq!(insi_running.status, "Running");
-        assert!(!insi_running.pending);
-        assert!(!insi_running.status_urgent);
+        assert!(!insi_running.pending && !insi_running.status_urgent);
 
-        // Once not running, a matching `completed` post for the same board resolves the old failure.
-        if let Some(ref mut rep) = s.auto.insi_report {
-            rep.state_status = "failed".into();
-        }
-        s.auto.proxy_chat.feed.push(FeedPost {
-            id: "done-1".into(),
-            at: 1_798_325_900,
-            by: "coder".into(),
-            kind: "completed".into(),
-            project: proj.into(),
-            text: "Fixed and triggered fresh Insi run".into(),
-            reply_to: "insi-1798325508-abc".into(),
+        // 2. Stale stuck `"running"` (>30m old) with timeout/failed check surfaces as Pending Needs action.
+        s.auto.insi_report = Some(InsiReportFull {
+            last_outcome: "stopped after 16 minutes (the limit)".into(),
+            last_at: 1_798_325_508,
+            state_status: "running".into(),
+            checks: vec![watchman_engine::InsiCheckItem { command: "cargo test".into(), passed: false, timed_out: false, output: "fail".into() }],
+            ..Default::default()
         });
-        let entries_done = collect_project_entries(&s, proj);
-        let insi_done = entries_done
-            .iter()
-            .find(|e| e.id == "pb-insi-outcome")
-            .expect("insi entry after completed");
+        let insi_stale = collect_project_entries(&s, proj).into_iter().find(|e| e.id == "pb-insi-outcome").expect("insi stale");
+        assert_eq!(insi_stale.status, "Needs action");
+        assert!(insi_stale.pending && insi_stale.status_urgent);
+
+        // 3. Matching `completed` post for the same board resolves the old failure.
+        s.auto.proxy_chat.feed.push(FeedPost {
+            id: "done-1".into(), at: 1_798_325_900, by: "coder".into(), kind: "completed".into(),
+            project: proj.into(), text: "Fixed and triggered fresh Insi run".into(), reply_to: "insi-1798325508-abc".into(),
+        });
+        let insi_done = collect_project_entries(&s, proj).into_iter().find(|e| e.id == "pb-insi-outcome").expect("insi completed");
         assert_eq!(insi_done.status, "Completed");
-        assert!(!insi_done.pending);
-        assert!(insi_done.status_ok);
+        assert!(!insi_done.pending && insi_done.status_ok);
     }
 
     /// Topic: tests
-    /// Verifies the board defaults to Pending (hiding completed items from the active view)
-    /// and Clear Completed removes completed entries strictly for the active isolated board.
+    /// Verifies Pending default hides completed items and Clear Completed is isolated per board.
     #[test]
     fn pending_default_hides_completed_and_clear_completed_is_isolated() {
         let mut s = WatchmanState::default();
         assert_eq!(s.project_board.status_filter, "pending");
-        let proj_a = r"D:\Projects\Alpha";
-        let proj_b = r"D:\Projects\Beta";
+        let (proj_a, proj_b) = (r"D:\Projects\Alpha", r"D:\Projects\Beta");
         s.auto.proxy_chat.feed = vec![
-            FeedPost {
-                id: "ask-open".into(),
-                at: 200,
-                by: "insi".into(),
-                kind: "ask".into(),
-                project: proj_a.into(),
-                text: "@coder open task".into(),
-                reply_to: String::new(),
-            },
-            FeedPost {
-                id: "ask-done".into(),
-                at: 100,
-                by: "insi".into(),
-                kind: "ask".into(),
-                project: proj_a.into(),
-                text: "@coder finished task".into(),
-                reply_to: String::new(),
-            },
-            FeedPost {
-                id: "done-reply".into(),
-                at: 110,
-                by: "coder".into(),
-                kind: "completed".into(),
-                project: proj_a.into(),
-                text: "done".into(),
-                reply_to: "ask-done".into(),
-            },
-            FeedPost {
-                id: "beta-done".into(),
-                at: 120,
-                by: "proxy".into(),
-                kind: "status".into(),
-                project: proj_b.into(),
-                text: "beta status".into(),
-                reply_to: String::new(),
-            },
+            FeedPost { id: "ask-open".into(), at: 200, by: "insi".into(), kind: "ask".into(), project: proj_a.into(), text: "@coder open task".into(), reply_to: String::new() },
+            FeedPost { id: "ask-done".into(), at: 100, by: "insi".into(), kind: "ask".into(), project: proj_a.into(), text: "@coder finished task".into(), reply_to: String::new() },
+            FeedPost { id: "done-reply".into(), at: 110, by: "coder".into(), kind: "completed".into(), project: proj_a.into(), text: "done".into(), reply_to: "ask-done".into() },
+            FeedPost { id: "beta-done".into(), at: 120, by: "proxy".into(), kind: "status".into(), project: proj_b.into(), text: "beta status".into(), reply_to: String::new() },
         ];
-
         let before_a = collect_project_entries(&s, proj_a);
         assert_eq!(before_a.iter().filter(|e| e.pending).count(), 1);
         assert_eq!(before_a.iter().filter(|e| !e.pending).count(), 1);
-        // Sidebar badge count must match the board's Pending (N) tab count exactly.
         assert_eq!(project_board_item_count(&s, proj_a), 1);
 
-        let completed_a_ids: Vec<String> = before_a
-            .iter()
-            .filter(|e| !e.pending)
-            .map(|e| e.id.clone())
-            .collect();
+        let completed_a_ids: Vec<String> = before_a.iter().filter(|e| !e.pending).map(|e| e.id.clone()).collect();
         s.clear_completed_board_entries(proj_a, completed_a_ids);
 
         let after_a = collect_project_entries(&s, proj_a);
-        assert_eq!(after_a.iter().filter(|e| e.pending).count(), 1, "pending item stays visible");
-        assert_eq!(after_a.iter().filter(|e| !e.pending).count(), 0, "cleared completed item removed");
+        assert_eq!(after_a.iter().filter(|e| e.pending).count(), 1);
+        assert_eq!(after_a.iter().filter(|e| !e.pending).count(), 0);
+        assert_eq!(collect_project_entries(&s, proj_b).len(), 1);
 
-        let after_b = collect_project_entries(&s, proj_b);
-        assert_eq!(after_b.len(), 1, "clearing Alpha must never affect Beta board");
-
-        // A finished run with cancelled tasks must count as 0 pending (not stale Pending items).
         let mut sess = make_session("s-fin", "Done run", proj_b);
         sess.orch_run = Some(crate::state::SessionOrchRun {
-            run_id: "r-fin".into(),
-            status: "finished".into(),
-            tasks: vec![watchman_engine::OrchTaskSnapshot {
-                task_id: "t-canc".into(),
-                status: "cancelled".into(),
-                title: "Cancelled task".into(),
-                ..watchman_engine::OrchTaskSnapshot::default()
-            }],
+            run_id: "r-fin".into(), status: "finished".into(),
+            tasks: vec![watchman_engine::OrchTaskSnapshot { task_id: "t-canc".into(), status: "cancelled".into(), title: "Cancelled".into(), ..watchman_engine::OrchTaskSnapshot::default() }],
             ..crate::state::SessionOrchRun::default()
         });
         s.sessions.push(sess);

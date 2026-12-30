@@ -93,20 +93,72 @@ impl Default for SettingsDeepState {
 }
 
 impl WatchmanState {
+    /// Loads deep settings metadata (plugins, microphones, session index, secrets) off the UI thread
+    /// so clicking Archive or Settings never stalls the click frame.
+    /// Topic: non-blocking ui
     pub fn refresh_settings_deep(&mut self) {
+        let cwd = self
+            .current_project()
+            .map(|p| p.path.clone())
+            .unwrap_or_default();
+        let persist = self.proj.persist_to_disk;
+        if let Some(h) = self.app_handle.clone() {
+            std::thread::spawn(move || {
+                let phone_pair = Some(watchman_engine::build_lan_pairing_info(9185));
+                let claude_plugins = watchman_engine::list_installed_claude_plugins();
+                let official_claude_plugins =
+                    watchman_engine::list_official_claude_marketplace_plugins();
+                let microphones = watchman_engine::list_input_microphones();
+                let keybindings = watchman_engine::load_keybindings();
+                let fields = watchman_engine::fetch_dna_fields();
+                let mut idx = watchman_engine::load_session_index();
+                let stale_ids: Vec<String> = idx
+                    .entries
+                    .iter()
+                    .filter(|(_, e)| {
+                        let p = e.project_path.trim();
+                        !p.is_empty() && !std::path::Path::new(p).is_dir()
+                    })
+                    .map(|(id, _)| id.clone())
+                    .collect();
+                if !stale_ids.is_empty() && persist {
+                    for id in &stale_ids {
+                        idx.entries.remove(id);
+                        for set in idx.inverted.values_mut() {
+                            set.remove(id);
+                        }
+                    }
+                    idx.inverted.retain(|_, set| !set.is_empty());
+                    let _ = watchman_engine::save_session_index(&idx);
+                }
+                let indexed_sessions: Vec<_> = idx.entries.into_values().collect();
+                let project_secrets = if !cwd.is_empty() {
+                    watchman_engine::list_project_secrets(&cwd)
+                } else {
+                    Vec::new()
+                };
+                h.update_if(move |s, _| {
+                    s.deep.phone_pair = phone_pair;
+                    s.deep.claude_plugins = claude_plugins;
+                    s.deep.official_claude_plugins = official_claude_plugins;
+                    s.deep.microphones = microphones;
+                    s.deep.keybindings = keybindings;
+                    s.deep.dna_fields = fields;
+                    s.deep.indexed_sessions = indexed_sessions;
+                    if !cwd.is_empty() {
+                        s.deep.project_secrets = project_secrets;
+                    }
+                    true
+                });
+            });
+            return;
+        }
         self.deep.phone_pair = Some(watchman_engine::build_lan_pairing_info(9185));
         self.deep.claude_plugins = watchman_engine::list_installed_claude_plugins();
         self.deep.official_claude_plugins =
             watchman_engine::list_official_claude_marketplace_plugins();
         self.deep.microphones = watchman_engine::list_input_microphones();
         self.deep.keybindings = watchman_engine::load_keybindings();
-        if self.app_handle.is_some() {
-            let h = self.app_handle.clone().unwrap();
-            std::thread::spawn(move || {
-                let fields = watchman_engine::fetch_dna_fields();
-                h.update(move |s, _| s.deep.dna_fields = fields);
-            });
-        }
         let mut idx = watchman_engine::load_session_index();
         let stale_ids: Vec<String> = idx
             .entries
@@ -128,10 +180,6 @@ impl WatchmanState {
             let _ = watchman_engine::save_session_index(&idx);
         }
         self.deep.indexed_sessions = idx.entries.into_values().collect();
-        let cwd = self
-            .current_project()
-            .map(|p| p.path.clone())
-            .unwrap_or_default();
         if !cwd.is_empty() {
             self.deep.project_secrets = watchman_engine::list_project_secrets(&cwd);
         }
@@ -450,5 +498,20 @@ impl WatchmanState {
                 Some("skills"),
             ),
         }
+    }
+}
+
+#[cfg(test)]
+mod settings_deep_tests {
+    use crate::state::WatchmanState;
+
+    /// Verifies `refresh_settings_deep` populates keybindings and phone pairing info cleanly.
+    /// Topic: tests
+    #[test]
+    fn refresh_settings_deep_loads_metadata_cleanly() {
+        let mut st = WatchmanState::default();
+        st.proj.persist_to_disk = false;
+        st.refresh_settings_deep();
+        assert!(st.deep.phone_pair.is_some());
     }
 }

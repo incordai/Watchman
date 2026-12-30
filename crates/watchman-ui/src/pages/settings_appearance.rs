@@ -24,8 +24,8 @@ use watchman_engine::{
 use watchman_icons as ic;
 use watchman_kit::{
     ButtonKind, ButtonSize, DropdownOption, SettingsTabDef, badge, button, color_swatches,
-    dropdown, glass_divider, glass_icon, segment_button, segmented_tray, settings_group,
-    settings_row, settings_tabs, slider_row, toggle,
+    dropdown, glass_divider, glass_icon, icon_button, segment_button, segmented_tray,
+    settings_group, settings_row, settings_tabs, slider_row, toggle,
 };
 use watchman_theme::{WatchmanTheme, dim, typo};
 
@@ -167,6 +167,8 @@ fn animated_pet_sprite(sheet: Option<&Image>, anim_ms: u64, selected: bool, heig
     }
 }
 
+/// Renders the pet size selector, installed pet cards, and responsive closeable GitHub Pet Gallery.
+/// Topic: pet gallery
 fn pet_picker_control(s: &WatchmanState, t: &WatchmanTheme) -> El {
     // 1. Pet size selector (Normal / Large / Extra large)
     let size_row = row()
@@ -253,9 +255,12 @@ fn pet_picker_control(s: &WatchmanState, t: &WatchmanTheme) -> El {
             |st: &mut WatchmanState| st.open_pet_gallery_action(),
         ))
     } else {
+        // Keep GitHub Pet Gallery responsive inside its pane (no right-side clipping) with an explicit Close button.
         let mut gcol = col()
             .key("pet-github-gallery")
-            .w(490.0)
+            .w_full()
+            .max_w(490.0)
+            .min_w(0.0)
             .padding(12.0)
             .gap(10.0)
             .radius(dim::RADIUS_CHIP)
@@ -264,22 +269,30 @@ fn pet_picker_control(s: &WatchmanState, t: &WatchmanTheme) -> El {
             .child(
                 row()
                     .w_full()
+                    .min_w(0.0)
+                    .flex_wrap()
                     .center_y()
                     .justify_between()
                     .gap(8.0)
                     .child(
                         row()
+                            .min_w(0.0)
+                            .grow(1.0)
                             .center_y()
                             .gap(6.0)
                             .child(glass_icon(t, &ic::GITHUB, 14.0, t.accent))
                             .child(
                                 text("GitHub Pet Gallery (incordai/watchman-pets)")
                                     .font(typo::label())
-                                    .color(t.content),
+                                    .color(t.content)
+                                    .grow(1.0)
+                                    .min_w(0.0)
+                                    .truncate(),
                             ),
                     )
                     .child(
                         row()
+                            .shrink_by(0.0)
                             .center_y()
                             .gap(4.0)
                             .child(button(
@@ -309,6 +322,18 @@ fn pet_picker_control(s: &WatchmanState, t: &WatchmanTheme) -> El {
                                 |st: &mut WatchmanState| {
                                     st.close_settings();
                                     st.open_link_in_watchman_browser(PET_GALLERY_REPO_URL.to_string());
+                                },
+                            ))
+                            .child(icon_button(
+                                t,
+                                "pet-gallery-close-btn",
+                                &ic::CLOSE,
+                                "Close GitHub Pet Gallery",
+                                24.0,
+                                false,
+                                false,
+                                |st: &mut WatchmanState| {
+                                    st.app_ui.gallery_open = false;
                                 },
                             )),
                     ),
@@ -1033,4 +1058,32 @@ fn layout_tab(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit, overlays: &mut Ve
             ),
         ],
     )
+}
+
+#[cfg(test)]
+mod pet_gallery_tests {
+    use crate::state::{SettingsSection, WatchmanState};
+    use rune::{Env, Runtime};
+
+    /// Verifies GitHub Pet Gallery fits inside the viewport without right-side clipping and closes via X.
+    /// Topic: tests
+    #[test]
+    fn pet_gallery_close_button_renders_in_bounds_and_closes_gallery() {
+        // Initialize state directly on Settings › Appearance with GitHub Pet Gallery open.
+        let mut st = WatchmanState {
+            settings_open: true,
+            settings_section: SettingsSection::Appearance,
+            ..WatchmanState::default()
+        };
+        st.app_ui.gallery_open = true;
+        let mut rt = Runtime::new(st, crate::shell::view, (1100.0, 780.0), Env::new(true, 1.0));
+        rt.frame(0.0);
+        let (cx, _) = rt
+            .find("pet-gallery-close-btn")
+            .expect("close button must render in GitHub Pet Gallery header");
+        assert!(cx < 1096.0, "pet-gallery-close-btn clipped right edge: x={cx}");
+        rt.click("pet-gallery-close-btn");
+        rt.frame(0.016);
+        assert!(!rt.state.app_ui.gallery_open, "clicking X must close GitHub Pet Gallery");
+    }
 }
