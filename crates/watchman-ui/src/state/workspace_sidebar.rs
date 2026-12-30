@@ -1881,14 +1881,13 @@ impl WatchmanState {
         ));
     }
 
+    /// Prompts before interrupting only when an orchestration run is active/paused or subagents run.
+    /// Topic: session controls
     pub fn request_stop_session_turn(&mut self) {
         let has_workers = self.current_session().is_some_and(|sess| {
-            sess.orch_run.is_some()
+            sess.orch_run.as_ref().is_some_and(|r| matches!(r.status.as_str(), "active" | "paused"))
                 || sess.subagents.iter().any(|sb| sb.active)
-                || sess
-                    .turns
-                    .iter()
-                    .any(|tr| tr.subagents.iter().any(|sb| sb.active))
+                || sess.turns.iter().any(|tr| tr.subagents.iter().any(|sb| sb.active))
         });
         if has_workers {
             self.ws.confirm_interrupt_open = true;
@@ -1970,21 +1969,28 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
         let sub = root.join("src");
         std::fs::create_dir_all(&sub).expect("create temp workspace");
-        let older = sub.join("older.rs");
-        let newer = sub.join("newer.rs");
-        std::fs::write(&older, "fn old() {}\n").expect("write older");
+        std::fs::write(sub.join("older.rs"), "fn old() {}\n").expect("write older");
         std::thread::sleep(std::time::Duration::from_millis(25));
-        std::fs::write(&newer, "fn new() {}\n").expect("write newer");
-
-        // Focus the temp workspace path so `active_workspace_cwd()` resolves `root`.
+        std::fs::write(sub.join("newer.rs"), "fn new() {}\n").expect("write newer");
         let mut st = WatchmanState::default();
         st.ws.focused_worktree = Some(root.to_string_lossy().into_owned());
         st.ws.quick_open_query.text.clear();
         st.run_quick_file_search();
-
         assert!(st.ws.quick_open_results.len() >= 2);
         let names: Vec<&str> = st.ws.quick_open_results.iter().map(|e| e.name.as_str()).collect();
         assert!(names.contains(&"newer.rs") && names.contains(&"older.rs"));
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Ensures a finished run does not trigger the interrupt-workers dialog on stop.
+    /// Topic: tests
+    #[test]
+    fn stop_session_ignores_finished_orch_run() {
+        let mut st = WatchmanState::default();
+        let done = crate::state::SessionOrchRun { status: "finished".into(), ..Default::default() };
+        st.sessions.push(crate::state::SessionRecord { id: "s-done".into(), orch_run: Some(done), ..Default::default() });
+        st.active_session = 0;
+        st.request_stop_session_turn();
+        assert!(!st.ws.confirm_interrupt_open);
     }
 }

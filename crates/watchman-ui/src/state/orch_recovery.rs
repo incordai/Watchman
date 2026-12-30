@@ -238,6 +238,14 @@ impl WatchmanState {
     }
 }
 
+/// Returns `true` only when a session's orchestration run is still actively executing or paused.
+/// Terminal runs (`finished`, `stopped`, `cancelled`, `failed`) return `false` so follow-up
+/// proposals and roadmap continuations in the same session are never blocked.
+/// Topic: orchestration recovery
+pub(crate) fn orch_run_is_active(run: Option<&SessionOrchRun>) -> bool {
+    run.is_some_and(|r| matches!(r.status.as_str(), "active" | "paused"))
+}
+
 /// Detects headless one-shot agent replies that exited early while waiting on a background shell
 /// command or setup step without emitting any question card, docs, or proposal.
 ///
@@ -340,11 +348,12 @@ pub fn maybe_continue_stalled_setup_turn(
         );
         handle.update_if(move |s, _| {
             let has_ui_card = !s.notices_ui.pending_cards.is_empty();
+            // Allow recovery when no run is active/paused (terminal runs stay visible as history).
             let can_continue = !has_ui_card
                 && s.sessions.iter().any(|x| {
                     x.id == session_id
                         && !x.busy
-                        && x.orch_run.is_none()
+                        && !orch_run_is_active(x.orch_run.as_ref())
                         && x.orch_proposal.is_none()
                         && !x.is_new_project
                         && !x.project_path.trim().is_empty()
@@ -409,11 +418,12 @@ pub fn spawn_roadmap_turn_end_check_full(
             "roadmap.turn_end.continue",
             &format!("sid={session_id} cwd={cwd} setup_done={setup_done} chars={}", reason.len()),
         );
+        // Allow roadmap continuation after a prior milestone run finishes (not only when cleared).
         handle.update_if(move |s, _| {
             let can_continue = s.sessions.iter().any(|x| {
                 x.id == session_id
                     && !x.busy
-                    && x.orch_run.is_none()
+                    && !orch_run_is_active(x.orch_run.as_ref())
                     && !x.is_new_project
                     && !x.project_path.trim().is_empty()
             });
@@ -584,6 +594,27 @@ impl WatchmanState {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Verifies terminal orchestration runs never block follow-up roadmap continuation or recovery.
+    /// Topic: tests
+    #[test]
+    fn orch_run_is_active_distinguishes_live_vs_terminal_runs() {
+        assert!(!orch_run_is_active(None));
+        for live in ["active", "paused"] {
+            let run = SessionOrchRun {
+                status: live.into(),
+                ..SessionOrchRun::default()
+            };
+            assert!(orch_run_is_active(Some(&run)), "{live} must count as active");
+        }
+        for done in ["finished", "stopped", "cancelled", "failed"] {
+            let run = SessionOrchRun {
+                status: done.into(),
+                ..SessionOrchRun::default()
+            };
+            assert!(!orch_run_is_active(Some(&run)), "{done} must not block follow-up work");
+        }
+    }
 
     #[test]
     fn empty_reply_never_triggers_stalled_setup_loop() {

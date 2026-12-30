@@ -87,12 +87,20 @@ pub(super) fn orch_proposal_card(
     }
     let subtitle = sub_parts.join(" · ");
 
-    let has_run = s
+    // Only hide Go / Talk more / Research more when an orchestration run is actually active
+    // or paused (or this proposal itself was already approved). A finished/stopped earlier
+    // run card in the same session MUST NEVER block confirmation on a newer ready proposal!
+    let has_active_run = s
         .sessions
         .get(sess_idx)
-        .is_some_and(|x| x.orch_run.is_some());
-    let mut action_row = row().shrink_by(0.0).center_y().gap(6.0);
-    if has_run {
+        .and_then(|x| x.orch_run.as_ref())
+        .is_some_and(|r| matches!(r.status.as_str(), "active" | "paused"));
+    let has_approved_run = prop.status == "approved"
+        && s.sessions
+            .get(sess_idx)
+            .is_some_and(|x| x.orch_run.is_some());
+    let mut action_row = row().shrink_by(0.0).flex_wrap().center_y().gap(6.0);
+    if has_active_run || has_approved_run {
         action_row = action_row.child(button(
             t,
             "orch-view-agents-btn",
@@ -162,6 +170,8 @@ pub(super) fn orch_proposal_card(
 
     let header = row()
         .w_full()
+        .min_w(0.0)
+        .flex_wrap()
         .px(12.0)
         .py(10.0)
         .center_y()
@@ -177,7 +187,7 @@ pub(super) fn orch_proposal_card(
         .child(
             col()
                 .grow(1.0)
-                .min_w(0.0)
+                .min_w(180.0)
                 .gap(2.0)
                 .child(
                     text(prop.title.clone())
@@ -789,41 +799,43 @@ fn orch_task_model_picker_popover(
 /// so every error banner tells the owner both what failed and how Watchman / the user resolves it.
 /// Topic: orchestration ui
 pub(crate) fn orchestration_error_solution(error: &str) -> &'static str {
+    const RULES: &[(&[&str], &str)] = &[
+        (
+            &[
+                "subscriber fell behind",
+                "conversation update stream lost",
+                "connection to the agent was interrupted",
+                "stream lost",
+                "broken pipe",
+                "connection reset",
+            ],
+            "Solution: Transient agent stream drop — Watchman auto-retries on transport drops, or the Lead will re-dispatch this task on its retained worktree.",
+        ),
+        (
+            &["quota", "rate limit", "429", "usage limit", "resource_exhausted"],
+            "Solution: Provider limit hit — automatic fallback switches to the next healthy account/model; add another account or provider in Settings › Providers if all are exhausted.",
+        ),
+        (
+            &["not signed in", "token has expired", "unauthorized", "authentication", "401"],
+            "Solution: Provider login expired — re-authenticate in Settings › Providers › Accounts and resume the run.",
+        ),
+        (
+            &["e_accessdenied", "e_target", "sandbox", "docker", "wsl"],
+            "Solution: Host/sandbox capability boundary — Lead can verify outside the sandbox or accept with `leadVerifiedEvidence`.",
+        ),
+        (
+            &["timeout", "timed out"],
+            "Solution: Command or turn timed out — Lead will narrow the test scope and retry on the retained worktree.",
+        ),
+    ];
     let low = error.to_ascii_lowercase();
-    if low.contains("subscriber fell behind")
-        || low.contains("conversation update stream lost")
-        || low.contains("connection to the agent was interrupted")
-        || low.contains("stream lost")
-        || low.contains("broken pipe")
-        || low.contains("connection reset")
-    {
-        "Solution: Transient agent stream drop — Watchman auto-retries on transport drops, or the Lead will re-dispatch this task on its retained worktree."
-    } else if low.contains("quota")
-        || low.contains("rate limit")
-        || low.contains("429")
-        || low.contains("usage limit")
-        || low.contains("resource_exhausted")
-    {
-        "Solution: Provider limit hit — automatic fallback switches to the next healthy account/model; add another account or provider in Settings › Providers if all are exhausted."
-    } else if low.contains("not signed in")
-        || low.contains("token has expired")
-        || low.contains("unauthorized")
-        || low.contains("authentication")
-        || low.contains("401")
-    {
-        "Solution: Provider login expired — re-authenticate in Settings › Providers › Accounts and resume the run."
-    } else if low.contains("e_accessdenied")
-        || low.contains("e_target")
-        || low.contains("sandbox")
-        || low.contains("docker")
-        || low.contains("wsl")
-    {
-        "Solution: Host/sandbox capability boundary — Lead can verify outside the sandbox or accept with `leadVerifiedEvidence`."
-    } else if low.contains("timeout") || low.contains("timed out") {
-        "Solution: Command or turn timed out — Lead will narrow the test scope and retry on the retained worktree."
-    } else {
-        "Solution: Expand the failed worker card above to inspect the full error, then let the Lead retry or pick another model."
-    }
+    RULES
+        .iter()
+        .find(|(keys, _)| keys.iter().any(|k| low.contains(k)))
+        .map(|(_, sol)| *sol)
+        .unwrap_or(
+            "Solution: Expand the failed worker card above to inspect the full error, then let the Lead retry or pick another model.",
+        )
 }
 
 /// Exact `LeadRunNotice.tsx` 1:1: shown right above the composer (aligned cleanly inside the
@@ -1653,5 +1665,104 @@ mod tests {
         assert!(rt.find("orch-run-stack").is_some());
         assert!(rt.find("orch-worker-row-t1").is_some());
         assert!(rt.find("orch-worker-row-t2").is_some());
+    }
+
+    /// Verifies that a ready proposal card still renders Go / Talk more / Research more when the
+    /// session also retains a previously finished orchestration run, and keeps Go inside bounds
+    /// on both wide and narrow viewports.
+    /// Topic: tests
+    #[test]
+    fn orch_proposal_card_shows_go_button_even_when_previous_run_finished() {
+        let prop = SessionOrchProposal {
+            proposal_id: "prop-m2".into(),
+            status: "ready".into(),
+            title: "Complete Milestone m2 Verified Direct ELF Backend and Execution Scalability"
+                .into(),
+            summary: "Plan ready for confirmation.".into(),
+            max_workers: 2,
+            worker_limit: 2,
+            ..SessionOrchProposal::default()
+        };
+        for width in [960.0_f32, 420.0_f32] {
+            // Seed a real session holding a finished earlier run so the Go-card active-run guard runs.
+            let mut s = WatchmanState::default();
+            s.sessions.push(crate::state::SessionRecord {
+                id: "sess-m2".into(),
+                busy: false,
+                orch_run: Some(SessionOrchRun {
+                    run_id: "run-prev-m1".into(),
+                    status: "finished".into(),
+                    ..SessionOrchRun::default()
+                }),
+                ..crate::state::SessionRecord::default()
+            });
+            s.active_session = 0;
+            let mut rt = Runtime::new(
+                (s, prop.clone()),
+                |(st, p), _| {
+                    let t = watchman_theme::WatchmanTheme::resolve(
+                        watchman_theme::AppearanceParams::default(),
+                    );
+                    let kit = rune_kit::Kit::neutral(true);
+                    let mut overlays = Vec::new();
+                    orch_proposal_card(st, 0, p, &t, &kit, &mut overlays)
+                },
+                (width, 600.0),
+                Env::new(true, 1.0),
+            );
+            rt.frame(0.0);
+            let (go_cx, _) = rt
+                .find("orch-approve-btn")
+                .expect("Go button must be rendered on ready proposal after finished run");
+            assert!(
+                go_cx > 0.0 && go_cx <= width,
+                "Go button must stay within {width}px viewport, got cx={go_cx}"
+            );
+            assert!(rt.find("orch-talk-more-btn").is_some());
+            assert!(rt.find("orch-research-more-btn").is_some());
+            assert!(rt.find("orch-view-agents-btn").is_none());
+        }
+    }
+
+    /// Verifies that an actively running orchestration run still replaces proposal actions with
+    /// View agents so two runs cannot be launched concurrently in the same session.
+    /// Topic: tests
+    #[test]
+    fn orch_proposal_card_shows_view_agents_while_run_is_active() {
+        // Seed a real session holding an active run so `has_active_run` evaluates to `true`.
+        let mut s = WatchmanState::default();
+        s.sessions.push(crate::state::SessionRecord {
+            id: "sess-live".into(),
+            busy: false,
+            orch_run: Some(SessionOrchRun {
+                run_id: "run-live".into(),
+                status: "active".into(),
+                ..SessionOrchRun::default()
+            }),
+            ..crate::state::SessionRecord::default()
+        });
+        s.active_session = 0;
+        let prop = SessionOrchProposal {
+            proposal_id: "prop-live".into(),
+            status: "ready".into(),
+            title: "Active run check".into(),
+            ..SessionOrchProposal::default()
+        };
+        let mut rt = Runtime::new(
+            (s, prop),
+            |(st, p), _| {
+                let t = watchman_theme::WatchmanTheme::resolve(
+                    watchman_theme::AppearanceParams::default(),
+                );
+                let kit = rune_kit::Kit::neutral(true);
+                let mut overlays = Vec::new();
+                orch_proposal_card(st, 0, p, &t, &kit, &mut overlays)
+            },
+            (960.0, 600.0),
+            Env::new(true, 1.0),
+        );
+        rt.frame(0.0);
+        assert!(rt.find("orch-view-agents-btn").is_some());
+        assert!(rt.find("orch-approve-btn").is_none());
     }
 }

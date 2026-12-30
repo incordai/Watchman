@@ -258,26 +258,59 @@ fn session_pane(
             // Exact `AgentTranscript.tsx` lines 1094–1105 1:1:
             // NEVER render `OrchestrationPreview` while the turn is still running (`sess.busy`)
             // or while `proposal.status == "planning"`. Show ONLY after the agent settles!
-            if !sess.busy
-                && let Some(ref prop) = sess.orch_proposal
-                && prop.status != "planning"
-            {
-                turns_col = turns_col.child(orch_cards::orch_proposal_card(
-                    s,
-                    sess_idx,
-                    prop,
-                    t,
-                    kit,
-                    overlays,
-                ));
-            }
-            if let Some(ref run) = sess.orch_run {
-                turns_col = turns_col.child(orch_cards::orch_run_card(
-                    s,
-                    sess_idx,
-                    run,
-                    t,
-                ));
+            // When a previous run is terminal (`finished`/`stopped`/`cancelled`/`failed`) and a
+            // newer proposal is awaiting confirmation, render the finished run first and the new
+            // Go card chronologically below it right above the composer.
+            let show_proposal = !sess.busy
+                && sess
+                    .orch_proposal
+                    .as_ref()
+                    .is_some_and(|p| p.status != "planning");
+            let render_terminal_run_first = show_proposal
+                && sess
+                    .orch_run
+                    .as_ref()
+                    .is_some_and(|r| !matches!(r.status.as_str(), "active" | "paused"));
+            if render_terminal_run_first {
+                if let Some(ref run) = sess.orch_run {
+                    turns_col = turns_col.child(orch_cards::orch_run_card(
+                        s,
+                        sess_idx,
+                        run,
+                        t,
+                    ));
+                }
+                if let Some(ref prop) = sess.orch_proposal {
+                    turns_col = turns_col.child(orch_cards::orch_proposal_card(
+                        s,
+                        sess_idx,
+                        prop,
+                        t,
+                        kit,
+                        overlays,
+                    ));
+                }
+            } else {
+                if show_proposal
+                    && let Some(ref prop) = sess.orch_proposal
+                {
+                    turns_col = turns_col.child(orch_cards::orch_proposal_card(
+                        s,
+                        sess_idx,
+                        prop,
+                        t,
+                        kit,
+                        overlays,
+                    ));
+                }
+                if let Some(ref run) = sess.orch_run {
+                    turns_col = turns_col.child(orch_cards::orch_run_card(
+                        s,
+                        sess_idx,
+                        run,
+                        t,
+                    ));
+                }
             }
             if let Some(ref plan) = sess.pending_plan {
                 turns_col = turns_col.child(orch_cards::plan_preview_card(
@@ -1013,5 +1046,55 @@ mod tests {
         // Scrolled up with >28px below -> visible.
         pos.offset = [0.0, 420.0];
         assert!(transcript_has_content_below(pos));
+    }
+
+    /// Verifies that when a session has a finished orchestration run and a newer ready proposal,
+    /// the workspace pane places the finished run above the new Go card in chronological order
+    /// with the Go confirmation button rendered.
+    /// Topic: tests
+    #[test]
+    fn finished_run_renders_before_new_ready_proposal_card() {
+        // Seed a real session with both a finished run and a newer ready proposal.
+        let mut st = WatchmanState::default();
+        st.sessions.push(crate::state::SessionRecord {
+            id: "sess-order".into(),
+            busy: false,
+            orch_run: Some(crate::state::SessionOrchRun {
+                run_id: "run-prev".into(),
+                status: "finished".into(),
+                ..crate::state::SessionOrchRun::default()
+            }),
+            orch_proposal: Some(crate::state::SessionOrchProposal {
+                proposal_id: "prop-next".into(),
+                status: "ready".into(),
+                title: "Next milestone".into(),
+                ..crate::state::SessionOrchProposal::default()
+            }),
+            ..crate::state::SessionRecord::default()
+        });
+        st.active_session = 0;
+        let mut rt = rune::Runtime::new(
+            st,
+            |s, _| {
+                let t = watchman_theme::WatchmanTheme::resolve(
+                    watchman_theme::AppearanceParams::default(),
+                );
+                // Build a default dark `Kit` and render the workspace view at desktop size.
+                let kit = rune_kit::Kit::neutral(true);
+                let mut overlays = Vec::new();
+                view(s, &t, &kit, &mut overlays)
+            },
+            (960.0, 900.0),
+            rune::Env::new(true, 1.0),
+        );
+        rt.frame(0.0);
+        // `rt.find` returns center `(cx, cy)`: verify the finished run sits above the new Go card.
+        let (_, run_y) = rt.find("orch-run-stack").expect("finished run card");
+        let (_, prop_y) = rt.find("orch-proposal-card").expect("new proposal card");
+        assert!(rt.find("orch-approve-btn").is_some(), "Go button must be present");
+        assert!(
+            run_y < prop_y,
+            "finished run (y={run_y}) should sit above new proposal (y={prop_y})"
+        );
     }
 }
