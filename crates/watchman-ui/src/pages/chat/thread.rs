@@ -93,13 +93,17 @@ pub fn view(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit, overlays: &mut Vec<
     // layer can apply `Show on: Empty only` and `Empty chat visibility` accurately.
     let is_empty_chat = entries.is_empty();
 
-    // Enable cross-message drag selection across the UMA chat stream.
+    // Enable cross-message drag selection across the UMA chat stream and honor
+    // Settings › Chat › Transcript layout (`full` vs `chat`).
+    let full_width = s.agent_sec.chat_prefs.transcript_layout.eq_ignore_ascii_case("full");
     let mut stream = col()
         .key("chat-messages")
         .w_full()
-        .max_w(860.0)
         .gap(12.0)
         .selection_group(true);
+    if !full_width {
+        stream = stream.max_w(860.0);
+    }
 
     // Top compact Today Channel Strip (`So far today · Email / WhatsApp / X / Calendar`) —
     // shown only when the active daily stream has cards (matching old `AssistantActivityCards.tsx`).

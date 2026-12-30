@@ -47,30 +47,10 @@ pub use watchman_theme::{UiFontPreset, WATCHMAN_FAMILIES, WATCHMAN_FONTS, typo, 
 use rune::{Key, KeyEvent, Tx};
 use state::WatchmanState;
 
-/// Advances animations, background hook sync, reminders, and polling timers each frame.
+/// Advances periodic 1s UMA timers, daily chat feed refresh, and UMA greeting dot-field physics.
 /// Topic: desktop shell
-pub fn poll(s: &mut WatchmanState, now: f64, tx: &mut Tx) -> bool {
-    let mut dirty = s.drain_terminal_clipboard(tx);
-    if s.tick_boot_splash(now) {
-        tx.request_poll();
-        dirty = true;
-    }
-    if s.app_handle.is_some() {
-        s.start_desktop_background_hooks_once();
-    }
-    if !s.general.ui_font_synced {
-        s.general.ui_font_synced = true;
-        tx.set_font_families(
-            s.general.ui_font.sans_stack(),
-            s.general.ui_font.mono_stack(),
-        );
-        dirty = true;
-    }
-    if s.poll_browser(now, tx) {
-        dirty = true;
-    }
-    // Periodic 1s UMA timers (25s Computer Use confirmation auto-cancel + local-timezone daily
-    // rollover & morning briefing auto-trigger) + live receipt/confirmation countdowns.
+fn poll_uma_timers_and_chat(s: &mut WatchmanState, now: f64) -> bool {
+    let mut dirty = false;
     let now_u_tick = watchman_engine::current_unix_ms() / 1000;
     if now_u_tick != s.uma.now_unix {
         let had_confirm = s.uma.pending_cu_confirm.is_some();
@@ -92,18 +72,12 @@ pub fn poll(s: &mut WatchmanState, now: f64, tx: &mut Tx) -> bool {
             dirty = true;
         }
     }
-    // Live UMA Chat daily feed bootstrap, 60s background refresh, and dot-field physics
     if !s.settings_open && s.page == state::Page::Chat {
-        if !s.uma.feed_loaded && !s.uma.feed_loading {
-            s.refresh_uma_chat();
-            s.uma.last_poll_secs = now;
-            dirty = true;
-        } else if now - s.uma.last_poll_secs >= 60.0 {
+        if (!s.uma.feed_loaded && !s.uma.feed_loading) || now - s.uma.last_poll_secs >= 60.0 {
             s.uma.last_poll_secs = now;
             s.refresh_uma_chat();
             dirty = true;
         }
-        // Ensure active greeting dot-field scenes exist & step 60 FPS spring/repulsion physics + light pulses
         if !s.uma.onboarding_dismissed && !s.uma.settings.onboarding_completed {
             let (_, slot) = watchman_engine::current_date_and_slot();
             let key = format!("onboarding:{}", slot.api_key());
@@ -113,7 +87,8 @@ pub fn poll(s: &mut WatchmanState, now: f64, tx: &mut Tx) -> bool {
                 .or_insert_with(|| pages::chat::dot_field::DotFieldSim::new(slot));
         }
         for c in &s.uma.feed_cards {
-            if let Some(slot) = watchman_engine::GreetingSlot::parse_connector(&c.connector, &c.title) {
+            if let Some(slot) = watchman_engine::GreetingSlot::parse_connector(&c.connector, &c.title)
+            {
                 let key = format!("{}:{}", c.id, slot.api_key());
                 s.uma
                     .dot_fields
@@ -128,84 +103,77 @@ pub fn poll(s: &mut WatchmanState, now: f64, tx: &mut Tx) -> bool {
             dirty = true;
         }
     }
-    s.enforce_spatial_z_order(now);
-    // Interactive 60 FPS dot-art physics while Design Studio "Coming Soon" card is visible
-    if !s.settings_open
-        && s.page == state::Page::Design
-        && s.studio.design_coming_soon_action.is_some()
-    {
-        let sim = s
-            .studio
-            .design_coming_soon_dots
-            .get_or_insert_with(pages::chat::dot_field::DotFieldSim::design_studio);
-        sim.tick(now);
-        dirty = true;
+    dirty
+}
+
+/// Steps 60 FPS dot-art physics for Design, Agents, and Company Coming Soon cards.
+/// Topic: desktop shell
+fn poll_studio_dot_fields(s: &mut WatchmanState, now: f64) -> bool {
+    if s.settings_open {
+        return false;
     }
-    // Interactive 60 FPS Coming Soon dot-art physics on Agents Studio page
-    if !s.settings_open && s.page == state::Page::Agents {
-        s.ac.agents_anim_secs = now;
-        if s.ac.agents_coming_soon.is_some() {
-            let sim = s
-                .ac
-                .agents_coming_soon_dots
-                .get_or_insert_with(pages::chat::dot_field::DotFieldSim::agents_studio);
-            sim.tick(now);
-            dirty = true;
+    match s.page {
+        state::Page::Design if s.studio.design_coming_soon_action.is_some() => {
+            s.studio
+                .design_coming_soon_dots
+                .get_or_insert_with(pages::chat::dot_field::DotFieldSim::design_studio)
+                .tick(now);
+            true
         }
-    }
-    // Interactive 60 FPS Coming Soon dot-art physics on Company Studio page
-    if !s.settings_open && s.page == state::Page::Company {
-        s.ac.company_anim_secs = now;
-        if s.ac.company_coming_soon.is_some() {
-            let sim = s
-                .ac
-                .company_coming_soon_dots
-                .get_or_insert_with(pages::chat::dot_field::DotFieldSim::company_studio);
-            sim.tick(now);
-            dirty = true;
-        }
-    }
-    // Watchman Voice Help Blob: live MP3 playback metering, sentence captions & gentle orb bob/morph
-    if s.poll_voice_help(now) {
-        dirty = true;
-    }
-    // Watchman Live Stage: 60 FPS jelly wobble physics, live webcam/screen Pixels GPU upload,
-    // recording timer, bubble expiry & live.incord.ai policy polling
-    if s.poll_watchman_live(now) {
-        dirty = true;
-    }
-    // Unified NoticeStack, OwnerCard approval polling, live expiry countdowns & 5s toast auto-dismiss
-    if s.tick_notices_and_expiry(now) {
-        dirty = true;
-    }
-    // Global real-time background sync: keep Project Board, Automations, Inbox, and UMA live
-    // off-thread regardless of which page is open so badges and panels never wait for a click.
-    if s.app_handle.is_some() && s.boot.phase == state::BootPhase::Dismissed {
-        if s.notices_ui.last_live_fast_sync_secs == 0.0
-            || now - s.notices_ui.last_live_fast_sync_secs >= 15.0
-        {
-            s.notices_ui.last_live_fast_sync_secs = now;
-            s.refresh_project_board_live();
-            s.refresh_automations();
-        }
-        if s.notices_ui.last_live_slow_sync_secs == 0.0
-            || now - s.notices_ui.last_live_slow_sync_secs >= 45.0
-        {
-            s.notices_ui.last_live_slow_sync_secs = now;
-            s.refresh_inbox_live();
-            // Keep adaptive token-gain savings badge and Memory tool records live in the background.
-            s.refresh_tool_records_projects_and_data();
-            if !s.uma.feed_loading {
-                s.refresh_uma_chat();
-                s.uma.last_poll_secs = now;
+        state::Page::Agents => {
+            s.ac.agents_anim_secs = now;
+            if s.ac.agents_coming_soon.is_some() {
+                s.ac.agents_coming_soon_dots
+                    .get_or_insert_with(pages::chat::dot_field::DotFieldSim::agents_studio)
+                    .tick(now);
+                return true;
             }
+            false
+        }
+        state::Page::Company => {
+            s.ac.company_anim_secs = now;
+            if s.ac.company_coming_soon.is_some() {
+                s.ac.company_coming_soon_dots
+                    .get_or_insert_with(pages::chat::dot_field::DotFieldSim::company_studio)
+                    .tick(now);
+                return true;
+            }
+            false
+        }
+        _ => false,
+    }
+}
+
+/// Keeps Project Board, Automations, Inbox, Tool Records, and UMA live off-thread on every page.
+/// Topic: desktop shell
+fn poll_live_background_sync(s: &mut WatchmanState, now: f64) {
+    if s.app_handle.is_none() || s.boot.phase != state::BootPhase::Dismissed {
+        return;
+    }
+    if s.notices_ui.last_live_fast_sync_secs == 0.0
+        || now - s.notices_ui.last_live_fast_sync_secs >= 15.0
+    {
+        s.notices_ui.last_live_fast_sync_secs = now;
+        s.refresh_project_board_live();
+        s.refresh_automations();
+    }
+    if s.notices_ui.last_live_slow_sync_secs == 0.0
+        || now - s.notices_ui.last_live_slow_sync_secs >= 45.0
+    {
+        s.notices_ui.last_live_slow_sync_secs = now;
+        s.refresh_inbox_live();
+        s.refresh_tool_records_projects_and_data();
+        if !s.uma.feed_loading {
+            s.refresh_uma_chat();
+            s.uma.last_poll_secs = now;
         }
     }
-    // Live project roadmap progress line above workspace composer (30s / cwd / busy refresh)
-    if !s.settings_open && s.page == state::Page::Workspace {
-        s.poll_roadmap_progress(now);
-    }
-    // Smooth 3D Team Network Globe spin (3°/sec), packet animation, and 10s peer polling
+}
+
+/// Advances 3D Network Globe rotation, 3D Knowledge Atlas orbit, and DNA Double-Helix rotation.
+/// Topic: desktop shell
+fn poll_3d_animations(s: &mut WatchmanState, now: f64) -> bool {
+    let mut dirty = false;
     if !s.settings_open && s.page == state::Page::Network {
         let dt = if s.net.last_anim_secs > 0.0 {
             (now - s.net.last_anim_secs).clamp(0.0, 0.2)
@@ -225,7 +193,6 @@ pub fn poll(s: &mut WatchmanState, now: f64, tx: &mut Tx) -> bool {
         }
         dirty = true;
     }
-    // Smooth 3D Layer-Trunk Knowledge Graph auto-orbit while Memory › Graph › 3D Atlas is visible
     if !s.settings_open
         && s.page == state::Page::Memory
         && s.mem.memory_tab == state::MemoryTab::Graph
@@ -237,7 +204,6 @@ pub fn poll(s: &mut WatchmanState, now: f64, tx: &mut Tx) -> bool {
         s.mem.atlas_theta = (s.mem.atlas_theta + 0.0045) % std::f32::consts::TAU;
         dirty = true;
     }
-    // Smooth 3D Double-Helix rotation while Settings › DNA › User › Identity is visible
     if s.settings_open
         && s.settings_section == state::SettingsSection::Dna
         && s.dna.top_tab == state::DnaTopTab::User
@@ -247,8 +213,15 @@ pub fn poll(s: &mut WatchmanState, now: f64, tx: &mut Tx) -> bool {
         s.dna.helix_angle = (now as f32 * 0.55) % std::f32::consts::TAU;
         dirty = true;
     }
-    // Smooth 60 FPS GPU pet sprite run/jump on floating MiniBar, and lightweight wave/idle in Settings › Appearance › Theme
+    dirty
+}
+
+/// Steps MiniBar/Settings pet sprite animation, remote media cache repaints, and composer runner.
+/// Topic: desktop shell
+fn poll_pet_and_runner(s: &mut WatchmanState, now: f64, tx: &mut Tx) -> bool {
+    let mut dirty = false;
     let minibar_pet_live = s.phase7.minibar_open
+        && s.agent_sec.chat_prefs.minibar_pet
         && s.phase7.bar_pet_visible
         && !s.voice.hands_free
         && !s.phase7.air_menu_open;
@@ -269,7 +242,6 @@ pub fn poll(s: &mut WatchmanState, now: f64, tx: &mut Tx) -> bool {
         }
         tx.request_poll();
     }
-    // Repaint immediately whenever a background favicon or article thumbnail finishes decoding
     let media_ver = watchman_engine::remote_media_cache_version();
     if media_ver != s.notices_ui.remote_media_version {
         s.notices_ui.remote_media_version = media_ver;
@@ -280,15 +252,14 @@ pub fn poll(s: &mut WatchmanState, now: f64, tx: &mut Tx) -> bool {
         s.notices_ui.design_visuals_version = design_ver;
         dirty = true;
     }
-    // Global 60 FPS neumorphic thinking dots animation across Chat, Session (main + subagents),
-    // Proxy Chat, Design Whiteboard, and Haru Surgical Editor whenever ANY AI task is working!
     let any_ai_working = s.uma.busy
         || s.sessions.iter().any(|sess| {
             !s.ws.archived_session_ids.contains(&sess.id)
                 && (sess.busy
-                    || sess.turns.iter().any(|tr| {
-                        tr.pending || tr.subagents.iter().any(|sub| sub.active)
-                    }))
+                    || sess
+                        .turns
+                        .iter()
+                        .any(|tr| tr.pending || tr.subagents.iter().any(|sub| sub.active)))
         })
         || s.auto.proxy_chat.sending
         || s.studio.wb_busy
@@ -298,12 +269,8 @@ pub fn poll(s: &mut WatchmanState, now: f64, tx: &mut Tx) -> bool {
         s.thinking_anim_secs = now;
         s.ensure_pet_sprites_loaded();
         s.app_ui.pet_anim_ms = (now * 1000.0) as u64;
-        let pet_h = watchman_engine::pet_px(
-            watchman_engine::PET_BASE_PX,
-            &s.app_ui.pet_size,
-        );
+        let pet_h = watchman_engine::pet_px(watchman_engine::PET_BASE_PX, &s.app_ui.pet_size);
         let track_w = shell::composer_runner::composer_runner_track_width(s);
-        // Inform the runner pet when the centered scroll-to-bottom down-arrow button is visible so it leaps over it.
         s.runner_game.center_hurdle_visible = !s.settings_open
             && s.page == state::Page::Workspace
             && s.current_session().is_some_and(|x| !x.turns.is_empty());
@@ -314,8 +281,13 @@ pub fn poll(s: &mut WatchmanState, now: f64, tx: &mut Tx) -> bool {
         s.runner_game.exit();
         dirty = true;
     }
-    // Empty-session stage: only drive 60 FPS when an arcade game is actively playing;
-    // when idle on an empty session, throttle the subtle ambient pulse to 4 Hz so idle CPU stays near 0%.
+    dirty
+}
+
+/// Steps the empty-session ambient pulse and arcade games when visible or detached.
+/// Topic: desktop shell
+fn poll_empty_session_arcade(s: &mut WatchmanState, now: f64, tx: &mut Tx) -> bool {
+    let mut dirty = false;
     let empty_sess_stage_visible = !s.settings_open
         && s.page == state::Page::Workspace
         && s.current_session().is_none_or(|sess| {
@@ -325,9 +297,8 @@ pub fn poll(s: &mut WatchmanState, now: f64, tx: &mut Tx) -> bool {
                 && sess.pending_plan.is_none()
                 && sess.saved_drafts.is_empty()
         });
-    let arcade_actively_running = s.arcade.playing || s.arcade.detached_window;
     if empty_sess_stage_visible {
-        if arcade_actively_running {
+        if s.arcade.playing || s.arcade.detached_window {
             s.thinking_anim_secs = now;
             tx.request_poll();
             dirty = true;
@@ -337,7 +308,6 @@ pub fn poll(s: &mut WatchmanState, now: f64, tx: &mut Tx) -> bool {
         }
     }
     let empty_sess_visible = empty_sess_stage_visible && s.agent_sec.chat_prefs.empty_games;
-    // Skip main-window arcade tick when the standalone detached OS game window is driving its own 60fps poll.
     if (empty_sess_visible || s.arcade.detached_window) && s.arcade.game_window.is_none() {
         s.ensure_pet_sprites_loaded();
         s.app_ui.pet_anim_ms = (now * 1000.0) as u64;
@@ -348,46 +318,33 @@ pub fn poll(s: &mut WatchmanState, now: f64, tx: &mut Tx) -> bool {
             dirty = true;
         }
     }
-    if !s.settings_open && s.page == state::Page::Workspace && s.tick_orchestrator_intro(now) {
-        dirty = true;
-    }
-    if !s.settings_open
-        && s.page == state::Page::Workspace
-        && s.poll_editor_files_disk_changes(now)
-    {
-        dirty = true;
-    }
-    if (s.sys.perm_setup_open
-        || (s.settings_open && s.settings_section == state::SettingsSection::Permissions))
-        && s.poll_permissions_live(now)
-    {
-        dirty = true;
-    }
-    s.poll_whatsapp_qr_if_needed(now);
-    // Exact `App.tsx` 60-second cache-guard sweep (auto-handoff+clear / auto-compact)
-    if now - s.last_cache_sweep_secs >= 60.0 {
-        s.last_cache_sweep_secs = now;
-        s.sweep_cache_guard(watchman_engine::current_unix_ms());
-        dirty = true;
-    }
-    // Native pure-Rust webcam hand/head gesture tracking (`live::gestures`) when Air HUD & Gestures are active
-    let want_gestures = s.phase7.gestures_enabled && s.phase7.air_menu_open;
-    if want_gestures {
+    dirty
+}
+
+/// Polls native webcam hand/head gesture tracker when Gestures & Air Menu are active.
+/// Topic: desktop shell
+fn poll_webcam_gestures(s: &mut WatchmanState) -> bool {
+    let mut dirty = false;
+    if s.phase7.gestures_enabled && s.phase7.air_menu_open {
         if s.phase7.gesture_tracker.is_none()
-            && let Ok(tr) = watchman_engine::GestureTrackerHandle::start(0, s.phase7.gestures_dwell_ms) {
-                s.phase7.gesture_tracker = Some(tr);
-            }
+            && let Ok(tr) =
+                watchman_engine::GestureTrackerHandle::start(0, s.phase7.gestures_dwell_ms)
+        {
+            s.phase7.gesture_tracker = Some(tr);
+        }
         if let Some(events) = s.phase7.gesture_tracker.as_ref().map(|tr| tr.poll_events()) {
             for ev in events {
                 match ev {
                     watchman_engine::GestureEvent::SwipeLeft => {
                         s.phase7.gesture_last_label = "Swipe left".into();
-                        s.phase7.air_hud_sub_cycle_idx = s.phase7.air_hud_sub_cycle_idx.saturating_sub(1);
+                        s.phase7.air_hud_sub_cycle_idx =
+                            s.phase7.air_hud_sub_cycle_idx.saturating_sub(1);
                         dirty = true;
                     }
                     watchman_engine::GestureEvent::SwipeRight => {
                         s.phase7.gesture_last_label = "Swipe right".into();
-                        s.phase7.air_hud_sub_cycle_idx = s.phase7.air_hud_sub_cycle_idx.saturating_add(1);
+                        s.phase7.air_hud_sub_cycle_idx =
+                            s.phase7.air_hud_sub_cycle_idx.saturating_add(1);
                         dirty = true;
                     }
                     watchman_engine::GestureEvent::NodConfirm => {
@@ -405,10 +362,55 @@ pub fn poll(s: &mut WatchmanState, now: f64, tx: &mut Tx) -> bool {
     } else if let Some(mut tr) = s.phase7.gesture_tracker.take() {
         tr.stop();
     }
-    // Agent Heartbeat (`heartbeat_mins`), 60s Idle Watch (`useIdleWatch`), and 15s WAG Identity refresh
-    if heartbeat_loop::tick_heartbeat_and_idle_watch(s, now) {
+    dirty
+}
+
+/// Advances animations, background hook sync, reminders, and polling timers each frame.
+/// Topic: desktop shell
+pub fn poll(s: &mut WatchmanState, now: f64, tx: &mut Tx) -> bool {
+    // Delegate each domain tick to a focused helper to keep `poll` cyclomatic complexity low.
+    let mut dirty = s.drain_terminal_clipboard(tx);
+    if s.tick_boot_splash(now) {
+        tx.request_poll();
         dirty = true;
     }
+    if s.app_handle.is_some() {
+        s.start_desktop_background_hooks_once();
+    }
+    if !s.general.ui_font_synced {
+        s.general.ui_font_synced = true;
+        tx.set_font_families(s.general.ui_font.sans_stack(), s.general.ui_font.mono_stack());
+        dirty = true;
+    }
+    dirty |= s.poll_browser(now, tx);
+    dirty |= poll_uma_timers_and_chat(s, now);
+    s.enforce_spatial_z_order(now);
+    dirty |= poll_studio_dot_fields(s, now);
+    dirty |= s.poll_voice_help(now);
+    dirty |= s.poll_watchman_live(now);
+    dirty |= s.tick_notices_and_expiry(now);
+    poll_live_background_sync(s, now);
+    if !s.settings_open && s.page == state::Page::Workspace {
+        s.poll_roadmap_progress(now);
+        dirty |= s.tick_orchestrator_intro(now);
+        dirty |= s.poll_editor_files_disk_changes(now);
+    }
+    dirty |= poll_3d_animations(s, now);
+    dirty |= poll_pet_and_runner(s, now, tx);
+    dirty |= poll_empty_session_arcade(s, now, tx);
+    if s.sys.perm_setup_open
+        || (s.settings_open && s.settings_section == state::SettingsSection::Permissions)
+    {
+        dirty |= s.poll_permissions_live(now);
+    }
+    s.poll_whatsapp_qr_if_needed(now);
+    if now - s.last_cache_sweep_secs >= 60.0 {
+        s.last_cache_sweep_secs = now;
+        s.sweep_cache_guard(watchman_engine::current_unix_ms());
+        dirty = true;
+    }
+    dirty |= poll_webcam_gestures(s);
+    dirty |= heartbeat_loop::tick_heartbeat_and_idle_watch(s, now);
     dirty
 }
 
@@ -661,49 +663,57 @@ pub fn on_key(s: &mut WatchmanState, ev: &KeyEvent, _tx: &mut Tx) -> bool {
     }
 }
 
-fn keybinding_matches(shortcut: &str, ev: &KeyEvent) -> bool {
-    let mut want_mod = false;
-    let mut want_shift = false;
-    let mut want_alt = false;
+/// Parses a `"Ctrl+Shift+K"` shortcut string into `(want_mod, want_shift, want_alt, key_token)`.
+/// Topic: keybindings
+fn parse_shortcut_spec(shortcut: &str) -> Option<(bool, bool, bool, &str)> {
+    let (mut want_mod, mut want_shift, mut want_alt) = (false, false, false);
     let mut key_tok = "";
     for raw in shortcut.split('+') {
         let tok = raw.trim();
-        if tok.eq_ignore_ascii_case("ctrl")
-            || tok.eq_ignore_ascii_case("cmd")
-            || tok.eq_ignore_ascii_case("mod")
-        {
-            want_mod = true;
-        } else if tok.eq_ignore_ascii_case("shift") {
-            want_shift = true;
-        } else if tok.eq_ignore_ascii_case("alt") || tok.eq_ignore_ascii_case("opt") {
-            want_alt = true;
-        } else if !tok.is_empty() {
-            key_tok = tok;
+        match tok.to_ascii_lowercase().as_str() {
+            "ctrl" | "cmd" | "mod" => want_mod = true,
+            "shift" => want_shift = true,
+            "alt" | "opt" => want_alt = true,
+            "" => {}
+            _ => key_tok = tok,
         }
     }
-    if key_tok.is_empty() {
-        return false;
-    }
-    let has_mod = ev.mods.ctrl || ev.mods.cmd;
-    if has_mod != want_mod || ev.mods.shift != want_shift || ev.mods.alt != want_alt {
-        return false;
-    }
-    match &ev.key {
-        Key::Text(t) => {
-            if key_tok.eq_ignore_ascii_case("space") {
-                t == " "
-            } else {
-                t.eq_ignore_ascii_case(key_tok)
-            }
+    (!key_tok.is_empty()).then_some((want_mod, want_shift, want_alt, key_tok))
+}
+
+/// Checks whether a Rune `Key` matches a parsed shortcut key token.
+/// Topic: keybindings
+fn key_matches_token(key: &Key, key_tok: &str) -> bool {
+    match key {
+        Key::Text(t) if key_tok.eq_ignore_ascii_case("space") => t == " ",
+        Key::Text(t) => t.eq_ignore_ascii_case(key_tok),
+        Key::Command(ch) => {
+            key_tok.len() == 1 && key_tok.chars().next().is_some_and(|c| ch.eq_ignore_ascii_case(&c))
         }
-        Key::Command(ch) => key_tok.len() == 1 && ch.eq_ignore_ascii_case(&key_tok.chars().next().unwrap_or('\0')),
         Key::Tab => key_tok.eq_ignore_ascii_case("tab"),
         Key::Enter => key_tok.eq_ignore_ascii_case("enter"),
-        Key::Escape => key_tok.eq_ignore_ascii_case("escape") || key_tok.eq_ignore_ascii_case("esc"),
+        Key::Escape => {
+            key_tok.eq_ignore_ascii_case("escape") || key_tok.eq_ignore_ascii_case("esc")
+        }
         _ => false,
     }
 }
 
+/// Returns true when `ev` matches the user's configured shortcut string.
+/// Topic: keybindings
+fn keybinding_matches(shortcut: &str, ev: &KeyEvent) -> bool {
+    let Some((want_mod, want_shift, want_alt, key_tok)) = parse_shortcut_spec(shortcut) else {
+        return false;
+    };
+    let has_mod = ev.mods.ctrl || ev.mods.cmd;
+    has_mod == want_mod
+        && ev.mods.shift == want_shift
+        && ev.mods.alt == want_alt
+        && key_matches_token(&ev.key, key_tok)
+}
+
+/// Dispatches user-configured keybindings and built-in workspace shell shortcuts.
+/// Topic: keybindings
 fn dispatch_bound_shortcut(s: &mut WatchmanState, ev: &KeyEvent) -> bool {
     let mod_key = ev.mods.ctrl || ev.mods.cmd;
     // 1. User-configurable keybindings from Settings › Keybindings (`keybindings.json`)
@@ -746,6 +756,10 @@ fn dispatch_bound_shortcut(s: &mut WatchmanState, ev: &KeyEvent) -> bool {
             }
             "save-file" => s.save_active_editor_file(),
             "quick-composer" => {
+                // Respect Settings › General › Workspace › Quick composer toggle before opening.
+                if !s.quick_composer_enabled && !s.phase7.quick_composer_open {
+                    return false;
+                }
                 s.ws_tabs.tab_context_menu = None;
                 s.ws_tabs.group_menu = None;
                 if s.phase7.quick_composer_open {

@@ -197,3 +197,64 @@ fn enriches_roadmap_summary_with_live_orch_tasks() {
     assert!(live.progress_permille >= 175 && live.progress_permille <= 185);
     assert!(live.detail.contains("4/5 tasks done"));
 }
+
+/// Verifies clean editor tabs reload on disk changes while dirty or edited buffers are preserved.
+/// Topic: tests
+#[test]
+fn reloads_clean_editor_tab_on_disk_change_and_preserves_dirty_edits() {
+    let dir = std::env::temp_dir().join(format!("wm-ed-watch-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let file_path = dir.join("demo.rs");
+    std::fs::write(&file_path, "fn v1() {}\n").unwrap();
+
+    let mut s = WatchmanState::default();
+    s.open_file_at_line(dir.to_str().unwrap(), "demo.rs", 1);
+    // Simulate an older recorded mtime so any external disk write triggers reload even on
+    // coarse filesystem mtime granularity.
+    {
+        let tab = s.active_workspace_tab_mut().unwrap();
+        tab.editor_files[0].disk_mtime = Some(std::time::UNIX_EPOCH);
+    }
+    std::fs::write(&file_path, "fn v2() {}\n").unwrap();
+    assert!(s.poll_editor_files_disk_changes(10.0));
+    let content = match &s.active_workspace_tab().unwrap().editor_files[0].viewer {
+        WorkspaceViewer::File(p) => p.content.clone(),
+        _ => panic!("expected file viewer"),
+    };
+    assert_eq!(content, "fn v2() {}\n");
+
+    // Dirty edits must NEVER be overwritten by disk reload
+    {
+        let tab = s.active_workspace_tab_mut().unwrap();
+        tab.editor_files[0].dirty = true;
+        tab.editor_files[0].edit_buf = TextEdit::new("fn unsaved() {}\n");
+        tab.editor_files[0].disk_mtime = Some(std::time::UNIX_EPOCH);
+    }
+    std::fs::write(&file_path, "fn v3() {}\n").unwrap();
+    assert!(!s.poll_editor_files_disk_changes(20.0));
+    assert_eq!(
+        s.active_workspace_tab().unwrap().editor_files[0]
+            .edit_buf
+            .text,
+        "fn unsaved() {}\n"
+    );
+    // Unflagged first-keystroke edit (`dirty == false`, `edit_buf != content`) must also
+    // never be overwritten!
+    {
+        let tab = s.active_workspace_tab_mut().unwrap();
+        tab.editor_files[0].dirty = false;
+        tab.editor_files[0].edit_buf = TextEdit::new("fn first_keystroke() {}\n");
+        tab.editor_files[0].disk_mtime = Some(std::time::UNIX_EPOCH);
+    }
+    std::fs::write(&file_path, "fn v4() {}\n").unwrap();
+    assert!(!s.poll_editor_files_disk_changes(30.0));
+    assert!(s.active_workspace_tab().unwrap().editor_files[0].dirty);
+    assert_eq!(
+        s.active_workspace_tab().unwrap().editor_files[0]
+            .edit_buf
+            .text,
+        "fn first_keystroke() {}\n"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -896,7 +896,12 @@ impl WatchmanState {
     }
 
     /// Queues a spoken notification/approval WITHOUT cutting off active speech.
+    /// Topic: voice notifications
     pub fn speak_queued_notification(&mut self, text: &str) {
+        // Respect the user's `Spoken notifications` setting unless Hands-Free or Watchman Live is active.
+        if !self.voice.hands_free && !self.live.open && !self.notify_voice {
+            return;
+        }
         let clean = strip_markdown_for_speech(text);
         if clean.is_empty() {
             return;
@@ -1978,3 +1983,7 @@ impl WatchmanState {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "composer_voice_tests.rs"]
+mod spoken_notification_tests;

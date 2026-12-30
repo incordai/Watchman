@@ -282,6 +282,8 @@ fn text_tab(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit) -> El {
         .child(font_group)
 }
 
+/// Renders Settings › General › Alerts (sounds, notifications, spoken notifications, and voice).
+/// Topic: general settings ui
 fn alerts_tab(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit, overlays: &mut Vec<El>) -> El {
     let source_opts = vec![
         DropdownOption::simple("engine", "Incord voice"),
@@ -436,6 +438,8 @@ fn alerts_tab(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit, overlays: &mut Ve
                     |st: &mut WatchmanState, _| {
                         st.notifications_enabled = !st.notifications_enabled;
                         st.host.notif_prefs.enabled = st.notifications_enabled;
+                        // Keep live `inbox_ext.notify_prefs.enabled` synced so toggling Notifications applies immediately.
+                        st.inbox_ext.notify_prefs.enabled = st.notifications_enabled;
                         st.persist_general_prefs();
                         st.play_switch_cue_if_enabled();
                     },
@@ -908,4 +912,36 @@ fn about_tab(s: &WatchmanState, t: &WatchmanTheme, overlays: &mut Vec<El>) -> El
             ),
         ],
     )
+}
+
+#[cfg(test)]
+mod alerts_settings_tests {
+    use crate::state::general::GeneralTab;
+    use crate::state::{SettingsSection, WatchmanState};
+    use rune::{Env, Runtime};
+
+    /// Verifies toggling Notifications in Settings › General › Alerts updates live inbox notification prefs immediately.
+    /// Topic: tests
+    #[test]
+    fn toggling_notifications_switch_syncs_live_inbox_notify_prefs() {
+        let mut st = WatchmanState {
+            settings_open: true,
+            settings_section: SettingsSection::General,
+            ..WatchmanState::default()
+        };
+        st.general.tab = GeneralTab::Alerts;
+        st.notifications_enabled = true;
+        st.inbox_ext.notify_prefs.enabled = true;
+
+        let mut rt = Runtime::new(st, crate::shell::view, (1100.0, 780.0), Env::new(true, 1.0));
+        rt.frame(0.0);
+        rt.click("sw-notifs");
+        rt.frame(0.016);
+
+        assert!(!rt.state.notifications_enabled);
+        assert!(
+            !rt.state.inbox_ext.notify_prefs.enabled,
+            "inbox_ext.notify_prefs.enabled must mirror Notifications toggle immediately"
+        );
+    }
 }

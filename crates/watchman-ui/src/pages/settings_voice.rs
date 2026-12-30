@@ -1140,6 +1140,8 @@ fn teach_command_body(s: &WatchmanState, sess: &TeachSessionState, t: &WatchmanT
 // TAB 3: REPLIES
 // ═══════════════════════════════════════════════════════════════════════════
 
+/// Renders Settings › Voice › Replies (read replies aloud, speaker source, voice picker, and sample).
+/// Topic: voice settings ui
 fn replies_tab(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit, overlays: &mut Vec<El>) -> El {
     let p = &s.agent_sec.voice_prefs;
     let is_system = p.voice_source == "system";
@@ -1191,6 +1193,13 @@ fn replies_tab(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit, overlays: &mut V
                 Some("Hands-free stops listening while a reply is read, then listens again. Press the microphone to interrupt."),
                 toggle(t, "voice-read-aloud-sw", "Read replies aloud", p.read_aloud, |st: &mut WatchmanState, _| {
                     st.agent_sec.voice_prefs.read_aloud = !st.agent_sec.voice_prefs.read_aloud;
+                    // Immediately stop active/queued reply speech when the user turns Read Aloud OFF.
+                    if !st.agent_sec.voice_prefs.read_aloud && !st.voice.hands_free && !st.live.open {
+                        watchman_engine::stop_speaking_now();
+                        st.composer_voice.tts_queues.clear();
+                        st.composer_voice.active_tts_scope = None;
+                        st.composer_voice.active_tts_remaining.clear();
+                    }
                     st.persist_voice_prefs();
                 }),
             ),
@@ -1315,4 +1324,42 @@ fn mode_tab(s: &WatchmanState, t: &WatchmanTheme, _kit: &Kit) -> El {
     );
 
     out.child(el().key("voice-mode-air-hud").w_full().child(hud_group))
+}
+
+#[cfg(test)]
+mod voice_replies_tests {
+    use crate::state::composer_voice::VoiceScope;
+    use crate::state::{SettingsSection, VoiceSettingsTab, WatchmanState};
+    use rune::{Env, Runtime};
+    use std::collections::VecDeque;
+
+    /// Verifies turning Read replies aloud OFF immediately clears queued reply speech.
+    /// Topic: tests
+    #[test]
+    fn disabling_read_replies_aloud_clears_queued_tts() {
+        let mut st = WatchmanState {
+            settings_open: true,
+            settings_section: SettingsSection::Voice,
+            ..WatchmanState::default()
+        };
+        st.agent_sec.voice_tab = VoiceSettingsTab::Replies;
+        st.agent_sec.voice_prefs.read_aloud = true;
+        st.voice.hands_free = false;
+        st.live.open = false;
+        st.composer_voice
+            .tts_queues
+            .insert(VoiceScope::Chat, VecDeque::from([String::from("Queued reply")]));
+        st.composer_voice.active_tts_scope = Some(VoiceScope::Chat);
+        st.composer_voice.active_tts_remaining.push(String::from("Remaining sentence"));
+
+        let mut rt = Runtime::new(st, crate::shell::view, (1100.0, 780.0), Env::new(true, 1.0));
+        rt.frame(0.0);
+        rt.click("voice-read-aloud-sw");
+        rt.frame(0.016);
+
+        assert!(!rt.state.agent_sec.voice_prefs.read_aloud);
+        assert!(rt.state.composer_voice.tts_queues.is_empty());
+        assert!(rt.state.composer_voice.active_tts_scope.is_none());
+        assert!(rt.state.composer_voice.active_tts_remaining.is_empty());
+    }
 }

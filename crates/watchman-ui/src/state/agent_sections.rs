@@ -773,7 +773,17 @@ impl WatchmanState {
     }
 
     // ── Voice Actions ─────────────────────────────────────────────────────
-    pub fn persist_voice_prefs(&self) {
+    /// Syncs `agent_sec.voice_prefs` into live `self.voice` runtime fields immediately and persists
+    /// `voice-settings.json` so changes in Settings › Voice take effect without restarting.
+    /// Topic: voice settings
+    pub fn persist_voice_prefs(&mut self) {
+        // Mirror persisted VoicePrefs into the live runtime VoiceConfig read by `composer_voice.rs`.
+        self.voice.spoken_send = self.agent_sec.voice_prefs.spoken_send;
+        self.voice.auto_send = self.agent_sec.voice_prefs.auto_send;
+        self.voice.pause_ms = self.agent_sec.voice_prefs.auto_send_ms;
+        self.voice.haru_filter = self.agent_sec.voice_prefs.haru_filter;
+        self.voice.live_narration = self.agent_sec.voice_prefs.live_narration;
+        self.voice.noise_suppression = self.agent_sec.voice_prefs.noise_suppression;
         if self.app_handle.is_none() {
             return;
         }
@@ -1944,5 +1954,32 @@ impl WatchmanState {
                 Err(e) => s.agent_sec.rule_test_results = vec![format!("Error: {e}")],
             });
         });
+    }
+}
+
+#[cfg(test)]
+mod voice_prefs_sync_tests {
+    use crate::state::WatchmanState;
+
+    /// Verifies `persist_voice_prefs` mirrors updated VoicePrefs into live `self.voice` immediately.
+    /// Topic: tests
+    #[test]
+    fn persist_voice_prefs_mirrors_into_live_voice_config() {
+        let mut st = WatchmanState::default();
+        st.agent_sec.voice_prefs.spoken_send = false;
+        st.agent_sec.voice_prefs.auto_send = true;
+        st.agent_sec.voice_prefs.auto_send_ms = 2400;
+        st.agent_sec.voice_prefs.haru_filter = false;
+        st.agent_sec.voice_prefs.live_narration = true;
+        st.agent_sec.voice_prefs.noise_suppression = false;
+
+        st.persist_voice_prefs();
+
+        assert!(!st.voice.spoken_send);
+        assert!(st.voice.auto_send);
+        assert_eq!(st.voice.pause_ms, 2400);
+        assert!(!st.voice.haru_filter);
+        assert!(st.voice.live_narration);
+        assert!(!st.voice.noise_suppression);
     }
 }

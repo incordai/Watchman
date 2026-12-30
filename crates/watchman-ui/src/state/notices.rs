@@ -424,8 +424,8 @@ impl WatchmanState {
         if self.notify_voice && !spoke_hands_free {
             let spoken = title.trim().to_string();
             if !spoken.is_empty() {
-                let use_system = self.general.notify_source == super::NotifyVoiceSource::System
-                    || self.agent_sec.voice_prefs.voice_source == "system";
+                // Honor General › Alerts › Notification voice strictly without overriding via Voice reply source.
+                let use_system = self.general.notify_source == super::NotifyVoiceSource::System;
                 let voice = if use_system {
                     if !self.general.notify_system_voice.trim().is_empty() {
                         self.general.notify_system_voice.clone()

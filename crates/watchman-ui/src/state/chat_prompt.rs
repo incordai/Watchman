@@ -951,7 +951,9 @@ fn dispatch_chat_llm_turn_inner(
         .collect();
     let privacy_on = privacy_shield_enabled(s);
     let cloud_privacy_strict = privacy_on && !is_local_model_target(&agent, &model);
-    let stream_tts_enabled = s.voice.hands_free && s.agent_sec.voice_prefs.read_aloud;
+    // Stream TTS whenever Read Aloud, Hands-Free, or Watchman Live is active (matching composer_voice.rs).
+    let stream_tts_enabled =
+        s.agent_sec.voice_prefs.read_aloud || s.voice.hands_free || s.live.open;
     let prompt_for_cli = content_for_cli.clone();
     let conv_id = chat_conv_id(&thread_id);
     let auto_wb_initial =

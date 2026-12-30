@@ -1206,13 +1206,54 @@ impl WatchmanState {
         });
     }
 
-    /// Opens a file or diff **side-by-side** beside the current session in the active Workspace Tab!
-    /// Never replaces/hides the session pane (exact `openFileInWorkspace` from Watchman).
+    /// Opens a file or diff respecting Settings › General › Workspace › File tabs:
+    /// - `FileTabMode::Replace` ("Beside chat"): opens side-by-side beside the active session pane.
+    /// - `FileTabMode::NewTab` ("Top bar"): opens each file in its own dedicated top-bar tab.
+    ///
+    /// Topic: workspace tabs
     pub fn open_file_in_workspace_split(&mut self, viewer: WorkspaceViewer) {
         let fid = format!("efile-{}", self.ws_tabs.next_file_seq);
         self.ws_tabs.next_file_seq += 1;
         let entry = EditorFileTab::from_viewer(fid.clone(), viewer);
         let match_key = entry.match_key();
+
+        if self.file_tab_mode == super::FileTabMode::NewTab {
+            if let Some(existing_tab) = self.ws_tabs.tabs.iter_mut().find(|t| {
+                t.is_file_only() && t.editor_files.iter().any(|f| f.match_key() == match_key)
+            }) {
+                if let Some(f) = existing_tab
+                    .editor_files
+                    .iter()
+                    .find(|f| f.match_key() == match_key)
+                {
+                    existing_tab.active_file_id = Some(f.id.clone());
+                }
+                self.ws_tabs.active_tab_id = existing_tab.id.clone();
+                self.navigate(Page::Workspace);
+                return;
+            }
+            let (proj_path, proj_name) = self
+                .current_project()
+                .map(|p| (p.path.clone(), p.name.clone()))
+                .unwrap_or_default();
+            let new_tab_id = format!("wtab-{}", self.ws_tabs.next_tab_seq);
+            self.ws_tabs.next_tab_seq += 1;
+            self.ws_tabs.tabs.push(WorkspaceTabEntry {
+                id: new_tab_id.clone(),
+                project_path: proj_path,
+                project_name: proj_name,
+                session_id: None,
+                terminal_id: None,
+                browser_tab_id: None,
+                group_id: None,
+                editor_files: vec![entry],
+                active_file_id: Some(fid),
+                split_ratio: 0.5,
+            });
+            self.ws_tabs.active_tab_id = new_tab_id;
+            self.navigate(Page::Workspace);
+            return;
+        }
 
         if self.ws_tabs.tabs.is_empty() {
             self.new_workspace_session_tab();
@@ -1771,74 +1812,52 @@ impl WatchmanState {
 }
 
 #[cfg(test)]
-mod editor_auto_reload_tests {
-    use super::*;
-
-    #[test]
-    fn reloads_clean_editor_tab_on_disk_change_and_preserves_dirty_edits() {
-        let dir = std::env::temp_dir().join(format!("wm-ed-watch-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        let file_path = dir.join("demo.rs");
-        std::fs::write(&file_path, "fn v1() {}\n").unwrap();
-
-        let mut s = WatchmanState::default();
-        s.open_file_at_line(dir.to_str().unwrap(), "demo.rs", 1);
-        // Simulate an older recorded mtime so any external disk write triggers reload even on
-        // coarse filesystem mtime granularity.
-        {
-            let tab = s.active_workspace_tab_mut().unwrap();
-            tab.editor_files[0].disk_mtime = Some(std::time::UNIX_EPOCH);
-        }
-        std::fs::write(&file_path, "fn v2() {}\n").unwrap();
-        assert!(s.poll_editor_files_disk_changes(10.0));
-        let content = match &s.active_workspace_tab().unwrap().editor_files[0].viewer {
-            WorkspaceViewer::File(p) => p.content.clone(),
-            _ => panic!("expected file viewer"),
-        };
-        assert_eq!(content, "fn v2() {}\n");
-
-        // Dirty edits must NEVER be overwritten by disk reload
-        {
-            let tab = s.active_workspace_tab_mut().unwrap();
-            tab.editor_files[0].dirty = true;
-            tab.editor_files[0].edit_buf = TextEdit::new("fn unsaved() {}\n");
-            tab.editor_files[0].disk_mtime = Some(std::time::UNIX_EPOCH);
-        }
-        std::fs::write(&file_path, "fn v3() {}\n").unwrap();
-        assert!(!s.poll_editor_files_disk_changes(20.0));
-        assert_eq!(
-            s.active_workspace_tab().unwrap().editor_files[0]
-                .edit_buf
-                .text,
-            "fn unsaved() {}\n"
-        );
-        // Unflagged first-keystroke edit (`dirty == false`, `edit_buf != content`) must also
-        // never be overwritten!
-        {
-            let tab = s.active_workspace_tab_mut().unwrap();
-            tab.editor_files[0].dirty = false;
-            tab.editor_files[0].edit_buf = TextEdit::new("fn first_keystroke() {}\n");
-            tab.editor_files[0].disk_mtime = Some(std::time::UNIX_EPOCH);
-        }
-        std::fs::write(&file_path, "fn v4() {}\n").unwrap();
-        assert!(!s.poll_editor_files_disk_changes(30.0));
-        assert!(s.active_workspace_tab().unwrap().editor_files[0].dirty);
-        assert_eq!(
-            s.active_workspace_tab().unwrap().editor_files[0]
-                .edit_buf
-                .text,
-            "fn first_keystroke() {}\n"
-        );
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-}
-
-#[cfg(test)]
 #[path = "workspace_tabs_tests.rs"]
 mod empty_window_and_hard_stop_tests;
 
+/// Extracts one milestone's completion counts, weighted progress, optional next label, and summary line.
+/// Topic: roadmap live sync
+fn summarize_roadmap_milestone(
+    m: &serde_json::Value,
+    next_id: &str,
+) -> (bool, usize, usize, f32, Option<String>, String) {
+    let id = m.get("id").and_then(|v| v.as_str()).unwrap_or("");
+    let title = m.get("title").and_then(|v| v.as_str()).unwrap_or("");
+    let status = m.get("status").and_then(|v| v.as_str()).unwrap_or("pending");
+    let is_done = matches!(status, "done" | "committed");
+    let (parts_done, parts_total) = m
+        .get("parts")
+        .and_then(|v| v.as_array())
+        .map(|parts| {
+            let done_n = parts
+                .iter()
+                .filter(|p| {
+                    p.get("status")
+                        .and_then(|v| v.as_str())
+                        .is_some_and(|s| s.eq_ignore_ascii_case("done"))
+                })
+                .count();
+            (done_n, parts.len())
+        })
+        .unwrap_or((0, 0));
+    let weight = if is_done {
+        1.0
+    } else if parts_total > 0 {
+        (parts_done as f32 / parts_total as f32) * 0.9
+    } else {
+        0.0
+    };
+    let next_label = (!next_id.is_empty() && id == next_id)
+        .then(|| format!("{id} {title}").trim().to_string());
+    let mark = match status {
+        "in progress" | "done" | "committed" => status,
+        _ => "to do",
+    };
+    (is_done, parts_done, parts_total, weight, next_label, format!("{id} {title}: {mark}"))
+}
+
 /// Exact 1:1 port of `roadmapSummary(parseView(val))` from `roadmapFlow.ts`.
+/// Topic: roadmap live sync
 pub fn parse_roadmap_progress_summary(val: &serde_json::Value) -> Option<RoadmapProgressSummary> {
     let registered = val.get("registered").and_then(|v| v.as_bool()).unwrap_or(false);
     let setup_done = val.get("setup_done").and_then(|v| v.as_bool()).unwrap_or(false);
@@ -1850,60 +1869,27 @@ pub fn parse_roadmap_progress_summary(val: &serde_json::Value) -> Option<Roadmap
     let stopped = val.get("stopped").and_then(|v| v.as_bool()).unwrap_or(false);
     let next_id = val.get("next").and_then(|v| v.as_str()).unwrap_or("");
     let total = milestones.len();
-    let mut done = 0usize;
-    let mut parts_done = 0usize;
-    let mut parts_total = 0usize;
-    let mut weighted_units = 0.0f32;
+    let (mut done, mut parts_done, mut parts_total, mut weighted_units) = (0usize, 0usize, 0usize, 0.0f32);
     let mut next_label: Option<String> = None;
     let mut detail_lines = Vec::with_capacity(total);
 
     for m in milestones {
-        let id = m.get("id").and_then(|v| v.as_str()).unwrap_or("");
-        let title = m.get("title").and_then(|v| v.as_str()).unwrap_or("");
-        let status = m.get("status").and_then(|v| v.as_str()).unwrap_or("pending");
-        let is_m_done = matches!(status, "done" | "committed");
-        if is_m_done {
-            done += 1;
+        let (is_done, pd, pt, weight, nlbl, line) = summarize_roadmap_milestone(m, next_id);
+        done += usize::from(is_done);
+        parts_done += pd;
+        parts_total += pt;
+        weighted_units += weight;
+        if nlbl.is_some() {
+            next_label = nlbl;
         }
-        let mut m_parts_done = 0usize;
-        let mut m_parts_total = 0usize;
-        if let Some(parts) = m.get("parts").and_then(|v| v.as_array()) {
-            for p in parts {
-                m_parts_total += 1;
-                parts_total += 1;
-                let pst = p.get("status").and_then(|v| v.as_str()).unwrap_or("todo");
-                if pst.eq_ignore_ascii_case("done") {
-                    m_parts_done += 1;
-                    parts_done += 1;
-                }
-            }
-        }
-        weighted_units += if is_m_done {
-            1.0
-        } else if m_parts_total > 0 {
-            (m_parts_done as f32 / m_parts_total as f32) * 0.9
-        } else {
-            0.0
-        };
-        if !next_id.is_empty() && id == next_id {
-            next_label = Some(format!("{id} {title}").trim().to_string());
-        }
-        let mark = match status {
-            "in progress" => "in progress",
-            "done" => "done",
-            "committed" => "committed",
-            _ => "to do",
-        };
-        detail_lines.push(format!("{id} {title}: {mark}"));
+        detail_lines.push(line);
     }
 
-    let is_finished = finished || (total > 0 && done >= total);
+    let is_finished = finished || done >= total;
     let progress_permille = if is_finished {
         1000
-    } else if total > 0 {
-        ((weighted_units / total as f32).clamp(0.0, 0.99) * 1000.0).round() as u16
     } else {
-        0
+        ((weighted_units / total as f32).clamp(0.0, 0.99) * 1000.0).round() as u16
     };
     let line = if is_finished {
         format!("Roadmap done: {total} of {total} milestones")

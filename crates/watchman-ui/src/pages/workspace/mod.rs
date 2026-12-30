@@ -242,14 +242,18 @@ fn session_pane(
                 || !sess.saved_drafts.is_empty() =>
         {
             // Enforce `min_w(0.0)` so markdown paragraphs and orchestration cards shrink inside
-            // narrow viewports, and enable `selection_group(true)` so drag-selection spans turns.
+            // narrow viewports, honor Settings › Chat › Transcript layout (`full` vs `chat`),
+            // and enable `selection_group(true)` so drag-selection spans turns.
+            let full_width = s.agent_sec.chat_prefs.transcript_layout.eq_ignore_ascii_case("full");
             let mut turns_col = col()
                 .key("session-turns")
                 .w_full()
                 .min_w(0.0)
-                .max_w(860.0)
                 .gap(22.0)
                 .selection_group(true);
+            if !full_width {
+                turns_col = turns_col.max_w(860.0);
+            }
 
             for (turn_idx, turn) in sess.turns.iter().enumerate() {
                 turns_col = turns_col.child(transcript::turn_view(s, sess_idx, turn_idx, turn, t, kit));

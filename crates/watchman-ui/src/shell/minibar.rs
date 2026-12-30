@@ -92,7 +92,9 @@ pub fn poll(s: &mut WatchmanState, now: f64, tx: &mut Tx) -> bool {
     }
 
     let voice_on = s.voice.hands_free || s.phase7.bar_voice_active;
-    let pet_live = s.phase7.bar_pet_visible && !voice_on && !s.phase7.air_menu_open;
+    // Respect Settings › Chat › Extras › Pet on the minimized bar alongside the bar's eye toggle.
+    let pet_live =
+        s.agent_sec.chat_prefs.minibar_pet && s.phase7.bar_pet_visible && !voice_on && !s.phase7.air_menu_open;
     if pet_live {
         s.ensure_pet_sprites_loaded();
         let dt_ms = if s.phase7.bar_pet_last_secs > 0.0 {
@@ -248,11 +250,12 @@ pub fn standalone_view(s: &WatchmanState, cx: &mut Cx<WatchmanState>) -> El {
         .saturating_sub(usize::from(bar_card.is_some()));
     let popup_w = bar_w.max(408.0);
     let (_target_w, target_h) = s.minibar_target_size();
+    let pet_enabled = s.agent_sec.chat_prefs.minibar_pet && s.phase7.bar_pet_visible;
     let base_chrome_h = if air_open {
         BAR_H + 12.0
     } else if voice_on {
         BAR_H + BAR_BLOB_H + 12.0
-    } else if s.phase7.bar_pet_visible {
+    } else if pet_enabled {
         let pet_h = pet_px(PET_BASE_PX, &s.app_ui.pet_size);
         let peak = (pet_h * PET_BAR_JUMP_SHARE).round();
         let foot = pet_foot_px(pet_h);
@@ -323,15 +326,16 @@ pub fn standalone_view(s: &WatchmanState, cx: &mut Cx<WatchmanState>) -> El {
         Color::srgba_u8(255, 255, 255, 102)
     };
 
-    // 1. Draggable 6-dot grip (`window_drag_only`, no hover box)
-    let grip = el()
-        .key("minibar-drag-grip")
-        .role("button")
-        .label("Drag to move")
-        .size(26.0, 32.0)
-        .center()
-        .window_drag_only()
-        .child(glass_icon(&t, &ic::GRIP_VERTICAL, 14.0, t.content_faint));
+    // 1. Draggable 6-dot grip (`window_drag_only`, honors Settings › Chat › Extras › Drag handle on the bar).
+    let grip = s.agent_sec.chat_prefs.minibar_grip.then(|| {
+        el().key("minibar-drag-grip")
+            .role("button")
+            .label("Drag to move")
+            .size(26.0, 32.0)
+            .center()
+            .window_drag_only()
+            .child(glass_icon(&t, &ic::GRIP_VERTICAL, 14.0, t.content_faint))
+    });
 
     // 2. Main clickable brand + status body — NO hover box (exact `MiniBar.tsx`, only icons hover!)
     // Exact `IncordMark` spinning turbine (`6s` at rest, `1.4s` when busy/talking) + `"WATCHMAN"` in `Zen Dots`!
@@ -386,7 +390,8 @@ pub fn standalone_view(s: &WatchmanState, cx: &mut Cx<WatchmanState>) -> El {
     //    - Inline Air-HUD utility controls (`Pause/Play`, `Customize`, `Close`) when Air Menu is open
     let mut actions = row().center_y().gap(2.0);
 
-    if !voice_on {
+    // Show the eye button only when Settings › Chat › Extras › Pet show/hide button on the bar is ON.
+    if !voice_on && s.agent_sec.chat_prefs.minibar_pet_toggle && s.agent_sec.chat_prefs.minibar_pet {
         let pet_eye: &'static Icon = if s.phase7.bar_pet_visible {
             &ic::EYE
         } else {
@@ -543,7 +548,7 @@ pub fn standalone_view(s: &WatchmanState, cx: &mut Cx<WatchmanState>) -> El {
                 },
                 Color::TRANSPARENT,
             )
-            .child(grip)
+            .children(grip)
             .child(main_body)
             .child(actions)
             .child(edge_light_ring(&t, dim::RADIUS_CARD)),
@@ -591,8 +596,8 @@ pub fn standalone_view(s: &WatchmanState, cx: &mut Cx<WatchmanState>) -> El {
     });
 
     // Animated MiniBar Pet (`BarPet.tsx` exact counterpart): stands along the top edge of the bar
-    // whenever `bar_pet_visible` is ON and Hands-Free Voice is OFF!
-    let bar_pet = (s.phase7.bar_pet_visible && !voice_on && !air_open)
+    // whenever both Settings `minibar_pet` and `bar_pet_visible` are ON and Hands-Free Voice is OFF!
+    let bar_pet = (pet_enabled && !voice_on && !air_open)
         .then(|| bar_pet_view(s, &t, bar_w, total_working, attention));
 
     // Transparent outer canvas pinned to the bottom so the bar stays anchored while popups,
@@ -823,4 +828,46 @@ fn bar_icon_btn(
         })
         .on_press(on_press)
         .child(glass_icon(t, icon, 14.0, fg))
+}
+
+#[cfg(test)]
+mod minibar_prefs_tests {
+    use super::standalone_view;
+    use crate::state::WatchmanState;
+    use rune::{Env, Runtime};
+
+    /// Verifies MiniBar honors Chat › Extras preferences for drag grip, pet visibility, and eye toggle.
+    /// Topic: tests
+    #[test]
+    fn standalone_view_honors_minibar_grip_pet_and_eye_toggle_prefs() {
+        // When all three Chat › Extras MiniBar toggles are OFF, none of the widgets should mount.
+        let mut off = WatchmanState::default();
+        off.voice.hands_free = false;
+        off.phase7.air_menu_open = false;
+        off.phase7.bar_pet_visible = true;
+        off.agent_sec.chat_prefs.minibar_grip = false;
+        off.agent_sec.chat_prefs.minibar_pet = false;
+        off.agent_sec.chat_prefs.minibar_pet_toggle = false;
+
+        let mut rt_off = Runtime::new(off, standalone_view, (460.0, 240.0), Env::new(true, 1.0));
+        rt_off.frame(0.0);
+        assert!(rt_off.find("minibar-drag-grip").is_none());
+        assert!(rt_off.find("minibar-pet-toggle").is_none());
+        assert!(rt_off.find("minibar-bar-pet").is_none());
+
+        // When all three are ON, grip, pet, and eye toggle all mount on the floating bar.
+        let mut on = WatchmanState::default();
+        on.voice.hands_free = false;
+        on.phase7.air_menu_open = false;
+        on.phase7.bar_pet_visible = true;
+        on.agent_sec.chat_prefs.minibar_grip = true;
+        on.agent_sec.chat_prefs.minibar_pet = true;
+        on.agent_sec.chat_prefs.minibar_pet_toggle = true;
+
+        let mut rt_on = Runtime::new(on, standalone_view, (460.0, 240.0), Env::new(true, 1.0));
+        rt_on.frame(0.0);
+        assert!(rt_on.find("minibar-drag-grip").is_some());
+        assert!(rt_on.find("minibar-pet-toggle").is_some());
+        assert!(rt_on.find("minibar-bar-pet").is_some());
+    }
 }
