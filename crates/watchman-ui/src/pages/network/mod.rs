@@ -28,6 +28,8 @@ use watchman_theme::{WatchmanTheme, dim, typo};
 
 use crate::state::{NetworkMapMode, SettingsSection, WatchmanState};
 
+/// Renders the Team Network page inside a horizontally clipped scroll container.
+/// Topic: layout containment
 pub fn view(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit, overlays: &mut Vec<El>) -> El {
     let roster = s.net.roster.as_ref();
     let self_node = roster.and_then(|r| r.self_node.as_ref());
@@ -298,16 +300,19 @@ pub fn view(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit, overlays: &mut Vec<
         Some(connected_machines_card(t, r))
     });
 
+    // Clip the Network page scroll container on X and keep the inner column shrinkable.
     col()
         .key("page-network")
         .w_full()
         .h_full()
         .min_w(0.0)
         .min_h(0.0)
+        .clip_x()
         .scroll(ScrollSpec::default())
         .child(
             col()
                 .w_full()
+                .min_w(0.0)
                 .max_w(1040.0)
                 .px(20.0)
                 .py(18.0)
@@ -719,4 +724,18 @@ fn connected_machines_card(t: &WatchmanTheme, roster: &TeamPeersSnapshot) -> El 
         t,
         dim::RADIUS_CARD,
     )
+}
+
+#[cfg(test)]
+mod tests {
+    /// Verifies Network page scroll view stays horizontally bounded inside an 820px viewport.
+    /// Topic: tests
+    #[test]
+    fn network_page_stays_within_narrow_viewport() {
+        let s = crate::state::WatchmanState { page: crate::state::Page::Network, ..Default::default() };
+        let mut rt = rune::Runtime::new(s, crate::shell::view, (820.0, 600.0), rune::Env::new(true, 1.0));
+        rt.frame(0.0);
+        let (x, _) = rt.find("page-network").expect("network page laid out");
+        assert!(x > 0.0 && x < 820.0, "network page overflowed right: {x}");
+    }
 }

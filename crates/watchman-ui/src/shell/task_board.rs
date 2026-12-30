@@ -55,19 +55,32 @@ fn agent_tag(agent: Option<&str>, account: Option<&str>) -> String {
     }
 }
 
+/// Formats a USD cost without ever printing negative zero (`$-0.000`).
+/// Topic: task board ui
 fn format_cost(cost: f64) -> String {
-    if cost >= 1.0 {
-        format!("${cost:.2}")
-    } else {
-        format!("${cost:.3}")
-    }
+    let clean = if !cost.is_finite() || cost.abs() < 1e-9 { 0.0 } else { cost };
+    if clean >= 1.0 { format!("${clean:.2}") } else { format!("${clean:.3}") }
 }
 
+/// Shortens RFC3339 nanosecond timestamps to compact `HH:MM:SS` so event rows never clip right.
+/// Topic: task board ui
+fn format_compact_ts(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if let Some((_, time_part)) = trimmed.split_once('T') {
+        let base = time_part.split(['.', '+', 'Z', 'z', '-']).next().unwrap_or(time_part);
+        if base.len() >= 8 { return base[..8].to_string(); }
+        if !base.is_empty() { return base.to_string(); }
+    }
+    trimmed.chars().take(19).collect()
+}
+
+/// Renders a labeled bullet list inside a Task Board card with strict horizontal wrap bounds.
+/// Topic: task board ui
 fn bullet_group(t: &WatchmanTheme, label: &str, items: &[String], mono: bool, danger: bool) -> Option<El> {
     if items.is_empty() {
         return None;
     }
-    let mut g = col().w_full().gap(3.0).child(
+    let mut g = col().w_full().min_w(0.0).gap(3.0).child(
         text(label.to_ascii_uppercase())
             .font(typo::badge())
             .color(if danger { t.danger } else { t.content_faint }),
@@ -77,6 +90,9 @@ fn bullet_group(t: &WatchmanTheme, label: &str, items: &[String], mono: bool, da
             text(format!("• {item}"))
                 .font(if mono { typo::mono() } else { typo::small() })
                 .color(if danger { t.danger } else { t.content_secondary })
+                .w_full()
+                .min_w(0.0)
+                .shrink()
                 .wrap(),
         );
     }
@@ -245,11 +261,19 @@ pub fn overlay(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit, overlays: &mut V
             |st: &mut WatchmanState| st.close_tasks_drawer(),
         ));
 
-    // Enable drag-selection across task board alerts, notices, and detail cards.
+    // Clamp drawer width to the live viewport so narrow windows never clip the right edge.
+    let drawer_w = s
+        .composer_voice
+        .window_size
+        .map(|[w, _]| (w - 24.0).clamp(320.0, 540.0))
+        .unwrap_or(540.0);
+    // Enable drag-selection and horizontal clip across task board alerts, notices, and detail cards.
     let mut drawer_col = col()
         .key("task-board-drawer")
-        .w(540.0)
-        .max_w(540.0)
+        .w(drawer_w)
+        .max_w(drawer_w)
+        .min_w(0.0)
+        .clip_x()
         .h_full()
         .selection_group(true)
         .child(top_bar)
@@ -402,9 +426,11 @@ pub fn overlay(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit, overlays: &mut V
             "waiting_approval" | "escalated"
         ) || matches!(st.stage.as_str(), "approval" | "escalated");
 
+        // Wrap stage/provenance chips and truncate task paths so the header strip never overflows right.
         let mut strip = col()
             .key("task-stage-strip")
             .w_full()
+            .min_w(0.0)
             .px(14.0)
             .py(10.0)
             .gap(6.0)
@@ -412,44 +438,24 @@ pub fn overlay(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit, overlays: &mut V
             .child(
                 row()
                     .w_full()
+                    .min_w(0.0)
                     .center_y()
+                    .flex_wrap()
                     .gap(6.0)
-                    .child(badge(
-                        t,
-                        st.stage.to_ascii_uppercase(),
-                        stage_color(&st.stage, t),
-                    ))
+                    .child(badge(t, st.stage.to_ascii_uppercase(), stage_color(&st.stage, t)))
                     .child(badge(t, st.status.clone(), t.content_secondary))
-                    .child(badge(
-                        t,
-                        agent_tag(st.active_agent.as_deref(), st.active_account.as_deref()),
-                        t.content_muted,
-                    ))
-                    .child(el().grow(1.0))
+                    .child(badge(t, agent_tag(st.active_agent.as_deref(), st.active_account.as_deref()), t.content_muted))
+                    .child(el().grow(1.0).min_w(0.0))
                     // Show human-readable worker progress (`X/Y workers done`) instead of confusing
                     // `iter 4/0 · $0.000/$0.000` whenever max_cost_usd is unconfigured.
                     .child(
                         text(if !snap.worker_tasks.is_empty() {
-                            let done = snap
-                                .worker_tasks
-                                .iter()
-                                .filter(|w| {
-                                    w.accepted
-                                        || matches!(
-                                            w.status.as_str(),
-                                            "completed" | "done" | "accepted" | "merged"
-                                        )
-                                })
-                                .count();
+                            let done = snap.worker_tasks.iter().filter(|w| {
+                                w.accepted || matches!(w.status.as_str(), "completed" | "done" | "accepted" | "merged")
+                            }).count();
                             format!("{done}/{} workers done", snap.worker_tasks.len())
                         } else if st.max_iterations > 0 || st.max_cost_usd > 0.0 {
-                            format!(
-                                "iter {}/{} · {}/{}",
-                                st.iteration,
-                                st.max_iterations,
-                                format_cost(st.cost_usd),
-                                format_cost(st.max_cost_usd)
-                            )
+                            format!("iter {}/{} · {}/{}", st.iteration, st.max_iterations, format_cost(st.cost_usd), format_cost(st.max_cost_usd))
                         } else {
                             format!("step {}", st.iteration)
                         })
@@ -460,6 +466,7 @@ pub fn overlay(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit, overlays: &mut V
             .child(
                 row()
                     .w_full()
+                    .min_w(0.0)
                     .center_y()
                     .justify_between()
                     .gap(8.0)
@@ -467,22 +474,13 @@ pub fn overlay(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit, overlays: &mut V
                         text(format!(".incord/tasks/{}/", st.task_id))
                             .font(typo::mono())
                             .color(t.content_faint)
+                            .grow(1.0)
+                            .shrink()
+                            .min_w(0.0)
                             .truncate(),
                     )
                     .children((st.repeated_failures > 0).then(|| {
-                        badge(
-                            t,
-                            format!(
-                                "{} repeated {}",
-                                st.repeated_failures,
-                                if st.repeated_failures == 1 {
-                                    "failure"
-                                } else {
-                                    "failures"
-                                }
-                            ),
-                            t.skill,
-                        )
+                        badge(t, format!("{} repeated {}", st.repeated_failures, if st.repeated_failures == 1 { "failure" } else { "failures" }), t.skill)
                     })),
             );
 
@@ -491,30 +489,16 @@ pub fn overlay(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit, overlays: &mut V
             || st.orchestrator_run_id.is_some()
             || st.updated_at.is_some()
         {
-            let mut prov = row().w_full().center_y().gap(10.0);
+            // Flex-wrap provenance metadata so long project/run IDs stay within drawer bounds.
+            let mut prov = row().w_full().min_w(0.0).center_y().flex_wrap().gap(10.0);
             if let Some(ref pid) = st.project_id {
-                prov = prov.child(
-                    text(format!("project: {pid}"))
-                        .font(typo::mono())
-                        .color(t.content_faint),
-                );
+                prov = prov.child(text(format!("project: {pid}")).font(typo::mono()).color(t.content_faint).min_w(0.0).shrink().truncate());
             }
             if st.lead_agent.is_some() {
-                prov = prov.child(
-                    text(format!(
-                        "lead: {}",
-                        agent_tag(st.lead_agent.as_deref(), st.lead_account.as_deref())
-                    ))
-                    .font(typo::small())
-                    .color(t.content_faint),
-                );
+                prov = prov.child(text(format!("lead: {}", agent_tag(st.lead_agent.as_deref(), st.lead_account.as_deref()))).font(typo::small()).color(t.content_faint).min_w(0.0).shrink().truncate());
             }
             if let Some(ref run_id) = st.orchestrator_run_id {
-                prov = prov.child(
-                    text(format!("run: {run_id}"))
-                        .font(typo::mono())
-                        .color(t.content_faint),
-                );
+                prov = prov.child(text(format!("run: {run_id}")).font(typo::mono()).color(t.content_faint).min_w(0.0).shrink().truncate());
             }
             strip = strip.child(prov);
         }
@@ -585,7 +569,8 @@ pub fn overlay(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit, overlays: &mut V
             ),
         ];
 
-        let mut tabs_row = row().w_full().px(14.0).pt(6.0).gap(4.0);
+        // Wrap tab buttons cleanly when drawer is narrow and clip/pad inner scroll body on X.
+        let mut tabs_row = row().w_full().min_w(0.0).flex_wrap().px(14.0).pt(6.0).gap(4.0);
         for (tv, key, lbl) in tab_defs {
             let active = tb.tab == tv;
             tabs_row = tabs_row.child(
@@ -597,16 +582,8 @@ pub fn overlay(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit, overlays: &mut V
                     .gap(4.0)
                     .hover(t.selection_subtle)
                     .on_press(move |state: &mut WatchmanState| state.task_board.tab = tv)
-                    .child(
-                        text(lbl)
-                            .font(typo::small())
-                            .color(if active { t.content } else { t.content_muted }),
-                    )
-                    .child(el().w_full().h(2.0).fill(if active {
-                        t.accent
-                    } else {
-                        Color::TRANSPARENT
-                    })),
+                    .child(text(lbl).font(typo::small()).color(if active { t.content } else { t.content_muted }))
+                    .child(el().w_full().h(2.0).fill(if active { t.accent } else { Color::TRANSPARENT })),
             );
         }
 
@@ -614,9 +591,7 @@ pub fn overlay(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit, overlays: &mut V
             TaskBoardTab::Overview => overview_tab(t, snap),
             TaskBoardTab::Scratchpad => scratchpad_tab(s, t, kit, overlays, &snap.scratchpad_tail),
             TaskBoardTab::Handoffs => handoffs_tab(t, &snap.handoffs),
-            TaskBoardTab::Reviews => {
-                reviews_and_gates_tab(t, &snap.real_tests, &snap.test_results, &snap.gates, &snap.reviews)
-            }
+            TaskBoardTab::Reviews => reviews_and_gates_tab(t, &snap.real_tests, &snap.test_results, &snap.gates, &snap.reviews),
             TaskBoardTab::Trace => trace_tab(t, &snap.recent_trace),
         };
 
@@ -628,11 +603,12 @@ pub fn overlay(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit, overlays: &mut V
             .child(
                 col()
                     .grow(1.0)
+                    .min_w(0.0)
                     .min_h(0.0)
                     .w_full()
+                    .clip_x()
                     .scroll(ScrollSpec::default())
-                    .padding(14.0)
-                    .child(tab_body),
+                    .child(col().w_full().min_w(0.0).clip_x().padding(14.0).child(tab_body)),
             );
     } else if let Some((sess_idx, run)) = active_project_orch_run(s) {
         let done_cnt = run
@@ -860,17 +836,19 @@ pub fn overlay(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit, overlays: &mut V
                 neu_outset(card, t, 10.0)
             });
         }
+        // Bound the live orchestration fallback list horizontally inside the scroll container.
         drawer_col = drawer_col
             .child(strip)
             .child(glass_divider(t))
             .child(
                 col()
                     .grow(1.0)
+                    .min_w(0.0)
                     .min_h(0.0)
                     .w_full()
+                    .clip_x()
                     .scroll(ScrollSpec::default())
-                    .padding(14.0)
-                    .child(list),
+                    .child(col().w_full().min_w(0.0).clip_x().padding(14.0).child(list)),
             );
     } else {
         let mut empty = col()
@@ -915,16 +893,15 @@ pub fn overlay(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit, overlays: &mut V
         drawer_col = drawer_col.child(empty);
     }
 
+    // Match the responsive `drawer_w` on the outer glass surface so narrow windows never clip right.
     let drawer_surface = el()
-        .w(540.0)
+        .w(drawer_w)
+        .max_w(drawer_w)
+        .min_w(0.0)
         .h_full()
         .radius(12.0)
         .clip_rounded(12.0)
-        .fill(if t.dark {
-            t.window_bg.alpha(0.92)
-        } else {
-            t.window_bg.alpha(0.95)
-        })
+        .fill(if t.dark { t.window_bg.alpha(0.92) } else { t.window_bg.alpha(0.95) })
         .child(glass_floating(t, 12.0, drawer_col));
 
     // Full-screen translucent scrim with right-docked slide-over drawer
@@ -1089,14 +1066,17 @@ fn worker_task_overview_card(t: &WatchmanTheme, w: &TaskBoardWorkerItem) -> El {
     } else {
         w.status.clone()
     };
+    // Constrain worker title inside the header row so the status badge never clips right.
     let mut card = col()
         .key(format!("tb-ov-worker-{}", w.task_id))
         .w_full()
+        .min_w(0.0)
         .padding(10.0)
         .gap(5.0)
         .child(
             row()
                 .w_full()
+                .min_w(0.0)
                 .center_y()
                 .justify_between()
                 .gap(8.0)
@@ -1104,10 +1084,13 @@ fn worker_task_overview_card(t: &WatchmanTheme, w: &TaskBoardWorkerItem) -> El {
                     text(w.title.clone())
                         .font(typo::label())
                         .color(t.content)
+                        .grow(1.0)
+                        .shrink()
+                        .min_w(0.0)
                         .selectable(true)
                         .wrap(),
                 )
-                .child(badge(t, status_lbl, st_col)),
+                .child(el().shrink_by(0.0).child(badge(t, status_lbl, st_col))),
         )
         .child(
             text(if w.model.is_empty() {
@@ -1161,6 +1144,8 @@ fn worker_task_overview_card(t: &WatchmanTheme, w: &TaskBoardWorkerItem) -> El {
     neu_raised(card, t, 10.0)
 }
 
+/// Renders the Task Board Notes/Scratchpad tab with wrapped entries and compact timestamps.
+/// Topic: task board ui
 fn scratchpad_tab(
     s: &WatchmanState,
     t: &WatchmanTheme,
@@ -1280,39 +1265,28 @@ fn scratchpad_tab(
         );
     } else {
         for (i, entry) in entries.iter().enumerate() {
+            // Wrap scratchpad metadata and compact timestamps so note headers never overflow right.
             let mut card = col()
                 .key(format!("task-sp-{i}"))
                 .w_full()
+                .min_w(0.0)
                 .padding(10.0)
                 .gap(6.0)
                 .child(
                     row()
                         .w_full()
+                        .min_w(0.0)
                         .center_y()
+                        .flex_wrap()
                         .gap(6.0)
-                        .child(badge(
-                            t,
-                            entry.kind.to_ascii_uppercase(),
-                            kind_color(&entry.kind, t),
-                        ))
-                        .child(
-                            text(agent_tag(Some(&entry.agent), entry.account.as_deref()))
-                                .font(typo::small())
-                                .color(t.content_secondary),
-                        )
-                        .child(el().grow(1.0))
+                        .child(badge(t, entry.kind.to_ascii_uppercase(), kind_color(&entry.kind, t)))
+                        .child(text(agent_tag(Some(&entry.agent), entry.account.as_deref())).font(typo::small()).color(t.content_secondary).min_w(0.0).shrink().truncate())
+                        .child(el().grow(1.0).min_w(0.0))
                         .children(entry.ts.as_ref().map(|ts| {
-                            text(ts.clone())
-                                .font(typo::mono())
-                                .color(t.content_faint)
+                            text(format_compact_ts(ts)).font(typo::mono()).color(t.content_faint)
                         })),
                 )
-                .child(
-                    text(entry.body.clone())
-                        .font(typo::small())
-                        .color(t.content)
-                        .wrap(),
-                );
+                .child(text(entry.body.clone()).font(typo::small()).color(t.content).w_full().min_w(0.0).shrink().wrap());
             if !entry.refs.is_empty() {
                 let mut refs_row = row().w_full().min_w(0.0).flex_wrap().gap(4.0);
                 for r in entry.refs.iter().take(6) {
@@ -1338,30 +1312,26 @@ fn handoffs_tab(t: &WatchmanTheme, handoffs: &[TaskHandoff]) -> El {
     }
     let mut out = col().w_full().gap(10.0);
     for (i, ho) in handoffs.iter().enumerate() {
+        // Wrap handoff agent header and shorten timestamps so handoff cards never overflow right.
         let mut card = col()
             .key(format!("task-ho-{i}"))
             .w_full()
+            .min_w(0.0)
             .padding(12.0)
             .gap(8.0)
             .child(
                 row()
                     .w_full()
+                    .min_w(0.0)
                     .center_y()
+                    .flex_wrap()
                     .gap(6.0)
-                    .child(
-                        text(agent_tag(Some(&ho.from_agent), ho.from_account.as_deref()))
-                            .font(typo::label())
-                            .color(t.content),
-                    )
+                    .child(text(agent_tag(Some(&ho.from_agent), ho.from_account.as_deref())).font(typo::label()).color(t.content))
                     .child(text("→").font(typo::small()).color(t.content_faint))
-                    .child(
-                        text(agent_tag(Some(&ho.to_agent), ho.to_account.as_deref()))
-                            .font(typo::label())
-                            .color(t.content),
-                    )
-                    .child(el().grow(1.0))
+                    .child(text(agent_tag(Some(&ho.to_agent), ho.to_account.as_deref())).font(typo::label()).color(t.content))
+                    .child(el().grow(1.0).min_w(0.0))
                     .children(ho.ts.as_ref().map(|ts| {
-                        text(ts.clone()).font(typo::mono()).color(t.content_faint)
+                        text(format_compact_ts(ts)).font(typo::mono()).color(t.content_faint)
                     })),
             );
         // Wrap handoff next-action text inside a vertical container so long lines never clip.
@@ -1632,7 +1602,7 @@ fn sort_swarm_replay_events(events: &[TaskTraceEvent]) -> (Vec<&TaskTraceEvent>,
 }
 
 /// Renders the chronological Swarm Replay timeline and summary metrics inside the Trace tab.
-///
+/// Uses bounded, wrapped cards with compact timestamps so agent/model labels never overflow right.
 /// Topic: task board
 fn trace_tab(t: &WatchmanTheme, events: &[TaskTraceEvent]) -> El {
     if events.is_empty() {
@@ -1643,23 +1613,29 @@ fn trace_tab(t: &WatchmanTheme, events: &[TaskTraceEvent]) -> El {
         );
     }
     let (ordered, total_ms, total_cost) = sort_swarm_replay_events(events);
-    let mut out = col().w_full().gap(6.0).child(
+    let mut out = col().w_full().min_w(0.0).gap(6.0).child(
         row()
             .key("swarm-replay-summary")
             .w_full()
+            .min_w(0.0)
             .px(10.0)
             .py(6.0)
             .center_y()
+            .flex_wrap()
             .gap(8.0)
             .radius(dim::RADIUS_CHIP)
+            .clip_rounded(dim::RADIUS_CHIP)
             .fill(t.content.alpha(0.035))
             .border(t.hair, t.stroke)
             .child(
                 text(format!("Swarm Replay · {} events", ordered.len()))
                     .font(typo::label())
-                    .color(t.content),
+                    .color(t.content)
+                    .min_w(0.0)
+                    .shrink()
+                    .truncate(),
             )
-            .child(el().grow(1.0))
+            .child(el().grow(1.0).min_w(0.0))
             .child(
                 text(format!("{total_ms}ms · {}", format_cost(total_cost)))
                     .font(typo::mono())
@@ -1674,36 +1650,68 @@ fn trace_tab(t: &WatchmanTheme, events: &[TaskTraceEvent]) -> El {
         if let Some(c) = ev.cost_usd {
             metrics.push(format_cost(c));
         }
-        out = out.child(
-            row()
-                .key(format!("task-trace-{i}"))
-                .w_full()
-                .px(10.0)
-                .py(7.0)
-                .center_y()
-                .gap(7.0)
-                .radius(dim::RADIUS_CHIP)
-                .fill(t.content.alpha(0.025))
-                .border(t.hair, t.stroke)
-                .children(ev.ts.as_ref().map(|ts| {
-                    text(ts.clone()).font(typo::mono()).color(t.content_faint)
-                }))
-                .child(badge(t, ev.event.clone(), t.content))
-                .children(ev.agent.as_deref().map(|ag| {
-                    text(agent_tag(Some(ag), ev.account.as_deref()))
-                        .font(typo::small())
-                        .color(t.content_secondary)
-                }))
-                .children(ev.model.as_ref().map(|m| {
-                    text(m.clone()).font(typo::mono()).color(t.content_faint)
-                }))
-                .child(el().grow(1.0))
-                .children((!metrics.is_empty()).then(|| {
-                    text(metrics.join(" · "))
-                        .font(typo::mono())
-                        .color(t.content_faint)
-                })),
-        );
+        let has_meta = ev.agent.as_deref().is_some_and(|a| !a.is_empty())
+            || ev.model.as_deref().is_some_and(|m| !m.is_empty());
+        // Render each trace event inside a clipped vertical box with compact time + wrapped metadata.
+        let mut ev_card = col()
+            .key(format!("task-trace-{i}"))
+            .w_full()
+            .min_w(0.0)
+            .px(10.0)
+            .py(7.0)
+            .gap(4.0)
+            .radius(dim::RADIUS_CHIP)
+            .clip_rounded(dim::RADIUS_CHIP)
+            .fill(t.content.alpha(0.025))
+            .border(t.hair, t.stroke)
+            .child(
+                row()
+                    .w_full()
+                    .min_w(0.0)
+                    .center_y()
+                    .flex_wrap()
+                    .gap(7.0)
+                    .children(ev.ts.as_ref().map(|ts| {
+                        text(format_compact_ts(ts))
+                            .font(typo::mono())
+                            .color(t.content_faint)
+                    }))
+                    .child(badge(t, ev.event.clone(), t.content))
+                    .child(el().grow(1.0).min_w(0.0))
+                    .children((!metrics.is_empty()).then(|| {
+                        text(metrics.join(" · "))
+                            .font(typo::mono())
+                            .color(t.content_faint)
+                    })),
+            );
+        if has_meta {
+            ev_card = ev_card.child(
+                row()
+                    .key(format!("task-trace-meta-{i}"))
+                    .w_full()
+                    .min_w(0.0)
+                    .center_y()
+                    .flex_wrap()
+                    .gap(8.0)
+                    .children(ev.agent.as_deref().filter(|a| !a.is_empty()).map(|ag| {
+                        text(agent_tag(Some(ag), ev.account.as_deref()))
+                            .font(typo::small())
+                            .color(t.content_secondary)
+                            .min_w(0.0)
+                            .shrink()
+                            .truncate()
+                    }))
+                    .children(ev.model.as_deref().filter(|m| !m.is_empty()).map(|m| {
+                        text(m.to_string())
+                            .font(typo::mono())
+                            .color(t.content_faint)
+                            .min_w(0.0)
+                            .shrink()
+                            .truncate()
+                    })),
+            );
+        }
+        out = out.child(ev_card);
     }
     out
 }
@@ -1938,5 +1946,32 @@ mod tests {
         assert_eq!(ordered[1].event, "worker.done");
         assert_eq!(total_ms, 500);
         assert!((total_cost - 0.03).abs() < 1e-6);
+        assert_eq!(format_cost(-0.0), "$0.000");
+        assert_eq!(format_compact_ts("2026-12-30T02:15:54.764873700+00:00"), "02:15:54");
+    }
+
+    /// Verifies Trace tab Swarm Replay event rows and metadata stay inside the drawer bounds.
+    /// Topic: tests
+    #[test]
+    fn swarm_replay_trace_rows_stay_within_drawer_width() {
+        let mut s = WatchmanState { tasks_drawer_open: true, ..WatchmanState::default() };
+        s.task_board.tab = TaskBoardTab::Trace;
+        s.task_board.snapshot = Some(TaskBoardSnapshot {
+            recent_trace: vec![TaskTraceEvent {
+                ts: Some("2026-12-30T02:15:54.764873700+00:00".into()),
+                event: "scratchpad_appended".into(),
+                agent: Some("watchman/orchestrator-lead".into()),
+                model: Some("gemini-4-neon".into()),
+                latency_ms: Some(0),
+                cost_usd: Some(-0.0),
+                ..Default::default()
+            }],
+            ..Default::default()
+        });
+        let mut rt = rune::Runtime::new(s, crate::shell::view, (1000.0, 720.0), rune::Env::new(true, 1.0));
+        rt.frame(0.0);
+        let (card_x, _) = rt.find("task-trace-0").expect("trace card laid out");
+        let (meta_x, _) = rt.find("task-trace-meta-0").expect("trace metadata row laid out");
+        assert!(card_x < 1000.0 && meta_x < 1000.0, "trace row overflowed right edge: card={card_x} meta={meta_x}");
     }
 }

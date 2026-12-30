@@ -69,6 +69,8 @@ pub fn status_visual(item: &InboxWorkItem, t: &WatchmanTheme) -> (&'static Icon,
     )
 }
 
+/// Renders an Inbox work item detail pane (PR/Issue metadata, actions, checks, and comments).
+/// Topic: layout containment
 pub fn view(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit, item: &InboxWorkItem) -> El {
     let (st_icon, st_color, st_label) = status_visual(item, t);
     let p_icon = provider_icon(&item.provider);
@@ -354,10 +356,12 @@ pub fn view(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit, item: &InboxWorkIte
         glass_card(t, card_col)
     };
 
+    // Clip work-item detail scroll view horizontally so badges and links never overflow right.
     col()
         .key("inbox-work-item-detail")
         .grow(1.0)
         .min_w(0.0)
+        .clip_x()
         .h_full()
         .scroll(ScrollSpec::default())
         .padding(24.0)
@@ -395,4 +399,28 @@ pub fn view(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit, item: &InboxWorkIte
         ))
         .children(checks_card)
         .child(comments_section)
+}
+
+#[cfg(test)]
+mod tests {
+    /// Verifies Inbox work-item detail pane stays horizontally bounded inside an 820px viewport.
+    /// Topic: tests
+    #[test]
+    fn inbox_item_detail_stays_within_narrow_viewport() {
+        let mut s = crate::state::WatchmanState { page: crate::state::Page::Inbox, ..Default::default() };
+        let item = watchman_engine::InboxWorkItem {
+            id: "gh-1".into(),
+            provider: "github".into(),
+            kind: "pr".into(),
+            identifier: "#42".into(),
+            title: "Fix right-side layout clipping across pages".into(),
+            ..Default::default()
+        };
+        s.inbox_ext.selected_item_id = Some(item.id.clone());
+        s.inbox_ext.items.push(item);
+        let mut rt = rune::Runtime::new(s, crate::shell::view, (820.0, 600.0), rune::Env::new(true, 1.0));
+        rt.frame(0.0);
+        let (x, _) = rt.find("inbox-work-item-detail").expect("item detail laid out");
+        assert!(x > 0.0 && x < 820.0, "inbox item detail overflowed right: {x}");
+    }
 }

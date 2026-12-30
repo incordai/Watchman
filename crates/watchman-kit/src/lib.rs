@@ -655,4 +655,56 @@ mod tests {
         let theme = WatchmanTheme::resolve(watchman_theme::AppearanceParams::default());
         let _card = mermaid_diagram_card(&theme, "test-mermaid", flow_src);
     }
+
+    /// Verifies `page_shell` and `settings_row` keep wide right-hand controls inside a narrow
+    /// 480px viewport without clipping past the right edge.
+    /// Topic: tests
+    #[test]
+    fn page_shell_and_settings_row_never_overflow_right_edge() {
+        let mut rt = Runtime::new(
+            KitTestState::default(),
+            |_s: &KitTestState, _cx: &mut Cx<KitTestState>| {
+                let t = WatchmanTheme::resolve(AppearanceParams::default());
+                let wide_ctrl = rune::row()
+                    .key("wide-row-ctrl")
+                    .w_full()
+                    .max_w(320.0)
+                    .min_w(0.0)
+                    .gap(6.0)
+                    .child(badge(&t, "Status: Ready", t.sage))
+                    .child(button(
+                        &t,
+                        "wide-row-save",
+                        "Save Changes",
+                        ButtonKind::Primary,
+                        ButtonSize::Xs,
+                        None,
+                        None,
+                        None,
+                        |_: &mut KitTestState| {},
+                    ));
+                page_shell(
+                    "test-page-shell",
+                    settings_group(
+                        &t,
+                        Some("Responsive Group"),
+                        vec![settings_row(
+                            &t,
+                            "A Very Long Settings Label That Must Never Push Controls Off Screen",
+                            Some("Tooltip"),
+                            wide_ctrl,
+                        )],
+                    ),
+                )
+            },
+            (480.0, 400.0),
+            Env::new(true, 1.0),
+        );
+        rt.frame(0.0);
+        let (btn_x, _) = rt.find("wide-row-save").expect("save button laid out");
+        assert!(
+            btn_x > 0.0 && btn_x < 480.0,
+            "save button center must stay inside 480px viewport, got x={btn_x}"
+        );
+    }
 }

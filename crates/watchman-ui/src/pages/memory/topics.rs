@@ -550,16 +550,19 @@ pub fn view(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit) -> El {
         }
     }
 
+    // Clip the Topics scroll container on X and keep the inner column shrinkable.
     col()
         .key("mem-topics")
         .w_full()
         .h_full()
         .min_w(0.0)
         .min_h(0.0)
+        .clip_x()
         .scroll(ScrollSpec::default())
         .child(
             col()
                 .w_full()
+                .min_w(0.0)
                 .max_w(1120.0)
                 .px(20.0)
                 .py(18.0)
@@ -588,4 +591,19 @@ fn kind_btn(
             st.refresh_topics_list_only();
         },
     )
+}
+
+#[cfg(test)]
+mod tests {
+    /// Verifies Memory Topics scroll view stays horizontally bounded inside an 820px viewport.
+    /// Topic: tests
+    #[test]
+    fn memory_topics_stays_within_narrow_viewport() {
+        let mut s = crate::state::WatchmanState { page: crate::state::Page::Memory, ..Default::default() };
+        s.mem.memory_tab = crate::state::MemoryTab::Topics;
+        let mut rt = rune::Runtime::new(s, crate::shell::view, (820.0, 600.0), rune::Env::new(true, 1.0));
+        rt.frame(0.0);
+        let (x, _) = rt.find("mem-topics").expect("mem topics laid out");
+        assert!(x > 0.0 && x < 820.0, "memory topics overflowed right: {x}");
+    }
 }

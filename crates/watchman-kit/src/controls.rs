@@ -18,8 +18,9 @@ use crate::tooltip::info_tooltip;
 
 /// Single global page container for every scrollable Watchman page.
 /// Enforces consistent left/right horizontal bounds (`dim::PAGE_PAD_X`), prevents any
-/// child from overflowing past the viewport edge (`.min_w(0.0).w_full().clip_x()`),
-/// and provides vertical scrolling + uniform spacing without per-page layout hacks.
+/// child from overflowing past the viewport edge (`.w(0.0).grow(1.0).min_w(0.0).clip_x()`),
+/// and pads the inner column so the scrollbar stays flush to the right viewport edge.
+/// Topic: layout containment
 pub fn page_shell(key: impl Into<String>, child: El) -> El {
     col()
         .key(key.into())
@@ -28,11 +29,19 @@ pub fn page_shell(key: impl Into<String>, child: El) -> El {
         .min_w(0.0)
         .min_h(0.0)
         .w_full()
+        .h_full()
         .clip_x()
         .scroll(ScrollSpec::default())
-        .px(dim::PAGE_PAD_X)
-        .py(dim::PAGE_PAD_Y)
-        .child(col().w_full().min_w(0.0).gap(dim::PAGE_GAP).child(child))
+        .child(
+            col()
+                .w_full()
+                .min_w(0.0)
+                .clip_x()
+                .px(dim::PAGE_PAD_X)
+                .py(dim::PAGE_PAD_Y)
+                .gap(dim::PAGE_GAP)
+                .child(child),
+        )
 }
 
 /// Single global flex-wrapping horizontal row (`FlexWrap::Wrap`).
@@ -98,8 +107,9 @@ pub fn settings_group(t: &WatchmanTheme, title: Option<&str>, rows: Vec<El>) -> 
 }
 
 /// Single Watchman settings row: label + optional `(i)` `info_tooltip` + right-aligned control.
-/// Left label always shrinks & truncates (`grow(1.0).shrink(1.0).min_w(0.0)`) while the right
-/// control never shrinks (`shrink(0.0)`), guaranteeing right-side buttons are NEVER clipped.
+/// Always wraps cleanly when label + control exceed the available card width, and constrains
+/// both sides with `.min_w(0.0)` so right-side controls and inputs never clip past the card edge.
+/// Topic: layout containment
 pub fn settings_row(
     t: &WatchmanTheme,
     label: impl Into<String>,
@@ -124,7 +134,7 @@ pub fn settings_row(
         left = left.child(el().shrink_by(0.0).child(info_tooltip(t, tip)));
     }
 
-    let mut row_el = row()
+    row()
         .w_full()
         .min_w(0.0)
         .px(14.0)
@@ -132,19 +142,17 @@ pub fn settings_row(
         .center_y()
         .justify_between()
         .gap(12.0)
+        .flex_wrap()
         .child(left)
         .child(
             row()
-                .shrink_by(0.0)
+                .shrink()
                 .min_w(0.0)
                 .center_y()
                 .justify_end()
+                .flex_wrap()
                 .child(control),
-        );
-    if watchman_theme::is_narrow_viewport() {
-        row_el = row_el.flex_wrap();
-    }
-    row_el
+        )
 }
 
 /// Canonical Watchman neumorphic toggle switch (`.switch-alt` from `neumorphic-design-elements`:
@@ -665,4 +673,39 @@ pub fn color_swatches<S: 'static>(
         );
     }
     r
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Verifies `page_shell` and `settings_row` wrap right-side controls inside a 480px viewport.
+    /// Topic: tests
+    #[test]
+    fn controls_page_shell_and_settings_row_clip_safely() {
+        let mut rt = rune::Runtime::new(
+            (),
+            |_s: &(), _cx: &mut rune::Cx<()>| {
+                let t = WatchmanTheme::resolve(watchman_theme::AppearanceParams::default());
+                page_shell(
+                    "ctrl-shell",
+                    settings_group(
+                        &t,
+                        Some("Bounds"),
+                        vec![settings_row(
+                            &t,
+                            "Long Label For Narrow Viewport Containment Check",
+                            None,
+                            el().key("ctrl-right").w(260.0).h(24.0),
+                        )],
+                    ),
+                )
+            },
+            (480.0, 320.0),
+            rune::Env::new(true, 1.0),
+        );
+        rt.frame(0.0);
+        let (rx, _) = rt.find("ctrl-right").expect("right control laid out");
+        assert!(rx > 0.0 && rx < 480.0, "control overflowed right edge: {rx}");
+    }
 }

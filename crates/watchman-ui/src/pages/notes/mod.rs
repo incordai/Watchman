@@ -129,6 +129,8 @@ pub fn editor_only_view(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit) -> El {
         .child(editor::view(s, t, kit))
 }
 
+/// Renders the Pages & Notes split workspace with a horizontally bounded editor pane.
+/// Topic: layout containment
 pub fn view(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit) -> El {
     // 1:1 NotesTitleBar (h-10, file icon + "Pages & Notes")
     let title_bar = row()
@@ -146,19 +148,47 @@ pub fn view(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit) -> El {
                 .truncate(),
         );
 
+    // Bound the Notes editor pane in a zero-basis `clip_x` slot so long note content never clips right.
     col()
         .key("page-notes")
         .grow(1.0)
+        .min_w(0.0)
         .min_h(0.0)
+        .clip_x()
         .w_full()
         .child(title_bar)
         .child(glass_divider(t))
         .child(
             row()
                 .grow(1.0)
+                .min_w(0.0)
                 .min_h(0.0)
+                .clip_x()
                 .w_full()
                 .child(list::view(s, t, kit))
-                .child(editor::view(s, t, kit)),
+                .child(
+                    rune::el()
+                        .w(0.0)
+                        .grow(1.0)
+                        .min_w(0.0)
+                        .min_h(0.0)
+                        .clip_x()
+                        .h_full()
+                        .child(editor::view(s, t, kit)),
+                ),
         )
+}
+
+#[cfg(test)]
+mod tests {
+    /// Verifies the Notes split page stays bounded inside an 820px viewport.
+    /// Topic: tests
+    #[test]
+    fn notes_page_stays_within_narrow_viewport() {
+        let s = crate::state::WatchmanState { page: crate::state::Page::Notes, ..Default::default() };
+        let mut rt = rune::Runtime::new(s, crate::shell::view, (820.0, 600.0), rune::Env::new(true, 1.0));
+        rt.frame(0.0);
+        let (x, _) = rt.find("page-notes").expect("notes page laid out");
+        assert!(x > 0.0 && x < 820.0, "notes pane overflowed right: {x}");
+    }
 }

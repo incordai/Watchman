@@ -349,16 +349,28 @@ fn open_coming_soon(st: &mut WatchmanState, title: impl Into<String>, detail: im
     st.ac.agents_coming_soon = Some((title.into(), detail.into()));
 }
 
+/// Renders the Agents Studio split page with a horizontally bounded right workspace pane.
+/// Topic: layout containment
 pub fn view(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit, overlays: &mut Vec<El>) -> El {
+    // Wrap the right pane in a zero-basis `clip_x` flex slot so wide cards never clip off right.
     row()
         .key("page-agents")
         .grow(1.0)
         .min_h(0.0)
         .min_w(0.0)
+        .clip_x()
         .w_full()
         .child(sidebar_view(s, t))
         .child(glass_vdivider(t))
-        .child(main_view(s, t, kit, overlays))
+        .child(
+            el().w(0.0)
+                .grow(1.0)
+                .min_w(0.0)
+                .min_h(0.0)
+                .clip_x()
+                .h_full()
+                .child(main_view(s, t, kit, overlays)),
+        )
 }
 
 /* ── Left Sidepane (`280px`, Automations-style neumorphic cards + mascots) ─ */
@@ -678,6 +690,8 @@ fn main_view(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit, overlays: &mut Vec
 
 /* ── View 1: All Agents Communication Board (View-Only Chat Box, No Send) ── */
 
+/// Renders the view-only All Agents Communication Board with horizontally clipped scroll stream.
+/// Topic: layout containment
 fn all_agents_board_view(s: &WatchmanState, t: &WatchmanTheme) -> El {
     let idx = s.ac.selected_board_task.min(BOARD_TASKS.len() - 1);
     let task = &BOARD_TASKS[idx];
@@ -886,15 +900,18 @@ fn all_agents_board_view(s: &WatchmanState, t: &WatchmanTheme) -> El {
         });
     }
 
+    // Constrain scroll containers on X so right edges stay inside the pane on narrow windows.
     let chat_view_box = col()
         .grow(1.0)
+        .min_w(0.0)
         .min_h(0.0)
         .w_full()
+        .clip_x()
         .scroll(ScrollSpec::default())
         .items_center()
         .px(24.0)
         .py(16.0)
-        .child(feed);
+        .child(feed.min_w(0.0));
 
     // Subtle read-only footer (explicitly NO composer / NO send button)
     let readonly_footer = row()
@@ -1121,6 +1138,8 @@ fn selected_agent_shell(
 
 /* ── View 2 Body: Per-Agent Chat with Exact Copied Proxy Chat Input Box ──── */
 
+/// Renders an individual agent's chat thread with horizontal clip bounds.
+/// Topic: layout containment
 fn agent_chat_body(
     s: &WatchmanState,
     t: &WatchmanTheme,
@@ -1208,15 +1227,18 @@ fn agent_chat_body(
                 .child(prompts),
         );
 
+    // Constrain agent chat stream horizontally inside the scroll viewport.
     let feed_scroll = col()
         .grow(1.0)
+        .min_w(0.0)
         .min_h(0.0)
         .w_full()
+        .clip_x()
         .scroll(ScrollSpec::default())
         .items_center()
         .px(24.0)
         .py(18.0)
-        .child(stream);
+        .child(stream.min_w(0.0));
 
     // Copied 1:1 from Proxy Chat Composer (`pages/automations/proxy.rs`):
     // - Top-right `?` Voice Help Blob (`help_tooltip`)
@@ -1426,6 +1448,8 @@ fn agent_chat_body(
 
 /* ── View 3 Body: Right-Pane Agent Settings (Automation On/Off + Board) ──── */
 
+/// Renders per-agent automation and DNA settings inside a horizontally bounded scroll container.
+/// Topic: layout containment
 fn agent_settings_body(
     s: &WatchmanState,
     t: &WatchmanTheme,
@@ -1557,10 +1581,13 @@ fn agent_settings_body(
             },
         ));
 
+    // Constrain agent settings scroll view on X so settings groups never clip past the right edge.
     col()
         .grow(1.0)
+        .min_w(0.0)
         .min_h(0.0)
         .w_full()
+        .clip_x()
         .scroll(ScrollSpec::default())
         .items_center()
         .px(24.0)
@@ -1568,6 +1595,7 @@ fn agent_settings_body(
         .child(
             col()
                 .w_full()
+                .min_w(0.0)
                 .max_w(860.0)
                 .gap(16.0)
                 .child(automation_group)
@@ -1705,4 +1733,18 @@ fn coming_soon_stage(s: &WatchmanState, t: &WatchmanTheme, title: &str, detail: 
         .center()
         .padding(24.0)
         .child(card)
+}
+
+#[cfg(test)]
+mod tests {
+    /// Verifies the Agents split page stays bounded inside an 820px viewport.
+    /// Topic: tests
+    #[test]
+    fn agents_page_stays_within_narrow_viewport() {
+        let s = crate::state::WatchmanState { page: crate::state::Page::Agents, ..Default::default() };
+        let mut rt = rune::Runtime::new(s, crate::shell::view, (820.0, 600.0), rune::Env::new(true, 1.0));
+        rt.frame(0.0);
+        let (x, _) = rt.find("agents-board-stage").expect("agents board laid out");
+        assert!(x > 0.0 && x < 820.0, "agents pane overflowed right: {x}");
+    }
 }

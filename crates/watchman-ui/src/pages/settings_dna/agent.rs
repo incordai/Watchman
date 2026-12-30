@@ -832,10 +832,13 @@ fn outreach_view(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit, overlays: &mut
                 t,
                 "Pitch Brief",
                 Some("Concise offer summary synced with Inagent and auto-filled from live project memory."),
+                // Responsive pitch brief row bounded to card width so `From Memory` never clips right.
                 row()
-                    .w(420.0)
-                    .max_w(460.0)
+                    .w_full()
+                    .max_w(420.0)
+                    .min_w(0.0)
                     .center_y()
+                    .flex_wrap()
                     .gap(6.0)
                     .child(el().grow(1.0).min_w(0.0).child(glass_input(
                         t,
@@ -862,10 +865,13 @@ fn outreach_view(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit, overlays: &mut
                 t,
                 "Search Queries",
                 Some("Semicolon-separated LinkedIn dork queries and X/Twitter search queries synced with Inagent."),
+                // Responsive search queries row that wraps on narrower settings panes.
                 row()
-                    .w(420.0)
-                    .max_w(460.0)
+                    .w_full()
+                    .max_w(420.0)
+                    .min_w(0.0)
                     .center_y()
+                    .flex_wrap()
                     .gap(6.0)
                     .child(el().grow(1.0).min_w(0.0).child(glass_input(
                         t,
@@ -889,19 +895,25 @@ fn outreach_view(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit, overlays: &mut
         ],
     );
 
+    // Wrap Outreach Heartbeat badges and action button cleanly inside narrow panes.
     let hb_bar = row()
         .w_full()
+        .min_w(0.0)
         .px(12.0)
         .py(8.0)
         .center_y()
         .justify_between()
+        .flex_wrap()
         .gap(10.0)
         .radius(dim::RADIUS_CHIP)
+        .clip_rounded(dim::RADIUS_CHIP)
         .fill(t.selection_subtle)
         .border(t.hair, t.stroke)
         .child(
             row()
+                .min_w(0.0)
                 .center_y()
+                .flex_wrap()
                 .gap(8.0)
                 .child(
                     text("Outreach Heartbeat")
@@ -949,7 +961,8 @@ fn outreach_view(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit, overlays: &mut
                 t,
                 "Booking Link",
                 Some("Cal.com or Calendly URL proposed automatically when a prospect asks to schedule a call."),
-                el().w(340.0).child(glass_input(
+                // Responsive booking link input bounded to card width.
+                el().w_full().max_w(340.0).min_w(0.0).child(glass_input(
                     t,
                     kit,
                     "dna-outreach-booking-in",
@@ -963,9 +976,13 @@ fn outreach_view(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit, overlays: &mut
                 t,
                 "Timezone & Limits",
                 Some("Owner IANA timezone, minimum follow-up wait in hours, and maximum touches before stopping."),
+                // Responsive timezone & limits row bounded to card width.
                 row()
-                    .w(340.0)
+                    .w_full()
+                    .max_w(340.0)
+                    .min_w(0.0)
                     .center_y()
+                    .flex_wrap()
                     .gap(6.0)
                     .child(el().grow(1.0).min_w(0.0).child(glass_input(
                         t,
@@ -999,10 +1016,13 @@ fn outreach_view(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit, overlays: &mut
                 t,
                 "Shared Asset",
                 Some("Optional demo video, launch post, or technical memo link attached to outreach drafts."),
+                // Responsive shared asset inputs bounded to card width so Save never clips right.
                 row()
-                    .w(420.0)
-                    .max_w(460.0)
+                    .w_full()
+                    .max_w(420.0)
+                    .min_w(0.0)
                     .center_y()
+                    .flex_wrap()
                     .gap(6.0)
                     .child(el().w(120.0).child(glass_input(
                         t,

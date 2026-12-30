@@ -20,6 +20,8 @@ use super::charts::{
 };
 use crate::state::{MemoryTab, WatchmanState};
 
+/// Renders the Memory Overview dashboard inside a horizontally clipped scroll container.
+/// Topic: layout containment
 pub fn view(s: &WatchmanState, t: &WatchmanTheme) -> El {
     let st = &s.mem.stats;
 
@@ -242,16 +244,19 @@ pub fn view(s: &WatchmanState, t: &WatchmanTheme) -> El {
             ),
     );
 
+    // Clip the overview scroll container on X and keep the inner column shrinkable.
     col()
         .key("mem-overview")
         .w_full()
         .h_full()
         .min_w(0.0)
         .min_h(0.0)
+        .clip_x()
         .scroll(ScrollSpec::default())
         .child(
             col()
                 .w_full()
+                .min_w(0.0)
                 .max_w(1120.0)
                 .px(20.0)
                 .py(18.0)
@@ -262,4 +267,19 @@ pub fn view(s: &WatchmanState, t: &WatchmanTheme) -> El {
                 .child(middle_row)
                 .child(shape_tile),
         )
+}
+
+#[cfg(test)]
+mod tests {
+    /// Verifies Memory Overview scroll view stays horizontally bounded inside an 820px viewport.
+    /// Topic: tests
+    #[test]
+    fn memory_overview_stays_within_narrow_viewport() {
+        let mut s = crate::state::WatchmanState { page: crate::state::Page::Memory, ..Default::default() };
+        s.mem.memory_tab = crate::state::MemoryTab::Overview;
+        let mut rt = rune::Runtime::new(s, crate::shell::view, (820.0, 600.0), rune::Env::new(true, 1.0));
+        rt.frame(0.0);
+        let (x, _) = rt.find("mem-overview").expect("mem overview laid out");
+        assert!(x > 0.0 && x < 820.0, "memory overview overflowed right: {x}");
+    }
 }

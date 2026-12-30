@@ -382,8 +382,8 @@ pub fn view_with_window_key(
         body
     };
 
-    // Constrain every page body inside a bounded flex slot (`h(0.0) + grow(1.0) + min_h(0.0)`)
-    // so pages using `h_full()` (like Memory) can never spill downward over the global footer bar.
+    // Constrain every page body inside a bounded flex slot (`h(0.0) + grow(1.0) + min_w(0.0) + clip_x()`)
+    // so pages using `h_full()` or wide inner rows can never spill downward or clip past the right edge.
     let bounded_body = el()
         .key("main-page-body-slot")
         .h(0.0)
@@ -391,16 +391,19 @@ pub fn view_with_window_key(
         .min_w(0.0)
         .min_h(0.0)
         .w_full()
+        .clip_x()
         .clip_rounded(0.0)
         .child(body_with_dock);
 
     let main_pane = col()
         .key(main_col_key)
+        .w(0.0)
         .grow(1.0)
         .shrink()
         .min_w(0.0)
         .min_h(0.0)
         .h_full()
+        .clip_x()
         .clip_rounded(0.0)
         .fill(t.canvas_bg)
         .child(titlebar::view_for_window(
@@ -483,4 +486,81 @@ pub fn view_with_window_key(
             }
         })
         .child(rune_kit::root(window, overlays))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::state::{DnaAgentSubTab, DnaTopTab, MemoryTab, SettingsSection};
+
+    /// Verifies that the root shell (`main_pane` / `bounded_body`) and every Watchman page
+    /// (`agents`, `company`, `notes`, `design`, `chat`, `inbox`, `memory`, `network`, and
+    /// `settings_dna` outreach/email rules) stay strictly inside an 880px viewport on the right.
+    /// Topic: tests
+    #[test]
+    fn all_pages_and_dna_settings_stay_within_narrow_viewport_right_edge() {
+        // 1. Check every top-level page (including Memory sub-tabs) inside an 880px shell.
+        let checks: &[(Page, Option<MemoryTab>, &str)] = &[
+            (Page::Agents, None, "page-agents"),
+            (Page::Company, None, "page-company"),
+            (Page::Notes, None, "page-notes"),
+            (Page::Design, None, "page-design"),
+            (Page::Chat, None, "page-chat"),
+            (Page::Inbox, None, "page-inbox"),
+            (Page::Network, None, "page-network"),
+            (Page::Memory, Some(MemoryTab::Overview), "mem-overview"),
+            (Page::Memory, Some(MemoryTab::ToolRecords), "mem-records"),
+            (Page::Memory, Some(MemoryTab::Topics), "mem-topics"),
+            (Page::Memory, Some(MemoryTab::Insights), "mem-insights"),
+        ];
+        for &(page, mem_tab, key) in checks {
+            let mut s = WatchmanState {
+                page,
+                ..Default::default()
+            };
+            s.composer_voice.window_size = Some([880.0, 680.0]);
+            if let Some(mt) = mem_tab {
+                s.mem.memory_tab = mt;
+            }
+            let mut rt = rune::Runtime::new(s, view, (880.0, 680.0), rune::Env::new(true, 1.0));
+            rt.frame(0.0);
+            let (cx, _) = rt.find(key).unwrap_or_else(|| panic!("missing {key}"));
+            assert!(
+                cx > 0.0 && cx < 880.0,
+                "page {key} center overflowed 880px viewport: cx={cx}"
+            );
+        }
+
+        // 2. Check Inbox compose pane and Settings › DNA › Agent › Outreach controls stay bounded.
+        let mut s_comp = WatchmanState {
+            page: Page::Inbox,
+            ..Default::default()
+        };
+        s_comp.inbox_ext.compose_open = true;
+        let mut rt_comp =
+            rune::Runtime::new(s_comp, view, (880.0, 680.0), rune::Env::new(true, 1.0));
+        rt_comp.frame(0.0);
+        let (comp_x, _) = rt_comp
+            .find("inbox-compose-pane")
+            .expect("inbox compose pane");
+        assert!(comp_x > 0.0 && comp_x < 880.0, "inbox compose overflowed: {comp_x}");
+
+        let mut s_dna = WatchmanState {
+            settings_open: true,
+            settings_section: SettingsSection::Dna,
+            ..Default::default()
+        };
+        s_dna.dna.top_tab = DnaTopTab::Agent;
+        s_dna.dna.agent_sub_tab = DnaAgentSubTab::Outreach;
+        let mut rt_dna =
+            rune::Runtime::new(s_dna, view, (880.0, 680.0), rune::Env::new(true, 1.0));
+        rt_dna.frame(0.0);
+        let (save_x, _) = rt_dna
+            .find("dna-outreach-save-senders-btn")
+            .expect("outreach sender save button");
+        assert!(
+            save_x > 0.0 && save_x < 880.0,
+            "DNA outreach save button clipped past 880px right edge: {save_x}"
+        );
+    }
 }

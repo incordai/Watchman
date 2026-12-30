@@ -440,10 +440,12 @@ pub fn email_detail_view(
         )
     };
 
+    // Clip email detail scroll view horizontally so wide headers/cards never overflow right.
     col()
         .key("inbox-detail")
         .grow(1.0)
         .min_w(0.0)
+        .clip_x()
         .h_full()
         .scroll(ScrollSpec::default())
         .padding(24.0)
@@ -632,10 +634,12 @@ pub fn email_compose_pane(
         )
     };
 
+    // Clip email compose scroll view horizontally so template pickers never overflow right.
     col()
         .key("inbox-compose-pane")
         .grow(1.0)
         .min_w(0.0)
+        .clip_x()
         .h_full()
         .scroll(ScrollSpec::default())
         .padding(24.0)
@@ -790,4 +794,19 @@ pub fn email_compose_pane(
                     |st: &mut WatchmanState| st.submit_email_compose(true),
                 )),
         )
+}
+
+#[cfg(test)]
+mod tests {
+    /// Verifies Inbox compose pane stays horizontally bounded inside an 820px viewport.
+    /// Topic: tests
+    #[test]
+    fn inbox_mailbox_compose_stays_within_narrow_viewport() {
+        let mut s = crate::state::WatchmanState { page: crate::state::Page::Inbox, ..Default::default() };
+        s.inbox_ext.compose_open = true;
+        let mut rt = rune::Runtime::new(s, crate::shell::view, (820.0, 600.0), rune::Env::new(true, 1.0));
+        rt.frame(0.0);
+        let (x, _) = rt.find("inbox-compose-pane").expect("compose pane laid out");
+        assert!(x > 0.0 && x < 820.0, "inbox compose overflowed right: {x}");
+    }
 }

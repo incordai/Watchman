@@ -476,16 +476,19 @@ pub fn view(s: &WatchmanState, t: &WatchmanTheme) -> El {
     }
 
     let rep = s.mem.records_report.clone().unwrap_or_default();
+    // Clip the Tool Records scroll container on X and keep the inner column shrinkable.
     col()
         .key("mem-records")
         .w_full()
         .h_full()
         .min_w(0.0)
         .min_h(0.0)
+        .clip_x()
         .scroll(ScrollSpec::default())
         .child(
             col()
                 .w_full()
+                .min_w(0.0)
                 .max_w(1120.0)
                 .px(20.0)
                 .py(18.0)

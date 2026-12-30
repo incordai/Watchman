@@ -647,14 +647,16 @@ pub fn view(s: &WatchmanState, t: &WatchmanTheme) -> El {
         ));
     }
 
+    // Clip the Insights scroll container on X so dashboard cards never overflow right.
     col()
         .key("mem-insights")
         .w_full()
         .h_full()
         .min_w(0.0)
         .min_h(0.0)
+        .clip_x()
         .scroll(ScrollSpec::default())
-        .child(content)
+        .child(content.min_w(0.0))
 }
 
 fn engine_health_card(
@@ -796,4 +798,19 @@ fn meter_metric_card(
         t,
         dim::RADIUS_CHIP,
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    /// Verifies Memory Insights scroll view stays horizontally bounded inside an 820px viewport.
+    /// Topic: tests
+    #[test]
+    fn memory_insights_stays_within_narrow_viewport() {
+        let mut s = crate::state::WatchmanState { page: crate::state::Page::Memory, ..Default::default() };
+        s.mem.memory_tab = crate::state::MemoryTab::Insights;
+        let mut rt = rune::Runtime::new(s, crate::shell::view, (820.0, 600.0), rune::Env::new(true, 1.0));
+        rt.frame(0.0);
+        let (x, _) = rt.find("mem-insights").expect("mem insights laid out");
+        assert!(x > 0.0 && x < 820.0, "memory insights overflowed right: {x}");
+    }
 }

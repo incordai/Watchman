@@ -334,16 +334,28 @@ fn open_coming_soon(st: &mut WatchmanState, title: impl Into<String>, detail: im
     st.ac.company_coming_soon = Some((title.into(), detail.into()));
 }
 
+/// Renders the Company Studio split page with a horizontally bounded right workspace pane.
+/// Topic: layout containment
 pub fn view(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit, overlays: &mut Vec<El>) -> El {
+    // Wrap the right pane in a zero-basis `clip_x` flex slot so wide cards never clip off right.
     row()
         .key("page-company")
         .grow(1.0)
         .min_h(0.0)
         .min_w(0.0)
+        .clip_x()
         .w_full()
         .child(sidebar_view(s, t, kit, overlays))
         .child(glass_vdivider(t))
-        .child(main_view(s, t, kit, overlays))
+        .child(
+            el().w(0.0)
+                .grow(1.0)
+                .min_w(0.0)
+                .min_h(0.0)
+                .clip_x()
+                .h_full()
+                .child(main_view(s, t, kit, overlays)),
+        )
 }
 
 /* ── Left Sidepane (`280px`): Company Dropdown + Boardroom + Departments ─── */
@@ -726,6 +738,8 @@ fn main_view(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit, overlays: &mut Vec
 
 /* ── View 1: Executive Boardroom (All Departments + Human CEO Controller) ── */
 
+/// Renders the Executive Boardroom feed with horizontal clip bounds.
+/// Topic: layout containment
 fn boardroom_view(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit, overlays: &mut Vec<El>) -> El {
     let company = active_company(s);
     let tidx = s.ac.selected_company_topic.min(BOARDROOM_TOPICS.len() - 1);
@@ -1011,15 +1025,18 @@ fn boardroom_view(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit, overlays: &mu
         });
     }
 
+    // Constrain boardroom feed horizontally inside the scroll container.
     let feed_scroll = col()
         .grow(1.0)
+        .min_w(0.0)
         .min_h(0.0)
         .w_full()
+        .clip_x()
         .scroll(ScrollSpec::default())
         .items_center()
         .px(24.0)
         .py(16.0)
-        .child(feed);
+        .child(feed.min_w(0.0));
 
     // Human CEO Controller Directive Composer (Proxy-style composer)
     let composer_dock = company_composer_dock(
@@ -1227,6 +1244,8 @@ fn selected_dept_shell(
 
 /* ── View 2 Body: Department Chat with Copied Proxy Composer ─────────────── */
 
+/// Renders a department's chat thread with horizontal clip bounds.
+/// Topic: layout containment
 fn dept_chat_body(
     s: &WatchmanState,
     t: &WatchmanTheme,
@@ -1333,15 +1352,18 @@ fn dept_chat_body(
                 .child(prompts),
         );
 
+    // Constrain department chat feed horizontally inside the scroll container.
     let feed_scroll = col()
         .grow(1.0)
+        .min_w(0.0)
         .min_h(0.0)
         .w_full()
+        .clip_x()
         .scroll(ScrollSpec::default())
         .items_center()
         .px(24.0)
         .py(18.0)
-        .child(stream);
+        .child(stream.min_w(0.0));
 
     let composer_dock = company_composer_dock(
         s,
@@ -1602,6 +1624,8 @@ fn company_composer_dock(
 
 /* ── View 3 Body: Right-Pane Department Settings (Automation + CEO Gate) ─── */
 
+/// Renders per-department settings inside a horizontally bounded scroll container.
+/// Topic: layout containment
 fn dept_settings_body(
     s: &WatchmanState,
     t: &WatchmanTheme,
@@ -1745,10 +1769,13 @@ fn dept_settings_body(
             },
         ));
 
+    // Constrain department settings scroll view on X so settings groups never clip right.
     col()
         .grow(1.0)
+        .min_w(0.0)
         .min_h(0.0)
         .w_full()
+        .clip_x()
         .scroll(ScrollSpec::default())
         .items_center()
         .px(24.0)
@@ -1756,6 +1783,7 @@ fn dept_settings_body(
         .child(
             col()
                 .w_full()
+                .min_w(0.0)
                 .max_w(860.0)
                 .gap(16.0)
                 .child(automation_group)
@@ -1893,4 +1921,18 @@ fn coming_soon_stage(s: &WatchmanState, t: &WatchmanTheme, title: &str, detail: 
         .center()
         .padding(24.0)
         .child(card)
+}
+
+#[cfg(test)]
+mod tests {
+    /// Verifies the Company split page stays bounded inside an 820px viewport.
+    /// Topic: tests
+    #[test]
+    fn company_page_stays_within_narrow_viewport() {
+        let s = crate::state::WatchmanState { page: crate::state::Page::Company, ..Default::default() };
+        let mut rt = rune::Runtime::new(s, crate::shell::view, (820.0, 600.0), rune::Env::new(true, 1.0));
+        rt.frame(0.0);
+        let (x, _) = rt.find("company-board-stage").expect("company board laid out");
+        assert!(x > 0.0 && x < 820.0, "company pane overflowed right: {x}");
+    }
 }

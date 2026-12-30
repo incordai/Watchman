@@ -148,8 +148,11 @@ fn company_email_sender_group(
                         .as_deref()
                         .unwrap_or("Uma checks Resend, Gmail OAuth, and Watchman SMTP/IMAP mailboxes live."),
                 ),
+                // Wrap email status chips & button cleanly so they never clip on narrower viewports.
                 row()
+                    .min_w(0.0)
                     .center_y()
+                    .flex_wrap()
                     .gap(8.0)
                     .child(status_badge)
                     .child(badge(
@@ -175,10 +178,13 @@ fn company_email_sender_group(
                 t,
                 "Investor Sender",
                 Some("Company From address strictly for Investors / VCs (e.g. founders@company.com). Never mixed with User outreach."),
+                // Use shrinkable max-width container instead of rigid 420px width so inputs stay inside card.
                 row()
-                    .w(420.0)
-                    .max_w(460.0)
+                    .w_full()
+                    .max_w(420.0)
+                    .min_w(0.0)
                     .center_y()
+                    .flex_wrap()
                     .gap(6.0)
                     .child(inv_dd)
                     .child(el().grow(1.0).min_w(0.0).child(glass_input(
@@ -195,10 +201,13 @@ fn company_email_sender_group(
                 t,
                 "User Sender",
                 Some("Company From address strictly for Users / Developers / Customers (e.g. hello@company.com)."),
+                // Use shrinkable max-width container instead of rigid 420px width so Save never clips right.
                 row()
-                    .w(420.0)
-                    .max_w(460.0)
+                    .w_full()
+                    .max_w(420.0)
+                    .min_w(0.0)
                     .center_y()
+                    .flex_wrap()
                     .gap(6.0)
                     .child(usr_dd)
                     .child(el().grow(1.0).min_w(0.0).child(glass_input(
@@ -340,7 +349,8 @@ fn email_templates_group(
                 t,
                 "Subject",
                 Some("Supports placeholders: {{name}}, {{company}}, {{project}}, {{hook_short}}, {{referrer}}."),
-                el().w(420.0).max_w(460.0).child(glass_input(
+                // Responsive subject template input bounded by parent width.
+                el().w_full().max_w(420.0).min_w(0.0).child(glass_input(
                     t,
                     kit,
                     "dna-outreach-tpl-subj-in",
@@ -354,10 +364,13 @@ fn email_templates_group(
                 t,
                 "Body",
                 Some("Placeholders: {{name}}, {{company}}, {{project}}, {{hook}}, {{summary}}, {{proof}}, {{cta}}, {{slots}}, {{booking_line}}, {{sender_name}}."),
+                // Responsive body template row that wraps cleanly instead of clipping Save/Reset right.
                 row()
-                    .w(420.0)
-                    .max_w(460.0)
+                    .w_full()
+                    .max_w(420.0)
+                    .min_w(0.0)
                     .center_y()
+                    .flex_wrap()
                     .gap(6.0)
                     .child(el().grow(1.0).min_w(0.0).child(glass_input(
                         t,
@@ -450,9 +463,11 @@ fn platform_rules_group(
     );
 
     let summary_el = if let Some(r) = active_rule {
+        // Responsive platform rule summary bounded horizontally inside the card.
         col()
-            .w(420.0)
-            .max_w(460.0)
+            .w_full()
+            .max_w(420.0)
+            .min_w(0.0)
             .gap(4.0)
             .child(
                 wrap_row(6.0)
@@ -506,4 +521,20 @@ fn platform_rules_group(
             ),
         ],
     )
+}
+
+#[cfg(test)]
+mod tests {
+    /// Verifies Outreach email & rules inputs stay bounded inside an 820px Settings viewport.
+    /// Topic: tests
+    #[test]
+    fn outreach_email_rules_stay_within_narrow_viewport() {
+        let mut s = crate::state::WatchmanState { settings_open: true, settings_section: crate::state::SettingsSection::Dna, ..Default::default() };
+        s.dna.top_tab = crate::state::DnaTopTab::Agent;
+        s.dna.agent_sub_tab = crate::state::DnaAgentSubTab::Outreach;
+        let mut rt = rune::Runtime::new(s, crate::shell::view, (820.0, 600.0), rune::Env::new(true, 1.0));
+        rt.frame(0.0);
+        let (x, _) = rt.find("dna-outreach-save-senders-btn").expect("save senders btn laid out");
+        assert!(x > 0.0 && x < 820.0, "outreach email controls overflowed right: {x}");
+    }
 }
