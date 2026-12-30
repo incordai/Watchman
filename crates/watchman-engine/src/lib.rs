@@ -194,7 +194,9 @@ pub use agents::{
     PROVEN_RESEARCH_TIMEOUT_MS, ProvenResearchResult, build_orch_roles_settings_v2,
     cleanup_worker_worktree, estimate_task_usd_cost, extract_lead_orchestration_envelope,
     fetch_orch_model_ratings, format_orch_control_cli, format_usd, go_refused_prompt,
+    // Export stale/merged orchestrator worktree pruner alongside worker integration helpers.
     integrate_worker_worktree, orch_ack_intent_retry, orch_cancel_task_full,
+    prune_stale_orch_worktrees,
     orch_report_fact_retry, should_rollback_remediation,
     build_operator_app_block, build_plan_prompt, build_start_worker_workspace_detail, checkout_git_branch, drafting_stage_request,
     extract_plan_title, format_research_findings_tail, is_lead_talk_or_research, is_reviewable_plan,
@@ -355,7 +357,9 @@ pub use workspace_meta::{
     VOICE_CHARACTERS, VoiceCharacterSpec, default_keybindings, delete_note, disable_keybinding,
     fetch_pet_gallery, generate_builtin_background_preset, install_gallery_pet,
     list_installed_pets, load_appearance_prefs, load_keybindings, load_notes, pet_foot_px, pet_px,
+    // Re-export `render_chat_background_effect_bytes` so `watchman-ui` can render global chat background effects.
     pet_size_scale, pet_width, remove_global_chat_background, remove_installed_pet,
+    render_chat_background_effect_bytes,
     reset_keybindings, reset_single_keybinding, save_appearance_prefs, save_global_chat_background,
     save_keybinding_override, save_note, save_note_full, search_notes, update_installed_pets,
     valid_pet_id,

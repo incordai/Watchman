@@ -89,6 +89,9 @@ pub fn view(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit, overlays: &mut Vec<
     }
 
     entries.sort_by_key(|(ts, order, _)| (*ts, *order));
+    // Snapshot emptiness before `entries` is consumed by the stream loop so the chat background
+    // layer can apply `Show on: Empty only` and `Empty chat visibility` accurately.
+    let is_empty_chat = entries.is_empty();
 
     // Enable cross-message drag selection across the UMA chat stream.
     let mut stream = col()
@@ -422,7 +425,7 @@ pub fn view(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit, overlays: &mut Vec<
         .child(scroll_area)
         .children(runner_overlay);
 
-    col()
+    let chat_main = col()
         .key("chat-main")
         .grow(1.0)
         .min_w(0.0)
@@ -430,7 +433,23 @@ pub fn view(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit, overlays: &mut Vec<
         .children(live_inline)
         .children((!(s.live.open && s.live.expanded)).then_some(chat_stage))
         .children(profile_card::view(s, t, kit))
-        .child(composer::view(s, t, kit, overlays))
+        .child(composer::view(s, t, kit, overlays));
+
+    // Render global Settings › Appearance › Background behind the UMA Chat canvas, honoring
+    // Empty only vs All sessions, Background effect, and Empty/Session visibility sliders.
+    let chat_bg_layer = s.chat_background_image(is_empty_chat).map(|(img, op)| {
+        el().key("uma-chat-bg-image")
+            .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+            .opacity(op)
+            .pixels_fit(img.pixels(), rune::SurfaceFit::Fill)
+    });
+
+    el().key("chat-main-wrap")
+        .grow(1.0)
+        .min_w(0.0)
+        .h_full()
+        .children(chat_bg_layer)
+        .child(chat_main)
 }
 
 /// Renders a single selectable user or assistant message bubble in the UMA chat stream,

@@ -460,12 +460,17 @@ pub fn fetch_session_memory_with_context(
         Err(e) => warnings.push(format!("plan/context: {e}")),
     }
 
-    // Collect this session's + up to 3 recent sessions' topic ids (`topicMemory.ts::sessionTopicId`)
+    // Collect this session's + up to 3 recent sessions' topic ids (`topicMemory.ts::sessionTopicId`).
+    // Skip querying a synthetic `wsession_conv_id(sid)` topic on brand-new worker sessions with no
+    // prior `provider_session_id`, avoiding guaranteed 1.1s-1.5s HTTP 404s on every worker launch.
     let mut own_session_topic_ids: Vec<String> = Vec::new();
+    let has_prior_provider_session = provider_session_id.is_some_and(|s| !s.trim().is_empty());
     if let Some(psid) = provider_session_id.filter(|s| !s.trim().is_empty()) {
         own_session_topic_ids.push(super::haru::session_topic_id(psid));
     }
-    if let Some(sid) = session_id.filter(|s| !s.trim().is_empty()) {
+    if has_prior_provider_session
+        && let Some(sid) = session_id.filter(|s| !s.trim().is_empty())
+    {
         own_session_topic_ids.push(super::haru::session_topic_id(&wsession_conv_id(sid)));
     }
     let recent_url = engine_api::memory::sessions(cwd, RECENT_SESSION_TOPICS);

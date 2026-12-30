@@ -279,3 +279,137 @@ pub fn generate_builtin_background_preset(preset_id: &str) -> Result<String, Str
         .map_err(|e| format!("Failed writing preset wallpaper: {e}"))?;
     Ok(dst.to_string_lossy().into_owned())
 }
+
+/// Applies ordered 4x4 Bayer dithering to an RGB image in place.
+/// Topic: chat background effects
+fn apply_bayer_dither(img: &mut image::RgbImage) {
+    const BAYER4: [[i32; 4]; 4] = [
+        [0, 8, 2, 10],
+        [12, 4, 14, 6],
+        [3, 11, 1, 9],
+        [15, 7, 13, 5],
+    ];
+    for (x, y, px) in img.enumerate_pixels_mut() {
+        let thresh = (BAYER4[(y as usize) & 3][(x as usize) & 3] - 8) * 6;
+        for ch in 0..3 {
+            let v = (i32::from(px[ch]) + thresh).clamp(0, 255);
+            px[ch] = ((v / 51) * 51) as u8;
+        }
+    }
+}
+
+/// Applies a cell-based halftone dot screen or ASCII luminance matrix in place.
+/// Topic: chat background effects
+fn apply_cell_pattern(img: &mut image::RgbImage, ascii_blocks: bool) {
+    let (w, h) = img.dimensions();
+    let cell = 8u32;
+    let src = img.clone();
+    for cy in (0..h).step_by(cell as usize) {
+        for cx in (0..w).step_by(cell as usize) {
+            let sx = (cx + cell / 2).min(w.saturating_sub(1));
+            let sy = (cy + cell / 2).min(h.saturating_sub(1));
+            let c = src.get_pixel(sx, sy);
+            let lum = (0.299 * f32::from(c[0]) + 0.587 * f32::from(c[1]) + 0.114 * f32::from(c[2])) / 255.0;
+            let radius_sq = (lum * (cell as f32 * 0.48)).powi(2);
+            let half = (cell as f32 - 1.0) * 0.5;
+            for dy in 0..cell.min(h - cy) {
+                for dx in 0..cell.min(w - cx) {
+                    let lit = if ascii_blocks {
+                        let margin = ((1.0 - lum) * 3.0).round() as u32;
+                        dx >= margin && dy >= margin && dx < cell.saturating_sub(margin) && dy < cell.saturating_sub(margin)
+                    } else {
+                        let rx = dx as f32 - half;
+                        let ry = dy as f32 - half;
+                        rx * rx + ry * ry <= radius_sq
+                    };
+                    let out = if lit {
+                        if ascii_blocks {
+                            let boost = (0.55 + lum * 0.65).min(1.25);
+                            image::Rgb([
+                                (f32::from(c[0]) * boost).min(255.0) as u8,
+                                (f32::from(c[1]) * boost).min(255.0) as u8,
+                                (f32::from(c[2]) * boost).min(255.0) as u8,
+                            ])
+                        } else {
+                            *c
+                        }
+                    } else {
+                        image::Rgb([c[0] / 5, c[1] / 5, c[2] / 5])
+                    };
+                    img.put_pixel(cx + dx, cy + dy, out);
+                }
+            }
+        }
+    }
+}
+
+/// Applies CRT horizontal scanlines to an RGB image in place.
+/// Topic: chat background effects
+fn apply_scanlines(img: &mut image::RgbImage) {
+    for (_, y, px) in img.enumerate_pixels_mut() {
+        let factor = if y % 3 == 0 { 0.48f32 } else { 1.06f32 };
+        for ch in 0..3 {
+            px[ch] = (f32::from(px[ch]) * factor).clamp(0.0, 255.0) as u8;
+        }
+    }
+}
+
+/// Loads `source_path` and encodes PNG bytes with the selected chat background effect
+/// (`none`, `dither`, `ascii`, `halftone`, `scanlines`, or `haze`) applied cleanly on CPU.
+/// Topic: chat background effects
+pub fn render_chat_background_effect_bytes(source_path: &str, effect: &str) -> Result<Vec<u8>, String> {
+    let raw = fs::read(source_path).map_err(|e| format!("Failed reading chat background: {e}"))?;
+    let fx = effect.trim().to_ascii_lowercase();
+    if fx.is_empty() || fx == "none" {
+        return Ok(raw);
+    }
+    let decoded = image::load_from_memory(&raw)
+        .map_err(|e| format!("Failed decoding chat background image: {e}"))?;
+    // Cap effect processing at 960x540 so switching effects stays instant (<15ms) while crisp.
+    let resized = decoded.resize(960, 540, image::imageops::FilterType::Triangle);
+    let mut rgb = resized.to_rgb8();
+    match fx.as_str() {
+        "dither" => apply_bayer_dither(&mut rgb),
+        "ascii" => apply_cell_pattern(&mut rgb, true),
+        "halftone" => apply_cell_pattern(&mut rgb, false),
+        "scanlines" => apply_scanlines(&mut rgb),
+        // `imageops::blur` returns an `RgbImage` directly matching `rgb`'s pixel type.
+        "haze" => rgb = image::imageops::blur(&rgb, 6.0),
+        _ => return Ok(raw),
+    }
+    let mut out = Vec::new();
+    let mut cursor = std::io::Cursor::new(&mut out);
+    image::DynamicImage::ImageRgb8(rgb)
+        .write_to(&mut cursor, image::ImageFormat::Png)
+        .map_err(|e| format!("Failed encoding chat background effect: {e}"))?;
+    Ok(out)
+}
+
+#[cfg(test)]
+mod chat_bg_effect_tests {
+    use super::*;
+
+    /// Verifies every chat background visual effect (`none`, `dither`, `ascii`, `halftone`,
+    /// `scanlines`, `haze`) produces valid decodable PNG bytes.
+    /// Topic: tests
+    #[test]
+    fn all_chat_background_effects_render_valid_png_bytes() {
+        let dir = std::env::temp_dir().join(format!("wm-bg-fx-{}", std::process::id()));
+        let _ = fs::create_dir_all(&dir);
+        let src = dir.join("sample.png");
+        let img = image::RgbImage::from_fn(64, 36, |x, y| {
+            image::Rgb([(x * 4) as u8, (y * 6) as u8, 128])
+        });
+        img.save(&src).expect("save sample png");
+        let src_s = src.to_string_lossy().to_string();
+        for fx in ["none", "dither", "ascii", "halftone", "scanlines", "haze"] {
+            let bytes = render_chat_background_effect_bytes(&src_s, fx).expect("render fx");
+            assert!(bytes.len() > 32, "effect {fx} produced empty output");
+            assert!(
+                image::load_from_memory(&bytes).is_ok(),
+                "effect {fx} must decode cleanly"
+            );
+        }
+        let _ = fs::remove_dir_all(&dir);
+    }
+}

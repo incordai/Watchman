@@ -225,9 +225,8 @@ impl WatchmanState {
                 self.app_ui.pet_sheets.insert(pet.id.clone(), cache.load(arc));
             }
         }
-        if let Some(bg) = self.app_ui.chat_bg_path.clone() {
-            self.ensure_media_image(&bg);
-        }
+        // Ensure the configured global chat background (with active effect) is decoded into GPU memory on boot.
+        self.ensure_chat_background_image();
     }
 
     pub fn refresh_installed_pets(&mut self) {
@@ -382,6 +381,111 @@ impl WatchmanState {
 
     // ── Global Chat Background actions ───────────────────────────────────────
 
+    /// Cache key for the active chat background path + effect pair in `proj.media_images`.
+    /// Topic: chat background effects
+    pub fn chat_bg_cache_key(&self) -> Option<String> {
+        let path = self.app_ui.chat_bg_path.as_deref()?.trim();
+        if path.is_empty() {
+            return None;
+        }
+        let fx = self.app_ui.chat_bg_effect.trim();
+        if fx.is_empty() || fx == "none" {
+            Some(path.to_string())
+        } else {
+            Some(format!("{path}#fx={fx}"))
+        }
+    }
+
+    /// Loads the configured global chat background (with active visual effect applied) into the GPU cache.
+    /// Topic: chat background effects
+    pub fn ensure_chat_background_image(&mut self) {
+        let Some(path) = self.app_ui.chat_bg_path.clone().filter(|p| !p.trim().is_empty()) else {
+            return;
+        };
+        let Some(key) = self.chat_bg_cache_key() else {
+            return;
+        };
+        if self.proj.media_images.contains_key(&key) {
+            return;
+        }
+        let Some(cache) = self.proj.image_cache.clone() else {
+            return;
+        };
+        let fx = self.app_ui.chat_bg_effect.clone();
+        if let Ok(bytes) = watchman_engine::render_chat_background_effect_bytes(&path, &fx) {
+            let arc: Arc<[u8]> = bytes.into();
+            let img = cache.load_scaled(arc, 2048.0, 1.0);
+            self.proj.media_images.insert(key, img);
+        }
+    }
+
+    /// Clears cached GPU textures associated with a chat background source path (raw and `#fx=` variants).
+    /// Topic: chat background effects
+    fn evict_chat_background_cache(&mut self, path: &str) {
+        let prefix = format!("{path}#fx=");
+        self.proj
+            .media_images
+            .retain(|k, _| k != path && !k.starts_with(&prefix));
+    }
+
+    /// Returns the active global chat background GPU image and opacity for Chat & Workspace panes,
+    /// honoring `Show on` (`empty` vs `all`), `Empty chat visibility`, and `Session visibility`.
+    /// Topic: chat background effects
+    pub fn chat_background_image(&self, is_empty: bool) -> Option<(&rune::Image, f32)> {
+        if self.app_ui.chat_bg_scope == "empty" && !is_empty {
+            return None;
+        }
+        let key = self.chat_bg_cache_key()?;
+        let img = self
+            .proj
+            .media_images
+            .get(&key)
+            .or_else(|| {
+                self.app_ui
+                    .chat_bg_path
+                    .as_deref()
+                    .and_then(|p| self.proj.media_images.get(p))
+            })?;
+        let opacity = if is_empty {
+            self.app_ui.chat_bg_empty_opacity
+        } else {
+            self.app_ui.chat_bg_session_opacity
+        }
+        .clamp(0.05, 0.65);
+        Some((img, opacity))
+    }
+
+    /// Applies a curated built-in wallpaper preset, refreshes its effect texture, and persists prefs.
+    /// Topic: chat background effects
+    pub fn apply_chat_background_preset(&mut self, preset_id: &str) {
+        match watchman_engine::generate_builtin_background_preset(preset_id) {
+            Ok(saved) => {
+                if let Some(old) = self.app_ui.chat_bg_path.clone() {
+                    self.evict_chat_background_cache(&old);
+                }
+                self.evict_chat_background_cache(&saved);
+                self.app_ui.chat_bg_path = Some(saved);
+                self.app_ui.chat_bg_error = None;
+                self.ensure_chat_background_image();
+                self.persist_appearance_prefs();
+            }
+            Err(err) => {
+                self.app_ui.chat_bg_error = Some(err);
+            }
+        }
+    }
+
+    /// Switches the active chat background visual effect (`none`, `dither`, `ascii`, `halftone`,
+    /// `scanlines`, `haze`) and renders its cached GPU texture immediately.
+    /// Topic: chat background effects
+    pub fn set_chat_background_effect(&mut self, effect: &str) {
+        self.app_ui.chat_bg_effect = effect.to_string();
+        self.ensure_chat_background_image();
+        self.persist_appearance_prefs();
+    }
+
+    /// Opens a native file dialog to pick and install a custom global chat background image.
+    /// Topic: chat background effects
     pub fn choose_chat_background_action(&mut self) {
         if self.app_ui.chat_bg_busy {
             return;
@@ -399,9 +503,12 @@ impl WatchmanState {
                 if let Some(res) = saved {
                     match res {
                         Ok(dst) => {
-                            st.proj.media_images.remove(&dst);
-                            st.app_ui.chat_bg_path = Some(dst.clone());
-                            st.ensure_media_image(&dst);
+                            if let Some(old) = st.app_ui.chat_bg_path.clone() {
+                                st.evict_chat_background_cache(&old);
+                            }
+                            st.evict_chat_background_cache(&dst);
+                            st.app_ui.chat_bg_path = Some(dst);
+                            st.ensure_chat_background_image();
                             st.persist_appearance_prefs();
                         }
                         Err(e) => st.app_ui.chat_bg_error = Some(e),
@@ -412,9 +519,11 @@ impl WatchmanState {
         });
     }
 
+    /// Clears the global chat background image from disk, GPU cache, and appearance prefs.
+    /// Topic: chat background effects
     pub fn clear_chat_background_action(&mut self) {
         if let Some(old) = self.app_ui.chat_bg_path.take() {
-            self.proj.media_images.remove(&old);
+            self.evict_chat_background_cache(&old);
         }
         let _ = remove_global_chat_background();
         self.app_ui.chat_bg_error = None;
@@ -448,5 +557,23 @@ mod appearance_gallery_tests {
         assert!(st.app_ui.gallery_open);
         st.app_ui.gallery_open = false;
         assert!(!st.app_ui.gallery_open);
+    }
+
+    /// Verifies chat background cache keys track active visual effects and `empty` scope suppresses
+    /// backgrounds on active sessions.
+    /// Topic: tests
+    #[test]
+    fn chat_background_cache_key_and_scope_behave_correctly() {
+        let mut st = WatchmanState::default();
+        st.app_ui.chat_bg_path = Some("C:/tmp/bg.png".into());
+        st.app_ui.chat_bg_effect = "none".into();
+        assert_eq!(st.chat_bg_cache_key().as_deref(), Some("C:/tmp/bg.png"));
+        st.app_ui.chat_bg_effect = "halftone".into();
+        assert_eq!(
+            st.chat_bg_cache_key().as_deref(),
+            Some("C:/tmp/bg.png#fx=halftone")
+        );
+        st.app_ui.chat_bg_scope = "empty".into();
+        assert!(st.chat_background_image(false).is_none());
     }
 }

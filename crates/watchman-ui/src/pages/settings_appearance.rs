@@ -456,6 +456,8 @@ fn pet_picker_control(s: &WatchmanState, t: &WatchmanTheme) -> El {
         .child(gallery_el)
 }
 
+/// Renders the Theme settings tab (color scheme, accent color, and animated pet picker).
+/// Topic: appearance settings ui
 fn theme_tab(s: &WatchmanState, t: &WatchmanTheme) -> El {
     settings_group(
         t,
@@ -515,46 +517,6 @@ fn theme_tab(s: &WatchmanState, t: &WatchmanTheme) -> El {
                 "Pet",
                 Some("Runs along the chat box while an agent works, keeps you company on breaks, and helps with the code puzzle. Download more pets from GitHub below."),
                 pet_picker_control(s, t),
-            ),
-            settings_row(
-                t,
-                "Background dots",
-                Some("A faint grid of dots over the window in the accent color. Moving dots spring away from the pointer."),
-                segmented_tray(
-                    t,
-                    vec![
-                        segment_button(
-                            t,
-                            "dots-off",
-                            "Off",
-                            s.background_dots == DotGridMode::Off,
-                            |st: &mut WatchmanState, _| {
-                                st.background_dots = DotGridMode::Off;
-                                st.persist_appearance_prefs();
-                            },
-                        ),
-                        segment_button(
-                            t,
-                            "dots-still",
-                            "Still",
-                            s.background_dots == DotGridMode::Still,
-                            |st: &mut WatchmanState, _| {
-                                st.background_dots = DotGridMode::Still;
-                                st.persist_appearance_prefs();
-                            },
-                        ),
-                        segment_button(
-                            t,
-                            "dots-moving",
-                            "Moving",
-                            s.background_dots == DotGridMode::Moving,
-                            |st: &mut WatchmanState, _| {
-                                st.background_dots = DotGridMode::Moving;
-                                st.persist_appearance_prefs();
-                            },
-                        ),
-                    ],
-                ),
             ),
         ],
     )
@@ -695,7 +657,8 @@ fn background_tab(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit) -> El {
         .as_ref()
         .filter(|p| !p.trim().is_empty())
     {
-        let preview_visual = if let Some(img) = s.proj.media_images.get(bg_path.as_str()) {
+        // Render the active effect-processed GPU texture so preset & effect changes preview live.
+        let preview_visual = if let Some((img, preview_op)) = s.chat_background_image(true) {
             el().w_full()
                 .h(144.0)
                 .radius(dim::RADIUS_CHIP)
@@ -705,7 +668,7 @@ fn background_tab(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit) -> El {
                 .child(
                     el().w_full()
                         .h(144.0)
-                        .opacity(s.app_ui.chat_bg_empty_opacity.clamp(0.05, 0.65))
+                        .opacity(preview_op)
                         .pixels_fit(img.pixels(), SurfaceFit::Fill),
                 )
         } else {
@@ -837,19 +800,9 @@ fn background_tab(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit) -> El {
                     .fill(swatch_col.alpha(0.30))
                     .border(t.hair, swatch_col.alpha(0.75))
                     .hover(swatch_col.alpha(0.45))
+                    // Delegate preset creation + cache eviction + effect rendering to state helper.
                     .on_press(move |st: &mut WatchmanState| {
-                        match watchman_engine::generate_builtin_background_preset(pid) {
-                            Ok(saved) => {
-                                st.app_ui.chat_bg_path = Some(saved.clone());
-                                st.app_ui.chat_bg_error = None;
-                                st.proj.media_images.remove(&saved);
-                                st.ensure_media_image(&saved);
-                                st.persist_appearance_prefs();
-                            }
-                            Err(err) => {
-                                st.app_ui.chat_bg_error = Some(err);
-                            }
-                        }
+                        st.apply_chat_background_preset(pid);
                     })
                     .child(text(label).font(typo::badge()).color(t.content))
             })),
@@ -888,9 +841,9 @@ fn background_tab(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit) -> El {
                         format!("chat-bg-fx-{eid}"),
                         elbl,
                         s.app_ui.chat_bg_effect == eid,
+                        // Re-render effect texture immediately so preview and Chat/Workspace update live.
                         move |st: &mut WatchmanState, _| {
-                            st.app_ui.chat_bg_effect = eid.into();
-                            st.persist_appearance_prefs();
+                            st.set_chat_background_effect(eid);
                         },
                     )
                 })

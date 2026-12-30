@@ -1698,28 +1698,20 @@ pub fn extract_plan_title(text: &str) -> String {
     "Implementation Plan".into()
 }
 
-/// Persists an owner-approved plan decision into `inmem` (`POST /v1/memory/lesson_write`).
-/// Includes the required non-empty `why` field for `decision` lessons so `inmem` never returns HTTP 400.
+/// Builds a strictly schema-valid `decision` lesson payload (`topic`, `decision`, `why`, `status`)
+/// so `POST /v1/memory/lesson_write` never returns HTTP 400 on unknown fields (`context`, `title`).
 /// Topic: orchestration plan memory
-pub fn save_plan_decision_memory(plan_markdown: &str, cwd: &str, session_id: &str) {
+pub(crate) fn build_plan_decision_payload(plan_markdown: &str, session_id: &str) -> Value {
     let title = extract_plan_title(plan_markdown);
     let summary: String = plan_markdown.trim().chars().take(1_800).collect();
-    let reason = format!(
-        "Owner explicitly reviewed and approved implementation plan \"{title}\" in Watchman session {session_id}"
-    );
-    let _ = super::agent_memory::write_agent_lesson(
-        "decision",
-        json!({
-            "topic": format!("plan: {title}"),
-            "title": format!("Approved plan: {title}"),
-            "decision": summary,
-            "why": reason,
-            "context": reason,
-        }),
-        cwd,
-        Some("watchman-session"),
-        Some(session_id),
-    );
+    let why = format!("Owner reviewed and approved plan \"{title}\" in Watchman session {session_id}");
+    json!({ "topic": format!("plan: {title}"), "decision": format!("Approved plan: {title}\n\n{summary}"), "why": why, "status": "active" })
+}
+
+/// Persists an owner-approved plan decision into `inmem` (`POST /v1/memory/lesson_write`).
+/// Topic: orchestration plan memory
+pub fn save_plan_decision_memory(plan_markdown: &str, cwd: &str, session_id: &str) {
+    let _ = super::agent_memory::write_agent_lesson("decision", build_plan_decision_payload(plan_markdown, session_id), cwd, Some("watchman-session"), Some(session_id));
 }
 
 /// Exact `submitSessionPromptTails.ts` `buildOperatorAppBlock` adapted for Watchman-RUST's
@@ -1995,5 +1987,8 @@ mod tests {
         assert!(is_lead_talk_or_research("don't build yet, just talk"));
         assert!(!is_lead_talk_or_research("Build notifications service and tests"));
         assert!(!is_lead_talk_or_research("Fix the sidebar layout bug"));
+        // Decision lesson payload must omit forbidden `context`/`title` fields and include non-empty `why`.
+        let p = build_plan_decision_payload("# M2 Rollout\nShip it", "s-1");
+        assert!(p.get("context").is_none() && p.get("title").is_none() && p["why"].as_str().is_some_and(|s| !s.is_empty()));
     }
 }

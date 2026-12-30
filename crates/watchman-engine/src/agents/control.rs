@@ -315,6 +315,39 @@ pub fn control_reply_timeout(namespace: &str, action: &str) -> Duration {
     }
 }
 
+/// Extracts `(question, detail)` for `control owner_ask`, accepting `question` plus common
+/// Lead aliases (`title`, `message`, `prompt`, `text`) so escalations succeed on the first try.
+/// Topic: orchestration control
+fn extract_owner_ask_fields(input: &Value) -> Result<(String, String), String> {
+    let question = ["question", "title", "message", "prompt", "text"]
+        .iter()
+        .find_map(|k| {
+            input
+                .get(*k)
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+        })
+        .ok_or_else(|| {
+            "owner_ask requires a non-empty `question` (or `title`/`message`).".to_string()
+        })?
+        .to_string();
+    let detail = ["detail", "body", "context", "description"]
+        .iter()
+        .find_map(|k| {
+            input
+                .get(*k)
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+        })
+        .unwrap_or("")
+        .to_string();
+    Ok((question, detail))
+}
+
+/// Dispatches an authenticated Lead control CLI action (`owner_ask`, `list`, `message`, `review`, etc.).
+/// Topic: orchestration control
 fn handle_control_action(
     grant: &LeadControlGrant,
     action: &str,
@@ -326,17 +359,7 @@ fn handle_control_action(
     }
     match action {
         "owner_ask" => {
-            let question = input
-                .get("question")
-                .and_then(Value::as_str)
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .ok_or_else(|| "owner_ask requires a non-empty `question`.".to_string())?;
-            let detail = input
-                .get("detail")
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .trim();
+            let (question, detail) = extract_owner_ask_fields(&input)?;
             let choices: Vec<Value> = input
                 .get("choices")
                 .and_then(Value::as_array)
@@ -817,6 +840,23 @@ mod tests {
         assert_eq!(bad_res.get("ok").and_then(Value::as_bool), Some(false));
         revoke_lead_control_grant("lead-test-1");
         assert!(get_lead_control_env("lead-test-1").is_none());
+    }
+
+    /// Verifies `extract_owner_ask_fields` accepts `question` and common Lead aliases (`title`/`message`).
+    /// Topic: tests
+    #[test]
+    fn owner_ask_accepts_question_and_common_lead_aliases() {
+        let (q, d) = extract_owner_ask_fields(&json!({ "question": "Approve budget?", "detail": "606k tokens" }))
+            .expect("question accepted");
+        assert_eq!(q, "Approve budget?");
+        assert_eq!(d, "606k tokens");
+
+        let (q2, d2) = extract_owner_ask_fields(&json!({ "message": "Continue run?", "body": "Near estimate" }))
+            .expect("message alias accepted");
+        assert_eq!(q2, "Continue run?");
+        assert_eq!(d2, "Near estimate");
+
+        assert!(extract_owner_ask_fields(&json!({})).is_err());
     }
 
     #[test]

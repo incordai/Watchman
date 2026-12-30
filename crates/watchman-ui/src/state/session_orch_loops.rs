@@ -750,6 +750,8 @@ pub(crate) fn spawn_orch_host_loops(
             if let Ok(snap) = watchman_engine::orch_fetch_run_summary(&run_id, &cwd)
                 && matches!(snap.status.as_str(), "finished" | "stopped")
             {
+                // Prune integrated/orphan `mc-orch-*` worktrees once the run reaches a terminal state.
+                let _ = watchman_engine::prune_stale_orch_worktrees(&cwd, &[]);
                 stop_i.store(true, Ordering::SeqCst);
                 break;
             }
@@ -1738,12 +1740,16 @@ fn spawn_orch_turn_thread(launch: OrchTurnLaunch) {
                     let total_chars = final_txt.chars().count();
                     let skip = total_chars.saturating_sub(20_000);
                     let tail: String = final_txt.chars().skip(skip).collect();
+                    // Include the exact active `model` (including Lead & fallback-hopped models)
+                    // so `inmem`'s `spend.redb` prices Lead and Worker turns accurately instead of
+                    // falling back to an unpriced `"orchestrator"` label.
                     serde_json::json!({
                         "fact": "turn_settled",
                         "session_id": &sid,
                         "status": "completed",
                         "text_tail": tail,
                         "used": tok,
+                        "model": &slot.model,
                     })
                 }
                 Err(err) => serde_json::json!({
@@ -1751,6 +1757,7 @@ fn spawn_orch_turn_thread(launch: OrchTurnLaunch) {
                     "session_id": &sid,
                     "status": "failed",
                     "error": err,
+                    "model": &slot.model,
                 }),
             };
             if let Some(d) = current_dispatch.as_deref().filter(|s| !s.is_empty()) {

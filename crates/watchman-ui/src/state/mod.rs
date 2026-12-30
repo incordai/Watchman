@@ -1018,8 +1018,9 @@ impl WatchmanState {
         self.dna.reveal_all = false;
     }
 
-    pub fn select_settings_section(&mut self, sec: SettingsSection) {
-        self.settings_section = sec;
+    /// Closes all open settings dropdowns before switching active settings tabs.
+    /// Topic: settings navigation
+    fn close_all_settings_dropdowns(&mut self) {
         self.providers.close_dropdowns();
         self.general.source_dd_open = false;
         self.general.voice_dd_open = false;
@@ -1029,79 +1030,87 @@ impl WatchmanState {
         self.workplace.close_dropdowns();
         self.wp_pages.wt_project_dd_open = false;
         self.wp_pages.wt_create_base_dd_open = false;
-        if sec == SettingsSection::Appearance {
-            self.ensure_pet_sprites_loaded();
-        } else if sec == SettingsSection::General {
-            if let Some(handle) = self.app_handle.clone() {
-                std::thread::spawn(move || {
-                    let enabled = watchman_engine::is_autostart_enabled();
-                    handle.update_if(move |s, _| {
-                        s.autostart_enabled = enabled;
-                        s.host.autostart_on = enabled;
-                        true
-                    });
+    }
+
+    /// Hydrates General settings (autostart probe + voice list).
+    /// Topic: settings navigation
+    fn refresh_general_settings_section(&mut self) {
+        if let Some(handle) = self.app_handle.clone() {
+            std::thread::spawn(move || {
+                let enabled = watchman_engine::is_autostart_enabled();
+                handle.update_if(move |s, _| {
+                    s.autostart_enabled = enabled;
+                    s.host.autostart_on = enabled;
+                    true
                 });
-            }
-            if !self.general.voices_loaded && !self.general.voices_loading {
-                self.refresh_general_voices();
-            }
-        } else if sec == SettingsSection::Profile && !self.profile.loading {
-            self.refresh_profile_all();
-        } else if sec == SettingsSection::Dna && !self.dna.loading {
-            self.refresh_dna_all();
-        } else if sec == SettingsSection::Providers && !self.providers.loading {
-            self.refresh_providers(false);
-        } else if sec == SettingsSection::Account && !self.account.loading {
-            self.refresh_account();
-        } else if sec == SettingsSection::Keybindings {
-            self.refresh_keybindings_tab();
-        } else if sec == SettingsSection::Phones {
-            self.refresh_phones_all();
-        } else if sec == SettingsSection::Permissions {
-            self.refresh_permissions_live();
-        } else if sec == SettingsSection::Agents {
-            self.refresh_agents_full();
-            if self.providers.snapshot.api_pool.is_none() && !self.providers.loading {
-                self.refresh_providers(false);
-            }
-        } else if sec == SettingsSection::Chat {
-            self.refresh_chat_settings();
-        } else if sec == SettingsSection::Design {
-            self.refresh_design_settings();
-        } else if sec == SettingsSection::Research {
-            self.refresh_research_settings();
-            if self.providers.snapshot.api_pool.is_none() && !self.providers.loading {
-                self.refresh_providers(false);
-            }
-        } else if sec == SettingsSection::Voice {
-            self.refresh_voice_settings();
-        } else if sec == SettingsSection::LocalModels {
-            self.refresh_local_models_settings();
-        } else if sec == SettingsSection::Skills {
-            self.refresh_skills_settings();
-        } else if sec == SettingsSection::Plugins {
-            self.refresh_plugins_settings();
-        } else if sec == SettingsSection::Guards {
-            self.refresh_guards_settings();
-        } else if sec == SettingsSection::Rules {
-            self.refresh_rules_settings();
-        } else if sec == SettingsSection::Services {
-            self.refresh_services_page();
-        } else if sec == SettingsSection::Connectors {
-            self.refresh_connectors_page();
-        } else if sec == SettingsSection::ProjectSites {
-            self.refresh_project_sites_page();
-        } else if sec == SettingsSection::ProjectSecrets {
-            self.refresh_project_secrets_page();
-        } else if sec == SettingsSection::Team {
-            self.refresh_team_settings_action();
-        } else if sec == SettingsSection::Inbox {
-            self.refresh_inbox_settings_action();
-        } else if sec == SettingsSection::Archive {
-            self.refresh_archive_settings_action();
-        } else if sec == SettingsSection::Worktrees {
-            self.refresh_worktrees_settings_action();
+            });
         }
+        if !self.general.voices_loaded && !self.general.voices_loading {
+            self.refresh_general_voices();
+        }
+    }
+
+    /// Hydrates personal/account/app settings sections (`Appearance`..`LocalModels`).
+    /// Topic: settings navigation
+    fn refresh_core_settings_section(&mut self, sec: SettingsSection) {
+        match sec {
+            SettingsSection::Appearance => self.ensure_pet_sprites_loaded(),
+            SettingsSection::General => self.refresh_general_settings_section(),
+            SettingsSection::Profile if !self.profile.loading => self.refresh_profile_all(),
+            SettingsSection::Dna if !self.dna.loading => self.refresh_dna_all(),
+            SettingsSection::Providers if !self.providers.loading => self.refresh_providers(false),
+            SettingsSection::Account if !self.account.loading => self.refresh_account(),
+            SettingsSection::Keybindings => self.refresh_keybindings_tab(),
+            SettingsSection::Phones => self.refresh_phones_all(),
+            SettingsSection::Permissions => self.refresh_permissions_live(),
+            SettingsSection::Chat => self.refresh_chat_settings(),
+            SettingsSection::Design => self.refresh_design_settings(),
+            SettingsSection::Voice => self.refresh_voice_settings(),
+            SettingsSection::LocalModels => self.refresh_local_models_settings(),
+            _ => {}
+        }
+    }
+
+    /// Hydrates agent, extension, and project/workplace settings sections.
+    /// Topic: settings navigation
+    fn refresh_workspace_settings_section(&mut self, sec: SettingsSection) {
+        match sec {
+            SettingsSection::Agents => {
+                self.refresh_agents_full();
+                if self.providers.snapshot.api_pool.is_none() && !self.providers.loading {
+                    self.refresh_providers(false);
+                }
+            }
+            SettingsSection::Research => {
+                self.refresh_research_settings();
+                if self.providers.snapshot.api_pool.is_none() && !self.providers.loading {
+                    self.refresh_providers(false);
+                }
+            }
+            SettingsSection::Skills => self.refresh_skills_settings(),
+            SettingsSection::Plugins => self.refresh_plugins_settings(),
+            SettingsSection::Guards => self.refresh_guards_settings(),
+            SettingsSection::Rules => self.refresh_rules_settings(),
+            SettingsSection::Services => self.refresh_services_page(),
+            SettingsSection::Connectors => self.refresh_connectors_page(),
+            SettingsSection::ProjectSites => self.refresh_project_sites_page(),
+            SettingsSection::ProjectSecrets => self.refresh_project_secrets_page(),
+            SettingsSection::Team => self.refresh_team_settings_action(),
+            SettingsSection::Inbox => self.refresh_inbox_settings_action(),
+            SettingsSection::Archive => self.refresh_archive_settings_action(),
+            SettingsSection::Worktrees => self.refresh_worktrees_settings_action(),
+            _ => {}
+        }
+    }
+
+    /// Switches the active Settings section and triggers its section-specific hydration.
+    /// Topic: settings navigation
+    pub fn select_settings_section(&mut self, sec: SettingsSection) {
+        self.settings_section = sec;
+        // Split dropdown reset and core/workspace hydration into focused helpers to keep complexity low.
+        self.close_all_settings_dropdowns();
+        self.refresh_core_settings_section(sec);
+        self.refresh_workspace_settings_section(sec);
     }
 }
 

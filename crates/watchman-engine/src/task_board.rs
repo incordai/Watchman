@@ -513,10 +513,39 @@ pub fn list_task_boards(cwd: &str) -> TaskBoardListResult {
                         };
                         let rtitle = str_or(run, "title", &rid);
                         let st = str_or(run, "status", "active");
-                        if tasks.iter().any(|t| {
-                            t.task_id == rid
-                                || (t.title.eq_ignore_ascii_case(&rtitle) && t.status == st)
-                        }) {
+                        let terminal = matches!(
+                            st.as_str(),
+                            "finished" | "completed" | "done" | "stopped" | "cancelled" | "failed"
+                        );
+                        // Reconcile mirrored `/v1/memory/tasks` rows whose orch run already finished
+                        // or stopped so old runs never stay stuck as `active` on the Task Board.
+                        if let Some(existing) = tasks.iter_mut().find(|t| t.task_id == rid) {
+                            if terminal && existing.status == "active" {
+                                existing.status = if matches!(st.as_str(), "finished" | "completed" | "done") {
+                                    "done".to_string()
+                                } else {
+                                    st.clone()
+                                };
+                                existing.stage = "done".to_string();
+                                let heal_id = rid.clone();
+                                let heal_cwd = cwd.to_string();
+                                std::thread::spawn(move || {
+                                    let c = client_with_timeout(4_000);
+                                    let t = read_owner_token();
+                                    let _ = post_json(
+                                        &c,
+                                        &engine_api::memory::task_state(&heal_id),
+                                        json!({ "cwd": heal_cwd, "status": "done", "stage": "done" }),
+                                        t.as_deref(),
+                                    );
+                                });
+                            }
+                            continue;
+                        }
+                        if tasks
+                            .iter()
+                            .any(|t| t.title.eq_ignore_ascii_case(&rtitle) && t.status == st)
+                        {
                             continue;
                         }
                         // Never mark stopped/cancelled/failed orch runs as `escalated`: that

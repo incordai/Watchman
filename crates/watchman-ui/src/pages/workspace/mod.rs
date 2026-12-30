@@ -667,9 +667,13 @@ fn session_pane(
             .child(el().w_full().h(t.hair).fill(t.accent.alpha(0.30)))
     });
 
+    // Prefer per-project background override, falling back to the global Settings › Appearance ›
+    // Background image/wallpaper/effect (honoring Empty only vs All sessions and visibility sliders).
+    let is_empty_session = sess.is_none_or(|x| x.turns.is_empty());
     let bg_layer = s
         .current_project()
         .and_then(|p| s.project_background_image(&p.path))
+        .or_else(|| s.chat_background_image(is_empty_session))
         .map(|(img, op)| {
             el().key("ws-proj-bg-image")
                 .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))

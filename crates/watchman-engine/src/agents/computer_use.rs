@@ -222,61 +222,68 @@ const PHRASE_RULES: &[(&str, &str)] = &[
     ("copy pase", "copy paste"),
 ];
 
+/// Table-driven accent/typo word normalizations used by [`accent_word_replacement`] to avoid a
+/// high-branch match block while keeping exact replacement parity.
+/// Topic: computer use voice normalization
+const ACCENT_WORD_TABLE: &[(&[&str], &str)] = &[
+    (&["teh"], "the"),
+    (&["opan", "opin", "opn", "opne"], "open"),
+    (&["lanch", "lonch", "launsh"], "launch"),
+    (&["closs", "cloze", "kloz", "klose", "cloz"], "close"),
+    (&["serch", "sech", "surch", "sarch", "shurch", "searsh"], "search"),
+    (&["klik", "clik", "clikk"], "click"),
+    (&["taip", "tyep", "tayp"], "type"),
+    (&["skrol", "scrol", "scrool"], "scroll"),
+    (&["kopy", "coppy", "copi", "coby"], "copy"),
+    (&["pase", "paist", "payst", "peyst"], "paste"),
+    (&["foda", "folda", "pholder", "foulder", "foldr"], "folder"),
+    (&["foldrs"], "folders"),
+    (&["fyle"], "file"),
+    (&["fyles", "filse"], "files"),
+    (&["orgnise", "organise", "organiz", "orgnaize"], "organize"),
+    (&["delite", "deleet", "dilit", "deleta", "delet"], "delete"),
+    (&["remuve", "rimove", "remobe", "remve"], "remove"),
+    (&["screnshot", "skreenshot", "sreenshot"], "screenshot"),
+    (&["windo", "windw", "windwo"], "window"),
+    (&["windos"], "windows"),
+    (&["andu", "ando", "undoo", "undue"], "undo"),
+    (&["rivert", "ribert", "rebert", "reverd", "rewert"], "revert"),
+    (&["cansel", "kancel", "cancil", "kansel"], "cancel"),
+    (&["stob", "stahp", "sdop"], "stop"),
+    (&["crome", "krome", "crom", "chrom", "chorm", "chrme", "chorme", "grom"], "Chrome"),
+    (&["brve", "brav", "braev", "breave", "brvew"], "Brave"),
+    (&["bruser", "browzer", "brawser", "brouser", "brauser", "browsa"], "browser"),
+    (&["safary", "sapari", "safaree"], "Safari"),
+    (&["spotifi", "spotfy", "spotyfy"], "Spotify"),
+    (&["watsapp", "vatsapp", "wapp", "whatsap", "whatapp", "watsap", "wactapp"], "WhatsApp"),
+    (&["utube", "yutube", "youtobe", "yootube", "youtbe", "yuotube"], "YouTube"),
+    (&["twiter", "twtter", "twiiter", "twittr", "twittter", "twitta"], "Twitter"),
+    (&["linkdin", "linkin", "linkten", "linkeding", "linkdein", "linkedn"], "LinkedIn"),
+    (&["instgram", "instagrm", "istagram", "instragram", "instagaram"], "Instagram"),
+    (&["fasebook", "fasbook", "feisbook", "facbook", "facebok", "faceboook"], "Facebook"),
+    (&["tictok", "tiktoc", "tektok", "tiktak", "titok"], "TikTok"),
+    (&["redit", "reditt", "raddit", "reddt"], "Reddit"),
+    (&["telgram", "telegran", "telligram"], "Telegram"),
+    (&["diskord", "discrd"], "Discord"),
+    (&["githab", "gitub", "gethub", "githb"], "GitHub"),
+    (&["gogle", "gugle", "googel", "gugol"], "Google"),
+    (&["jmail", "gmal", "gmael", "gmaill"], "Gmail"),
+    (&["imail", "emil", "emayl", "emai"], "email"),
+    (&["amzon", "amason"], "Amazon"),
+    (&["noton", "noshun", "noshan"], "Notion"),
+    (&["kanva", "canba"], "Canva"),
+    (&["wether", "wetehr", "veder", "weder", "vether", "weda", "weatha"], "weather"),
+    (&["calender", "clader", "calder", "kalendar", "calander", "calenda"], "calendar"),
+    (&["shedule", "skedule", "sedule", "shedul", "scedule", "schedul"], "schedule"),
+];
+
+/// Looks up a single normalized accent/typo token in [`ACCENT_WORD_TABLE`].
+/// Topic: computer use voice normalization
 fn accent_word_replacement(low: &str) -> Option<&'static str> {
-    Some(match low {
-        "teh" => "the",
-        // Open / launch / close / search / actions
-        "opan" | "opin" | "opn" | "opne" => "open",
-        "lanch" | "lonch" | "launsh" => "launch",
-        "closs" | "cloze" | "kloz" | "klose" | "cloz" => "close",
-        "serch" | "sech" | "surch" | "sarch" | "shurch" | "searsh" => "search",
-        "klik" | "clik" | "clikk" => "click",
-        "taip" | "tyep" | "tayp" => "type",
-        "skrol" | "scrol" | "scrool" => "scroll",
-        "kopy" | "coppy" | "copi" | "coby" => "copy",
-        "pase" | "paist" | "payst" | "peyst" => "paste",
-        "foda" | "folda" | "pholder" | "foulder" | "foldr" => "folder",
-        "foldrs" => "folders",
-        "fyle" => "file",
-        "fyles" | "filse" => "files",
-        "orgnise" | "organise" | "organiz" | "orgnaize" => "organize",
-        "delite" | "deleet" | "dilit" | "deleta" | "delet" => "delete",
-        "remuve" | "rimove" | "remobe" | "remve" => "remove",
-        "screnshot" | "skreenshot" | "sreenshot" => "screenshot",
-        "windo" | "windw" | "windwo" => "window",
-        "windos" => "windows",
-        "andu" | "ando" | "undoo" | "undue" => "undo",
-        "rivert" | "ribert" | "rebert" | "reverd" | "rewert" => "revert",
-        "cansel" | "kancel" | "cancil" | "kansel" => "cancel",
-        "stob" | "stahp" | "sdop" => "stop",
-        // Browsers & Apps
-        "crome" | "krome" | "crom" | "chrom" | "chorm" | "chrme" | "chorme" | "grom" => "Chrome",
-        "brve" | "brav" | "braev" | "breave" | "brvew" => "Brave",
-        "bruser" | "browzer" | "brawser" | "brouser" | "brauser" | "browsa" => "browser",
-        "safary" | "sapari" | "safaree" => "Safari",
-        "spotifi" | "spotfy" | "spotyfy" => "Spotify",
-        "watsapp" | "vatsapp" | "wapp" | "whatsap" | "whatapp" | "watsap" | "wactapp" => "WhatsApp",
-        "utube" | "yutube" | "youtobe" | "yootube" | "youtbe" | "yuotube" => "YouTube",
-        "twiter" | "twtter" | "twiiter" | "twittr" | "twittter" | "twitta" => "Twitter",
-        "linkdin" | "linkin" | "linkten" | "linkeding" | "linkdein" | "linkedn" => "LinkedIn",
-        "instgram" | "instagrm" | "istagram" | "instragram" | "instagaram" => "Instagram",
-        "fasebook" | "fasbook" | "feisbook" | "facbook" | "facebok" | "faceboook" => "Facebook",
-        "tictok" | "tiktoc" | "tektok" | "tiktak" | "titok" => "TikTok",
-        "redit" | "reditt" | "raddit" | "reddt" => "Reddit",
-        "telgram" | "telegran" | "telligram" => "Telegram",
-        "diskord" | "discrd" => "Discord",
-        "githab" | "gitub" | "gethub" | "githb" => "GitHub",
-        "gogle" | "gugle" | "googel" | "gugol" => "Google",
-        "jmail" | "gmal" | "gmael" | "gmaill" => "Gmail",
-        "imail" | "emil" | "emayl" | "emai" => "email",
-        "amzon" | "amason" => "Amazon",
-        "noton" | "noshun" | "noshan" => "Notion",
-        "kanva" | "canba" => "Canva",
-        "wether" | "wetehr" | "veder" | "weder" | "vether" | "weda" | "weatha" => "weather",
-        "calender" | "clader" | "calder" | "kalendar" | "calander" | "calenda" => "calendar",
-        "shedule" | "skedule" | "sedule" | "shedul" | "scedule" | "schedul" => "schedule",
-        _ => return None,
-    })
+    // Table lookup keeps cyclomatic complexity minimal instead of a 50-arm match.
+    ACCENT_WORD_TABLE
+        .iter()
+        .find_map(|(aliases, repl)| aliases.contains(&low).then_some(*repl))
 }
 
 fn is_word_boundary_byte(bytes: &[u8], idx: usize) -> bool {
@@ -542,105 +549,80 @@ fn contains_pipe_to_shell(low: &str) -> bool {
     fetcher && shell
 }
 
+/// Windows commands that are unconditionally destructive regardless of arguments.
+/// Topic: computer use safety
+const ALWAYS_DESTRUCTIVE_WIN_CMDS: &[&str] = &[
+    "diskpart",
+    "deltree",
+    "bcdedit",
+    "clear-disk",
+    "initialize-disk",
+    "format-volume",
+    "remove-partition",
+    "remove-volume",
+    "stop-computer",
+    "restart-computer",
+    "invoke-expression",
+    "iex",
+];
+
+/// Checks whether a `del`/`erase` argument slice combines force/recursive/quiet destructive flags.
+/// Topic: computer use safety
+fn is_destructive_del_args(rest: &[&str]) -> bool {
+    let flags = rest
+        .iter()
+        .take(5)
+        .filter(|arg| {
+            let a = arg.to_ascii_lowercase();
+            matches!(a.as_str(), "/f" | "/s" | "/q") || a.starts_with("/f/") || a.starts_with("/s/")
+        })
+        .count();
+    flags >= 2 || (rest.iter().take(4).any(|a| *a == "/f") && rest.contains(&"/s"))
+}
+
+/// Checks whether a single normalized Windows command token plus its trailing arguments is destructive.
+/// Topic: computer use safety
+fn is_destructive_win_cmd_token(cmd_base: &str, next1: &str, rest: &[&str]) -> bool {
+    if ALWAYS_DESTRUCTIVE_WIN_CMDS.contains(&cmd_base) {
+        return true;
+    }
+    let has_any = |limit: usize, needles: &[&str]| rest.iter().take(limit).any(|a| needles.contains(a));
+    match cmd_base {
+        "del" | "erase" => is_destructive_del_args(rest),
+        "rd" | "rmdir" => has_any(4, &["/s", "/q"]),
+        "format" => {
+            (next1.len() >= 2 && next1.as_bytes()[0].is_ascii_alphabetic() && next1.as_bytes()[1] == b':')
+                || next1.starts_with('/')
+        }
+        "reg" => matches!(next1, "delete" | "import" | "restore"),
+        "vssadmin" | "sc" => next1 == "delete",
+        "cipher" => next1.starts_with("/w"),
+        "powershell" | "pwsh" => rest
+            .iter()
+            .take(6)
+            .any(|a| matches!(*a, "-enc" | "-encodedcommand" | "-e" | "/enc") || a.starts_with("-enc")),
+        "remove-item" => has_any(6, &["-recurse", "-force", "-r", "-fo"]),
+        "shutdown" => has_any(4, &["/s", "/r", "/p", "/f", "-s", "-r"]),
+        "taskkill" => has_any(4, &["/f"]),
+        _ => false,
+    }
+}
+
+/// Detects destructive Windows shell/PowerShell commands in a lowercased command string.
+/// Topic: computer use safety
 fn contains_windows_destructive_cmd(low: &str) -> bool {
     let tokens: Vec<&str> = low
         .split(|c: char| c.is_whitespace() || matches!(c, ';' | '&' | '|' | '(' | ')' | '"' | '\''))
         .filter(|t| !t.is_empty())
         .collect();
-
-    for (i, tok) in tokens.iter().enumerate() {
-        let cmd = tok
-            .trim_start_matches('@')
-            .rsplit(['/', '\\'])
-            .next()
-            .unwrap_or(tok);
-        let cmd_base = cmd
-            .strip_suffix(".exe")
-            .or_else(|| cmd.strip_suffix(".com"))
-            .unwrap_or(cmd);
+    // Delegate per-command flag inspection to `is_destructive_win_cmd_token` to keep complexity low.
+    tokens.iter().enumerate().any(|(i, tok)| {
+        let cmd = tok.trim_start_matches('@').rsplit(['/', '\\']).next().unwrap_or(tok);
+        let cmd_base = cmd.strip_suffix(".exe").or_else(|| cmd.strip_suffix(".com")).unwrap_or(cmd);
         let next1 = tokens.get(i + 1).copied().unwrap_or("");
         let rest_slice = &tokens[(i + 1).min(tokens.len())..];
-
-        match cmd_base {
-            "diskpart" | "deltree" | "bcdedit" | "clear-disk" | "initialize-disk"
-            | "format-volume" | "remove-partition" | "remove-volume" | "stop-computer"
-            | "restart-computer" | "invoke-expression" | "iex" => return true,
-            "del" | "erase" => {
-                let mut flags = 0u8;
-                for arg in rest_slice.iter().take(5) {
-                    let a = arg.to_ascii_lowercase();
-                    if a == "/f" || a == "/s" || a == "/q" || a.starts_with("/f/") || a.starts_with("/s/") {
-                        flags += 1;
-                    }
-                }
-                if flags >= 2 || rest_slice.iter().take(4).any(|a| *a == "/f" && rest_slice.contains(&"/s")) {
-                    return true;
-                }
-            }
-            "rd" | "rmdir" => {
-                if rest_slice.iter().take(4).any(|a| *a == "/s" || *a == "/q") {
-                    return true;
-                }
-            }
-            "format" => {
-                if (next1.len() >= 2 && next1.as_bytes()[0].is_ascii_alphabetic() && next1.as_bytes()[1] == b':')
-                    || next1.starts_with('/')
-                {
-                    return true;
-                }
-            }
-            "reg" => {
-                if matches!(next1, "delete" | "import" | "restore") {
-                    return true;
-                }
-            }
-            "vssadmin" | "sc" => {
-                if next1 == "delete" {
-                    return true;
-                }
-            }
-            "cipher" => {
-                if next1.starts_with("/w") {
-                    return true;
-                }
-            }
-            "powershell" | "pwsh" => {
-                if rest_slice.iter().take(6).any(|a| {
-                    *a == "-enc"
-                        || *a == "-encodedcommand"
-                        || *a == "-e"
-                        || *a == "/enc"
-                        || a.starts_with("-enc")
-                }) {
-                    return true;
-                }
-            }
-            "remove-item" => {
-                if rest_slice
-                    .iter()
-                    .take(6)
-                    .any(|a| *a == "-recurse" || *a == "-force" || *a == "-r" || *a == "-fo")
-                {
-                    return true;
-                }
-            }
-            "shutdown" => {
-                if rest_slice
-                    .iter()
-                    .take(4)
-                    .any(|a| matches!(*a, "/s" | "/r" | "/p" | "/f" | "-s" | "-r"))
-                {
-                    return true;
-                }
-            }
-            "taskkill"
-                if rest_slice.iter().take(4).any(|a| *a == "/f") => {
-                    return true;
-                }
-            _ => {}
-        }
-    }
-    false
+        is_destructive_win_cmd_token(cmd_base, next1, rest_slice)
+    })
 }
 
 fn is_destructive_shell_command(raw: &str) -> bool {

@@ -89,27 +89,9 @@ fn days_from_civil(year: i64, month: u32, day: u32) -> Option<i64> {
     Some(era * 146_097 + doe - 719_468)
 }
 
-/// Parses an ISO 8601 date (`YYYY-MM-DD`) or offset-aware RFC 3339 timestamp into UTC epoch
-/// milliseconds so bounds and events compare true chronological instants across UTC offsets.
+/// Parses `HH:MM:SS[.fff]` and returns `(hour, min, sec, millis, remaining_tz_tail)`.
 /// Topic: calendar timestamps
-pub(crate) fn parse_iso_instant_ms(raw: &str, end_of_day: bool) -> Result<i64, String> {
-    let s = raw.trim();
-    if s.len() < 10 || &s[4..5] != "-" || &s[7..8] != "-" {
-        return Err(format!("invalid ISO date/timestamp: {raw}"));
-    }
-    let year: i64 = s[0..4].parse().map_err(|_| format!("invalid year in {raw}"))?;
-    let month: u32 = s[5..7].parse().map_err(|_| format!("invalid month in {raw}"))?;
-    let day: u32 = s[8..10].parse().map_err(|_| format!("invalid day in {raw}"))?;
-    let days = days_from_civil(year, month, day).ok_or_else(|| format!("invalid date in {raw}"))?;
-    if s.len() == 10 {
-        let day_ms = days * 86_400_000;
-        return Ok(if end_of_day { day_ms + 86_399_999 } else { day_ms });
-    }
-    let sep = s.as_bytes()[10];
-    if sep != b'T' && sep != b't' && sep != b' ' {
-        return Err(format!("invalid datetime separator in {raw}"));
-    }
-    let rest = &s[11..];
+fn parse_hms_and_frac<'a>(rest: &'a str, raw: &str) -> Result<(i64, i64, i64, i64, &'a str), String> {
     if rest.len() < 8 || &rest[2..3] != ":" || &rest[5..6] != ":" {
         return Err(format!("invalid time in {raw}"));
     }
@@ -126,27 +108,57 @@ pub(crate) fn parse_iso_instant_ms(raw: &str, end_of_day: bool) -> Result<i64, S
         if frac_len == 0 {
             return Err(format!("invalid fractional seconds in {raw}"));
         }
-        let frac = &after_dot[..frac_len];
         let mut scale = 100i64;
-        for b in frac.bytes().take(3) {
+        for b in after_dot[..frac_len].bytes().take(3) {
             millis += i64::from(b - b'0') * scale;
             scale /= 10;
         }
         tail = &after_dot[frac_len..];
     }
-    let offset_secs: i64 = if tail.is_empty() || tail.eq_ignore_ascii_case("z") {
-        0
-    } else if (tail.starts_with('+') || tail.starts_with('-')) && tail.len() == 6 && &tail[3..4] == ":" {
-        let sign = if tail.starts_with('-') { -1 } else { 1 };
-        let oh: i64 = tail[1..3].parse().map_err(|_| format!("invalid offset hour in {raw}"))?;
-        let om: i64 = tail[4..6].parse().map_err(|_| format!("invalid offset minute in {raw}"))?;
-        if !(0..=23).contains(&oh) || !(0..=59).contains(&om) {
-            return Err(format!("out-of-range offset in {raw}"));
-        }
-        sign * (oh * 3600 + om * 60)
-    } else {
+    Ok((hour, min, sec, millis, tail))
+}
+
+/// Parses an RFC 3339 timezone suffix (`""`, `"Z"`, `"+HH:MM"`, or `"-HH:MM"`) into offset seconds.
+/// Topic: calendar timestamps
+fn parse_iso_offset_secs(tail: &str, raw: &str) -> Result<i64, String> {
+    if tail.is_empty() || tail.eq_ignore_ascii_case("z") {
+        return Ok(0);
+    }
+    let is_signed = tail.starts_with('+') || tail.starts_with('-');
+    if !is_signed || tail.len() != 6 || &tail[3..4] != ":" {
         return Err(format!("invalid timezone offset in {raw}"));
-    };
+    }
+    let sign = if tail.starts_with('-') { -1 } else { 1 };
+    let oh: i64 = tail[1..3].parse().map_err(|_| format!("invalid offset hour in {raw}"))?;
+    let om: i64 = tail[4..6].parse().map_err(|_| format!("invalid offset minute in {raw}"))?;
+    if !(0..=23).contains(&oh) || !(0..=59).contains(&om) {
+        return Err(format!("out-of-range offset in {raw}"));
+    }
+    Ok(sign * (oh * 3600 + om * 60))
+}
+
+/// Parses an ISO 8601 date (`YYYY-MM-DD`) or offset-aware RFC 3339 timestamp into UTC epoch
+/// milliseconds so bounds and events compare true chronological instants across UTC offsets.
+/// Topic: calendar timestamps
+pub(crate) fn parse_iso_instant_ms(raw: &str, end_of_day: bool) -> Result<i64, String> {
+    let s = raw.trim();
+    if s.len() < 10 || &s[4..5] != "-" || &s[7..8] != "-" {
+        return Err(format!("invalid ISO date/timestamp: {raw}"));
+    }
+    let year: i64 = s[0..4].parse().map_err(|_| format!("invalid year in {raw}"))?;
+    let month: u32 = s[5..7].parse().map_err(|_| format!("invalid month in {raw}"))?;
+    let day: u32 = s[8..10].parse().map_err(|_| format!("invalid day in {raw}"))?;
+    let days = days_from_civil(year, month, day).ok_or_else(|| format!("invalid date in {raw}"))?;
+    if s.len() == 10 {
+        let day_ms = days * 86_400_000;
+        return Ok(if end_of_day { day_ms + 86_399_999 } else { day_ms });
+    }
+    if !matches!(s.as_bytes()[10], b'T' | b't' | b' ') {
+        return Err(format!("invalid datetime separator in {raw}"));
+    }
+    // Delegate time-of-day and timezone parsing to focused helpers to keep cyclomatic complexity low.
+    let (hour, min, sec, millis, tail) = parse_hms_and_frac(&s[11..], raw)?;
+    let offset_secs = parse_iso_offset_secs(tail, raw)?;
     let utc_secs = days * 86_400 + hour * 3600 + min * 60 + sec - offset_secs;
     Ok(utc_secs * 1000 + millis)
 }

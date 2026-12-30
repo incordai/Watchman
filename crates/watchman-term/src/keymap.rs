@@ -140,44 +140,56 @@ fn ctrl_byte(c: char) -> Option<u8> {
     }
 }
 
-/// Encodes a Rune `KeyEvent` into VT bytes for the PTY, or `None` if it produces no terminal input.
-pub fn encode_key(ev: &KeyEvent, mode: TermMode) -> Option<Vec<u8>> {
-    let app_cursor = mode.contains(TermMode::APP_CURSOR);
+/// Encodes Enter, Backspace, Tab, and Escape keys honoring Kitty disambiguation & LNM mode.
+/// Topic: terminal keymap
+fn encode_control_key(key: &Key, mods: Mods, mode: TermMode) -> Option<Vec<u8>> {
     let kitty = mode.contains(TermMode::DISAMBIGUATE_ESC_CODES);
-    let mods = ev.mods;
-
-    match &ev.key {
-        Key::Enter => {
-            if mods.alt {
-                Some(b"\x1b\r".to_vec())
-            } else if mods.shift && kitty {
-                Some(b"\x1b[13;2u".to_vec())
-            } else if mods.ctrl && kitty {
-                Some(b"\x1b[13;5u".to_vec())
-            } else if mode.contains(TermMode::LINE_FEED_NEW_LINE) {
-                Some(b"\r\n".to_vec())
-            } else {
-                Some(b"\r".to_vec())
-            }
-        }
+    match key {
+        Key::Enter => Some(if mods.alt {
+            b"\x1b\r".to_vec()
+        } else if mods.shift && kitty {
+            b"\x1b[13;2u".to_vec()
+        } else if mods.ctrl && kitty {
+            b"\x1b[13;5u".to_vec()
+        } else if mode.contains(TermMode::LINE_FEED_NEW_LINE) {
+            b"\r\n".to_vec()
+        } else {
+            b"\r".to_vec()
+        }),
         Key::Backspace => {
             let b = if mods.ctrl { 0x08 } else { 0x7f };
-            if mods.alt {
-                Some(vec![0x1b, b])
-            } else {
-                Some(vec![b])
-            }
+            Some(if mods.alt { vec![0x1b, b] } else { vec![b] })
         }
-        Key::Tab => {
-            if mods.shift {
-                Some(b"\x1b[Z".to_vec())
-            } else if mods.alt {
-                Some(b"\x1b\t".to_vec())
-            } else {
-                Some(b"\t".to_vec())
-            }
-        }
+        Key::Tab => Some(if mods.shift {
+            b"\x1b[Z".to_vec()
+        } else if mods.alt {
+            b"\x1b\t".to_vec()
+        } else {
+            b"\t".to_vec()
+        }),
         Key::Escape => Some(b"\x1b".to_vec()),
+        _ => None,
+    }
+}
+
+/// Encodes F1–F12 function keys into SS3/CSI escape sequences.
+/// Topic: terminal keymap
+fn encode_function_key(n: u8, mods: Mods) -> Option<Vec<u8>> {
+    const F1_F4: [char; 4] = ['P', 'Q', 'R', 'S'];
+    const F5_F12: [u8; 8] = [15, 17, 18, 19, 20, 21, 23, 24];
+    if (1..=4).contains(&n) {
+        Some(csi_final(F1_F4[(n - 1) as usize], mods, true))
+    } else if (5..=12).contains(&n) {
+        Some(csi_tilde(F5_F12[(n - 5) as usize], mods))
+    } else {
+        None
+    }
+}
+
+/// Encodes navigation (arrows, Home/End, Insert/Delete/PageUp/PageDown) and function keys.
+/// Topic: terminal keymap
+fn encode_nav_or_fn_key(key: &Key, mods: Mods, app_cursor: bool) -> Option<Vec<u8>> {
+    match key {
         Key::Up => Some(csi_final('A', mods, app_cursor)),
         Key::Down => Some(csi_final('B', mods, app_cursor)),
         Key::Right => Some(csi_final('C', mods, app_cursor)),
@@ -188,42 +200,26 @@ pub fn encode_key(ev: &KeyEvent, mode: TermMode) -> Option<Vec<u8>> {
         Key::Delete => Some(csi_tilde(3, mods)),
         Key::PageUp => Some(csi_tilde(5, mods)),
         Key::PageDown => Some(csi_tilde(6, mods)),
-        Key::Function(n) => {
-            let seq = match n {
-                1 => csi_final('P', mods, true),
-                2 => csi_final('Q', mods, true),
-                3 => csi_final('R', mods, true),
-                4 => csi_final('S', mods, true),
-                5 => csi_tilde(15, mods),
-                6 => csi_tilde(17, mods),
-                7 => csi_tilde(18, mods),
-                8 => csi_tilde(19, mods),
-                9 => csi_tilde(20, mods),
-                10 => csi_tilde(21, mods),
-                11 => csi_tilde(23, mods),
-                12 => csi_tilde(24, mods),
-                _ => return None,
-            };
-            Some(seq)
-        }
+        Key::Function(n) => encode_function_key(*n, mods),
+        _ => None,
+    }
+}
+
+/// Encodes `Key::Command` (Ctrl+char) and `Key::Text` (including Alt-prefixed chords).
+/// Topic: terminal keymap
+fn encode_text_or_command_key(key: &Key, mods: Mods) -> Option<Vec<u8>> {
+    match key {
         // Rune turns Ctrl+<char> off-macOS into `Key::Command(char)`.
         Key::Command(ch) => {
             let b = ctrl_byte(*ch)?;
-            if mods.alt {
-                Some(vec![0x1b, b])
-            } else {
-                Some(vec![b])
-            }
+            Some(if mods.alt { vec![0x1b, b] } else { vec![b] })
         }
-        Key::Text(s) => {
-            if s.is_empty() {
-                return None;
-            }
-            if mods.ctrl && s.chars().count() == 1 {
-                let ch = s.chars().next()?;
-                if let Some(b) = ctrl_byte(ch) {
-                    return Some(if mods.alt { vec![0x1b, b] } else { vec![b] });
-                }
+        Key::Text(s) if !s.is_empty() => {
+            if mods.ctrl
+                && s.chars().count() == 1
+                && let Some(b) = s.chars().next().and_then(ctrl_byte)
+            {
+                return Some(if mods.alt { vec![0x1b, b] } else { vec![b] });
             }
             if mods.alt && !mods.ctrl {
                 let mut out = Vec::with_capacity(1 + s.len());
@@ -236,6 +232,16 @@ pub fn encode_key(ev: &KeyEvent, mode: TermMode) -> Option<Vec<u8>> {
         }
         _ => None,
     }
+}
+
+/// Encodes a Rune `KeyEvent` into VT bytes for the PTY, or `None` if it produces no terminal input.
+/// Topic: terminal keymap
+pub fn encode_key(ev: &KeyEvent, mode: TermMode) -> Option<Vec<u8>> {
+    let app_cursor = mode.contains(TermMode::APP_CURSOR);
+    // Delegate key groups to focused helpers so cyclomatic complexity stays well below threshold.
+    encode_control_key(&ev.key, ev.mods, mode)
+        .or_else(|| encode_nav_or_fn_key(&ev.key, ev.mods, app_cursor))
+        .or_else(|| encode_text_or_command_key(&ev.key, ev.mods))
 }
 
 #[cfg(test)]

@@ -501,7 +501,9 @@ pub fn cleanup_worker_worktree(
     let clean_branch = branch.map(str::trim).filter(|b| !b.is_empty());
 
     if only_if_unchanged {
-        if worker_p.is_dir() {
+        // Only run git cleanliness/ancestry checks when `worker_p` is an actual linked worktree
+        // (contains a `.git` file/dir); unreferenced orphan directories have no git history to lose.
+        if worker_p.is_dir() && worker_p.join(".git").exists() {
             let status_out = run_git_out(worker_p, &["status", "--porcelain", "-z", "-uall"])
                 .map_err(|e| format!("Could not inspect worker worktree cleanliness: {e}"))?;
             if !status_out.is_empty() {
@@ -543,7 +545,15 @@ pub fn cleanup_worker_worktree(
     }
 
     if worker_p.is_dir() {
-        crate::projects::remove_git_worktree(main_cwd, worker_cwd, true)?;
+        // Remove via git first; if git no longer tracks an orphaned `.incord/worktrees/mc-orch-*`
+        // directory, fall back to direct removal + `git worktree prune` so stale dirs never linger.
+        if crate::projects::remove_git_worktree(main_cwd, worker_cwd, true).is_err() {
+            let norm = worker_cwd.replace('\\', "/").to_ascii_lowercase();
+            if norm.contains("/.incord/worktrees/mc-orch-") {
+                let _ = fs::remove_dir_all(worker_p);
+            }
+        }
+        let _ = run_git_out(main_p, &["worktree", "prune"]);
     }
     if let Some(br) = clean_branch {
         // Only delete orchestrator-owned branches (`mc/orch-*`) and propagate failures.
@@ -559,6 +569,41 @@ pub fn cleanup_worker_worktree(
         }
     }
     Ok(true)
+}
+
+/// Sweeps stale/merged `.incord/worktrees/mc-orch-*` folders under `main_cwd` that are not in
+/// `active_work_cwds`, removing only worktrees with zero unmerged commits (or orphan dirs) and
+/// running `git worktree prune`.
+/// Topic: orchestration worktree
+pub fn prune_stale_orch_worktrees(main_cwd: &str, active_work_cwds: &[String]) -> usize {
+    let main_p = Path::new(main_cwd);
+    let wt_root = main_p.join(".incord").join("worktrees");
+    let Ok(entries) = fs::read_dir(&wt_root) else {
+        return 0;
+    };
+    let active_norm: Vec<String> = active_work_cwds
+        .iter()
+        .map(|p| p.replace('\\', "/").trim_end_matches('/').to_ascii_lowercase())
+        .collect();
+    let mut removed = 0usize;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let name = entry.file_name().to_string_lossy().to_string();
+        if !path.is_dir() || !name.starts_with("mc-orch-") {
+            continue;
+        }
+        let path_str = path.to_string_lossy().to_string();
+        let norm = path_str.replace('\\', "/").trim_end_matches('/').to_ascii_lowercase();
+        if active_norm.iter().any(|a| a == &norm) {
+            continue;
+        }
+        let branch = format!("mc/{}", name.replacen("mc-orch-", "orch-", 1));
+        if cleanup_worker_worktree(main_cwd, &path_str, Some(&branch), true).unwrap_or(false) {
+            removed += 1;
+        }
+    }
+    let _ = run_git_out(main_p, &["worktree", "prune"]);
+    removed
 }
 
 /// M8 (`orchestrationPlan.ts` + `engineProposal.ts`): live `/v1/orch/models` ratings,
@@ -864,5 +909,44 @@ mod tests {
         assert_eq!(ops[0].old_rel.as_deref(), Some("src/old_name.rs"));
         assert_eq!(ops[1].rel, "app/[...slug]/page.tsx");
         assert!(ops[1].old_rel.is_none());
+    }
+
+    /// Verifies `prune_stale_orch_worktrees` removes orphan/merged `mc-orch-*` directories
+    /// while preserving explicitly active worker worktrees.
+    /// Topic: tests
+    #[test]
+    fn prune_stale_orch_worktrees_removes_orphans_and_keeps_active() {
+        let base = std::env::temp_dir().join(format!(
+            "watchman-orch-prune-test-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        let wt_root = base.join(".incord").join("worktrees");
+        fs::create_dir_all(&wt_root).unwrap();
+        run_git_out(&base, &["init", "-q"]).unwrap();
+        run_git_out(&base, &["config", "user.name", "Watchman Test"]).unwrap();
+        run_git_out(&base, &["config", "user.email", "test@watchman.local"]).unwrap();
+        fs::write(base.join("README.md"), "# Demo\n").unwrap();
+        run_git_out(&base, &["add", "-A"]).unwrap();
+        run_git_out(&base, &["commit", "-q", "-m", "initial"]).unwrap();
+
+        let orphan = wt_root.join("mc-orch-old-orphan-1");
+        let active = wt_root.join("mc-orch-live-active-2");
+        fs::create_dir_all(&orphan).unwrap();
+        fs::create_dir_all(&active).unwrap();
+        fs::write(orphan.join("stale.txt"), "old").unwrap();
+        fs::write(active.join("live.txt"), "live").unwrap();
+
+        let removed = prune_stale_orch_worktrees(
+            &base.to_string_lossy(),
+            &[active.to_string_lossy().to_string()],
+        );
+        assert_eq!(removed, 1);
+        assert!(!orphan.exists(), "orphan mc-orch-* dir must be pruned");
+        assert!(active.exists(), "active mc-orch-* dir must be preserved");
+        let _ = fs::remove_dir_all(&base);
     }
 }
