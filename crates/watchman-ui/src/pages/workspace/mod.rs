@@ -298,8 +298,10 @@ fn session_pane(
                     && sess.turns.iter().any(|tr| tr.id == sel_id)
             });
             let show_outline = sess.turns.len() >= 2 && s.ws.active_viewer.is_none();
+            // Scroll container snaps to bottom on normal streaming or when the centered down-arrow button is clicked.
+            let scroll_key = format!("session-scroll-{}", s.ws_tabs.scroll_to_bottom_seq);
             let scroll_view = col()
-                .key("session-scroll")
+                .key(scroll_key)
                 .grow(1.0)
                 .min_w(0.0)
                 .h_full()
@@ -653,6 +655,35 @@ fn session_pane(
     } else {
         // Exact 1:1 `ComposerRunner.tsx`: the runner pet & jump game float TRANSPARENTLY over the
         // bottom of the coding transcript (0px layout height — NEVER a separate empty black box!).
+        // Centered scroll-to-bottom down-arrow button (`[data-jump-to-bottom]`) sits on the rim and
+        // serves both as a 1-click scroll-to-bottom control and as a hurdle for the idle runner pet.
+        let show_jump_to_bottom = sess.is_some_and(|x| !x.turns.is_empty());
+        let jump_to_bottom_btn = show_jump_to_bottom.then(|| {
+            el().key("session-jump-to-bottom-wrap")
+                .pin(Some(0.0), None, Some(0.0), Some(8.0))
+                .items_center()
+                .child(
+                    watchman_kit::glass_floating(
+                        t,
+                        15.0,
+                        el().key("session-jump-to-bottom")
+                            .role("button")
+                            .label("Scroll to bottom")
+                            .help("Scroll to latest message")
+                            .size(30.0, 30.0)
+                            .center()
+                            .hover(t.selection_subtle)
+                            .on_press(|st: &mut WatchmanState| {
+                                st.phase7.prompt_outline_selected_turn = None;
+                                st.ws_tabs.scroll_to_bottom_seq =
+                                    st.ws_tabs.scroll_to_bottom_seq.wrapping_add(1);
+                            })
+                            .child(watchman_kit::glass_icon(t, &ic::CHEVRON_DOWN, 15.0, t.content)),
+                    )
+                    .size(30.0, 30.0)
+                    .border(t.hair, t.stroke_strong),
+                )
+        });
         let runner_overlay = runner_ledge.map(|ledge| {
             el().key("session-runner-overlay")
                 .pin(Some(0.0), None, Some(0.0), Some(0.0))
@@ -665,7 +696,8 @@ fn session_pane(
             .min_w(0.0)
             .min_h(0.0)
             .child(transcript)
-            .children(runner_overlay);
+            .children(runner_overlay)
+            .children(jump_to_bottom_btn);
         col()
             .key("session-pane")
             .w_full()

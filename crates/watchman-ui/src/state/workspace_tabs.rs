@@ -228,6 +228,9 @@ impl WorkspaceTabEntry {
     }
 }
 
+/// Reactive state for Top-Bar workspace tabs, side-by-side split editors, tab groups,
+/// live project roadmap progress, and transcript jump-to-bottom triggers.
+/// Topic: workspace tabs
 pub struct WorkspaceTabsState {
     pub tabs: Vec<WorkspaceTabEntry>,
     pub active_tab_id: String,
@@ -256,9 +259,15 @@ pub struct WorkspaceTabsState {
     pub roadmap_last_poll_secs: f64,
     pub roadmap_poll_gen: u64,
     pub roadmap_poll_inflight: bool,
+    /// Tracks active orchestration run progress signature so roadmap refreshes immediately when tasks complete.
+    pub roadmap_last_orch_sig: String,
+    /// Monotonic jump-to-bottom trigger bumped by the centered down-arrow button to snap scroll to latest turn.
+    pub scroll_to_bottom_seq: u64,
 }
 
 impl Default for WorkspaceTabsState {
+    /// Initializes a clean default Workspace tab strip with one empty session tab.
+    /// Topic: workspace tabs
     fn default() -> Self {
         let first_id = "wtab-1".to_string();
         Self {
@@ -293,6 +302,8 @@ impl Default for WorkspaceTabsState {
             roadmap_last_poll_secs: -60.0,
             roadmap_poll_gen: 0,
             roadmap_poll_inflight: false,
+            roadmap_last_orch_sig: String::new(),
+            scroll_to_bottom_seq: 0,
         }
     }
 }
@@ -999,8 +1010,39 @@ impl WatchmanState {
         self.ws.confirm_remove_session = Some(sid);
     }
 
-    /// Non-blocking 30s / cwd-change / busy-transition poller for the active project's roadmap
-    /// (`RoadmapProgress.tsx` 1:1). Clears immediately when there is no project or no roadmap.
+    /// Computes `(done_tasks, accepted_tasks, total_tasks, signature)` for the active workspace's
+    /// live orchestration run so the roadmap strip updates in real time as workers finish tasks.
+    /// Topic: roadmap live sync
+    pub fn active_project_orch_progress(&self, cwd: &str) -> Option<(usize, usize, usize, String)> {
+        let run = self
+            .current_session()
+            .and_then(|x| x.orch_run.as_ref())
+            .or_else(|| {
+                self.sessions.iter().find_map(|sess| {
+                    if sess.project_path.eq_ignore_ascii_case(cwd) {
+                        sess.orch_run.as_ref()
+                    } else {
+                        None
+                    }
+                })
+            })?;
+        let total = run.tasks.len();
+        if total == 0 {
+            return None;
+        }
+        let done = run
+            .tasks
+            .iter()
+            .filter(|t| t.status.eq_ignore_ascii_case("completed") || t.accepted)
+            .count();
+        let accepted = run.tasks.iter().filter(|t| t.accepted).count();
+        let sig = format!("{}:{}:{}:{}:{total}", run.run_id, run.status, done, accepted);
+        Some((done, accepted, total, sig))
+    }
+
+    /// Non-blocking 30s (or 8s during active orchestration) / cwd-change / busy-transition /
+    /// orchestration-task-completion poller for the active project's roadmap (`RoadmapProgress.tsx` 1:1).
+    /// Topic: roadmap live sync
     pub fn poll_roadmap_progress(&mut self, now: f64) {
         let cwd = self.active_workspace_cwd();
         let is_blank_new = self
@@ -1010,16 +1052,24 @@ impl WatchmanState {
             if self.ws_tabs.roadmap_summary.is_some() || !self.ws_tabs.roadmap_cwd.is_empty() {
                 self.ws_tabs.roadmap_summary = None;
                 self.ws_tabs.roadmap_cwd.clear();
+                self.ws_tabs.roadmap_last_orch_sig.clear();
                 self.ws_tabs.roadmap_poll_gen = self.ws_tabs.roadmap_poll_gen.wrapping_add(1);
                 self.ws_tabs.roadmap_poll_inflight = false;
             }
             return;
         }
         let busy = self.current_session().is_some_and(|x| x.busy);
+        let orch_sig = self
+            .active_project_orch_progress(&cwd)
+            .map(|(_, _, _, sig)| sig)
+            .unwrap_or_default();
+        let has_active_orch = !orch_sig.is_empty();
         let cwd_changed = !self.ws_tabs.roadmap_cwd.eq_ignore_ascii_case(&cwd);
         let busy_flipped = busy != self.ws_tabs.roadmap_last_busy;
-        let interval_due = now - self.ws_tabs.roadmap_last_poll_secs >= 30.0;
-        if !cwd_changed && !busy_flipped && !interval_due {
+        let orch_changed = orch_sig != self.ws_tabs.roadmap_last_orch_sig;
+        let poll_interval = if has_active_orch { 8.0 } else { 30.0 };
+        let interval_due = now - self.ws_tabs.roadmap_last_poll_secs >= poll_interval;
+        if !cwd_changed && !busy_flipped && !orch_changed && !interval_due {
             return;
         }
         if cwd_changed {
@@ -1030,6 +1080,7 @@ impl WatchmanState {
             return;
         }
         self.ws_tabs.roadmap_last_busy = busy;
+        self.ws_tabs.roadmap_last_orch_sig = orch_sig;
         self.ws_tabs.roadmap_last_poll_secs = now;
         let Some(handle) = self.app_handle.clone() else {
             return;
@@ -1688,175 +1739,8 @@ mod editor_auto_reload_tests {
 }
 
 #[cfg(test)]
-mod empty_window_and_hard_stop_tests {
-    use super::*;
-
-    #[test]
-    fn enforces_single_empty_new_project_and_new_session_window() {
-        let mut s = WatchmanState::default();
-        s.sessions.clear();
-        s.ws_tabs.tabs.clear();
-
-        // Clicking "New project" 3 times creates strictly ONE empty projectless window.
-        s.start_new_blank_project_session();
-        s.start_new_blank_project_session();
-        s.start_new_blank_project_session();
-        let blank_proj_count = s
-            .sessions
-            .iter()
-            .filter(|x| x.is_new_project && x.turns.is_empty())
-            .count();
-        assert_eq!(blank_proj_count, 1);
-        assert_eq!(s.ws_tabs.tabs.len(), 1);
-
-        // Hard stop: submitting a prompt on the projectless session opens NewProjectDialog
-        // and NEVER starts an agent (`busy == false`).
-        s.session_input = TextEdit::new("Build an 8-ball pool game");
-        s.send_session_turn();
-        assert!(s.proj.new_project_dialog.is_some());
-        assert!(!s.sessions[s.active_session].busy);
-
-        // Clicking "+ New session" 3 times for the same project creates strictly ONE empty window.
-        s.new_workspace_session_tab();
-        s.new_workspace_session_tab();
-        s.new_workspace_session_tab();
-        let empty_sess_count = s
-            .sessions
-            .iter()
-            .filter(|x| !x.is_new_project && x.turns.is_empty())
-            .count();
-        assert_eq!(empty_sess_count, 1);
-    }
-
-    #[test]
-    fn title_tab_context_close_ids_and_close_all_match_title_tab_model() {
-        let mut s = WatchmanState::default();
-        s.ws_tabs.tabs = vec![
-            WorkspaceTabEntry {
-                id: "t1".into(),
-                project_path: String::new(),
-                project_name: String::new(),
-                session_id: Some("s1".into()),
-                terminal_id: None,
-                browser_tab_id: None,
-                group_id: None,
-                editor_files: Vec::new(),
-                active_file_id: None,
-                split_ratio: 0.5,
-            },
-            WorkspaceTabEntry {
-                id: "t2".into(),
-                project_path: String::new(),
-                project_name: String::new(),
-                session_id: Some("s2".into()),
-                terminal_id: None,
-                browser_tab_id: None,
-                group_id: None,
-                editor_files: Vec::new(),
-                active_file_id: None,
-                split_ratio: 0.5,
-            },
-            WorkspaceTabEntry {
-                id: "t3".into(),
-                project_path: String::new(),
-                project_name: String::new(),
-                session_id: Some("s3".into()),
-                terminal_id: None,
-                browser_tab_id: None,
-                group_id: None,
-                editor_files: Vec::new(),
-                active_file_id: None,
-                split_ratio: 0.5,
-            },
-        ];
-        s.ws_tabs.active_tab_id = "t2".into();
-
-        assert_eq!(
-            s.workspace_tab_context_close_ids("t2", TabCloseScope::Left),
-            vec!["t1".to_string()]
-        );
-        assert_eq!(
-            s.workspace_tab_context_close_ids("t2", TabCloseScope::Right),
-            vec!["t3".to_string()]
-        );
-        assert_eq!(
-            s.workspace_tab_context_close_ids("t2", TabCloseScope::Others),
-            vec!["t1".to_string(), "t3".to_string()]
-        );
-        assert!(s.workspace_tabs_can_close_all());
-
-        let right = s.workspace_tab_context_close_ids("t2", TabCloseScope::Right);
-        s.close_workspace_tabs_many(right, Some("t2"));
-        assert_eq!(s.ws_tabs.tabs.len(), 2);
-        assert_eq!(s.ws_tabs.active_tab_id, "t2");
-
-        s.close_all_workspace_tabs();
-        assert_eq!(s.ws_tabs.tabs.len(), 1);
-    }
-
-    #[test]
-    fn parses_roadmap_progress_summary_matching_roadmap_flow_ts() {
-        let unregistered = serde_json::json!({
-            "registered": false,
-            "setup_done": true,
-            "milestones": [{"id": "m1", "title": "Init", "status": "pending"}]
-        });
-        assert!(parse_roadmap_progress_summary(&unregistered).is_none());
-
-        let active = serde_json::json!({
-            "registered": true,
-            "setup_done": true,
-            "next": "m2",
-            "finished": false,
-            "stopped": false,
-            "milestones": [
-                {"id": "m1", "title": "Foundation", "status": "committed"},
-                {"id": "m2", "title": "Core Engine", "status": "in progress"},
-                {"id": "m3", "title": "Polish", "status": "pending"}
-            ]
-        });
-        let sum = parse_roadmap_progress_summary(&active).expect("active roadmap");
-        assert_eq!(sum.done, 1);
-        assert_eq!(sum.total, 3);
-        assert!(!sum.held);
-        assert_eq!(sum.line, "Roadmap: 1 of 3 done, next m2 Core Engine");
-        assert!(sum.detail.contains("m1 Foundation: committed"));
-        assert!(sum.detail.contains("m2 Core Engine: in progress"));
-        assert!(sum.detail.contains("m3 Polish: to do"));
-
-        let held = serde_json::json!({
-            "registered": true,
-            "setup_done": true,
-            "next": "m2",
-            "finished": false,
-            "stopped": true,
-            "milestones": [
-                {"id": "m1", "title": "Foundation", "status": "done"},
-                {"id": "m2", "title": "Core Engine", "status": "in progress"}
-            ]
-        });
-        let held_sum = parse_roadmap_progress_summary(&held).expect("held roadmap");
-        assert!(held_sum.held);
-        assert_eq!(
-            held_sum.line,
-            "Roadmap held, you stopped it: 1 of 2 done. Send a message to go on."
-        );
-
-        let finished = serde_json::json!({
-            "registered": true,
-            "setup_done": true,
-            "next": null,
-            "finished": true,
-            "stopped": false,
-            "milestones": [
-                {"id": "m1", "title": "Foundation", "status": "committed"}
-            ]
-        });
-        let fin_sum = parse_roadmap_progress_summary(&finished).expect("finished roadmap");
-        assert_eq!(fin_sum.line, "Roadmap done: 1 of 1 milestones");
-        assert!(!fin_sum.held);
-    }
-}
+#[path = "workspace_tabs_tests.rs"]
+mod empty_window_and_hard_stop_tests;
 
 /// Exact 1:1 port of `roadmapSummary(parseView(val))` from `roadmapFlow.ts`.
 pub fn parse_roadmap_progress_summary(val: &serde_json::Value) -> Option<RoadmapProgressSummary> {
@@ -1946,4 +1830,45 @@ pub fn parse_roadmap_progress_summary(val: &serde_json::Value) -> Option<Roadmap
         detail: detail_lines.join("\n"),
         held: stopped && !is_finished,
     })
+}
+
+/// Blends live orchestration worker task completion (`orch_done / orch_total`) into the active
+/// `in progress` roadmap milestone so the composer water-tube progress bar and badge update
+/// in real time as each worker completes instead of staying stuck at `0/4` until final commit.
+/// Topic: roadmap live sync
+pub fn enrich_roadmap_summary_with_orch(
+    base: &RoadmapProgressSummary,
+    orch_done: usize,
+    orch_accepted: usize,
+    orch_total: usize,
+) -> RoadmapProgressSummary {
+    if base.finished || base.total == 0 || base.done >= base.total || orch_total == 0 {
+        return base.clone();
+    }
+    let mut out = base.clone();
+    let clamped_done = orch_done.min(orch_total);
+    let clamped_acc = orch_accepted.min(orch_total);
+    let active_slice = (clamped_done as f32 / orch_total as f32) * 0.90;
+    let blended_units = (base.done as f32) + active_slice;
+    let blended_permille = ((blended_units / base.total as f32).clamp(0.0, 0.99) * 1000.0).round() as u16;
+    if blended_permille > out.progress_permille {
+        out.progress_permille = blended_permille;
+    }
+    if out.parts_total == 0 {
+        out.parts_done = clamped_done;
+        out.parts_total = orch_total;
+    }
+    if clamped_done > 0 {
+        let task_note = if clamped_acc > 0 && clamped_acc < clamped_done {
+            format!("Live orchestration: {clamped_done}/{orch_total} tasks done ({clamped_acc} accepted)")
+        } else {
+            format!("Live orchestration: {clamped_done}/{orch_total} tasks done")
+        };
+        if out.detail.is_empty() {
+            out.detail = task_note;
+        } else {
+            out.detail = format!("{}\n{task_note}", out.detail);
+        }
+    }
+    out
 }

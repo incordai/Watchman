@@ -20,9 +20,14 @@ pub use ingest::{
     ingest_ats_job_boards, run_bi_delta_refresh, run_bi_full_build,
     run_bi_delta_refresh_if_due,
 };
+// Re-export Prospect Intelligence Graph queries, Inmem Graph sync, and strictly separated
+// Inagent campaign queue / playbook / reply-on-reply / follow-up / outcome helpers.
 pub use query::{
-    BiQueryFilter, BiQueryHits, bi_edges_for, bi_graph_stats, search_bi_investors,
-    search_bi_opportunities, search_bi_organizations, sync_bi_to_inmem_graph,
+    BiCampaignQueueOptions, BiQueryFilter, BiQueryHits, bi_edges_for, bi_graph_stats,
+    build_bi_campaign_import_payload, list_outreach_playbooks, process_outreach_reply,
+    queue_bi_campaign_to_inagent, record_outreach_outcome, run_outreach_followups,
+    search_bi_investors, search_bi_opportunities, search_bi_organizations, sync_bi_to_inmem_graph,
+    upsert_outreach_playbook,
 };
 pub use schema::{
     BiGraphEdge, BiGraphStore, BiIngestReport, BiInvestor, BiOpportunity, BiOrganization,

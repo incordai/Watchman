@@ -13,7 +13,7 @@ use watchman_engine::DirEntryInfo;
 use watchman_icons as ic;
 use watchman_kit::{
     NoticeKind, file_type_icon, glass_divider, glass_icon, glass_input, icon_button,
-    with_glass_pressed_edge, with_glass_surface_edge,
+    with_glass_pressed_edge,
 };
 use watchman_theme::{WatchmanTheme, dim, typo};
 
@@ -1109,22 +1109,23 @@ pub(super) fn context_menu_overlay(s: &WatchmanState, t: &WatchmanTheme) -> Opti
             },
         ));
 
-    let card = with_glass_surface_edge(
-        el().key("exp-ctx-menu").w(218.0).padding(6.0).child(body),
-        t,
-        8.0,
-        true,
-    );
+    // Render Explorer right-click menu on a solid opaque popup surface with exact pin(left, top)
+    // and viewport-aware clamping so it never clips or turns transparent.
+    let menu_w = 218.0_f32;
+    let est_h = if is_dir { 310.0_f32 } else { 252.0_f32 };
+    let vw = watchman_theme::viewport_width().max(320.0);
+    let vh = watchman_theme::viewport_height().max(240.0);
+    let card = watchman_kit::context_menu_surface(t, "exp-ctx-menu", menu_w, 6.0, body);
 
-    let clamped_x = menu.x.clamp(8.0, 960.0);
-    let clamped_y = menu.y.clamp(40.0, 500.0);
+    let clamped_x = menu.x.clamp(8.0, (vw - menu_w - 8.0).max(8.0));
+    let clamped_y = menu.y.clamp(40.0, (vh - est_h - 8.0).max(40.0));
 
     Some(
         el().key("exp-ctx-backdrop")
             .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
             .on_press(|st: &mut WatchmanState| st.ws.explorer_context_menu = None)
             .child(
-                el().pin(Some(clamped_y), None, None, Some(clamped_x))
+                el().pin(Some(clamped_x), Some(clamped_y), None, None)
                     .child(card),
             ),
     )

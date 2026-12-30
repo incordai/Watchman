@@ -4,12 +4,16 @@
 #![forbid(unsafe_code)]
 
 use rune::{El, TextEdit, col, el, row, text};
-use rune_kit::Kit;
+use rune_kit::{Kit, Placement};
 use watchman_engine::{GRANTABLE_DNA_TABLES, QUICK_DNA_GRANTEES};
 use watchman_icons as ic;
+// Use dropdowns, multi-toggle dropdowns, toggles, and compact settings rows in DNA Policy.
+// Import ToggleDropdownSpec for Allowed DNA Tables multi-toggle dropdown.
 use watchman_kit::{
-    ButtonKind, ButtonSize, badge, button, checkbox_row, chip_button, form_surface, glass_card,
-    glass_divider, glass_icon, glass_input, icon_button, segment_button, segmented_tray,
+    ButtonKind, ButtonSize, DropdownOption, ToggleDropdownOption, ToggleDropdownSpec, badge,
+    button, dropdown, form_surface, glass_card, glass_divider, glass_icon, glass_input,
+    icon_button, multi_toggle_dropdown, segment_button, segmented_tray, settings_group,
+    settings_row, toggle,
 };
 use watchman_theme::{WatchmanTheme, typo};
 
@@ -185,114 +189,169 @@ pub fn company_view(s: &WatchmanState, t: &WatchmanTheme) -> El {
         ))
 }
 
-pub fn policy_view(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit) -> El {
-    // 1. Add / Update Agent Grant form
-    let mut presets = row().w_full().min_w(0.0).flex_wrap().center_y().gap(6.0);
-    for preset in QUICK_DNA_GRANTEES {
-        let p_str = preset.to_string();
-        presets = presets.child(button(
-            t,
-            format!("dna-grant-preset-{preset}"),
-            *preset,
-            ButtonKind::Ghost,
-            ButtonSize::Xs,
-            None,
-            None,
-            None,
-            move |st: &mut WatchmanState| st.dna.grant_grantee = TextEdit::new(&p_str),
-        ));
-    }
+/// Renders Settings › DNA › Policy using compact dropdowns, toggle switches, and tooltips.
+/// Topic: dna policy ui
+pub fn policy_view(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit, overlays: &mut Vec<El>) -> El {
+    let preset_opts: Vec<DropdownOption> = QUICK_DNA_GRANTEES
+        .iter()
+        .map(|p| DropdownOption::simple(*p, *p))
+        .collect();
+    let cur_grantee = s.dna.grant_grantee.text.trim();
+    let preset_dd = dropdown(
+        "dna-policy-preset-dd",
+        t,
+        kit,
+        overlays,
+        s.dna.policy_preset_dd_open,
+        Placement::BottomEnd,
+        280.0,
+        Some("Quick Grantee Presets"),
+        if cur_grantee.is_empty() {
+            "Choose preset"
+        } else {
+            cur_grantee
+        },
+        Some(&ic::SHIELD),
+        false,
+        Some("Pick a common agent grantee identifier or enter a custom id below"),
+        &preset_opts,
+        cur_grantee,
+        None,
+        |st: &mut WatchmanState| {
+            let next = !st.dna.policy_preset_dd_open;
+            st.dna.close_dropdowns();
+            st.dna.policy_preset_dd_open = next;
+        },
+        |st: &mut WatchmanState| st.dna.policy_preset_dd_open = false,
+        |st: &mut WatchmanState, id| st.dna.grant_grantee = TextEdit::new(&id),
+    );
 
-    let mut table_chips = row().w_full().min_w(0.0).flex_wrap().gap(6.0);
-    for (tid, tlbl) in GRANTABLE_DNA_TABLES {
-        let checked = s.dna.grant_allowed_tables.iter().any(|x| x == tid);
-        let id_s = *tid;
-        table_chips = table_chips.child(chip_button(
-            t,
-            format!("dna-gtable-{tid}"),
-            if checked { format!("✓ {tlbl}") } else { (*tlbl).into() },
-            None,
-            checked,
-            format!("Allow agent read access to {tlbl}"),
-            move |st: &mut WatchmanState| st.toggle_grant_table(id_s),
-        ));
-    }
+    let table_opts: Vec<ToggleDropdownOption> = GRANTABLE_DNA_TABLES
+        .iter()
+        .map(|(tid, tlbl)| {
+            let checked = s.dna.grant_allowed_tables.iter().any(|x| x == tid);
+            ToggleDropdownOption::new(*tid, *tlbl, checked)
+        })
+        .collect();
+    let tables_label = match s.dna.grant_allowed_tables.len() {
+        0 => "None selected".to_string(),
+        1 => GRANTABLE_DNA_TABLES
+            .iter()
+            .find(|(tid, _)| *tid == s.dna.grant_allowed_tables[0])
+            .map(|(_, lbl)| (*lbl).to_string())
+            .unwrap_or_else(|| "1 table".into()),
+        n => format!("{n} tables allowed"),
+    };
+    // Pass structured ToggleDropdownSpec for Allowed DNA Tables picker.
+    let tables_dd = multi_toggle_dropdown(
+        t,
+        kit,
+        overlays,
+        ToggleDropdownSpec {
+            key: "dna-policy-tables-dd",
+            open: s.dna.policy_tables_dd_open,
+            placement: Placement::BottomEnd,
+            width: 260.0,
+            header: Some("Allowed DNA Tables"),
+            trigger_label: tables_label,
+            leading_icon: Some(&ic::DATABASE),
+            tooltip: Some("Toggle which DNA redb tables this agent is permitted to read"),
+            options: &table_opts,
+        },
+        |st: &mut WatchmanState| {
+            let next = !st.dna.policy_tables_dd_open;
+            st.dna.close_dropdowns();
+            st.dna.policy_tables_dd_open = next;
+        },
+        |st: &mut WatchmanState| st.dna.policy_tables_dd_open = false,
+        |st: &mut WatchmanState, tid| {
+            if let Some((static_id, _)) = GRANTABLE_DNA_TABLES.iter().find(|(id, _)| *id == tid) {
+                st.toggle_grant_table(static_id);
+            }
+        },
+    );
 
-    let grant_form = col()
-        .w_full()
-        .gap(10.0)
-        .child(presets)
-        .child(
-            row()
-                .w_full()
-                .center_y()
-                .gap(10.0)
-                .child(el().grow(1.0).min_w(0.0).child(glass_input(
+    let grant_form = settings_group(
+        t,
+        None,
+        vec![
+            settings_row(
+                t,
+                "Grantee",
+                Some("Select a preset or type a custom agent grantee id, plus max rows returned per query."),
+                row()
+                    .center_y()
+                    .gap(6.0)
+                    .child(preset_dd)
+                    .child(el().w(180.0).child(glass_input(
+                        t,
+                        kit,
+                        "dna-grant-grantee-in",
+                        &s.dna.grant_grantee,
+                        "Custom grantee id…",
+                        None,
+                        |st: &mut WatchmanState| &mut st.dna.grant_grantee,
+                    )))
+                    .child(el().w(72.0).child(glass_input(
+                        t,
+                        kit,
+                        "dna-grant-maxrows-in",
+                        &s.dna.grant_max_rows,
+                        "8 rows",
+                        None,
+                        |st: &mut WatchmanState| &mut st.dna.grant_max_rows,
+                    ))),
+            ),
+            settings_row(
+                t,
+                "Allowed Tables",
+                Some("Toggle which DNA tables and scopes this grantee may read."),
+                tables_dd,
+            ),
+            settings_row(
+                t,
+                "Denied Fields",
+                Some("Comma-separated sensitive fields stripped before data leaves Inmem."),
+                el().w(340.0).child(glass_input(
                     t,
                     kit,
-                    "dna-grant-grantee-in",
-                    &s.dna.grant_grantee,
-                    "Grantee agent id (e.g. personal_assistant.reply_writer)",
-                    Some(&ic::SHIELD),
-                    |st: &mut WatchmanState| &mut st.dna.grant_grantee,
-                )))
-                .child(el().w(110.0).child(glass_input(
-                    t,
-                    kit,
-                    "dna-grant-maxrows-in",
-                    &s.dna.grant_max_rows,
-                    "Max rows (8)",
-                    None,
-                    |st: &mut WatchmanState| &mut st.dna.grant_max_rows,
-                ))),
-        )
-        .child(
-            col()
-                .w_full()
-                .gap(5.0)
-                .child(
-                    text("Allowed DNA Tables & Scopes")
-                        .font(typo::small())
-                        .color(t.content_muted),
-                )
-                .child(table_chips),
-        )
-        .child(glass_input(
-            t,
-            kit,
-            "dna-grant-denied-in",
-            &s.dna.grant_denied_fields,
-            "Denied fields (comma-separated, stripped before leaving Inmem)",
-            Some(&ic::LOCK),
-            |st: &mut WatchmanState| &mut st.dna.grant_denied_fields,
-        ))
-        .child(
-            row()
-                .w_full()
-                .center_y()
-                .justify_between()
-                .gap(10.0)
-                .child(checkbox_row(
-                    t,
-                    "dna-grant-approval-cb",
-                    "Require owner approval to expand scope",
-                    s.dna.grant_require_approval,
-                    |st: &mut WatchmanState| {
-                        st.dna.grant_require_approval = !st.dna.grant_require_approval;
-                    },
-                ))
-                .child(button(
-                    t,
-                    "dna-grant-save-btn",
-                    "Save Grant",
-                    ButtonKind::Primary,
-                    ButtonSize::Sm,
-                    Some(&ic::SAVE),
-                    None,
-                    Some("Save Data Protection Protocol grant into dna.redb"),
-                    |st: &mut WatchmanState| st.save_dna_grant_action(),
+                    "dna-grant-denied-in",
+                    &s.dna.grant_denied_fields,
+                    "channels.phone, channels.email…",
+                    Some(&ic::LOCK),
+                    |st: &mut WatchmanState| &mut st.dna.grant_denied_fields,
                 )),
-        );
+            ),
+            settings_row(
+                t,
+                "Owner Approval",
+                Some("Require explicit owner approval before this agent can expand its granted scope."),
+                row()
+                    .center_y()
+                    .gap(10.0)
+                    .child(toggle(
+                        t,
+                        "dna-grant-approval-cb",
+                        "Require approval",
+                        s.dna.grant_require_approval,
+                        |st: &mut WatchmanState, _| {
+                            st.dna.grant_require_approval = !st.dna.grant_require_approval;
+                        },
+                    ))
+                    .child(button(
+                        t,
+                        "dna-grant-save-btn",
+                        "Save Grant",
+                        ButtonKind::Primary,
+                        ButtonSize::Xs,
+                        Some(&ic::SAVE),
+                        None,
+                        Some("Save Data Protection Protocol grant into dna.redb"),
+                        |st: &mut WatchmanState| st.save_dna_grant_action(),
+                    )),
+            ),
+        ],
+    );
 
     // 2. Active Grants list
     let grants_body = if s.dna.grants.is_empty() {

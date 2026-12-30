@@ -7,17 +7,18 @@
 use std::collections::HashSet;
 
 use rune::TextEdit;
-// Import Prospect Intelligence Graph stats, delta refresh, and Inmem sync actions.
+// Import Prospect Intelligence Graph stats, delta refresh, campaign queue, follow-ups, and Inmem sync actions.
 use watchman_engine::{
-    AiDnaExemplarRecord, AiKbHitRecord, AiKbStatusRecord, BiStats, DnaAccessGrantRecord,
-    DnaAuditEntryRecord, DnaSnapshotRecord, OutreachDnaSnapshotRecord, PermanentSoulRecord,
-    SoulEmotionRecord, add_dna_holding_entry, add_dna_learning_entry, bi_graph_stats,
-    delete_dna_entry_typed, draft_outreach_lead, enrich_outreach_lead, fetch_ai_dna_pack,
-    fetch_ai_kb_status_full, fetch_ai_soul_full, fetch_dna_audit_list, fetch_dna_grants_list,
-    fetch_dna_snapshot_full, fetch_outreach_dna_full, fix_all_missing_whatsapp_codes,
-    infer_country_dial_code, inspect_whatsapp_contact_phone, make_dna_slug_id,
-    normalize_whatsapp_e164, parse_csv_tokens, query_ai_kb_full, refine_ai_dna_rule,
-    revoke_dna_grant_typed, run_bi_delta_refresh, run_outreach_prospect_query, save_ai_soul_full,
+    AiDnaExemplarRecord, AiKbHitRecord, AiKbStatusRecord, BiCampaignQueueOptions, BiStats,
+    DnaAccessGrantRecord, DnaAuditEntryRecord, DnaSnapshotRecord, OutreachDnaSnapshotRecord,
+    PermanentSoulRecord, SoulEmotionRecord, add_dna_holding_entry, add_dna_learning_entry,
+    bi_graph_stats, delete_dna_entry_typed, draft_outreach_lead, enrich_outreach_lead,
+    fetch_ai_dna_pack, fetch_ai_kb_status_full, fetch_ai_soul_full, fetch_dna_audit_list,
+    fetch_dna_grants_list, fetch_dna_snapshot_full, fetch_outreach_dna_full,
+    fix_all_missing_whatsapp_codes, infer_country_dial_code, inspect_whatsapp_contact_phone,
+    make_dna_slug_id, normalize_whatsapp_e164, parse_csv_tokens, query_ai_kb_full,
+    queue_bi_campaign_to_inagent, refine_ai_dna_rule, revoke_dna_grant_typed,
+    run_bi_delta_refresh, run_outreach_followups, run_outreach_prospect_query, save_ai_soul_full,
     save_contact_whatsapp_number, save_dna_grant_typed, save_dna_identity_entry,
     set_dna_contact_tone_notes, set_dna_entry_locked, suppress_outreach_lead,
     sync_bi_to_inmem_graph, sync_people_contacts_live, trigger_outreach_heartbeat,
@@ -243,6 +244,16 @@ pub struct DnaPageState {
     pub outreach_x_queries: TextEdit,
     pub outreach_prospect_query: TextEdit,
     pub outreach_enrich_site: TextEdit,
+    /// Open state for the Promoted Projects multi-toggle dropdown in Settings › DNA › Agent.
+    pub outreach_proj_dd_open: bool,
+    /// Open state for the Target Audience multi-toggle dropdown in Settings › DNA › Agent.
+    pub outreach_aud_dd_open: bool,
+    /// Open state for the Research Platforms multi-toggle dropdown in Settings › DNA › Agent.
+    pub outreach_src_dd_open: bool,
+    /// Open state for the Quick Grantee preset dropdown in Settings › DNA › Policy.
+    pub policy_preset_dd_open: bool,
+    /// Open state for the Allowed DNA Tables multi-toggle dropdown in Settings › DNA › Policy.
+    pub policy_tables_dd_open: bool,
 
     // Portable Prospect Intelligence Graph (`prospect_graph.redb`) — Investors & Users strictly separated
     pub bi_stats: BiStats,
@@ -364,6 +375,12 @@ impl Default for DnaPageState {
             ),
             outreach_prospect_query: TextEdit::default(),
             outreach_enrich_site: TextEdit::default(),
+            // Initialize all Settings › DNA multi-toggle dropdown popovers closed by default.
+            outreach_proj_dd_open: false,
+            outreach_aud_dd_open: false,
+            outreach_src_dd_open: false,
+            policy_preset_dd_open: false,
+            policy_tables_dd_open: false,
 
             // Initialize portable Prospect Intelligence Graph counters before async refresh.
             bi_stats: BiStats::default(),
@@ -387,10 +404,17 @@ impl Default for DnaPageState {
 }
 
 impl DnaPageState {
+    /// Closes all open Settings › DNA dropdown popovers.
+    /// Topic: dna page wiring
     pub fn close_dropdowns(&mut self) {
         self.dial_code_dd_open = false;
         self.open_rel_dd_contact = None;
         self.open_media_dd_contact = None;
+        self.outreach_proj_dd_open = false;
+        self.outreach_aud_dd_open = false;
+        self.outreach_src_dd_open = false;
+        self.policy_preset_dd_open = false;
+        self.policy_tables_dd_open = false;
     }
 
     pub fn active_dial_code(&self) -> String {
@@ -1588,6 +1612,121 @@ impl WatchmanState {
                         ));
                     }
                     Err(e) => st.dna.error = Some(format!("Inmem Graph sync failed: {e}")),
+                }
+                true
+            });
+        });
+    }
+
+    /// Pushes a strictly separated batch of top Investors (`"investors"`) OR Users/Companies
+    /// (`"users_customers"`) from `prospect_graph.redb` directly into `inagent`'s active pipeline.
+    /// Topic: uma outreach architecture
+    pub fn queue_bi_campaign_action(&mut self, pool: &'static str) {
+        if self.dna.bi_busy {
+            return;
+        }
+        let Some(app) = self.app_handle.clone() else {
+            return;
+        };
+        let selected_proj = self
+            .dna
+            .outreach_target_projects
+            .first()
+            .and_then(|sel| {
+                self.engine
+                    .projects
+                    .iter()
+                    .find(|p| p.path.eq_ignore_ascii_case(sel) || p.name.eq_ignore_ascii_case(sel))
+            })
+            .or_else(|| self.engine.projects.first());
+        let (project_name, project_cwd) = selected_proj
+            .map(|p| (p.name.clone(), Some(p.path.clone())))
+            .unwrap_or_else(|| ("Watchman".into(), None));
+        let query = self.dna.outreach_prospect_query.text.trim().to_string();
+        self.dna.bi_busy = true;
+        self.dna.error = None;
+        std::thread::spawn(move || {
+            let opts = BiCampaignQueueOptions {
+                pool: pool.into(),
+                project_name,
+                project_cwd,
+                playbook_id: None,
+                query,
+                limit: 10,
+                min_score: 60,
+                hiring_only: false,
+                ai_only: false,
+                auto_enrich: false,
+                auto_draft: false,
+            };
+            let res = queue_bi_campaign_to_inagent(None, &opts);
+            let snap = fetch_outreach_dna_full().ok();
+            app.update_if(move |st, _| {
+                st.dna.bi_busy = false;
+                if let Some(o) = snap {
+                    st.dna.outreach = o;
+                }
+                match res {
+                    Ok(v) => {
+                        let imp = v
+                            .pointer("/result/imported")
+                            .and_then(|n| n.as_u64())
+                            .unwrap_or(0);
+                        let merged = v
+                            .pointer("/result/merged_existing")
+                            .and_then(|n| n.as_u64())
+                            .unwrap_or(0);
+                        let label = if pool == "investors" {
+                            "Investors (VCs)"
+                        } else {
+                            "Users / Companies"
+                        };
+                        st.dna.notice = Some(format!(
+                            "Queued {imp} new {label} into Uma Outreach ({merged} existing merged; pools strictly separate)."
+                        ));
+                    }
+                    Err(e) => st.dna.error = Some(format!("Queue {pool} campaign failed: {e}")),
+                }
+                true
+            });
+        });
+    }
+
+    /// Runs `inagent`'s bounded value-add Follow-Up Cadence sweep off-thread, strictly skipping
+    /// any prospect who replied, snoozed, booked, or opted out.
+    /// Topic: uma outreach architecture
+    pub fn run_outreach_followups_action(&mut self) {
+        if self.dna.outreach_busy {
+            return;
+        }
+        let Some(app) = self.app_handle.clone() else {
+            return;
+        };
+        self.dna.outreach_busy = true;
+        self.dna.error = None;
+        std::thread::spawn(move || {
+            let res = run_outreach_followups(None, 5);
+            let snap = fetch_outreach_dna_full().ok();
+            app.update_if(move |st, _| {
+                st.dna.outreach_busy = false;
+                if let Some(o) = snap {
+                    st.dna.outreach = o;
+                }
+                match res {
+                    Ok(v) => {
+                        let drafted = v
+                            .pointer("/result/drafted")
+                            .and_then(|n| n.as_u64())
+                            .unwrap_or(0);
+                        let skipped = v
+                            .pointer("/result/skipped_replied_or_closed")
+                            .and_then(|n| n.as_u64())
+                            .unwrap_or(0);
+                        st.dna.notice = Some(format!(
+                            "Follow-up cadence sweep: {drafted} fresh value-add draft(s) raised ({skipped} replied/closed skipped)."
+                        ));
+                    }
+                    Err(e) => st.dna.error = Some(format!("Follow-up cadence failed: {e}")),
                 }
                 true
             });

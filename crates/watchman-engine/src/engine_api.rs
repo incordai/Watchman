@@ -1540,6 +1540,31 @@ pub mod inagent {
     pub fn outreach_dna() -> String {
         inagent_api_url("personal/outreach/dna")
     }
+    /// Strictly pool-separated batch import from `prospect_graph.redb` into `inagent`.
+    /// Topic: uma outreach architecture
+    pub fn outreach_import_bi() -> String {
+        inagent_api_url("personal/outreach/import_bi")
+    }
+    /// Per-project Investor vs. User/Customer outreach playbooks endpoint.
+    /// Topic: uma outreach architecture
+    pub fn outreach_playbooks() -> String {
+        inagent_api_url("personal/outreach/playbooks")
+    }
+    /// Multi-turn Reply-on-Reply inbound processor (intent, project memory, objection, referral, snooze, calendar).
+    /// Topic: uma outreach architecture
+    pub fn outreach_reply() -> String {
+        inagent_api_url("personal/outreach/reply")
+    }
+    /// Follow-up cadence sweep endpoint (auto-skips replied, snoozed, booked, and suppressed leads).
+    /// Topic: uma outreach architecture
+    pub fn outreach_followups_run() -> String {
+        inagent_api_url("personal/outreach/followups/run")
+    }
+    /// Closed-loop conversion outcome telemetry endpoint feeding per-pool stats and AI DNA.
+    /// Topic: uma outreach architecture
+    pub fn outreach_outcome() -> String {
+        inagent_api_url("personal/outreach/outcome")
+    }
     pub fn email_cleanup() -> String {
         inagent_api_url("personal/email/cleanup")
     }

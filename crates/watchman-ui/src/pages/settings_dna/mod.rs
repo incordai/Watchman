@@ -173,12 +173,13 @@ pub fn view(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit, overlays: &mut Vec<
         );
     }
 
+    // Pass overlay stack to Agent and Policy tabs so multi-toggle dropdown popovers float cleanly.
     let body = match s.dna.top_tab {
         DnaTopTab::User => user_tab(s, t, kit, overlays).key("dna-panel-user"),
-        DnaTopTab::Agent => agent::view(s, t, kit),
+        DnaTopTab::Agent => agent::view(s, t, kit, overlays),
         // Pass full WatchmanState into live Company & Projects DNA view.
         DnaTopTab::Company => policy::company_view(s, t),
-        DnaTopTab::Policy => policy::policy_view(s, t, kit),
+        DnaTopTab::Policy => policy::policy_view(s, t, kit, overlays),
     };
 
     root.child(body)

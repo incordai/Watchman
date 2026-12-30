@@ -276,6 +276,42 @@ fn run_bi_command(args: &[String]) -> i32 {
                 }
             }
         }
+        "queue-campaign" => {
+            // Queue a strictly pool-separated batch (`investors` OR `users`) from `prospect_graph.redb`
+            // directly into `inagent`'s outreach pipeline with project memory & playbook binding.
+            let pool = flag_val("--pool").unwrap_or_default();
+            if pool.trim().is_empty() {
+                eprintln!("watchman-cli bi queue-campaign requires `--pool investors` OR `--pool users`");
+                return 2;
+            }
+            let opts = watchman_engine::BiCampaignQueueOptions {
+                pool,
+                project_name: flag_val("--project").unwrap_or_default(),
+                project_cwd: flag_val("--cwd"),
+                playbook_id: flag_val("--playbook"),
+                query: flag_val("--q").or_else(|| flag_val("--query")).unwrap_or_default(),
+                limit: flag_val("--limit")
+                    .and_then(|s| s.parse::<usize>().ok())
+                    .unwrap_or(10),
+                min_score: flag_val("--min-score")
+                    .and_then(|s| s.parse::<u32>().ok())
+                    .unwrap_or(0),
+                hiring_only: args.iter().any(|a| a == "--hiring"),
+                ai_only: args.iter().any(|a| a == "--ai"),
+                auto_enrich: args.iter().any(|a| a == "--enrich"),
+                auto_draft: args.iter().any(|a| a == "--draft"),
+            };
+            match watchman_engine::queue_bi_campaign_to_inagent(db_ref, &opts) {
+                Ok(res) => {
+                    println!("{}", serde_json::to_string_pretty(&res).unwrap_or_default());
+                    0
+                }
+                Err(e) => {
+                    eprintln!("watchman-cli bi queue-campaign failed: {e}");
+                    1
+                }
+            }
+        }
         _ => {
             println!("watchman-cli bi — Prospect Intelligence Graph (`prospect_graph.redb`)");
             println!("  watchman-cli bi build [--output <file.redb>]");
@@ -283,6 +319,7 @@ fn run_bi_command(args: &[String]) -> i32 {
             println!("  watchman-cli bi stats [--db <file.redb>]");
             println!("  watchman-cli bi query --pool investors|users|opportunities [--q <text>] [--limit N] [--hiring] [--ai]");
             println!("  watchman-cli bi sync-graph [--scope personal] [--investors 75] [--users 75] [--opps 50]");
+            println!("  watchman-cli bi queue-campaign --pool investors|users [--project <name>] [--cwd <path>] [--q <text>] [--limit 10] [--enrich] [--draft]");
             0
         }
     }
@@ -427,19 +464,11 @@ fn run_control_command(namespace: &str, args: &[String]) -> i32 {
     }
 }
 
-/// Entry point for `watchman-cli`, dispatching `control`, `app`, `browser-host`, and local RPC commands.
-///
+/// Handles diagnostic and read-only inspection subcommands (`methods`, `services`, `doctor`,
+/// `versions`, `projects`, `sessions`, `orch`, `login`).
 /// Topic: watchman cli
-fn main() {
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    let cmd = args.first().map(String::as_str).unwrap_or("help");
-    let port = parse_port(&args);
-
+fn run_inspect_command(cmd: &str, args: &[String]) -> bool {
     match cmd {
-        "control" | "app" => {
-            let code = run_control_command(cmd, &args[1..]);
-            std::process::exit(code);
-        }
         "methods" => {
             for m in watchman_engine::rpc_method_catalog() {
                 println!(
@@ -503,6 +532,7 @@ fn main() {
                 .find(|w| w[0] == "--cwd")
                 .map(|w| w[1].as_str())
                 .unwrap_or("");
+            // Print each subcommand's concrete result type directly instead of unifying mismatched Vec types.
             match sub {
                 "proposals" => {
                     let v = watchman_engine::fetch_orch_proposals().unwrap_or_default();
@@ -518,6 +548,29 @@ fn main() {
                 }
             }
         }
+        "login" => {
+            let status = watchman_engine::poll_account_snapshot();
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&json!({
+                    "signed_in": status.cloud_signed_in,
+                    "gateway": status.server.gateway,
+                    "email": status.cloud_overview.as_ref().map(|o| o.email.as_str()),
+                    "tier": status.cloud_overview.as_ref().map(|o| o.tier.as_str()),
+                    "has_memory_plan": status.cloud_overview.as_ref().map(|o| o.has_memory_plan),
+                }))
+                .unwrap_or_default()
+            );
+        }
+        _ => return false,
+    }
+    true
+}
+
+/// Handles setup, pairing, connector installation, and uninstall lifecycle commands.
+/// Topic: watchman cli
+fn run_lifecycle_command(cmd: &str, args: &[String]) -> bool {
+    match cmd {
         "setup" => {
             let setup_err = watchman_engine::run_inmem_setup_sync().err();
             let report = watchman_engine::ensure_all_backend_services();
@@ -538,69 +591,7 @@ fn main() {
                 std::process::exit(1);
             }
         }
-        "login" => {
-            let status = watchman_engine::poll_account_snapshot();
-            println!(
-                "{}",
-                serde_json::to_string_pretty(&json!({
-                    "signed_in": status.cloud_signed_in,
-                    "gateway": status.server.gateway,
-                    "email": status.cloud_overview.as_ref().map(|o| o.email.as_str()),
-                    "tier": status.cloud_overview.as_ref().map(|o| o.tier.as_str()),
-                    "has_memory_plan": status.cloud_overview.as_ref().map(|o| o.has_memory_plan),
-                }))
-                .unwrap_or_default()
-            );
-        }
-        "pair" => {
-            let add_name = args
-                .windows(2)
-                .find(|w| w[0] == "--name")
-                .map(|w| w[1].as_str());
-            let access_str = args
-                .windows(2)
-                .find(|w| w[0] == "--access")
-                .map(|w| w[1].as_str())
-                .unwrap_or("read");
-            let mut created = Value::Null;
-            if let Some(name) = add_name {
-                let tok = watchman_engine::generate_device_token();
-                let access = if access_str == "full" {
-                    watchman_engine::DeviceAccess::Full
-                } else {
-                    watchman_engine::DeviceAccess::Read
-                };
-                match watchman_engine::add_paired_device(name, access, &tok) {
-                    Ok(rec) => {
-                        created = json!({
-                            "id": rec.id,
-                            "name": rec.name,
-                            "access": rec.access,
-                            "token": tok,
-                        });
-                    }
-                    Err(e) => {
-                        eprintln!("watchman-cli pair: {e}");
-                        std::process::exit(1);
-                    }
-                }
-            }
-            let prefs = watchman_engine::load_phone_access_prefs();
-            let lan = watchman_engine::local_lan_ipv4().unwrap_or_else(|| "127.0.0.1".into());
-            let pair_url = format!("http://{lan}:{}", prefs.port);
-            let devices = watchman_engine::load_devices();
-            println!(
-                "{}",
-                serde_json::to_string_pretty(&json!({
-                    "lan_enabled": prefs.enabled,
-                    "port": prefs.port,
-                    "pair_url": pair_url,
-                    "paired_devices": devices.devices.len(),
-                    "created": created,
-                }))
-                .unwrap_or_default()
-            );
-        }
+        "pair" => run_pair_command(args),
         "install-connectors" => {
             let sync = args.iter().any(|a| a == "--sync");
             let sync_err = if sync {
@@ -645,6 +636,67 @@ fn main() {
                 .unwrap_or_default()
             );
         }
+        _ => return false,
+    }
+    true
+}
+
+/// Prints LAN phone-pairing info and optionally registers a new paired device token.
+/// Topic: watchman cli
+fn run_pair_command(args: &[String]) {
+    let add_name = args
+        .windows(2)
+        .find(|w| w[0] == "--name")
+        .map(|w| w[1].as_str());
+    let access_str = args
+        .windows(2)
+        .find(|w| w[0] == "--access")
+        .map(|w| w[1].as_str())
+        .unwrap_or("read");
+    let mut created = Value::Null;
+    if let Some(name) = add_name {
+        let tok = watchman_engine::generate_device_token();
+        let access = if access_str == "full" {
+            watchman_engine::DeviceAccess::Full
+        } else {
+            watchman_engine::DeviceAccess::Read
+        };
+        match watchman_engine::add_paired_device(name, access, &tok) {
+            Ok(rec) => {
+                created = json!({
+                    "id": rec.id,
+                    "name": rec.name,
+                    "access": rec.access,
+                    "token": tok,
+                });
+            }
+            Err(e) => {
+                eprintln!("watchman-cli pair: {e}");
+                std::process::exit(1);
+            }
+        }
+    }
+    let prefs = watchman_engine::load_phone_access_prefs();
+    let lan = watchman_engine::local_lan_ipv4().unwrap_or_else(|| "127.0.0.1".into());
+    let pair_url = format!("http://{lan}:{}", prefs.port);
+    let devices = watchman_engine::load_devices();
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&json!({
+            "lan_enabled": prefs.enabled,
+            "port": prefs.port,
+            "pair_url": pair_url,
+            "paired_devices": devices.devices.len(),
+            "created": created,
+        }))
+        .unwrap_or_default()
+    );
+}
+
+/// Handles headless daemon startup (`run`) and local RPC commands (`status`, `rpc`, `call`).
+/// Topic: watchman cli
+fn run_rpc_command(cmd: &str, args: &[String], port: u16) -> bool {
+    match cmd {
         "run" => {
             let report = watchman_engine::ensure_all_backend_services();
             let srv = match watchman_engine::LocalRpcServer::start(port) {
@@ -708,96 +760,118 @@ fn main() {
                 }
             }
         }
-        // Dispatch portable Prospect Intelligence Graph (`prospect_graph.redb`) build/refresh/query/sync commands.
+        _ => return false,
+    }
+    true
+}
+
+/// Handles `browser-host` stdio native-messaging framing and origin preflight checks.
+/// Topic: watchman cli
+fn run_browser_host_command(args: &[String]) {
+    if args.iter().any(|a| a == "--stdio") {
+        use std::io::Write;
+        let mut raw = Vec::new();
+        if std::io::stdin().read_to_end(&mut raw).is_err() {
+            std::process::exit(4);
+        }
+        let reply = match decode_native_message(&raw) {
+            Ok(req) => {
+                let origin = req["origin"].as_str().unwrap_or("");
+                let action = req["action"].as_str().unwrap_or("read");
+                match validate_browser_host_origin(origin) {
+                    Ok(()) => json!({
+                        "ok": true,
+                        "origin": origin,
+                        "action": action,
+                        "mutating": is_mutating_browser_action(action),
+                    }),
+                    Err(e) => json!({ "ok": false, "error": e }),
+                }
+            }
+            Err(e) => json!({ "ok": false, "error": e }),
+        };
+        if let Ok(frame) = encode_native_message(&reply) {
+            let _ = std::io::stdout().write_all(&frame);
+            let _ = std::io::stdout().flush();
+        }
+        return;
+    }
+    let origin = args
+        .windows(2)
+        .find(|w| w[0] == "--check-origin")
+        .map(|w| w[1].as_str())
+        .unwrap_or("http://127.0.0.1");
+    let action = args
+        .windows(2)
+        .find(|w| w[0] == "--action")
+        .map(|w| w[1].as_str())
+        .unwrap_or("read");
+    match validate_browser_host_origin(origin) {
+        Ok(()) => {
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&json!({
+                    "ok": true,
+                    "origin": origin,
+                    "action": action,
+                    "mutating": is_mutating_browser_action(action),
+                }))
+                .unwrap_or_default()
+            );
+        }
+        Err(e) => {
+            eprintln!("watchman-cli browser-host: {e}");
+            std::process::exit(4);
+        }
+    }
+}
+
+/// Prints the `watchman-cli` usage summary.
+/// Topic: watchman cli
+fn print_cli_help() {
+    println!("watchman-cli — Pure-Rust Watchman control & RPC client (0 MCP)");
+    println!("  watchman-cli control <ACTION> [--json J] Lead Agent orchestration control bridge");
+    println!("  watchman-cli app <ACTION> [--json J]     Operator app bridge");
+    println!("  watchman-cli bi <build|refresh|stats|query|queue-campaign|sync-graph>");
+    println!("  watchman-cli browser-host --check-origin <url> [--action <act>]");
+    println!("  watchman-cli doctor                      Diagnose host, services, permissions & CLIs");
+    println!("  watchman-cli versions [--remote]         Check installed & latest CLI harness versions");
+    println!("  watchman-cli projects                    List registered Watchman projects");
+    println!("  watchman-cli sessions [--cwd <dir>]      List local recorded sessions");
+    println!("  watchman-cli orch [runs|proposals|unfinished] [--cwd <dir>]");
+    println!("  watchman-cli run                         Run headless Watchman RPC + LAN daemon");
+    println!("  watchman-cli setup                       Boot companion services & sync hooks");
+    println!("  watchman-cli login                       Inspect Watchman Cloud account session");
+    println!("  watchman-cli pair                        Show LAN pairing URL & paired devices");
+    println!("  watchman-cli install-connectors          Inspect connectors & provider hooks");
+    println!("  watchman-cli uninstall                   Show clean uninstall manifest");
+    println!("  watchman-cli methods                     List all RPC methods");
+    println!("  watchman-cli services                    Probe inmem/inagent/inbrowse/incu");
+    println!("  watchman-cli status [--port <p>]         Query running Watchman desktop");
+    println!("  watchman-cli rpc <method> [json]         Invoke any local RPC method");
+}
+
+/// Entry point for `watchman-cli`, dispatching `control`, `app`, `bi`, `browser-host`, and local RPC commands.
+///
+/// Topic: watchman cli
+fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let cmd = args.first().map(String::as_str).unwrap_or("help");
+    let port = parse_port(&args);
+
+    match cmd {
+        "control" | "app" => std::process::exit(run_control_command(cmd, &args[1..])),
         "bi" => {
             let code = run_bi_command(&args[1..]);
             if code != 0 {
                 std::process::exit(code);
             }
         }
-        "browser-host" => {
-            // Supports both `--stdio` 4-byte LE native-messaging framing and `--check-origin` preflight validation.
-            if args.iter().any(|a| a == "--stdio") {
-                use std::io::Write;
-                let mut raw = Vec::new();
-                if std::io::stdin().read_to_end(&mut raw).is_err() {
-                    std::process::exit(4);
-                }
-                let reply = match decode_native_message(&raw) {
-                    Ok(req) => {
-                        let origin = req["origin"].as_str().unwrap_or("");
-                        let action = req["action"].as_str().unwrap_or("read");
-                        match validate_browser_host_origin(origin) {
-                            Ok(()) => json!({
-                                "ok": true,
-                                "origin": origin,
-                                "action": action,
-                                "mutating": is_mutating_browser_action(action),
-                            }),
-                            Err(e) => json!({ "ok": false, "error": e }),
-                        }
-                    }
-                    Err(e) => json!({ "ok": false, "error": e }),
-                };
-                if let Ok(frame) = encode_native_message(&reply) {
-                    let _ = std::io::stdout().write_all(&frame);
-                    let _ = std::io::stdout().flush();
-                }
-                return;
-            }
-            // Validates Origin and mutating-action gating for browser native-messaging bridge calls.
-            let origin = args
-                .windows(2)
-                .find(|w| w[0] == "--check-origin")
-                .map(|w| w[1].as_str())
-                .unwrap_or("http://127.0.0.1");
-            let action = args
-                .windows(2)
-                .find(|w| w[0] == "--action")
-                .map(|w| w[1].as_str())
-                .unwrap_or("read");
-            match validate_browser_host_origin(origin) {
-                Ok(()) => {
-                    println!(
-                        "{}",
-                        serde_json::to_string_pretty(&json!({
-                            "ok": true,
-                            "origin": origin,
-                            "action": action,
-                            "mutating": is_mutating_browser_action(action),
-                        }))
-                        .unwrap_or_default()
-                    );
-                }
-                Err(e) => {
-                    eprintln!("watchman-cli browser-host: {e}");
-                    std::process::exit(4);
-                }
-            }
-        }
-        "help" | "--help" | "-h" => {
-            println!("watchman-cli — Pure-Rust Watchman control & RPC client (0 MCP)");
-            println!("  watchman-cli control <ACTION> [--json J] Lead Agent orchestration control bridge");
-            println!("  watchman-cli app <ACTION> [--json J]     Operator app bridge");
-            // Document portable Prospect Intelligence Graph subcommand.
-            println!("  watchman-cli bi <build|refresh|stats|query|sync-graph>");
-            println!("  watchman-cli browser-host --check-origin <url> [--action <act>]");
-            println!("  watchman-cli doctor                      Diagnose host, services, permissions & CLIs");
-            println!("  watchman-cli versions [--remote]         Check installed & latest CLI harness versions");
-            println!("  watchman-cli projects                    List registered Watchman projects");
-            println!("  watchman-cli sessions [--cwd <dir>]      List local recorded sessions");
-            println!("  watchman-cli orch [runs|proposals|unfinished] [--cwd <dir>]");
-            println!("  watchman-cli run                         Run headless Watchman RPC + LAN daemon");
-            println!("  watchman-cli setup                       Boot companion services & sync hooks");
-            println!("  watchman-cli login                       Inspect Watchman Cloud account session");
-            println!("  watchman-cli pair                        Show LAN pairing URL & paired devices");
-            println!("  watchman-cli install-connectors          Inspect connectors & provider hooks");
-            println!("  watchman-cli uninstall                   Show clean uninstall manifest");
-            println!("  watchman-cli methods                     List all RPC methods");
-            println!("  watchman-cli services                    Probe inmem/inagent/inbrowse/incu");
-            println!("  watchman-cli status [--port <p>]         Query running Watchman desktop");
-            println!("  watchman-cli rpc <method> [json]         Invoke any local RPC method");
-        }
+        "browser-host" => run_browser_host_command(&args),
+        "help" | "--help" | "-h" => print_cli_help(),
+        _ if run_inspect_command(cmd, &args) => {}
+        _ if run_lifecycle_command(cmd, &args) => {}
+        _ if run_rpc_command(cmd, &args, port) => {}
         other => {
             eprintln!("watchman-cli: unknown command `{other}`. Run `watchman-cli help`.");
             std::process::exit(2);

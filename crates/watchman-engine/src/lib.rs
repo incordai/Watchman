@@ -57,13 +57,16 @@ pub(crate) use http::{
 pub use memory_engine::is_refused_project_folder;
 // Re-export Prospect Intelligence Graph (`prospect_graph.redb`) types, collectors, and separated Investor/User queries.
 pub use bi_graph::{
-    BI_DB_FILENAME, BiGraphEdge, BiGraphStore, BiIngestReport, BiInvestor, BiOpportunity,
-    BiOrganization, BiQueryFilter, BiQueryHits, BiRepresentative, BiSegment, BiSourceCursor,
-    BiStats, BiSyncReport, bi_edges_for, bi_graph_stats, default_bi_db_path, ingest_ats_job_boards,
-    normalize_domain, run_bi_delta_refresh, run_bi_delta_refresh_if_due, run_bi_full_build,
-    score_investor_funding, score_organization_partnerships, score_organization_sales,
-    search_bi_investors, search_bi_opportunities, search_bi_organizations, slugify,
-    sync_bi_to_inmem_graph,
+    // Re-export Prospect Intelligence Graph + strictly separated Inagent campaign & reply helpers.
+    BI_DB_FILENAME, BiCampaignQueueOptions, BiGraphEdge, BiGraphStore, BiIngestReport, BiInvestor,
+    BiOpportunity, BiOrganization, BiQueryFilter, BiQueryHits, BiRepresentative, BiSegment,
+    BiSourceCursor, BiStats, BiSyncReport, bi_edges_for, bi_graph_stats,
+    build_bi_campaign_import_payload, default_bi_db_path, ingest_ats_job_boards,
+    list_outreach_playbooks, normalize_domain, process_outreach_reply, queue_bi_campaign_to_inagent,
+    record_outreach_outcome, run_bi_delta_refresh, run_bi_delta_refresh_if_due, run_bi_full_build,
+    run_outreach_followups, score_investor_funding, score_organization_partnerships,
+    score_organization_sales, search_bi_investors, search_bi_opportunities,
+    search_bi_organizations, slugify, sync_bi_to_inmem_graph, upsert_outreach_playbook,
 };
 pub use projects::{
     RepoEnsureOutcome, ensure_project_repository, sync_project_env_secrets_once,

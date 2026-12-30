@@ -280,6 +280,10 @@ pub fn poll(s: &mut WatchmanState, now: f64, tx: &mut Tx) -> bool {
             &s.app_ui.pet_size,
         );
         let track_w = shell::composer_runner::composer_runner_track_width(s);
+        // Inform the runner pet when the centered scroll-to-bottom down-arrow button is visible so it leaps over it.
+        s.runner_game.center_hurdle_visible = !s.settings_open
+            && s.page == state::Page::Workspace
+            && s.current_session().is_some_and(|x| !x.turns.is_empty());
         s.runner_game.tick_frame(now, runner_busy, track_w, pet_h);
         tx.request_poll();
         dirty = true;

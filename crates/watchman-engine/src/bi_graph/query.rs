@@ -12,7 +12,8 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::{client_with_timeout, engine_api, post_json, read_owner_token};
+// Import `get_json` alongside `post_json` for reading saved Inagent outreach playbooks.
+use crate::{client_with_timeout, engine_api, get_json, post_json, read_owner_token};
 
 use super::default_bi_db_path;
 use super::schema::{
@@ -461,6 +462,257 @@ pub fn sync_bi_to_inmem_graph(
     let _ = store.upsert_opportunities(updated_opps);
 
     Ok(report)
+}
+
+/// Options for queueing a strictly pool-separated batch from `prospect_graph.redb` into `inagent`.
+/// Topic: uma outreach architecture
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct BiCampaignQueueOptions {
+    /// Strictly `"investors"` OR `"users_customers"` (aliases `"users"`/`"vc"` normalized cleanly).
+    pub pool: String,
+    pub project_name: String,
+    pub project_cwd: Option<String>,
+    pub playbook_id: Option<String>,
+    pub query: String,
+    pub limit: usize,
+    pub min_score: u32,
+    pub hiring_only: bool,
+    pub ai_only: bool,
+    pub auto_enrich: bool,
+    pub auto_draft: bool,
+}
+
+/// Normalizes a campaign pool selector strictly into `"investors"` or `"users_customers"`.
+/// Topic: uma outreach architecture
+fn normalize_campaign_pool(raw: &str) -> Result<&'static str, String> {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "investors" | "investor" | "vc" | "vcs" | "fund" | "funds" => Ok("investors"),
+        "users_customers" | "users" | "user" | "customers" | "customer" | "companies" | "orgs" => {
+            Ok("users_customers")
+        }
+        other => Err(format!(
+            "Invalid pool `{other}`: use strictly `investors` or `users_customers`."
+        )),
+    }
+}
+
+/// Builds the strictly pool-separated JSON import batch from `prospect_graph.redb` for `inagent`'s
+/// `outreach_import_bi` route, guaranteeing `inv:*` and `org:*` records never cross pools.
+/// Topic: uma outreach architecture
+pub fn build_bi_campaign_import_payload(
+    db_path: Option<&Path>,
+    opts: &BiCampaignQueueOptions,
+) -> Result<Value, String> {
+    let pool = normalize_campaign_pool(&opts.pool)?;
+    let limit = opts.limit.clamp(1, 50);
+    let filter = BiQueryFilter {
+        query: opts.query.clone(),
+        segment: None,
+        hiring_only: opts.hiring_only,
+        ai_only: opts.ai_only,
+        min_score: opts.min_score,
+        limit,
+    };
+
+    let items: Vec<Value> = if pool == "investors" {
+        let invs = search_bi_investors(db_path, &filter)?;
+        invs.into_iter()
+            .map(|inv| {
+                let first_partner = inv.partners.first().cloned();
+                let x_handle = inv.x_url.as_deref().and_then(|u| {
+                    u.trim_end_matches('/')
+                        .rsplit('/')
+                        .next()
+                        .filter(|s| !s.is_empty())
+                        .map(String::from)
+                });
+                let hook = if !inv.portfolio.is_empty() {
+                    Some(format!(
+                        "Backing teams including {}",
+                        inv.portfolio
+                            .iter()
+                            .take(3)
+                            .cloned()
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    ))
+                } else {
+                    None
+                };
+                json!({
+                    "bi_id": inv.id,
+                    "pool": "investors",
+                    "name": first_partner.unwrap_or_else(|| inv.name.clone()),
+                    "role": if inv.partners.is_empty() { Some(inv.firm_type.clone()) } else { Some("Partner".into()) },
+                    "company": inv.name,
+                    "domain": (!inv.domain.is_empty()).then_some(inv.domain),
+                    "website": (!inv.website.is_empty()).then_some(inv.website),
+                    "pitch_url": inv.pitch_url,
+                    "linkedin_url": inv.linkedin_url,
+                    "x_handle": x_handle,
+                    "geography": (!inv.geography.is_empty()).then_some(inv.geography),
+                    "thesis_or_product": (!inv.thesis.is_empty()).then_some(inv.thesis),
+                    "portfolio_or_tags": inv.portfolio,
+                    "hiring_or_signal_hook": hook,
+                    "fit_score": inv.funding_score.min(100),
+                })
+            })
+            .collect()
+    } else {
+        let orgs = search_bi_organizations(db_path, &filter)?;
+        let opps = search_bi_opportunities(
+            db_path,
+            &BiQueryFilter {
+                limit: 300,
+                ..Default::default()
+            },
+        )
+        .unwrap_or_default();
+        let mut opp_by_org: HashMap<String, String> = HashMap::new();
+        for op in opps {
+            opp_by_org.entry(op.org_id).or_insert(op.title);
+        }
+        orgs.into_iter()
+            .map(|org| {
+                let hook = opp_by_org.get(&org.id).cloned().or_else(|| {
+                    org.is_hiring.then(|| {
+                        format!(
+                            "Actively hiring engineering talent ({})",
+                            if org.industry.is_empty() {
+                                &org.segment
+                            } else {
+                                &org.industry
+                            }
+                        )
+                    })
+                });
+                json!({
+                    "bi_id": org.id,
+                    "pool": "users_customers",
+                    "name": org.name,
+                    "role": "Engineering Leadership",
+                    "company": org.name,
+                    "domain": (!org.domain.is_empty()).then_some(org.domain),
+                    "website": (!org.website.is_empty()).then_some(org.website),
+                    "geography": (!org.geography.is_empty()).then_some(org.geography),
+                    "thesis_or_product": (!org.description.is_empty()).then_some(org.description),
+                    "portfolio_or_tags": org.tags,
+                    "hiring_or_signal_hook": hook,
+                    "fit_score": org.sales_score.min(100),
+                })
+            })
+            .collect()
+    };
+
+    Ok(json!({
+        "pool": pool,
+        "campaign_project": (!opts.project_name.trim().is_empty()).then(|| opts.project_name.trim().to_string()),
+        "project_cwd": opts.project_cwd.as_deref().map(str::trim).filter(|s| !s.is_empty()),
+        "playbook_id": opts.playbook_id.as_deref().map(str::trim).filter(|s| !s.is_empty()),
+        "items": items,
+        "auto_enrich": opts.auto_enrich,
+        "auto_draft": opts.auto_draft,
+    }))
+}
+
+/// Pushes a strictly pool-separated batch of top prospects from `prospect_graph.redb` directly
+/// into `inagent`'s outreach pipeline (`engine_api::inagent::outreach_import_bi()`).
+/// Topic: uma outreach architecture
+pub fn queue_bi_campaign_to_inagent(
+    db_path: Option<&Path>,
+    opts: &BiCampaignQueueOptions,
+) -> Result<Value, String> {
+    let payload = build_bi_campaign_import_payload(db_path, opts)?;
+    let client = client_with_timeout(if opts.auto_enrich || opts.auto_draft {
+        45_000
+    } else {
+        12_000
+    });
+    let tok = read_owner_token();
+    post_json(
+        &client,
+        &engine_api::inagent::outreach_import_bi(),
+        payload,
+        tok.as_deref(),
+    )
+}
+
+/// Lists all saved per-project Investor and User/Customer outreach playbooks from `inagent`.
+/// Topic: uma outreach architecture
+pub fn list_outreach_playbooks() -> Result<Value, String> {
+    let client = client_with_timeout(6_000);
+    let tok = read_owner_token();
+    get_json(
+        &client,
+        &engine_api::inagent::outreach_playbooks(),
+        tok.as_deref(),
+    )
+}
+
+/// Upserts one pool-validated per-project outreach playbook into `inagent`.
+/// Topic: uma outreach architecture
+pub fn upsert_outreach_playbook(playbook: Value) -> Result<Value, String> {
+    let client = client_with_timeout(6_000);
+    let tok = read_owner_token();
+    post_json(
+        &client,
+        &engine_api::inagent::outreach_playbooks(),
+        playbook,
+        tok.as_deref(),
+    )
+}
+
+/// Sends an inbound prospect reply (from email, X, LinkedIn, or WhatsApp) through `inagent`'s
+/// 5-layer Reply-on-Reply state machine (`engine_api::inagent::outreach_reply()`).
+/// Topic: uma outreach architecture
+pub fn process_outreach_reply(payload: Value) -> Result<Value, String> {
+    let client = client_with_timeout(15_000);
+    let tok = read_owner_token();
+    post_json(
+        &client,
+        &engine_api::inagent::outreach_reply(),
+        payload,
+        tok.as_deref(),
+    )
+}
+
+/// Runs `inagent`'s bounded follow-up cadence sweep (`engine_api::inagent::outreach_followups_run()`),
+/// automatically skipping anyone who replied, snoozed, booked, or opted out.
+/// Topic: uma outreach architecture
+pub fn run_outreach_followups(pool: Option<&str>, max_drafts: usize) -> Result<Value, String> {
+    let client = client_with_timeout(20_000);
+    let tok = read_owner_token();
+    post_json(
+        &client,
+        &engine_api::inagent::outreach_followups_run(),
+        json!({
+            "pool": pool.map(str::trim).filter(|s| !s.is_empty()),
+            "max_drafts": max_drafts.clamp(1, 20),
+        }),
+        tok.as_deref(),
+    )
+}
+
+/// Records a real outreach conversion outcome (`positive_reply`, `meeting_booked`, `won`, `declined`,
+/// `bounced`, `suppressed`) into `inagent`'s closed-loop per-pool telemetry & AI DNA learner.
+/// Topic: uma outreach architecture
+pub fn record_outreach_outcome(
+    prospect_id: &str,
+    outcome: &str,
+    note: Option<&str>,
+) -> Result<Value, String> {
+    let client = client_with_timeout(10_000);
+    let tok = read_owner_token();
+    post_json(
+        &client,
+        &engine_api::inagent::outreach_outcome(),
+        json!({
+            "prospect_id": prospect_id.trim(),
+            "outcome": outcome.trim(),
+            "note": note.map(str::trim).filter(|s| !s.is_empty()),
+        }),
+        tok.as_deref(),
+    )
 }
 
 #[cfg(test)]

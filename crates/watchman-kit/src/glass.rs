@@ -578,6 +578,27 @@ pub fn glass_floating(t: &WatchmanTheme, radius: f32, inner: El) -> El {
     box_el.child(inner)
 }
 
+/// Solid, opaque floating surface for right-click context menus and anchored popups, matching
+/// notification cards so text stays sharp over any background.
+/// Topic: context menu surface
+pub fn context_menu_surface(
+    t: &WatchmanTheme,
+    key: impl Into<String>,
+    width: f32,
+    padding: f32,
+    inner: El,
+) -> El {
+    glass_floating(
+        t,
+        10.0,
+        el().key(key.into())
+            .w(width)
+            .padding(padding)
+            .child(inner),
+    )
+    .border(t.hair, t.stroke_strong)
+}
+
 /// Recessed neumorphic-glass tray for segmented controls, tab strips, and compact toolbars.
 pub fn glass_tray(t: &WatchmanTheme, radius: f32, inner: El) -> El {
     neu_inset(el().min_w(0.0).shrink().child(inner), t, radius)

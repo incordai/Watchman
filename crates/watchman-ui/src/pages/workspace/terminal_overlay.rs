@@ -295,22 +295,23 @@ pub fn context_menu_overlay(s: &WatchmanState, t: &WatchmanTheme) -> Option<El> 
         }
     };
 
-    let card = with_glass_surface_edge(
-        el().key("term-ctx-menu").w(196.0).padding(6.0).child(items),
-        t,
-        8.0,
-        true,
-    );
+    // Render terminal context menu on a solid opaque popup surface with correct pin(left, top)
+    // and viewport clamping so it never clips off window edges or becomes transparent.
+    let menu_w = 196.0_f32;
+    let est_h = 220.0_f32;
+    let vw = watchman_theme::viewport_width().max(320.0);
+    let vh = watchman_theme::viewport_height().max(240.0);
+    let card = watchman_kit::context_menu_surface(t, "term-ctx-menu", menu_w, 6.0, items);
 
-    let clamped_x = x.clamp(8.0, 1140.0);
-    let clamped_y = y.clamp(44.0, 620.0);
+    let clamped_x = x.clamp(8.0, (vw - menu_w - 8.0).max(8.0));
+    let clamped_y = y.clamp(40.0, (vh - est_h - 8.0).max(40.0));
 
     Some(
         el().key("term-ctx-backdrop")
             .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
             .on_press(|s: &mut WatchmanState| s.term.context_menu = None)
             .child(
-                el().pin(Some(clamped_y), None, None, Some(clamped_x))
+                el().pin(Some(clamped_x), Some(clamped_y), None, None)
                     .child(card),
             ),
     )

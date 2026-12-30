@@ -900,7 +900,20 @@ fn roadmap_progress_strip(
     if is_blank_new {
         return None;
     }
-    let summary = s.ws_tabs.roadmap_summary.as_ref()?;
+    let base_summary = s.ws_tabs.roadmap_summary.as_ref()?;
+    let cwd = s.active_workspace_cwd();
+    let orch_prog = s.active_project_orch_progress(&cwd);
+    let summary = match orch_prog {
+        Some((done_t, acc_t, total_t, _)) => {
+            crate::state::workspace_tabs::enrich_roadmap_summary_with_orch(
+                base_summary,
+                done_t,
+                acc_t,
+                total_t,
+            )
+        }
+        None => base_summary.clone(),
+    };
     // Vanish completely once all milestones are finished!
     if summary.finished || (summary.total > 0 && summary.done >= summary.total) {
         return None;
@@ -912,8 +925,13 @@ fn roadmap_progress_strip(
         Color::srgb_u8(56, 189, 248)
     };
     let count_badge = if summary.parts_total > 0 {
+        let unit = if base_summary.parts_total == 0 && orch_prog.is_some() {
+            "tasks"
+        } else {
+            "parts"
+        };
         format!(
-            "{}/{} · {}/{} parts",
+            "{}/{} · {}/{} {unit}",
             summary.done, summary.total, summary.parts_done, summary.parts_total
         )
     } else {

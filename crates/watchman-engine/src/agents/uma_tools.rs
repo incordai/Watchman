@@ -11,19 +11,21 @@ use serde_json::{Value, json};
 
 // Import exact engine helpers for extended Uma operator tools, project memory access, and learning.
 use crate::{
-    // Import Prospect Intelligence Graph (`prospect_graph.redb`) separated Investor/User query helpers.
-    AppToolContext, BiQueryFilter, BiSegment, OUTREACH_AUDIENCE_OPTIONS, OutreachProjectTargeting,
-    apply_surgical_section_edit, bi_graph_stats, client_with_timeout, create_git_worktree,
-    current_unix_ms, dispatch_app_tool_action, draft_outreach_lead, engine_api,
-    enrich_outreach_lead, fetch_chat_request_block, fetch_dna_snapshot_full,
+    // Import Prospect Intelligence Graph (`prospect_graph.redb`) separated Investor/User query & campaign helpers.
+    AppToolContext, BiCampaignQueueOptions, BiQueryFilter, BiSegment, OUTREACH_AUDIENCE_OPTIONS,
+    OutreachProjectTargeting, apply_surgical_section_edit, bi_graph_stats, client_with_timeout,
+    create_git_worktree, current_unix_ms, dispatch_app_tool_action, draft_outreach_lead,
+    engine_api, enrich_outreach_lead, fetch_chat_request_block, fetch_dna_snapshot_full,
     fetch_live_agent_peers, fetch_live_terminal_agents, fetch_outreach_dna_full,
     fetch_station_ram_states, get_json, inbrowse_capabilities, inbrowse_dork, inbrowse_extract,
-    inbrowse_health, inbrowse_snapshot, list_git_worktrees, load_note_revisions, load_notes,
-    load_outreach_project_targeting, post_json, put_dna_entry_typed, query_ai_kb_full,
-    read_owner_token, record_note_revision, refine_ai_dna_rule, resolve_project_subfolder,
-    run_bi_delta_refresh, run_outreach_prospect_query, save_note_full, search_bi_investors,
-    search_bi_opportunities, search_bi_organizations, send_agent_peer_message,
-    suppress_outreach_lead, sync_bi_to_inmem_graph, topic_id_for, update_outreach_dna_config,
+    inbrowse_health, inbrowse_snapshot, list_git_worktrees, list_outreach_playbooks,
+    load_note_revisions, load_notes, load_outreach_project_targeting, post_json,
+    process_outreach_reply, put_dna_entry_typed, query_ai_kb_full, queue_bi_campaign_to_inagent,
+    read_owner_token, record_note_revision, record_outreach_outcome, refine_ai_dna_rule,
+    resolve_project_subfolder, run_bi_delta_refresh, run_outreach_followups,
+    run_outreach_prospect_query, save_note_full, search_bi_investors, search_bi_opportunities,
+    search_bi_organizations, send_agent_peer_message, suppress_outreach_lead,
+    sync_bi_to_inmem_graph, topic_id_for, update_outreach_dna_config, upsert_outreach_playbook,
 };
 use crate::memory_engine::{derive_owner_input_topic, query_ai_dna_guidance_block};
 
@@ -126,9 +128,10 @@ plus terminal.*, browser.*, project.create/open, orchestration.propose/delegate.
 - Direct tools: project_list, project_memory_context, project_facts, project_roadmap, \
 bi_stats, bi_search_investors (INVESTORS/VCs ONLY — never mix with users), \
 bi_search_users (USER/CUSTOMER COMPANIES ONLY — never mix with investors), \
-bi_search_opportunities, bi_refresh, bi_sync_graph, \
+bi_search_opportunities, bi_refresh, bi_sync_graph, bi_queue_campaign (push separated Investor OR User batch into Inagent), \
 social_growth_status, social_growth_refresh, social_growth_config, social_growth_draft, \
 outreach_status, outreach_prospect, outreach_enrich, outreach_draft, outreach_config, outreach_suppress, \
+outreach_playbooks, outreach_reply_process, outreach_run_followups, outreach_record_outcome, \
 inbrowse_health, inbrowse_capabilities, inbrowse_snapshot, inbrowse_extract, inbrowse_dork, \
 coding_ram_state, coding_live_sessions, coding_peers, coding_message, \
 notes_list, notes_read, notes_write, notes_create_explainer, notes_surgical_edit, notes_revisions, notes_restore_revision, \
@@ -160,6 +163,8 @@ pub fn is_uma_extra_tool(tool_name: &str) -> bool {
             | "bi_search_opportunities"
             | "bi_refresh"
             | "bi_sync_graph"
+            // Direct campaign queue, playbook, reply-on-reply, follow-up, and outcome tools.
+            | "bi_queue_campaign"
             | "social_growth_status"
             | "social_growth_refresh"
             | "social_growth_config"
@@ -170,6 +175,10 @@ pub fn is_uma_extra_tool(tool_name: &str) -> bool {
             | "outreach_draft"
             | "outreach_config"
             | "outreach_suppress"
+            | "outreach_playbooks"
+            | "outreach_reply_process"
+            | "outreach_run_followups"
+            | "outreach_record_outcome"
             | "inbrowse_health"
             | "inbrowse_capabilities"
             | "inbrowse_snapshot"
@@ -431,6 +440,83 @@ pub fn execute_uma_extra_tool(tool: &str, query: &str, args: &Value) -> Result<S
             Ok(format!(
                 "### bi_sync_graph (Inmem Knowledge Graph sync — pools kept separate)\n```json\n{}\n```",
                 serde_json::to_string_pretty(&rep).unwrap_or_default()
+            ))
+        }
+        "bi_queue_campaign" => {
+            // Push a strictly pool-separated batch (`investors` OR `users_customers`) from
+            // `prospect_graph.redb` directly into `inagent`'s campaign pipeline.
+            let pool = arg_str(args, &["pool"]);
+            if pool.is_empty() {
+                return Err("bi_queue_campaign requires `pool` (`investors` or `users_customers`)".into());
+            }
+            let opts = BiCampaignQueueOptions {
+                pool,
+                project_name: arg_str(args, &["project", "project_name", "campaign_project"]),
+                project_cwd: {
+                    let s = arg_str(args, &["cwd", "project_cwd"]);
+                    (!s.is_empty()).then_some(s)
+                },
+                playbook_id: {
+                    let s = arg_str(args, &["playbook_id"]);
+                    (!s.is_empty()).then_some(s)
+                },
+                query: arg_str(args, &["query", "q"]),
+                limit: args.get("limit").and_then(Value::as_u64).unwrap_or(10) as usize,
+                min_score: args.get("min_score").and_then(Value::as_u64).unwrap_or(0) as u32,
+                hiring_only: args.get("hiring_only").and_then(Value::as_bool).unwrap_or(false),
+                ai_only: args.get("ai_only").and_then(Value::as_bool).unwrap_or(false),
+                auto_enrich: args.get("auto_enrich").and_then(Value::as_bool).unwrap_or(false),
+                auto_draft: args.get("auto_draft").and_then(Value::as_bool).unwrap_or(false),
+            };
+            let v = queue_bi_campaign_to_inagent(None, &opts)?;
+            Ok(format!(
+                "### bi_queue_campaign ({})\n```json\n{}\n```",
+                opts.pool,
+                serde_json::to_string_pretty(&v).unwrap_or_default()
+            ))
+        }
+        "outreach_playbooks" => {
+            // List or upsert strictly pool-separated per-project Investor/User playbooks in Inagent.
+            let v = if args.get("project_name").is_some() && args.get("pool").is_some() {
+                upsert_outreach_playbook(args.clone())?
+            } else {
+                list_outreach_playbooks()?
+            };
+            Ok(format!(
+                "### outreach_playbooks\n```json\n{}\n```",
+                serde_json::to_string_pretty(&v).unwrap_or_default()
+            ))
+        }
+        "outreach_reply_process" => {
+            // Route an inbound reply from any channel through the 5-layer Reply-on-Reply state machine.
+            let v = process_outreach_reply(args.clone())?;
+            Ok(format!(
+                "### outreach_reply_process\n```json\n{}\n```",
+                serde_json::to_string_pretty(&v).unwrap_or_default()
+            ))
+        }
+        "outreach_run_followups" => {
+            // Run bounded value-add follow-up drafts (strictly skipping replied/snoozed/suppressed leads).
+            let pool = arg_str(args, &["pool"]);
+            let max_drafts = args.get("max_drafts").and_then(Value::as_u64).unwrap_or(5) as usize;
+            let v = run_outreach_followups((!pool.is_empty()).then_some(pool.as_str()), max_drafts)?;
+            Ok(format!(
+                "### outreach_run_followups\n```json\n{}\n```",
+                serde_json::to_string_pretty(&v).unwrap_or_default()
+            ))
+        }
+        "outreach_record_outcome" => {
+            // Record conversion outcome (`positive_reply`, `meeting_booked`, `won`, `declined`) into closed-loop telemetry.
+            let id = arg_str(args, &["prospect_id", "id"]);
+            let outcome = arg_str(args, &["outcome"]);
+            if id.is_empty() || outcome.is_empty() {
+                return Err("outreach_record_outcome requires `prospect_id` and `outcome`".into());
+            }
+            let note = arg_str(args, &["note"]);
+            let v = record_outreach_outcome(&id, &outcome, (!note.is_empty()).then_some(note.as_str()))?;
+            Ok(format!(
+                "### outreach_record_outcome ({id} -> {outcome})\n```json\n{}\n```",
+                serde_json::to_string_pretty(&v).unwrap_or_default()
             ))
         }
         // Map exact `OutreachConfigRecord`, project targeting, and `OutreachProspectRecord` fields for Uma.

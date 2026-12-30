@@ -14,11 +14,11 @@
 
 #![forbid(unsafe_code)]
 
-use rune::{Color, El, Key, KeyEvent, SurfaceFit, el, row, text};
+use rune::{Color, El, Key, KeyEvent, SurfaceFit, el};
 use watchman_engine::{
     PET_ATLAS_COLS, PET_ATLAS_ROWS, PET_BASE_PX, pet_foot_px, pet_px, pet_width,
 };
-use watchman_theme::{WatchmanTheme, typo};
+use watchman_theme::WatchmanTheme;
 
 use super::project_menu;
 use crate::state::arcade::{
@@ -29,6 +29,81 @@ use crate::state::{Page, WatchmanState};
 
 /// Fallback track width before `on_layout` measures the composer box.
 pub const RUNNER_GAME_TRACK_W: f32 = 760.0;
+
+/// Exact 1:1 3×5 arcade pixel font from old Watchman's `pixelText.ts` (`SPACE TO PLAY`, `HI 00085 00051`).
+/// Topic: composer runner
+fn pixel_font_glyph(ch: char) -> Option<[&'static str; 5]> {
+    match ch.to_ascii_uppercase() {
+        '0' => Some(["###", "#.#", "#.#", "#.#", "###"]),
+        '1' => Some([".#.", "##.", ".#.", ".#.", "###"]),
+        '2' => Some(["###", "..#", "###", "#..", "###"]),
+        '3' => Some(["###", "..#", "###", "..#", "###"]),
+        '4' => Some(["#.#", "#.#", "###", "..#", "..#"]),
+        '5' => Some(["###", "#..", "###", "..#", "###"]),
+        '6' => Some(["###", "#..", "###", "#.#", "###"]),
+        '7' => Some(["###", "..#", "..#", "..#", "..#"]),
+        '8' => Some(["###", "#.#", "###", "#.#", "###"]),
+        '9' => Some(["###", "#.#", "###", "..#", "###"]),
+        'A' => Some([".#.", "#.#", "###", "#.#", "#.#"]),
+        'C' => Some([".##", "#..", "#..", "#..", ".##"]),
+        'E' => Some(["###", "#..", "##.", "#..", "###"]),
+        'H' => Some(["#.#", "#.#", "###", "#.#", "#.#"]),
+        'I' => Some(["###", ".#.", ".#.", ".#.", "###"]),
+        'L' => Some(["#..", "#..", "#..", "#..", "###"]),
+        'O' => Some([".#.", "#.#", "#.#", "#.#", ".#."]),
+        'P' => Some(["##.", "#.#", "##.", "#..", "#.."]),
+        'S' => Some([".##", "#..", ".#.", "..#", "##."]),
+        'T' => Some(["###", ".#.", ".#.", ".#.", ".#."]),
+        'Y' => Some(["#.#", "#.#", ".#.", ".#.", ".#."]),
+        _ => None,
+    }
+}
+
+/// Renders crisp bare 3×5 arcade pixel text at `scale` px per font dot (zero background box/pill,
+/// exact 1:1 match to `pixelTextSvg(text, scale = 2)` in old `ComposerRunner.tsx`).
+/// Topic: composer runner
+fn pixel_text_el(label: &str, scale: f32, color: Color) -> El {
+    const GLYPH_W: f32 = 3.0;
+    const SPACE_W: f32 = 2.0;
+    const GAP: f32 = 1.0;
+    const ROWS: f32 = 5.0;
+
+    let mut x_units = 0.0_f32;
+    let mut rects: Vec<(f32, f32, f32)> = Vec::new();
+    for ch in label.chars() {
+        let Some(glyph) = pixel_font_glyph(ch) else {
+            x_units += SPACE_W;
+            continue;
+        };
+        for (y, row_str) in glyph.iter().enumerate() {
+            let bytes = row_str.as_bytes();
+            let mut col_i = 0usize;
+            while col_i < bytes.len() {
+                if bytes[col_i] != b'#' {
+                    col_i += 1;
+                    continue;
+                }
+                let start = col_i;
+                while col_i < bytes.len() && bytes[col_i] == b'#' {
+                    col_i += 1;
+                }
+                rects.push((x_units + start as f32, y as f32, (col_i - start) as f32));
+            }
+        }
+        x_units += GLYPH_W + GAP;
+    }
+    let total_w = (x_units - GAP).max(0.0) * scale;
+    let total_h = ROWS * scale;
+    let mut box_el = el().size(total_w, total_h);
+    for (rx, ry, rw) in rects {
+        box_el = box_el.child(
+            el().absolute(rx * scale, ry * scale)
+                .size(rw * scale, scale)
+                .fill(color),
+        );
+    }
+    box_el
+}
 
 // Exact 1:1 8×8 / 6×6 pixel-art bitmaps from `runnerGame.ts` & `composerRunner.ts`
 const BEETLE_ROWS: [&str; 8] = [
@@ -439,39 +514,29 @@ pub fn composer_runner_ledge(
             }
         }
 
-        // Right-aligned arcade HUD (`HI 00085 00051` + `ESC`), sitting 3px above the composer rim
+        // Right-aligned bare 3×5 pixel-art arcade score (`HI 00085 00051` or `00051`),
+        // sitting 3px above the composer rim exactly like old `ComposerRunner.tsx::showHud`.
         let sc = g.score();
         let hi = g.best_score.max(sc);
-        let hud_text = if hi > 0 {
+        let hud_text = if g.best_score > 0 {
             format!("HI {hi:05} {sc:05}")
         } else {
             format!("{sc:05}")
         };
         let blink_dim = g.over && ((g.over_for_ms / 400.0) as u32) % 2 == 1;
+        let hud_col = if g.over {
+            t.danger.alpha(if blink_dim { 0.3 } else { 0.9 })
+        } else {
+            t.content_secondary.alpha(0.85)
+        };
         canvas = canvas.child(
-            row()
-                .key("composer-runner-hud")
+            el().key("composer-runner-hud")
                 .pin(None, None, Some(RUNNER_INSET), Some(3.0))
-                .center_y()
-                .gap(6.0)
-                .child(
-                    text(hud_text)
-                        .font(typo::mono())
-                        .color(if g.over { t.danger } else { t.content_secondary })
-                        .opacity(if blink_dim { 0.3 } else { 0.85 }),
-                )
-                .child(
-                    el().key("composer-runner-exit-btn")
-                        .role("button")
-                        .label("Exit runner game")
-                        .px(5.0)
-                        .py(1.0)
-                        .radius(4.0)
-                        .fill(t.content.alpha(0.08))
-                        .hover(t.content.alpha(0.16))
-                        .on_press(|st: &mut WatchmanState| st.runner_game.exit())
-                        .child(text("ESC").font(typo::badge()).color(t.content_muted)),
-                ),
+                .role("button")
+                .label(format!("Score {hud_text}. Press Esc to exit."))
+                .help("Space / ↑ to jump · Esc or click score to exit")
+                .on_press(|st: &mut WatchmanState| st.runner_game.exit())
+                .child(pixel_text_el(&hud_text, 2.0, hud_col)),
         );
 
         return Some(
@@ -586,27 +651,24 @@ pub fn composer_runner_ledge(
                     st.runner_game.start_game(tw, ph);
                 }),
         )
+        // Bare 3×5 pixel-art `SPACE TO PLAY` hint sitting 3px above the composer rim (no pill box,
+        // exact 1:1 match to old `ComposerRunner.tsx::placeHint` + `pixelTextSvg`).
         .child(
             el().key("composer-runner-play-hint")
                 .pin(None, None, Some(RUNNER_INSET), Some(3.0))
                 .role("button")
                 .label("Press Space to play")
-                .px(6.0)
-                .py(2.0)
-                .radius(4.0)
-                .fill(t.content.alpha(0.06))
-                .hover(t.accent.alpha(0.18))
                 .help("Press Space (in empty composer) or click to play jump runner")
                 .on_press(move |st: &mut WatchmanState| {
                     let ph = pet_px(PET_BASE_PX, &st.app_ui.pet_size);
                     let tw = composer_runner_track_width(st);
                     st.runner_game.start_game(tw, ph);
                 })
-                .child(
-                    text("SPACE TO PLAY")
-                        .font(typo::badge())
-                        .color(t.content_faint),
-                ),
+                .child(pixel_text_el(
+                    "SPACE TO PLAY",
+                    2.0,
+                    t.content_muted.alpha(0.62),
+                )),
         );
 
     Some(

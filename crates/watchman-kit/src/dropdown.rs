@@ -251,3 +251,146 @@ pub fn dropdown<S: 'static>(
         on_close,
     )
 }
+
+/// Option row rendered inside a [`multi_toggle_dropdown`] popover with a live toggle switch.
+/// Topic: settings dropdown controls
+#[derive(Clone, Debug)]
+pub struct ToggleDropdownOption {
+    pub id: String,
+    pub label: String,
+    pub subtitle: Option<String>,
+    pub checked: bool,
+}
+
+impl ToggleDropdownOption {
+    /// Creates a concise toggle-dropdown option with id, label, and active state.
+    /// Topic: settings dropdown controls
+    pub fn new(id: impl Into<String>, label: impl Into<String>, checked: bool) -> Self {
+        Self {
+            id: id.into(),
+            label: label.into(),
+            subtitle: None,
+            checked,
+        }
+    }
+
+    /// Attaches an optional short tooltip/subtitle to the toggle option.
+    /// Topic: settings dropdown controls
+    pub fn with_subtitle(mut self, subtitle: impl Into<String>) -> Self {
+        self.subtitle = Some(subtitle.into());
+        self
+    }
+}
+
+/// Configuration bundle for [`multi_toggle_dropdown`] so callers pass compact metadata cleanly.
+/// Topic: settings dropdown controls
+pub struct ToggleDropdownSpec<'a> {
+    pub key: &'a str,
+    pub open: bool,
+    pub placement: Placement,
+    pub width: f32,
+    pub header: Option<&'a str>,
+    pub trigger_label: String,
+    pub leading_icon: Option<&'static Icon>,
+    pub tooltip: Option<&'a str>,
+    pub options: &'a [ToggleDropdownOption],
+}
+
+/// Canonical multi-select dropdown whose popover renders a scrollable list of crisp toggle switches
+/// (`settings_row` / `toggle` style), eliminating multi-line chip walls across Settings pages.
+/// Topic: settings dropdown controls
+pub fn multi_toggle_dropdown<S: 'static>(
+    t: &WatchmanTheme,
+    kit: &Kit,
+    overlays: &mut Vec<El>,
+    spec: ToggleDropdownSpec<'_>,
+    on_toggle_open: impl Fn(&mut S) + 'static,
+    on_close: impl Fn(&mut S) + Clone + 'static,
+    on_toggle_option: impl Fn(&mut S, String) + Clone + 'static,
+) -> El {
+    let key_str = spec.key.to_string();
+    let trigger = dropdown_trigger(
+        t,
+        format!("{key_str}-btn"),
+        spec.trigger_label,
+        spec.leading_icon,
+        false,
+        spec.open,
+        spec.tooltip,
+        on_toggle_open,
+    );
+
+    let mut content = col().w_full().padding(6.0).gap(2.0);
+    if let Some(h) = spec.header {
+        content = content.child(menu_header(t, h));
+    }
+
+    let mut list = col()
+        .w_full()
+        .max_h(260.0)
+        .scroll(ScrollSpec::default())
+        .gap(2.0);
+
+    if spec.options.is_empty() {
+        list = list.child(
+            row().w_full().px(10.0).py(8.0).center().child(
+                text("No options available")
+                    .font(typo::small())
+                    .color(t.content_faint),
+            ),
+        );
+    } else {
+        for (idx, opt) in spec.options.iter().enumerate() {
+            let opt_id = opt.id.clone();
+            let cb = on_toggle_option.clone();
+            let cb_row = on_toggle_option.clone();
+            let opt_id_row = opt.id.clone();
+            let mut label_row = row()
+                .key(format!("{key_str}-tog-row-{idx}"))
+                .w_full()
+                .min_w(0.0)
+                .px(8.0)
+                .py(6.0)
+                .center_y()
+                .justify_between()
+                .gap(10.0)
+                .radius(dim::RADIUS_CHIP)
+                .hover(t.selection_subtle)
+                .on_press(move |st: &mut S| cb_row(st, opt_id_row.clone()))
+                .child(
+                    text(opt.label.clone())
+                        .font(typo::small())
+                        .color(if opt.checked { t.content } else { t.content_secondary })
+                        .grow(1.0)
+                        .min_w(0.0)
+                        .truncate(),
+                )
+                .child(crate::controls::toggle(
+                    t,
+                    format!("{key_str}-tog-{idx}"),
+                    opt.label.clone(),
+                    opt.checked,
+                    move |st: &mut S, _| cb(st, opt_id.clone()),
+                ));
+            if let Some(sub) = opt.subtitle.as_deref() {
+                label_row = label_row.help(sub.to_string());
+            }
+            list = list.child(label_row);
+        }
+    }
+
+    content = content.child(list);
+
+    glass_popover(
+        key_str,
+        t,
+        kit,
+        overlays,
+        spec.open,
+        spec.placement,
+        spec.width,
+        trigger,
+        content,
+        on_close,
+    )
+}

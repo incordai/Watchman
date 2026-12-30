@@ -191,6 +191,9 @@ pub struct WatchmanTheme {
 }
 
 impl WatchmanTheme {
+    /// Resolves the full Watchman GPU theme palette (dark/light glass surfaces, opaque menus,
+    /// strokes, and accent tokens) from user appearance parameters.
+    /// Topic: theme tokens
     pub fn resolve(p: AppearanceParams) -> Self {
         let preset = ACCENT_PRESETS[p.accent_index % ACCENT_PRESETS.len()];
         let accent = srgb(preset.rgb[0], preset.rgb[1], preset.rgb[2]);
@@ -226,10 +229,11 @@ impl WatchmanTheme {
 
             let card_solid = mix_srgb(base, content, 0.04);
             let card_hover = mix_srgb(base, content, 0.08);
+            // Keep floating menus, popovers, and right-click context menus crisp and opaque (never transparent bleed-through).
             let menu_bg = if p.body_glass {
-                base.alpha((glass_alpha * 0.72).clamp(0.36, 0.84))
+                mix_srgb(base, content, 0.03).alpha(0.96)
             } else {
-                base
+                mix_srgb(base, content, 0.03)
             };
 
             Self {
@@ -311,7 +315,8 @@ impl WatchmanTheme {
                 canvas_bg,
                 card_bg: if p.body_glass { Color::WHITE.alpha(0.14) } else { card_solid },
                 card_hover_bg: if p.body_glass { Color::WHITE.alpha(0.24) } else { card_hover },
-                menu_bg: if p.body_glass { Color::WHITE.alpha((glass_alpha * 0.72).clamp(0.40, 0.84)) } else { Color::WHITE },
+                // Keep floating menus, popovers, and right-click context menus crisp and opaque in light mode too.
+                menu_bg: if p.body_glass { Color::WHITE.alpha(0.97) } else { Color::WHITE },
                 composer_bg: if p.body_glass { Color::WHITE.alpha(0.16) } else { content.alpha(0.04) },
                 composer_border: content.alpha(0.12),
                 user_bubble_bg: content.alpha(0.08),

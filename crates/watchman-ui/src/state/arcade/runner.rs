@@ -248,6 +248,9 @@ pub struct RunnerGameState {
     pub exiting: bool,
     pub exit_elapsed_ms: f32,
     pub exit_x: f32,
+    /// True when the centered scroll-to-bottom down-arrow button sits on the composer rim,
+    /// acting as an interactive hurdle that the idle runner leaps over (`ComposerRunner.tsx` 1:1).
+    pub center_hurdle_visible: bool,
 }
 
 impl Default for RunnerGameState {
@@ -284,6 +287,7 @@ impl Default for RunnerGameState {
             exiting: false,
             exit_elapsed_ms: 0.0,
             exit_x: 56.0,
+            center_hurdle_visible: false,
         }
     }
 }
@@ -300,9 +304,10 @@ fn idle_arc(x: f32, left: f32, right: f32, height: f32, lead: f32) -> f32 {
     4.0 * t * (1.0 - t) * height
 }
 
-/// Evaluates the highest idle auto-hop height across all active idle coins at `x`.
+/// Evaluates the highest idle auto-hop height across all active idle coins and the optional
+/// centered scroll-to-bottom chevron button hurdle at `center_hurdle_x`.
 /// Topic: composer runner
-fn idle_jump_height(x: f32, coins: &[IdleCoin], pet_h: f32) -> f32 {
+fn idle_jump_height(x: f32, coins: &[IdleCoin], pet_h: f32, center_hurdle_x: Option<f32>) -> f32 {
     let mut h = 0.0_f32;
     for c in coins {
         let peak = (c.height - pet_h * 0.5).max(0.0);
@@ -313,6 +318,10 @@ fn idle_jump_height(x: f32, coins: &[IdleCoin], pet_h: f32) -> f32 {
             peak,
             COIN_JUMP_LEAD,
         ));
+    }
+    if let Some(hx) = center_hurdle_x {
+        let hurdle_peak = (32.0_f32).max(pet_h * 0.58);
+        h = h.max(idle_arc(x, hx - 16.0, hx + 16.0, hurdle_peak, 26.0));
     }
     h
 }
@@ -544,7 +553,9 @@ impl RunnerGameState {
             }
         }
 
-        let new_y = idle_jump_height(cx, &self.idle_coins, pet_h);
+        // Include the centered scroll-to-bottom chevron button as a real hurdle during idle runs.
+        let center_hurdle = self.center_hurdle_visible.then_some(tw * 0.5);
+        let new_y = idle_jump_height(cx, &self.idle_coins, pet_h, center_hurdle);
         let now_air = new_y > 0.5;
         if now_air && !self.idle_airborne {
             self.puffs.push(TakeoffPuff { x: cx, age_ms: 0.0 });
@@ -795,5 +806,17 @@ mod tests {
         assert!(g.exiting && !g.playing);
         assert!(exit_jump_y(0.38, pet_h) > 50.0);
         assert!(exit_jump_y(1.0, pet_h) < -50.0);
+    }
+
+    /// Verifies the idle runner leaps smoothly over the centered scroll-to-bottom down-arrow button.
+    /// Topic: tests
+    #[test]
+    fn idle_runner_leaps_over_center_scroll_to_bottom_hurdle() {
+        let pet_h = 67.0;
+        let center_x = 400.0;
+        let hop_at_center = idle_jump_height(center_x, &[], pet_h, Some(center_x));
+        let hop_far = idle_jump_height(100.0, &[], pet_h, Some(center_x));
+        assert!(hop_at_center > 30.0, "expected hurdle arc at center, got {hop_at_center}");
+        assert_eq!(hop_far, 0.0);
     }
 }

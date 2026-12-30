@@ -39,12 +39,17 @@ pub use controls::{
     segment_button, segmented_tray, settings_group, settings_row, settings_tabs, slider_row,
     toggle, toggle_switch, wrap_row, wrapped_text,
 };
-pub use dropdown::{DropdownOption, dropdown, dropdown_trigger};
+// Export dropdown controls including multi-toggle dropdown popovers for compact Settings pages.
+pub use dropdown::{
+    DropdownOption, ToggleDropdownOption, ToggleDropdownSpec, dropdown, dropdown_trigger,
+    multi_toggle_dropdown,
+};
+// Export solid opaque context_menu_surface alongside shared glass container primitives.
 pub use glass::{
-    edge_light_ring, form_surface, glass_box, glass_card, glass_divider, glass_floating,
-    glass_tray, glass_vdivider, incord_wordmark, neu_inset, neu_outset, neu_raised, neu_ridge,
-    neu_surface_fill, with_glass_button_edge, with_glass_ghost_dotted, with_glass_pressed_edge,
-    with_glass_surface_edge,
+    context_menu_surface, edge_light_ring, form_surface, glass_box, glass_card, glass_divider,
+    glass_floating, glass_tray, glass_vdivider, incord_wordmark, neu_inset, neu_outset, neu_raised,
+    neu_ridge, neu_surface_fill, with_glass_button_edge, with_glass_ghost_dotted,
+    with_glass_pressed_edge, with_glass_surface_edge,
 };
 pub use input::{glass_input, glass_textarea};
 pub use modal::glass_modal;

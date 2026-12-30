@@ -11,12 +11,15 @@
 #![forbid(unsafe_code)]
 
 use rune::{El, TextEdit, col, el, row, text};
-use rune_kit::Kit;
+use rune_kit::{Kit, Placement};
 use watchman_icons as ic;
-// Import wrap_row and mermaid_diagram_card for Outreach targeting chips and live Lead Network Graph.
+// Import settings_group, settings_row, info_tooltip, and multi_toggle_dropdown for clean Settings UI.
+// Import ToggleDropdownSpec so multi_toggle_dropdown passes concise structured metadata cleanly.
 use watchman_kit::{
-    ButtonKind, ButtonSize, badge, button, chip_button, form_surface, glass_card, glass_divider,
-    glass_icon, glass_input, mermaid_diagram_card, segment_button, segmented_tray, wrap_row,
+    ButtonKind, ButtonSize, ToggleDropdownOption, ToggleDropdownSpec, badge, button, chip_button,
+    form_surface, glass_card, glass_divider, glass_icon, glass_input, info_tooltip,
+    mermaid_diagram_card, multi_toggle_dropdown, segment_button, segmented_tray, settings_group,
+    settings_row, wrap_row,
 };
 use watchman_theme::{WatchmanTheme, dim, typo};
 
@@ -33,7 +36,9 @@ const AI_CATEGORIES: [(&str, &str); 7] = [
     ("teacher_guide", "Teacher & Guide"),
 ];
 
-pub fn view(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit) -> El {
+/// Renders Settings › DNA › Agent (`Playbook & Soul` and `Outreach & Leads`) with anchored dropdown overlays.
+/// Topic: outreach targeting
+pub fn view(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit, overlays: &mut Vec<El>) -> El {
     let sub_bar = row()
         .w_full()
         .center_y()
@@ -60,7 +65,9 @@ pub fn view(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit) -> El {
 
     let body = match s.dna.agent_sub_tab {
         DnaAgentSubTab::Playbook => playbook_view(s, t, kit).key("dna-agent-panel-playbook"),
-        DnaAgentSubTab::Outreach => outreach_view(s, t, kit).key("dna-agent-panel-outreach"),
+        DnaAgentSubTab::Outreach => {
+            outreach_view(s, t, kit, overlays).key("dna-agent-panel-outreach")
+        }
     };
 
     col()
@@ -660,165 +667,227 @@ fn playbook_view(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit) -> El {
         ))
 }
 
-/// Renders the Settings › DNA › Agent › Outreach panel including project promotion selectors,
-/// target audience roles (Users, Developers, Investors/VCs, Design Partners), pitch brief,
-/// cadence controls, and the live prospects database.
+/// Formats a concise multi-select dropdown summary (e.g. `"Watchman-RUST (1)"` or `"All"`).
 /// Topic: outreach targeting
-fn outreach_view(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit) -> El {
+fn summarize_toggled(labels: &[String], empty_label: &str) -> String {
+    match labels.len() {
+        0 => empty_label.to_string(),
+        1 => labels[0].clone(),
+        2 => format!("{}, {}", labels[0], labels[1]),
+        n => format!("{} +{}", labels[0], n - 1),
+    }
+}
+
+/// Renders Settings › DNA › Agent › Outreach using compact `settings_group` / `settings_row`
+/// rows, multi-toggle dropdowns, and hover `(i)` tooltips instead of verbose text & chip walls.
+/// Topic: outreach targeting
+fn outreach_view(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit, overlays: &mut Vec<El>) -> El {
     let o = &s.dna.outreach;
 
-    // Project & Audience targeting card telling Uma WHICH projects she promotes and WHO she scouts.
-    let mut proj_chips: Vec<El> = Vec::new();
-    for (idx, proj) in s.engine.projects.iter().enumerate() {
-        let p_path = proj.path.clone();
-        let active = s
-            .dna
-            .outreach_target_projects
-            .iter()
-            .any(|sel| sel.eq_ignore_ascii_case(&p_path) || sel.eq_ignore_ascii_case(&proj.name));
-        proj_chips.push(chip_button(
-            t,
-            format!("dna-outreach-proj-{idx}"),
-            proj.name.clone(),
-            None,
-            active,
-            format!("Toggle {} as an outreach project", proj.name),
-            move |st: &mut WatchmanState| st.toggle_outreach_target_project_action(p_path.clone()),
-        ));
-    }
-    let mut aud_chips: Vec<El> = Vec::new();
-    for (key, label) in watchman_engine::OUTREACH_AUDIENCE_OPTIONS {
-        let key_s = (*key).to_string();
-        let active = s
-            .dna
-            .outreach_target_audiences
-            .iter()
-            .any(|a| a.eq_ignore_ascii_case(key));
-        aud_chips.push(chip_button(
-            t,
-            format!("dna-outreach-aud-{key}"),
-            *label,
-            None,
-            active,
-            format!("Toggle {label} target audience"),
-            move |st: &mut WatchmanState| st.toggle_outreach_target_audience_action(key_s.clone()),
-        ));
-    }
-    // Build clickable research platform source chips (LinkedIn, X, GitHub, HN, Reddit).
-    let mut src_chips: Vec<El> = Vec::new();
-    for (key, label) in watchman_engine::OUTREACH_SOURCE_OPTIONS {
-        let key_s = (*key).to_string();
-        let active = s.dna.outreach_target_sources.is_empty()
-            || s.dna
-                .outreach_target_sources
+    // 1. Compact multi-toggle dropdowns for Projects, Audiences, and Research Platforms.
+    let mut selected_proj_names = Vec::new();
+    let proj_opts: Vec<ToggleDropdownOption> = s
+        .engine
+        .projects
+        .iter()
+        .map(|proj| {
+            let active = s.dna.outreach_target_projects.iter().any(|sel| {
+                sel.eq_ignore_ascii_case(&proj.path) || sel.eq_ignore_ascii_case(&proj.name)
+            });
+            if active {
+                selected_proj_names.push(proj.name.clone());
+            }
+            ToggleDropdownOption::new(proj.path.clone(), proj.name.clone(), active)
+                .with_subtitle(proj.path.clone())
+        })
+        .collect();
+    // Pass structured ToggleDropdownSpec for Promoted Projects picker.
+    let proj_dd = multi_toggle_dropdown(
+        t,
+        kit,
+        overlays,
+        ToggleDropdownSpec {
+            key: "dna-outreach-proj-dd",
+            open: s.dna.outreach_proj_dd_open,
+            placement: Placement::BottomEnd,
+            width: 250.0,
+            header: Some("Promoted Projects"),
+            trigger_label: summarize_toggled(&selected_proj_names, "All active projects"),
+            leading_icon: Some(&ic::FOLDER),
+            tooltip: Some("Toggle which projects Uma pitches using live project memory"),
+            options: &proj_opts,
+        },
+        |st: &mut WatchmanState| {
+            let next = !st.dna.outreach_proj_dd_open;
+            st.dna.close_dropdowns();
+            st.dna.outreach_proj_dd_open = next;
+        },
+        |st: &mut WatchmanState| st.dna.outreach_proj_dd_open = false,
+        |st: &mut WatchmanState, path| st.toggle_outreach_target_project_action(path),
+    );
+
+    let mut selected_aud_names = Vec::new();
+    let aud_opts: Vec<ToggleDropdownOption> = watchman_engine::OUTREACH_AUDIENCE_OPTIONS
+        .iter()
+        .map(|(key, label)| {
+            let active = s
+                .dna
+                .outreach_target_audiences
                 .iter()
-                .any(|x| x.eq_ignore_ascii_case(key));
-        src_chips.push(chip_button(
-            t,
-            format!("dna-outreach-src-{key}"),
-            *label,
-            None,
-            active,
-            format!("Toggle {label} research source"),
-            move |st: &mut WatchmanState| st.toggle_outreach_target_source_action(key_s.clone()),
-        ));
-    }
-    // Render project selector, target audience roles, research platforms, pitch brief, and live LinkedIn/X query inputs.
-    let target_body = col()
-        .w_full()
-        .gap(10.0)
-        .child(
-            col()
-                .w_full()
-                .gap(4.0)
-                .child(
-                    text(if s.dna.outreach_target_projects.is_empty() {
-                        "Projects Uma promotes (none selected = all active projects):"
-                    } else {
-                        "Projects Uma promotes in outreach & project-memory pitches:"
-                    })
-                    .font(typo::small())
-                    .color(t.content_muted),
-                )
-                .child(if proj_chips.is_empty() {
-                    text("Add a project in the left rail to target it for outreach.")
-                        .font(typo::small())
-                        .color(t.content_faint)
-                } else {
-                    wrap_row(6.0).children(proj_chips)
-                }),
-        )
-        .child(
-            col()
-                .w_full()
-                .gap(4.0)
-                .child(
-                    text("Who Uma is looking for (Users, Developers, Investors / VCs, Design Partners):")
-                        .font(typo::small())
-                        .color(t.content_muted),
-                )
-                .child(wrap_row(6.0).children(aud_chips)),
-        )
-        .child(
-            col()
-                .w_full()
-                .gap(4.0)
-                .child(
-                    text("Research platforms (LinkedIn dorks, X, GitHub, Hacker News, Reddit):")
-                        .font(typo::small())
-                        .color(t.content_muted),
-                )
-                .child(wrap_row(6.0).children(src_chips)),
-        )
-        .child(
-            row()
-                .w_full()
-                .center_y()
-                .gap(8.0)
-                .child(el().grow(1.0).min_w(0.0).child(glass_input(
-                    t,
-                    kit,
-                    "dna-outreach-pitch-in",
-                    &s.dna.outreach_pitch_brief,
-                    "Offer / pitch summary synced with Inagent (click Fill from Project Memory or type)…",
-                    Some(&ic::SPARKLES),
-                    |st: &mut WatchmanState| &mut st.dna.outreach_pitch_brief,
-                )))
-                .child(button(
-                    t,
-                    "dna-outreach-fill-mem-btn",
-                    "Fill from Project Memory",
-                    ButtonKind::Secondary,
-                    ButtonSize::Sm,
-                    Some(&ic::BRAIN),
-                    None,
-                    Some("Pull facts, roadmap & LinkedIn/X queries from live Inmem project memory"),
-                    |st: &mut WatchmanState| st.fill_outreach_pitch_from_memory_action(),
-                )),
-        )
-        .child(
-            row()
-                .w_full()
-                .gap(8.0)
-                .child(el().grow(1.0).min_w(0.0).child(glass_input(
-                    t,
-                    kit,
-                    "dna-outreach-li-queries-in",
-                    &s.dna.outreach_linkedin_queries,
-                    "LinkedIn dork queries (;-separated, live from Inagent)…",
-                    Some(&ic::SEARCH),
-                    |st: &mut WatchmanState| &mut st.dna.outreach_linkedin_queries,
-                )))
-                .child(el().grow(1.0).min_w(0.0).child(glass_input(
-                    t,
-                    kit,
-                    "dna-outreach-x-queries-in",
-                    &s.dna.outreach_x_queries,
-                    "X / Twitter search queries (;-separated, live from Inagent)…",
-                    Some(&ic::SEARCH),
-                    |st: &mut WatchmanState| &mut st.dna.outreach_x_queries,
-                ))),
-        );
+                .any(|a| a.eq_ignore_ascii_case(key));
+            if active {
+                selected_aud_names.push((*label).to_string());
+            }
+            ToggleDropdownOption::new(*key, *label, active)
+        })
+        .collect();
+    // Pass structured ToggleDropdownSpec for Target Audience picker.
+    let aud_dd = multi_toggle_dropdown(
+        t,
+        kit,
+        overlays,
+        ToggleDropdownSpec {
+            key: "dna-outreach-aud-dd",
+            open: s.dna.outreach_aud_dd_open,
+            placement: Placement::BottomEnd,
+            width: 250.0,
+            header: Some("Target Audience"),
+            trigger_label: summarize_toggled(&selected_aud_names, "Select audience"),
+            leading_icon: Some(&ic::USERS),
+            tooltip: Some("Toggle audience pools (Users/Builders vs Investors/VCs — always kept strictly separated)"),
+            options: &aud_opts,
+        },
+        |st: &mut WatchmanState| {
+            let next = !st.dna.outreach_aud_dd_open;
+            st.dna.close_dropdowns();
+            st.dna.outreach_aud_dd_open = next;
+        },
+        |st: &mut WatchmanState| st.dna.outreach_aud_dd_open = false,
+        |st: &mut WatchmanState, key| st.toggle_outreach_target_audience_action(key),
+    );
+
+    let mut selected_src_names = Vec::new();
+    let src_opts: Vec<ToggleDropdownOption> = watchman_engine::OUTREACH_SOURCE_OPTIONS
+        .iter()
+        .map(|(key, label)| {
+            let active = s.dna.outreach_target_sources.is_empty()
+                || s.dna
+                    .outreach_target_sources
+                    .iter()
+                    .any(|x| x.eq_ignore_ascii_case(key));
+            if active {
+                selected_src_names.push((*label).to_string());
+            }
+            ToggleDropdownOption::new(*key, *label, active)
+        })
+        .collect();
+    // Pass structured ToggleDropdownSpec for Research Platforms picker.
+    let src_dd = multi_toggle_dropdown(
+        t,
+        kit,
+        overlays,
+        ToggleDropdownSpec {
+            key: "dna-outreach-src-dd",
+            open: s.dna.outreach_src_dd_open,
+            placement: Placement::BottomEnd,
+            width: 230.0,
+            header: Some("Research Platforms"),
+            trigger_label: summarize_toggled(&selected_src_names, "All platforms"),
+            leading_icon: Some(&ic::GLOBE),
+            tooltip: Some("Toggle platforms Uma researches (LinkedIn, X, GitHub, Hacker News, Reddit)"),
+            options: &src_opts,
+        },
+        |st: &mut WatchmanState| {
+            let next = !st.dna.outreach_src_dd_open;
+            st.dna.close_dropdowns();
+            st.dna.outreach_src_dd_open = next;
+        },
+        |st: &mut WatchmanState| st.dna.outreach_src_dd_open = false,
+        |st: &mut WatchmanState, key| st.toggle_outreach_target_source_action(key),
+    );
+
+    let targeting_group = settings_group(
+        t,
+        Some("Outreach Targeting"),
+        vec![
+            settings_row(
+                t,
+                "Projects",
+                Some("Select which projects Uma pitches using live Inmem project memory. Leaving all off targets all active projects."),
+                proj_dd,
+            ),
+            settings_row(
+                t,
+                "Audience",
+                Some("Choose who Uma scouts (Users, Developers, Investors/VCs, Design Partners). Investors and Users are strictly separated."),
+                aud_dd,
+            ),
+            settings_row(
+                t,
+                "Platforms",
+                Some("Select research sources used for prospect discovery (LinkedIn dorks, X, GitHub, Hacker News, Reddit)."),
+                src_dd,
+            ),
+            settings_row(
+                t,
+                "Pitch Brief",
+                Some("Concise offer summary synced with Inagent and auto-filled from live project memory."),
+                row()
+                    .w(420.0)
+                    .max_w(460.0)
+                    .center_y()
+                    .gap(6.0)
+                    .child(el().grow(1.0).min_w(0.0).child(glass_input(
+                        t,
+                        kit,
+                        "dna-outreach-pitch-in",
+                        &s.dna.outreach_pitch_brief,
+                        "Offer summary…",
+                        Some(&ic::SPARKLES),
+                        |st: &mut WatchmanState| &mut st.dna.outreach_pitch_brief,
+                    )))
+                    .child(button(
+                        t,
+                        "dna-outreach-fill-mem-btn",
+                        "From Memory",
+                        ButtonKind::Secondary,
+                        ButtonSize::Xs,
+                        Some(&ic::BRAIN),
+                        None,
+                        Some("Pull facts, roadmap & LinkedIn/X queries from live Inmem project memory"),
+                        |st: &mut WatchmanState| st.fill_outreach_pitch_from_memory_action(),
+                    )),
+            ),
+            settings_row(
+                t,
+                "Search Queries",
+                Some("Semicolon-separated LinkedIn dork queries and X/Twitter search queries synced with Inagent."),
+                row()
+                    .w(420.0)
+                    .max_w(460.0)
+                    .center_y()
+                    .gap(6.0)
+                    .child(el().grow(1.0).min_w(0.0).child(glass_input(
+                        t,
+                        kit,
+                        "dna-outreach-li-queries-in",
+                        &s.dna.outreach_linkedin_queries,
+                        "LinkedIn queries…",
+                        Some(&ic::SEARCH),
+                        |st: &mut WatchmanState| &mut st.dna.outreach_linkedin_queries,
+                    )))
+                    .child(el().grow(1.0).min_w(0.0).child(glass_input(
+                        t,
+                        kit,
+                        "dna-outreach-x-queries-in",
+                        &s.dna.outreach_x_queries,
+                        "X queries…",
+                        Some(&ic::SEARCH),
+                        |st: &mut WatchmanState| &mut st.dna.outreach_x_queries,
+                    ))),
+            ),
+        ],
+    );
 
     let hb_bar = row()
         .w_full()
@@ -835,10 +904,14 @@ fn outreach_view(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit) -> El {
                 .center_y()
                 .gap(8.0)
                 .child(
-                    text("Outreach & Reply DNA Heartbeat")
+                    text("Outreach Heartbeat")
                         .font(typo::label())
                         .color(t.content),
                 )
+                .child(info_tooltip(
+                    t,
+                    "Runs Inagent's outreach & reply heartbeat, processes inbound replies, and refreshes live funnel stats.",
+                ))
                 .child(badge(
                     t,
                     format!(
@@ -867,86 +940,102 @@ fn outreach_view(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit) -> El {
             |st: &mut WatchmanState| st.run_outreach_heartbeat_action(),
         ));
 
-    // Config surface (Booking link, timezone, cooldown, max touches, attachment)
-    let cfg_body = col()
-        .w_full()
-        .gap(8.0)
-        .child(
-            row()
-                .w_full()
-                .gap(10.0)
-                .child(el().grow(1.3).min_w(0.0).child(glass_input(
+    // Compact labeled settings group for Booking Link, Timezone, Cadence, and Shared Asset.
+    let cfg_group = settings_group(
+        t,
+        Some("Calendar & Cadence"),
+        vec![
+            settings_row(
+                t,
+                "Booking Link",
+                Some("Cal.com or Calendly URL proposed automatically when a prospect asks to schedule a call."),
+                el().w(340.0).child(glass_input(
                     t,
                     kit,
                     "dna-outreach-booking-in",
                     &s.dna.outreach_booking_link,
-                    "Calendar booking link (Cal / Calendly)",
+                    "https://cal.com/…",
                     Some(&ic::CALENDAR),
                     |st: &mut WatchmanState| &mut st.dna.outreach_booking_link,
-                )))
-                .child(el().grow(1.0).min_w(0.0).child(glass_input(
-                    t,
-                    kit,
-                    "dna-outreach-tz-in",
-                    &s.dna.outreach_timezone,
-                    "Timezone (e.g. America/Chicago)",
-                    None,
-                    |st: &mut WatchmanState| &mut st.dna.outreach_timezone,
-                )))
-                .child(el().w(92.0).child(glass_input(
-                    t,
-                    kit,
-                    "dna-outreach-cool-in",
-                    &s.dna.outreach_cooldown_hrs,
-                    "72h gap",
-                    None,
-                    |st: &mut WatchmanState| &mut st.dna.outreach_cooldown_hrs,
-                )))
-                .child(el().w(84.0).child(glass_input(
-                    t,
-                    kit,
-                    "dna-outreach-maxt-in",
-                    &s.dna.outreach_max_touches,
-                    "3 max",
-                    None,
-                    |st: &mut WatchmanState| &mut st.dna.outreach_max_touches,
-                ))),
-        )
-        .child(
-            row()
-                .w_full()
-                .center_y()
-                .gap(8.0)
-                .child(el().w(160.0).child(glass_input(
-                    t,
-                    kit,
-                    "dna-outreach-att-lbl",
-                    &s.dna.outreach_attach_label,
-                    "Attachment label",
-                    None,
-                    |st: &mut WatchmanState| &mut st.dna.outreach_attach_label,
-                )))
-                .child(el().grow(1.0).min_w(0.0).child(glass_input(
-                    t,
-                    kit,
-                    "dna-outreach-att-url",
-                    &s.dna.outreach_attach_url,
-                    "Shared demo video / post / doc URL",
-                    Some(&ic::LINK2),
-                    |st: &mut WatchmanState| &mut st.dna.outreach_attach_url,
-                )))
-                .child(button(
-                    t,
-                    "dna-outreach-save-btn",
-                    "Save Outreach DNA",
-                    ButtonKind::Primary,
-                    ButtonSize::Sm,
-                    Some(&ic::SAVE),
-                    None,
-                    None,
-                    |st: &mut WatchmanState| st.save_outreach_config_action(),
                 )),
-        );
+            ),
+            settings_row(
+                t,
+                "Timezone & Limits",
+                Some("Owner IANA timezone, minimum follow-up wait in hours, and maximum touches before stopping."),
+                row()
+                    .w(340.0)
+                    .center_y()
+                    .gap(6.0)
+                    .child(el().grow(1.0).min_w(0.0).child(glass_input(
+                        t,
+                        kit,
+                        "dna-outreach-tz-in",
+                        &s.dna.outreach_timezone,
+                        "America/Chicago",
+                        None,
+                        |st: &mut WatchmanState| &mut st.dna.outreach_timezone,
+                    )))
+                    .child(el().w(72.0).child(glass_input(
+                        t,
+                        kit,
+                        "dna-outreach-cool-in",
+                        &s.dna.outreach_cooldown_hrs,
+                        "72h",
+                        None,
+                        |st: &mut WatchmanState| &mut st.dna.outreach_cooldown_hrs,
+                    )))
+                    .child(el().w(62.0).child(glass_input(
+                        t,
+                        kit,
+                        "dna-outreach-maxt-in",
+                        &s.dna.outreach_max_touches,
+                        "3 max",
+                        None,
+                        |st: &mut WatchmanState| &mut st.dna.outreach_max_touches,
+                    ))),
+            ),
+            settings_row(
+                t,
+                "Shared Asset",
+                Some("Optional demo video, launch post, or technical memo link attached to outreach drafts."),
+                row()
+                    .w(420.0)
+                    .max_w(460.0)
+                    .center_y()
+                    .gap(6.0)
+                    .child(el().w(120.0).child(glass_input(
+                        t,
+                        kit,
+                        "dna-outreach-att-lbl",
+                        &s.dna.outreach_attach_label,
+                        "Label",
+                        None,
+                        |st: &mut WatchmanState| &mut st.dna.outreach_attach_label,
+                    )))
+                    .child(el().grow(1.0).min_w(0.0).child(glass_input(
+                        t,
+                        kit,
+                        "dna-outreach-att-url",
+                        &s.dna.outreach_attach_url,
+                        "Demo / doc URL…",
+                        Some(&ic::LINK2),
+                        |st: &mut WatchmanState| &mut st.dna.outreach_attach_url,
+                    )))
+                    .child(button(
+                        t,
+                        "dna-outreach-save-btn",
+                        "Save",
+                        ButtonKind::Primary,
+                        ButtonSize::Xs,
+                        Some(&ic::SAVE),
+                        None,
+                        Some("Save Outreach DNA configuration to Inagent and watchman.redb"),
+                        |st: &mut WatchmanState| st.save_outreach_config_action(),
+                    )),
+            ),
+        ],
+    );
 
     // Discover / Add Leads into Database
     let mut leads_col = col().w_full().gap(10.0).child(
@@ -1266,11 +1355,46 @@ fn outreach_view(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit) -> El {
                         )),
                 ),
         )
+        // Strictly separated 1-click campaign queue actions (Investors vs Users) + Follow-Up Cadence button.
         .child(
-            text("Investors (VCs/Funds) and Users/Customer Companies are stored in strictly separate redb tables (`bi_investors` vs `bi_organizations`) and synced with distinct `pool` tags. Watchman automatically refreshes deltas every 6 hours.")
-                .font(typo::small())
-                .color(t.content_faint)
-                .wrap(),
+            wrap_row(6.0)
+                .child(button(
+                    t,
+                    "dna-bi-queue-investors-btn",
+                    "Queue 10 Investors",
+                    ButtonKind::Secondary,
+                    ButtonSize::Xs,
+                    Some(&ic::SPARKLES),
+                    None,
+                    Some("Push top 10 Investors/VCs strictly from bi_investors into Uma Outreach"),
+                    |st: &mut WatchmanState| st.queue_bi_campaign_action("investors"),
+                ))
+                .child(button(
+                    t,
+                    "dna-bi-queue-users-btn",
+                    "Queue 10 Users",
+                    ButtonKind::Secondary,
+                    ButtonSize::Xs,
+                    Some(&ic::USERS),
+                    None,
+                    Some("Push top 10 Users/Customer Companies strictly from bi_organizations into Uma Outreach"),
+                    |st: &mut WatchmanState| st.queue_bi_campaign_action("users_customers"),
+                ))
+                .child(button(
+                    t,
+                    "dna-outreach-followups-btn",
+                    "Run Follow-Ups",
+                    ButtonKind::Ghost,
+                    ButtonSize::Xs,
+                    Some(&ic::PLAY),
+                    None,
+                    Some("Generate value-add follow-up drafts (auto-skips replied, snoozed, booked & suppressed)"),
+                    |st: &mut WatchmanState| st.run_outreach_followups_action(),
+                ))
+                .child(info_tooltip(
+                    t,
+                    "Investors (bi_investors) and Users/Companies (bi_organizations) are stored in strictly separate redb tables with distinct pool tags and auto-refresh every 6h.",
+                )),
         );
 
     col()
@@ -1279,23 +1403,15 @@ fn outreach_view(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit) -> El {
         .child(hb_bar)
         .child(form_surface(
             t,
-            Some("Prospect Intelligence Graph (prospect_graph.redb — Investors & Users Separated)"),
+            Some("Prospect Intelligence Graph"),
             bi_card_body,
         ))
-        .child(form_surface(
-            t,
-            Some("Outreach Projects, Research Sources & Target Audience"),
-            target_body,
-        ))
-        .child(form_surface(
-            t,
-            Some("Booking Link, Timezone & Anti-Spam Cooldown"),
-            cfg_body,
-        ))
+        .child(targeting_group)
+        .child(cfg_group)
         .children(lead_graph_card)
         .child(form_surface(
             t,
-            Some(&format!("Tracked Outreach Leads Database ({})", o.prospects.len())),
+            Some(&format!("Tracked Leads ({})", o.prospects.len())),
             leads_col,
         ))
 }
@@ -1305,7 +1421,7 @@ mod tests {
     use super::*;
 
     /// Verifies Settings › DNA › Agent › Outreach renders separated Prospect Intelligence Graph
-    /// counters (`investors` vs `organizations`) cleanly without panicking.
+    /// counters (`investors` vs `organizations`) and compact multi-toggle dropdowns cleanly.
     /// Topic: tests
     #[test]
     fn outreach_view_renders_separated_prospect_graph_card() {
@@ -1319,7 +1435,8 @@ mod tests {
         // Resolve theme & neutral dark kit via canonical WatchmanTheme/Kit constructors.
         let t = WatchmanTheme::resolve(watchman_theme::AppearanceParams::default());
         let kit = Kit::neutral(true);
-        let _el = view(&s, &t, &kit);
+        let mut overlays = Vec::new();
+        let _el = view(&s, &t, &kit, &mut overlays);
         assert_eq!(s.dna.bi_stats.investors, 3120);
         assert_eq!(s.dna.bi_stats.organizations, 7450);
     }

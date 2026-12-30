@@ -15,7 +15,7 @@ use rune_kit::Kit;
 use watchman_icons as ic;
 use watchman_kit::{
     file_type_icon, glass_divider, glass_icon, glass_input, info_tooltip, with_glass_button_edge,
-    with_glass_pressed_edge, with_glass_surface_edge,
+    with_glass_pressed_edge,
 };
 use watchman_theme::{WatchmanTheme, dim, typo};
 
@@ -1281,22 +1281,23 @@ pub fn tab_context_menu_overlay(s: &WatchmanState, t: &WatchmanTheme) -> Option<
             ));
     }
 
-    let card = with_glass_surface_edge(
-        el().key("ws-tab-ctx-menu").w(232.0).padding(6.0).child(body),
-        t,
-        8.0,
-        true,
-    );
+    // Render the top-bar tab context menu on a solid opaque popup surface (matching notifications)
+    // and fix Rune's pin(left, top, right, bottom) argument order with dynamic viewport clamping.
+    let menu_w = 232.0_f32;
+    let est_h = if has_session { 310.0_f32 } else { 246.0_f32 };
+    let vw = watchman_theme::viewport_width().max(320.0);
+    let vh = watchman_theme::viewport_height().max(240.0);
+    let card = watchman_kit::context_menu_surface(t, "ws-tab-ctx-menu", menu_w, 6.0, body);
 
-    let clamped_x = menu.x.clamp(8.0, 1080.0);
-    let clamped_y = menu.y.clamp(40.0, 520.0);
+    let clamped_x = menu.x.clamp(8.0, (vw - menu_w - 8.0).max(8.0));
+    let clamped_y = menu.y.max(40.0).clamp(40.0, (vh - est_h - 8.0).max(40.0));
 
     Some(
         el().key("ws-tab-ctx-backdrop")
             .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
             .on_press(|st: &mut WatchmanState| st.ws_tabs.tab_context_menu = None)
             .child(
-                el().pin(Some(clamped_y), None, None, Some(clamped_x))
+                el().pin(Some(clamped_x), Some(clamped_y), None, None)
                     .child(card),
             ),
     )
@@ -1562,15 +1563,16 @@ pub fn tab_group_menu_overlay(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit) -
             },
         ));
 
-    let card = with_glass_surface_edge(
-        el().key("ws-tab-group-menu").w(252.0).padding(8.0).child(body),
-        t,
-        8.0,
-        true,
-    );
+    // Render the tab-group popover on a solid opaque surface with exact pin(left, top, None, None)
+    // and viewport clamping so it never clips off the top or edges of the window.
+    let menu_w = 252.0_f32;
+    let est_h = 280.0_f32;
+    let vw = watchman_theme::viewport_width().max(320.0);
+    let vh = watchman_theme::viewport_height().max(240.0);
+    let card = watchman_kit::context_menu_surface(t, "ws-tab-group-menu", menu_w, 8.0, body);
 
-    let clamped_x = menu.x.clamp(8.0, 1040.0);
-    let clamped_y = menu.y.clamp(40.0, 480.0);
+    let clamped_x = menu.x.clamp(8.0, (vw - menu_w - 8.0).max(8.0));
+    let clamped_y = menu.y.max(40.0).clamp(40.0, (vh - est_h - 8.0).max(40.0));
 
     Some(
         el().key("ws-tab-group-backdrop")
@@ -1580,7 +1582,7 @@ pub fn tab_group_menu_overlay(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit) -
                 st.ws_tabs.group_menu = None;
             })
             .child(
-                el().pin(Some(clamped_y), None, None, Some(clamped_x))
+                el().pin(Some(clamped_x), Some(clamped_y), None, None)
                     .child(card),
             ),
     )

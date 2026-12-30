@@ -102,3 +102,80 @@ fn parses_awesome_oss_vcs_markdown_rows_without_leading_pipe() {
     assert_eq!(parsed[1].id, "inv:oss.capital");
     assert_eq!(parsed[1].name, "OSS Capital");
 }
+
+/// Verifies `build_bi_campaign_import_payload` strictly separates Investors (`inv:*`) from
+/// Users/Customer Companies (`org:*`) and rejects invalid/mixed pool selectors.
+/// Topic: tests
+#[test]
+fn builds_strictly_separated_bi_campaign_import_payloads() {
+    let tmp = std::env::temp_dir().join(format!(
+        "watchman-bi-campaign-sep-{}.redb",
+        crate::current_unix_ms()
+    ));
+    let store = BiGraphStore::open(&tmp).expect("open tmp bi redb");
+    store
+        .upsert_investors(vec![BiInvestor {
+            id: "inv:accel.com".into(),
+            domain: "accel.com".into(),
+            name: "Accel".into(),
+            firm_type: "VC".into(),
+            portfolio: vec!["Anthropic".into(), "Snyk".into()],
+            ..Default::default()
+        }])
+        .expect("insert inv");
+    store
+        .upsert_organizations(vec![BiOrganization {
+            id: "org:browser-use.com".into(),
+            domain: "browser-use.com".into(),
+            name: "Browser Use".into(),
+            segment: "ai_infra".into(),
+            is_hiring: true,
+            ai_adopted: true,
+            ..Default::default()
+        }])
+        .expect("insert org");
+
+    let inv_payload = build_bi_campaign_import_payload(
+        Some(&tmp),
+        &BiCampaignQueueOptions {
+            pool: "investors".into(),
+            project_name: "Watchman-RUST".into(),
+            limit: 10,
+            ..Default::default()
+        },
+    )
+    .expect("inv campaign payload");
+    assert_eq!(inv_payload["pool"], "investors");
+    let inv_items = inv_payload["items"].as_array().unwrap();
+    assert_eq!(inv_items.len(), 1);
+    assert_eq!(inv_items[0]["bi_id"], "inv:accel.com");
+
+    let usr_payload = build_bi_campaign_import_payload(
+        Some(&tmp),
+        &BiCampaignQueueOptions {
+            pool: "users".into(),
+            project_name: "Watchman-RUST".into(),
+            limit: 10,
+            ..Default::default()
+        },
+    )
+    .expect("usr campaign payload");
+    assert_eq!(usr_payload["pool"], "users_customers");
+    let usr_items = usr_payload["items"].as_array().unwrap();
+    assert_eq!(usr_items.len(), 1);
+    assert_eq!(usr_items[0]["bi_id"], "org:browser-use.com");
+
+    assert!(
+        build_bi_campaign_import_payload(
+            Some(&tmp),
+            &BiCampaignQueueOptions {
+                pool: "mixed".into(),
+                ..Default::default()
+            }
+        )
+        .is_err()
+    );
+
+    drop(store);
+    let _ = std::fs::remove_file(&tmp);
+}
