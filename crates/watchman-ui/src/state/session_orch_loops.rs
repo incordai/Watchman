@@ -103,11 +103,43 @@ pub(crate) fn tasks_to_subagents(tasks: &[watchman_engine::OrchTaskSnapshot]) ->
         .collect()
 }
 
+/// True when an active Watchman host loop sees a `paused` snapshot caused solely by a transient
+/// `inmem` restart / lease lapse (never an owner pause, stop request, or budget hold) and is
+/// still within its bounded auto-resume budget (`max_attempts`).
+///
+/// Topic: orchestration host loops
+pub(crate) fn should_auto_resume_transient_restart_pause(
+    status: &str,
+    budget_hold: bool,
+    stop_requested: bool,
+    last_pause_reason: Option<&str>,
+    error: Option<&str>,
+    attempts: usize,
+    max_attempts: usize,
+) -> bool {
+    if status != "paused" || budget_hold || stop_requested || attempts >= max_attempts {
+        return false;
+    }
+    let reason = last_pause_reason
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .or_else(|| error.map(str::trim).filter(|s| !s.is_empty()));
+    if !watchman_engine::agents::heartbeat_runtime::is_auto_resumable_pause_reason(reason) {
+        return false;
+    }
+    let low = reason.unwrap_or("").to_ascii_lowercase();
+    low.contains("watchman stopped while the orchestration run was active")
+        || low.contains("while watchman was not running")
+        || low.contains("engine restarted")
+}
+
 /// Spawns the two live engine orchestration loops matching `engineOrchestrator.ts`:
 /// 1. View long-poll (`GET /v1/orch/runs/{id}/wait`) updating worker cards in real time.
 /// 2. Intent executor (`GET /v1/orch/runs/{id}/intents`) handling all 8 intent kinds with
 ///    real Git worktrees (with real HEAD commit SHA `base`), per-worker WAG mint/revoke,
 ///    scratch isolation, and 404 cleanup.
+///
+/// Topic: orchestration host loops
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn spawn_orch_host_loops(
     handle: rune::AppHandle<WatchmanState>,
@@ -130,6 +162,8 @@ pub(crate) fn spawn_orch_host_loops(
     let stop_v = Arc::clone(&stop_flag);
     let _ = rune::task::spawn("watchman-orch-view-loop", move || {
         let mut rev = 0u64;
+        let mut auto_resume_attempts = 0usize;
+        let mut last_auto_resume: Option<std::time::Instant> = None;
         while !stop_v.load(Ordering::SeqCst) {
             match orch_wait_run_view(&rid_v, &cwd_v, rev, 20) {
                 Ok(snap) => {
@@ -137,9 +171,42 @@ pub(crate) fn spawn_orch_host_loops(
                     let term_status = snap.status.clone();
                     let term_rev = snap.rev;
                     let terminal = matches!(term_status.as_str(), "finished" | "stopped");
+                    // Auto-resume when `inmem` restarted while this Watchman host stayed alive
+                    // (bounded to 3 attempts, >= 25s apart, never overriding owner pause or budget hold).
+                    let cooldown_ok = last_auto_resume
+                        .is_none_or(|t| t.elapsed() >= std::time::Duration::from_secs(25));
+                    let should_auto_resume = cooldown_ok
+                        && should_auto_resume_transient_restart_pause(
+                            &snap.status,
+                            snap.budget_hold,
+                            false,
+                            snap.last_pause_reason.as_deref(),
+                            snap.error.as_deref(),
+                            auto_resume_attempts,
+                            3,
+                        );
+                    if should_auto_resume {
+                        auto_resume_attempts += 1;
+                        last_auto_resume = Some(std::time::Instant::now());
+                        app_log_line(
+                            "orch.auto_resume_inmem_restart",
+                            &format!(
+                                "run={rid_v} attempt={auto_resume_attempts}/3 reason={}",
+                                snap.last_pause_reason
+                                    .as_deref()
+                                    .or(snap.error.as_deref())
+                                    .unwrap_or("transient pause")
+                            ),
+                        );
+                    }
                     let sid_u = sid_v.clone();
                     h_view.update_if(move |s, _| {
-                        if let Some(sess) = s.sessions.iter_mut().find(|x| x.id == sid_u)
+                        let mut resume_idx: Option<usize> = None;
+                        if let Some((idx, sess)) = s
+                            .sessions
+                            .iter_mut()
+                            .enumerate()
+                            .find(|(_, x)| x.id == sid_u)
                             && let Some(ref mut run) = sess.orch_run
                             && run.run_id == snap.run_id
                         {
@@ -152,6 +219,12 @@ pub(crate) fn spawn_orch_host_loops(
                             run.tasks = snap.tasks.clone();
                             run.rev = snap.rev;
                             sess.subagents = tasks_to_subagents(&snap.tasks);
+                            if should_auto_resume && !run.stop_requested && !run.budget_hold {
+                                resume_idx = Some(idx);
+                            }
+                        }
+                        if let Some(idx) = resume_idx {
+                            s.orch_run_resume_active(idx);
                         }
                         true
                     });

@@ -38,8 +38,13 @@ const USAGE_ACTIVE_REFRESH_SECS: f64 = 60.0;
 const USAGE_IDLE_REFRESH_SECS: f64 = 300.0;
 /// Periodic check interval for `prospect_graph.redb` incremental delta watch (30m; inner 6h cursor guard).
 const BI_DELTA_CHECK_SECS: f64 = 1800.0;
+/// Periodic check interval for `inmem` + `inagent` daemon liveness supervisor (20s).
+const SERVICE_WATCHDOG_CHECK_SECS: f64 = 20.0;
+/// Minimum interval between automatic `inmem` / `inagent` restart attempts (30s) so a bad binary never fork-loops.
+const SERVICE_MIN_RESTART_INTERVAL_MS: i64 = 30_000;
 
-/// Process-local scheduler state for heartbeat, idle-watch, WAG identity, BI graph watch, and provider usage refresh timers.
+/// Process-local scheduler state for heartbeat, idle-watch, WAG identity, BI graph watch,
+/// `inmem` + `inagent` service supervisor, and provider usage refresh timers.
 /// Topic: heartbeat loop
 #[derive(Default)]
 struct LoopRuntime {
@@ -48,10 +53,14 @@ struct LoopRuntime {
     last_wag_secs: Option<f64>,
     last_usage_secs: Option<f64>,
     last_bi_delta_secs: Option<f64>,
+    last_service_check_secs: Option<f64>,
+    last_inmem_restart_ms: i64,
+    last_inagent_restart_ms: i64,
     hb_in_flight: bool,
     idle_in_flight: bool,
     wag_in_flight: bool,
     bi_delta_in_flight: bool,
+    service_check_in_flight: bool,
     hb_states: HashMap<String, SessionHeartbeatState>,
     silent_progress: HashMap<String, (String, i64, bool, String)>,
     // Per-session sliding-window wake timestamps and last observed progress mark (`check_wake_budget`).
@@ -110,10 +119,16 @@ fn session_progress_mark(sess: &SessionRecord) -> String {
 /// `provider_session_id` has not been recorded yet after a mid-turn exit or restart.
 /// Topic: heartbeat loop
 fn is_heartbeat_live(sess: &SessionRecord) -> bool {
-    // Allow live active runs AND non-owner-paused runs to remain watchable so transient pauses auto-resume.
+    // Allow live active runs AND non-owner-paused runs (checking both `last_pause_reason` and `error`,
+    // never budget holds or owner stops) to remain watchable so transient pauses auto-resume.
     let has_active_or_resumable_run = sess.orch_run.as_ref().is_some_and(|r| {
         r.status == "active"
-            || (r.status == "paused" && is_auto_resumable_pause_reason(r.error.as_deref()))
+            || (r.status == "paused"
+                && !r.budget_hold
+                && !r.stop_requested
+                && is_auto_resumable_pause_reason(
+                    r.last_pause_reason.as_deref().or(r.error.as_deref()),
+                ))
     });
     if sess.provider_session_id.is_none() && !has_active_or_resumable_run {
         return false;
@@ -158,9 +173,15 @@ fn snapshot_watchable_sessions(s: &WatchmanState) -> Vec<WatchableSessionSnap> {
                 .orch_run
                 .as_ref()
                 .filter(|r| r.status == "active");
-            // Track non-owner-paused orchestration runs so bounded heartbeat wake can auto-resume them.
+            // Track non-owner-paused orchestration runs (both `last_pause_reason` and `error`) so
+            // bounded heartbeat wake can auto-resume them without overriding budget holds or stops.
             let paused_run = sess.orch_run.as_ref().filter(|r| {
-                r.status == "paused" && is_auto_resumable_pause_reason(r.error.as_deref())
+                r.status == "paused"
+                    && !r.budget_hold
+                    && !r.stop_requested
+                    && is_auto_resumable_pause_reason(
+                        r.last_pause_reason.as_deref().or(r.error.as_deref()),
+                    )
             });
             let has_active_workers = active_run.is_some_and(|r| {
                 r.tasks
@@ -203,7 +224,8 @@ fn snapshot_watchable_sessions(s: &WatchmanState) -> Vec<WatchableSessionSnap> {
                 progress_mark: session_progress_mark(sess),
                 has_active_orch_run: active_run.is_some(),
                 has_resumable_paused_run: paused_run.is_some(),
-                paused_run_reason: paused_run.and_then(|r| r.error.clone()),
+                paused_run_reason: paused_run
+                    .and_then(|r| r.last_pause_reason.clone().or_else(|| r.error.clone())),
                 // Carry run ID so background heartbeat/idle watch can poll fresh `awaitingLead`.
                 orch_run_id,
                 has_active_workers,
@@ -230,16 +252,22 @@ fn project_watches_agent(cfg: &ProxyConfig, cwd: &str) -> bool {
         .any(|b| b.watch_agent && same_project_ref(&b.project, cwd))
 }
 
-/// Fetches fresh `awaitingLead` prompt/key from `inmem` for an idle orchestration lead so stale
-/// UI state never hides completed worker results waiting for review.
+/// Pure selector deciding whether an idle orchestration lead has a live `awaitingLead` prompt.
+/// When a session is tied to an orchestration run (`has_orch_run_id == true`), NEVER falls back to
+/// stale cached UI prompts if `inmem` is unreachable (`None`), paused, or has running workers.
+///
 /// Topic: heartbeat loop
-fn resolve_fresh_awaiting_lead(snap: &WatchableSessionSnap) -> (Option<String>, Option<String>) {
-    if snap.busy || snap.has_active_workers {
-        return (None, None);
-    }
-    if let Some(ref run_id) = snap.orch_run_id
-        && let Ok(view) = orch_fetch_run_view(run_id, &snap.cwd)
-    {
+// Use `OrchRunSnapshot` (returned by `orch_fetch_run_view`) instead of the non-existent `OrchRunView`.
+fn select_fresh_awaiting_lead(
+    has_orch_run_id: bool,
+    live_view: Option<&watchman_engine::OrchRunSnapshot>,
+    cached_prompt: Option<&str>,
+    cached_key: Option<&str>,
+) -> (Option<String>, Option<String>) {
+    if has_orch_run_id {
+        let Some(view) = live_view else {
+            return (None, None);
+        };
         if view.status != "active" {
             return (None, None);
         }
@@ -256,15 +284,68 @@ fn resolve_fresh_awaiting_lead(snap: &WatchableSessionSnap) -> (Option<String>, 
             .is_some_and(|p| !p.trim().is_empty())
         {
             return (
-                view.awaiting_lead_prompt,
+                view.awaiting_lead_prompt.clone(),
                 view.awaiting_lead_key
+                    .clone()
                     .or_else(|| Some(format!("{}:rev-{}", view.run_id, view.rev))),
             );
         }
+        return (None, None);
     }
     (
-        snap.awaiting_lead_prompt.clone(),
-        snap.awaiting_lead_key.clone(),
+        cached_prompt.map(String::from),
+        cached_key.map(String::from),
+    )
+}
+
+/// True when the local `inmem` memory engine should be automatically restarted: it is offline
+/// and at least `SERVICE_MIN_RESTART_INTERVAL_MS` has elapsed since the last restart attempt.
+///
+/// Topic: heartbeat loop
+fn should_auto_restart_inmem(inmem_online: bool, last_restart_ms: i64, now_ms: i64) -> bool {
+    !inmem_online
+        && (last_restart_ms <= 0
+            || now_ms.saturating_sub(last_restart_ms) >= SERVICE_MIN_RESTART_INTERVAL_MS)
+}
+
+/// True when the companion `inagent` daemon should be automatically restarted: `inmem` is healthy,
+/// `inagent` is offline, and at least `SERVICE_MIN_RESTART_INTERVAL_MS` has elapsed since the last attempt.
+///
+/// Topic: heartbeat loop
+fn should_auto_restart_inagent(
+    inmem_online: bool,
+    inagent_online: bool,
+    last_restart_ms: i64,
+    now_ms: i64,
+) -> bool {
+    inmem_online
+        && !inagent_online
+        && (last_restart_ms <= 0
+            || now_ms.saturating_sub(last_restart_ms) >= SERVICE_MIN_RESTART_INTERVAL_MS)
+}
+
+/// Fetches fresh `awaitingLead` prompt/key from `inmem` for an idle orchestration lead so stale
+/// UI state never hides completed worker results or fires stale wakes while `inmem` is offline.
+///
+/// Topic: heartbeat loop
+fn resolve_fresh_awaiting_lead(snap: &WatchableSessionSnap) -> (Option<String>, Option<String>) {
+    if snap.busy || snap.has_active_workers {
+        return (None, None);
+    }
+    if let Some(ref run_id) = snap.orch_run_id {
+        let live = orch_fetch_run_view(run_id, &snap.cwd).ok();
+        return select_fresh_awaiting_lead(
+            true,
+            live.as_ref(),
+            snap.awaiting_lead_prompt.as_deref(),
+            snap.awaiting_lead_key.as_deref(),
+        );
+    }
+    select_fresh_awaiting_lead(
+        false,
+        None,
+        snap.awaiting_lead_prompt.as_deref(),
+        snap.awaiting_lead_key.as_deref(),
     )
 }
 
@@ -977,6 +1058,96 @@ pub fn tick_heartbeat_and_idle_watch(s: &mut WatchmanState, now: f64) -> bool {
         });
     }
 
+    // 4. 20-second `inmem` + `inagent` Service Liveness Supervisor: previously `ensure_inmem_running`
+    //    only ran once at boot, so if `inmem` exited mid-session Watchman stayed offline until restart.
+    //    Automatically restart `inmem` first (and then `inagent`) whenever either daemon goes down.
+    let due_services = runtime().lock().ok().is_some_and(|mut rt| match rt.last_service_check_secs {
+        None => {
+            rt.last_service_check_secs = Some(now);
+            false
+        }
+        Some(prev) if now - prev >= SERVICE_WATCHDOG_CHECK_SECS && !rt.service_check_in_flight => {
+            rt.last_service_check_secs = Some(now);
+            rt.service_check_in_flight = true;
+            true
+        }
+        _ => false,
+    });
+    if due_services {
+        let h_svc = handle.clone();
+        let _ = rune::task::spawn("watchman-service-supervisor", move || {
+            let svcs = watchman_engine::discover_local_services();
+            // Match `LocalServiceInfo.name` (the service identifier field) for inmem and inagent liveness.
+            let mut inmem_up = svcs
+                .iter()
+                .any(|svc| svc.name.eq_ignore_ascii_case("inmem") && svc.online);
+            let inagent_up = svcs
+                .iter()
+                .any(|svc| svc.name.eq_ignore_ascii_case("inagent") && svc.online);
+            let now_ms = current_unix_ms();
+
+            let respawn_inmem = runtime().lock().ok().is_some_and(|mut rt| {
+                if should_auto_restart_inmem(inmem_up, rt.last_inmem_restart_ms, now_ms) {
+                    rt.last_inmem_restart_ms = now_ms;
+                    true
+                } else {
+                    false
+                }
+            });
+            if respawn_inmem {
+                app_log_line(
+                    "svc.inmem.auto_restart",
+                    "inmem (:9180) is offline while Watchman is running; restarting inmem",
+                );
+                if watchman_engine::ensure_inmem_running() {
+                    inmem_up = true;
+                    app_log_line("svc.inmem.auto_restart_ok", "inmem (:9180) recovered");
+                    h_svc.update_if(|st, _| {
+                        st.engine.inmem.online = true;
+                        true
+                    });
+                } else {
+                    app_log_line("svc.inmem.auto_restart_err", "ensure_inmem_running returned false");
+                }
+            }
+
+            let respawn_inagent = runtime().lock().ok().is_some_and(|mut rt| {
+                if should_auto_restart_inagent(
+                    inmem_up,
+                    inagent_up,
+                    rt.last_inagent_restart_ms,
+                    now_ms,
+                ) {
+                    rt.last_inagent_restart_ms = now_ms;
+                    true
+                } else {
+                    false
+                }
+            });
+            if respawn_inagent {
+                app_log_line(
+                    "svc.inagent.auto_restart",
+                    "inmem is online while inagent (:9186) is offline; restarting inagent",
+                );
+                match watchman_engine::ensure_inagent_running() {
+                    Ok(()) => {
+                        app_log_line("svc.inagent.auto_restart_ok", "inagent (:9186) recovered");
+                        h_svc.update_if(|st, _| {
+                            st.engine.inagent.online = true;
+                            true
+                        });
+                    }
+                    Err(e) => {
+                        app_log_line("svc.inagent.auto_restart_err", &format!("err={e}"));
+                    }
+                }
+            }
+            if let Ok(mut rt) = runtime().lock() {
+                rt.service_check_in_flight = false;
+            }
+        });
+    }
+
     false
 }
 
@@ -1037,5 +1208,114 @@ mod tests {
         assert_eq!(s.session_input.text, "owner typing in active tab");
         assert_eq!(s.selected_agent, "agy");
         assert_eq!(s.selected_model, "gemini-4-neon");
+    }
+
+    /// Verifies that `select_fresh_awaiting_lead` never falls back to stale cached UI prompts
+    /// when `inmem` is unreachable (`None`), paused, or running workers, and returns the fresh
+    /// prompt only when the live orchestration run is `active` with idle workers.
+    ///
+    /// Topic: tests
+    #[test]
+    fn awaiting_lead_never_uses_stale_cache_when_inmem_unreachable_or_paused() {
+        let cached = Some("Worker results are ready. Stale prompt");
+        let cached_k = Some("run-1:rev-10");
+        // Unreachable inmem -> must suppress wake, never fire stale cached prompt.
+        assert_eq!(
+            select_fresh_awaiting_lead(true, None, cached, cached_k),
+            (None, None)
+        );
+        // Paused run -> must suppress wake even if awaiting_lead_prompt is populated.
+        // Build a paused `OrchRunSnapshot` to confirm paused runs never wake the lead.
+        let mut view = watchman_engine::OrchRunSnapshot {
+            run_id: "run-1".into(),
+            status: "paused".into(),
+            rev: 12,
+            awaiting_lead_prompt: Some("Worker results are ready.".into()),
+            awaiting_lead_key: Some("run-1:rev-12".into()),
+            ..Default::default()
+        };
+        assert_eq!(
+            select_fresh_awaiting_lead(true, Some(&view), cached, cached_k),
+            (None, None)
+        );
+        // Active run with idle workers -> returns fresh live prompt.
+        view.status = "active".into();
+        assert_eq!(
+            select_fresh_awaiting_lead(true, Some(&view), cached, cached_k),
+            (
+                Some("Worker results are ready.".into()),
+                Some("run-1:rev-12".into())
+            )
+        );
+    }
+
+    /// Verifies transient `inmem`-restart pause auto-resume rules and `inagent` watchdog cooldowns:
+    /// transient engine restarts auto-resume up to the cap, owner pauses and budget holds do not,
+    /// and `inagent` respawns only when `inmem` is online and cooldown elapsed.
+    ///
+    /// Topic: tests
+    #[test]
+    fn transient_restart_auto_resume_and_inagent_watchdog_respect_guards() {
+        use crate::state::session_orch_loops::should_auto_resume_transient_restart_pause;
+
+        // Transient inmem restart pause auto-resumes up to max_attempts.
+        assert!(should_auto_resume_transient_restart_pause(
+            "paused",
+            false,
+            false,
+            Some("Watchman stopped while the orchestration run was active."),
+            None,
+            0,
+            3,
+        ));
+        // Exhausted attempts, owner pause, stop_requested, and budget_hold must NEVER auto-resume.
+        assert!(!should_auto_resume_transient_restart_pause(
+            "paused",
+            false,
+            false,
+            Some("Watchman stopped while the orchestration run was active."),
+            None,
+            3,
+            3,
+        ));
+        assert!(!should_auto_resume_transient_restart_pause(
+            "paused",
+            false,
+            false,
+            Some("Paused by owner"),
+            None,
+            0,
+            3,
+        ));
+        assert!(!should_auto_resume_transient_restart_pause(
+            "paused",
+            true,
+            false,
+            Some("Watchman stopped while the orchestration run was active."),
+            None,
+            0,
+            3,
+        ));
+        assert!(!should_auto_resume_transient_restart_pause(
+            "paused",
+            false,
+            true,
+            Some("Watchman stopped while the orchestration run was active."),
+            None,
+            0,
+            3,
+        ));
+
+        // `inmem` + companion `inagent` service supervisor guards (30s minimum restart interval).
+        assert!(should_auto_restart_inmem(false, 0, 100_000));
+        assert!(!should_auto_restart_inmem(true, 0, 100_000));
+        assert!(!should_auto_restart_inmem(false, 85_000, 100_000));
+        assert!(should_auto_restart_inmem(false, 65_000, 100_000));
+
+        assert!(should_auto_restart_inagent(true, false, 0, 100_000));
+        assert!(!should_auto_restart_inagent(false, false, 0, 100_000));
+        assert!(!should_auto_restart_inagent(true, true, 0, 100_000));
+        assert!(!should_auto_restart_inagent(true, false, 85_000, 100_000));
+        assert!(should_auto_restart_inagent(true, false, 65_000, 100_000));
     }
 }

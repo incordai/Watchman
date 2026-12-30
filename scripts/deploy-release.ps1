@@ -114,18 +114,24 @@ if (-not $SkipCompanions) {
 }
 
 if (-not $SkipBuild) {
-    Write-Host "[3/5] Building optimized release Watchman (watchman.exe --release)..." -ForegroundColor Yellow
-    cargo build -j 1 --release -p watchman-desktop --bin watchman
+    Write-Host "[3/5] Building optimized release Watchman (watchman.exe + watchman-cli.exe --release)..." -ForegroundColor Yellow
+    # Build both `watchman` (`watchman-desktop`) and `watchman-cli` workspace binaries sequentially.
+    cargo build -j 1 --release --bin watchman --bin watchman-cli
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 }
 
 $ReleaseExe = Join-Path $RepoRoot "target\release\watchman.exe"
+$ReleaseCliExe = Join-Path $RepoRoot "target\release\watchman-cli.exe"
 if (-not (Test-Path $ReleaseExe)) {
     throw "Release binary not found at $ReleaseExe"
 }
 
-Write-Host "[4/5] Staging Watchman + external tools + resources into $DistDir ..." -ForegroundColor Yellow
+Write-Host "[4/5] Staging Watchman + watchman-cli + external tools + resources into $DistDir ..." -ForegroundColor Yellow
 Copy-Item -Force $ReleaseExe (Join-Path $DistDir "watchman.exe")
+if (Test-Path $ReleaseCliExe) {
+    Copy-Item -Force $ReleaseCliExe (Join-Path $DistDir "watchman-cli.exe")
+    Write-Host "     Staged watchman-cli.exe ($([math]::Round((Get-Item (Join-Path $DistDir 'watchman-cli.exe')).Length / 1MB, 1)) MB)" -ForegroundColor Green
+}
 $LegacyExe = Join-Path $DistDir "watchman-desktop.exe"
 if (Test-Path $LegacyExe) {
     Remove-Item -Force $LegacyExe -ErrorAction SilentlyContinue
