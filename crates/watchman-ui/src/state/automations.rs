@@ -438,9 +438,17 @@ impl WatchmanState {
         let Some(handle) = self.app_handle.clone() else {
             return;
         };
+        // Resolve audit folder across Auditor, Static Checks, Insi, or the active project.
         let audit_cwd = match &self.auto.selection {
-            Some(BuiltinSelection::Auditor(Some(f))) => Some(f.clone()),
-            _ => None,
+            Some(
+                BuiltinSelection::Auditor(Some(f))
+                | BuiltinSelection::StaticChecks(Some(f))
+                | BuiltinSelection::Insi(Some(f)),
+            ) => Some(f.clone()),
+            _ => self
+                .current_project()
+                .map(|p| p.path.clone())
+                .filter(|p| !p.trim().is_empty()),
         };
         self.auto.loading = true;
         std::thread::spawn(move || {

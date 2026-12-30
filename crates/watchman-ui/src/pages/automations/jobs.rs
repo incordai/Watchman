@@ -56,6 +56,8 @@ fn format_epoch_ms_human(ms: u64) -> String {
     }
 }
 
+/// Renders the install-wide Background Jobs panel (header toggle, model, runs, and pace settings).
+/// Topic: automations ui
 pub fn view(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit) -> El {
     let d = &s.auto.jobs_draft;
     let st = &s.auto.jobs_state;
@@ -66,8 +68,10 @@ pub fn view(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit) -> El {
         .map(|js| js.state == "failing")
         .unwrap_or(false);
 
+    // Wrap Background Jobs header rows with `min_w(0.0)` so Save/Reset and subtitle never clip.
     let header = col()
         .w_full()
+        .min_w(0.0)
         .px(24.0)
         .pt(16.0)
         .pb(12.0)
@@ -75,6 +79,8 @@ pub fn view(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit) -> El {
         .child(
             row()
                 .w_full()
+                .min_w(0.0)
+                .flex_wrap()
                 .center_y()
                 .justify_between()
                 .gap(12.0)
@@ -85,6 +91,8 @@ pub fn view(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit) -> El {
                 )
                 .child(
                     row()
+                        .min_w(0.0)
+                        .flex_wrap()
                         .center_y()
                         .gap(6.0)
                         .children(s.auto.save_note.as_ref().map(|m| {
@@ -148,10 +156,14 @@ pub fn view(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit) -> El {
                     }),
                 )
                 .child(el().w(1.0).h(12.0).fill(t.stroke))
+                // Shrink subtitle text inside the horizontal row so it truncates cleanly instead of overflowing.
                 .child(
                     text("Between sessions, the model below gives each session a title in place of its first words.")
                         .font(typo::small())
                         .color(t.content_muted)
+                        .grow(1.0)
+                        .shrink()
+                        .min_w(0.0)
                         .truncate(),
                 ),
         );
@@ -311,18 +323,22 @@ pub fn view(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit) -> El {
         .map(|(k, _)| k.clone())
         .collect();
 
+    // Constrain Background Jobs editor and scroll container horizontally.
     col()
         .key("jobs-editor")
         .grow(1.0)
         .min_w(0.0)
         .h_full()
+        .clip_x()
         .child(header)
         .child(glass_divider(t))
         .child(
             col()
                 .grow(1.0)
+                .min_w(0.0)
                 .min_h(0.0)
                 .w_full()
+                .clip_x()
                 .scroll(ScrollSpec::default())
                 .padding(24.0)
                 .gap(16.0)
@@ -338,4 +354,28 @@ pub fn view(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit) -> El {
                     .color(t.content_faint)
                 })),
         )
+}
+
+#[cfg(test)]
+mod jobs_view_tests {
+    use crate::state::{BuiltinSelection, Page, WatchmanState};
+    use rune::{Env, Runtime};
+
+    /// Verifies Background Jobs panel wraps its header actions and stays inside viewport bounds.
+    /// Topic: tests
+    #[test]
+    fn jobs_view_renders_within_narrow_viewport_bounds() {
+        // Select Background Jobs in Automations and render at a compact 960px width.
+        let mut st = WatchmanState {
+            page: Page::Automations,
+            ..WatchmanState::default()
+        };
+        st.auto.selection = Some(BuiltinSelection::Jobs);
+        let mut rt = Runtime::new(st, crate::shell::view, (960.0, 720.0), Env::new(true, 1.0));
+        rt.frame(0.0);
+        assert!(rt.find("jobs-editor").is_some());
+        assert!(rt.find("jobs-enabled-sw").is_some());
+        let (save_x, _) = rt.find("jobs-save-btn").expect("jobs-save-btn");
+        assert!(save_x <= 960.0, "Save button must stay inside viewport width");
+    }
 }

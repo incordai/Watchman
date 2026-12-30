@@ -178,6 +178,29 @@ pub fn poll(s: &mut WatchmanState, now: f64, tx: &mut Tx) -> bool {
     if s.tick_notices_and_expiry(now) {
         dirty = true;
     }
+    // Global real-time background sync: keep Project Board, Automations, Inbox, and UMA live
+    // off-thread regardless of which page is open so badges and panels never wait for a click.
+    if s.app_handle.is_some() && s.boot.phase == state::BootPhase::Dismissed {
+        if s.notices_ui.last_live_fast_sync_secs == 0.0
+            || now - s.notices_ui.last_live_fast_sync_secs >= 15.0
+        {
+            s.notices_ui.last_live_fast_sync_secs = now;
+            s.refresh_project_board_live();
+            s.refresh_automations();
+        }
+        if s.notices_ui.last_live_slow_sync_secs == 0.0
+            || now - s.notices_ui.last_live_slow_sync_secs >= 45.0
+        {
+            s.notices_ui.last_live_slow_sync_secs = now;
+            s.refresh_inbox_live();
+            // Keep adaptive token-gain savings badge and Memory tool records live in the background.
+            s.refresh_tool_records_projects_and_data();
+            if !s.uma.feed_loading {
+                s.refresh_uma_chat();
+                s.uma.last_poll_secs = now;
+            }
+        }
+    }
     // Live project roadmap progress line above workspace composer (30s / cwd / busy refresh)
     if !s.settings_open && s.page == state::Page::Workspace {
         s.poll_roadmap_progress(now);

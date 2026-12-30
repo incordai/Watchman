@@ -416,7 +416,9 @@ impl WatchmanState {
         });
     }
 
-    /// Hydrates all workspace, providers, local models, account, usage, and daily UMA feeds once the boot gate settles.
+    /// Hydrates all live workspace, board, automations, inbox, memory, agents, network, and
+    /// UMA data off-thread immediately after boot so every badge and page is live before opening.
+    /// Topic: live background sync
     pub fn hydrate_after_boot(&mut self) {
         self.refresh_engines();
         self.sync_project_groups_from_engine();
@@ -428,6 +430,14 @@ impl WatchmanState {
         self.refresh_usage();
         self.refresh_providers(false);
         self.refresh_account();
+        self.refresh_automations();
+        self.refresh_project_board_live();
+        self.refresh_inbox_live();
+        self.refresh_memory_dashboard();
+        // Hydrate tool-records token-gain metrics at boot so the footer savings badge is live immediately.
+        self.refresh_tool_records_projects_and_data();
+        self.refresh_agents_company();
+        self.refresh_network_teams_and_roster();
         self.recover_unfinished_orch_runs();
     }
 
@@ -556,5 +566,54 @@ impl WatchmanState {
             }
             BootPhase::Dismissed => false,
         }
+    }
+}
+
+#[cfg(test)]
+mod boot_hydration_tests {
+    use crate::state::WatchmanState;
+    use watchman_engine::ProjectItem;
+
+    /// Verifies `hydrate_after_boot` and `select_project` hydrate Project Board state even when
+    /// the Project Board panel is closed so sidebar counts stay live without opening the page.
+    /// Topic: tests
+    #[test]
+    fn hydrate_after_boot_and_project_switch_refresh_board_while_closed() {
+        // Seed two projects with the Project Board panel closed.
+        let mut st = WatchmanState::default();
+        st.project_board.open = false;
+        // Construct two realistic ProjectItem records without relying on Default.
+        st.engine.projects = vec![
+            ProjectItem {
+                id: "alpha".into(),
+                name: "Alpha".into(),
+                path: r"D:\Projects\Alpha".into(),
+                branch: "main".into(),
+                branches: vec!["main".into()],
+                additions: 0,
+                deletions: 0,
+                pinned: false,
+            },
+            ProjectItem {
+                id: "beta".into(),
+                name: "Beta".into(),
+                path: r"D:\Projects\Beta".into(),
+                branch: "main".into(),
+                branches: vec!["main".into()],
+                additions: 0,
+                deletions: 0,
+                pinned: false,
+            },
+        ];
+        st.active_project = 0;
+
+        // Post-boot hydration binds Project Board's loaded project even while Board is closed.
+        st.hydrate_after_boot();
+        assert_eq!(st.project_board.last_loaded_project, r"D:\Projects\Alpha");
+
+        // Switching to Beta refreshes Project Board tracking immediately without opening Board.
+        st.select_project(1);
+        assert_eq!(st.project_board.last_loaded_project, r"D:\Projects\Beta");
+        assert!(!st.project_board.open);
     }
 }

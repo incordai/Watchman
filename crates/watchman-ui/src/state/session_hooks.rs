@@ -186,7 +186,44 @@ fn phase_title_for(kind: super::ActivityKind) -> &'static str {
     }
 }
 
+/// Returns true when a tool step represents hidden model reasoning rather than an external tool.
+/// Topic: session hooks
+fn is_internal_reasoning(verb: &str, short_target: &str) -> bool {
+    let v = verb.trim();
+    ["think", "thinking", "reasoning"]
+        .iter()
+        .any(|k| v.eq_ignore_ascii_case(k))
+        || ["reasoning", "thinking"]
+            .iter()
+            .any(|k| short_target.eq_ignore_ascii_case(k))
+}
+
+/// Formats human-readable narration for a shell/test/build command step.
+/// Topic: session hooks
+fn explain_run_step(verb: &str, short_target: &str, low: &str, done: bool) -> String {
+    let is_test = ["test", "vitest", "pytest"].iter().any(|k| low.contains(k));
+    if is_test {
+        return if done {
+            "Tests finished — reviewing results".into()
+        } else {
+            format!("Running tests ({short_target}) to verify behavior")
+        };
+    }
+    let is_build = ["build", "cargo check", "tsc"]
+        .iter()
+        .any(|k| low.contains(k));
+    if is_build {
+        return format!("Checking build ({short_target}) to catch compile or type errors");
+    }
+    if !short_target.is_empty() {
+        format!("Running {short_target}")
+    } else {
+        format!("{verb} command")
+    }
+}
+
 /// Human-readable mentor explanation for live tool steps (`workNarration.ts::explainCommandDetail` 1:1).
+/// Topic: session hooks
 fn explain_tool_step(
     kind: super::ActivityKind,
     verb: &str,
@@ -195,22 +232,10 @@ fn explain_tool_step(
     done: bool,
     failed: bool,
 ) -> String {
-    let short_target = target
-        .rsplit(['/', '\\'])
-        .next()
-        .unwrap_or(target)
-        .trim();
-    // Internal reasoning/thinking events stay in background history for voice narration only —
-    // never surface robotic strings like "Reading Reasoning to see how the parts connect".
-    if verb.trim().eq_ignore_ascii_case("think")
-        || verb.trim().eq_ignore_ascii_case("thinking")
-        || verb.trim().eq_ignore_ascii_case("reasoning")
-        || short_target.eq_ignore_ascii_case("reasoning")
-        || short_target.eq_ignore_ascii_case("thinking")
-    {
+    let short_target = target.rsplit(['/', '\\']).next().unwrap_or(target).trim();
+    if is_internal_reasoning(verb, short_target) {
         return "Working…".into();
     }
-    let low = format!("{target} {}", detail.unwrap_or("")).to_ascii_lowercase();
     if failed {
         return if short_target.is_empty() {
             format!("{verb} hit an error — inspecting failure")
@@ -218,50 +243,20 @@ fn explain_tool_step(
             format!("{verb} {short_target} hit an error — checking what needs fixing")
         };
     }
+    let has_target = !short_target.is_empty();
     match kind {
         super::ActivityKind::Run => {
-            if low.contains("test") || low.contains("vitest") || low.contains("pytest") {
-                if done {
-                    "Tests finished — reviewing results".into()
-                } else {
-                    format!("Running tests ({short_target}) to verify behavior")
-                }
-            } else if low.contains("build") || low.contains("cargo check") || low.contains("tsc") {
-                format!("Checking build ({short_target}) to catch compile or type errors")
-            } else if !short_target.is_empty() {
-                format!("Running {short_target}")
-            } else {
-                format!("{verb} command")
-            }
+            let low = format!("{target} {}", detail.unwrap_or("")).to_ascii_lowercase();
+            explain_run_step(verb, short_target, &low, done)
         }
-        super::ActivityKind::Edit => {
-            if !short_target.is_empty() {
-                format!("Updating {short_target} to wire this change")
-            } else {
-                "Updating project files".into()
-            }
-        }
-        super::ActivityKind::Research => {
-            if !short_target.is_empty() {
-                format!("Reading {short_target} to see how the parts connect")
-            } else {
-                "Reading codebase to check how pieces connect".into()
-            }
-        }
-        super::ActivityKind::Agent => {
-            if !short_target.is_empty() {
-                format!("Coordinating subagent on {short_target}")
-            } else {
-                "Running helper subagent in parallel".into()
-            }
-        }
-        super::ActivityKind::Other => {
-            if !short_target.is_empty() {
-                format!("{verb} {short_target}")
-            } else {
-                verb.to_string()
-            }
-        }
+        super::ActivityKind::Edit if has_target => format!("Updating {short_target} to wire this change"),
+        super::ActivityKind::Edit => "Updating project files".into(),
+        super::ActivityKind::Research if has_target => format!("Reading {short_target} to see how the parts connect"),
+        super::ActivityKind::Research => "Reading codebase to check how pieces connect".into(),
+        super::ActivityKind::Agent if has_target => format!("Coordinating subagent on {short_target}"),
+        super::ActivityKind::Agent => "Running helper subagent in parallel".into(),
+        super::ActivityKind::Other if has_target => format!("{verb} {short_target}"),
+        super::ActivityKind::Other => verb.to_string(),
     }
 }
 
@@ -598,6 +593,17 @@ impl WatchmanState {
         let target_cwd = self.active_workspace_cwd();
         if !target_cwd.is_empty() && self.ws.loaded_cwd != target_cwd && !self.ws.loading {
             self.refresh_workspace_sidebar();
+        }
+        // Automatically hydrate Project Board findings/Insi/feed for the active project as soon
+        // as `engine.projects` arrives so the sidebar badge is live on launch without opening Board.
+        if !target_cwd.is_empty()
+            && !self.project_board.loading
+            && !watchman_engine::same_project_ref(
+                &self.project_board.last_loaded_project,
+                &target_cwd,
+            )
+        {
+            self.refresh_project_board_live();
         }
     }
 

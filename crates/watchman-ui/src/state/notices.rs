@@ -37,6 +37,8 @@ pub fn parse_engine_sse_notice(
 
 use super::WatchmanState;
 
+/// Tracks floating OwnerCard approvals, toast notices, OS dedup, reminders, and live-sync clocks.
+/// Topic: live background sync
 pub struct NoticesState {
     pub stack_expanded: bool,
     pub pending_cards: Vec<OwnerCard>,
@@ -75,9 +77,15 @@ pub struct NoticesState {
     pub fired_reminder_ids: HashSet<String>,
     pub last_reminder_poll_secs: f64,
     pub reminders_loaded: bool,
+    /// Periodic off-thread live-sync timestamps so Project Board, Automations, Inbox, and UMA
+    /// stay continuously updated even when their pages are not currently open.
+    pub last_live_fast_sync_secs: f64,
+    pub last_live_slow_sync_secs: f64,
 }
 
 impl Default for NoticesState {
+    /// Initializes notice state, approval dedup sets, and zeroed background live-sync clocks.
+    /// Topic: live background sync
     fn default() -> Self {
         Self {
             stack_expanded: false,
@@ -106,6 +114,9 @@ impl Default for NoticesState {
             fired_reminder_ids: HashSet::new(),
             last_reminder_poll_secs: 0.0,
             reminders_loaded: false,
+            // Initialize background live-sync clocks to 0 so first post-boot tick hydrates immediately.
+            last_live_fast_sync_secs: 0.0,
+            last_live_slow_sync_secs: 0.0,
         }
     }
 }
@@ -648,33 +659,34 @@ impl WatchmanState {
         }
     }
 
-    /// Handles an incoming `/v1/memory/owner/stream` SSE event 1:1 with `IncordCardToasts.tsx`
-    /// and `ownerConsole.ts` (Channel 4 complete live SSE event bus):
-    /// - `approval | pending | guard_pending`: refresh real interactive `OwnerCard`s
-    /// - `decided`: refresh `pending_cards` + trigger Channel 3 auto-resume on coding sessions
-    /// - `feed | post | proxy_reply`: refresh active Proxy Chat feed live
-    /// - `agent_live`: refresh live terminal agent peers & sessions
-    /// - `team`: refresh Team settings/messages if open
-    /// - `project`: refresh projects, automations & `/v1/memory/groups`
+    /// Handles an incoming `/v1/memory/owner/stream` SSE event in real time across all pages
+    /// without requiring the target page or Project Board to be open first.
+    /// Topic: live background sync
     pub fn handle_owner_sse_event(&mut self, event: &str, _data: &str) {
         match event {
             "approval" | "pending" | "guard_pending" => {
                 self.poll_pending_owner_cards();
+                self.refresh_project_board_live();
             }
             "decided" => {
                 self.poll_pending_owner_cards();
                 self.poll_decided_cards_for_resume();
+                self.refresh_project_board_live();
             }
             "feed" | "post" | "proxy_reply" => {
                 let proj = self.auto.proxy_draft.project.clone();
                 if !proj.trim().is_empty() {
                     self.refresh_proxy_chat(&proj);
                 }
-                if self.project_board.open {
-                    self.refresh_project_board_live();
-                } else {
-                    self.poll_project_board_for_coder_wake();
-                }
+                // Always keep Project Board live (and auto-wake idle coders) even while closed.
+                self.refresh_project_board_live();
+            }
+            "finding" | "audit" | "insi" | "watch" => {
+                self.refresh_automations();
+                self.refresh_project_board_live();
+            }
+            "inbox" | "email" | "message" => {
+                self.refresh_inbox_live();
             }
             "agent_live" => {
                 if self.live_agents_enabled {
@@ -682,15 +694,13 @@ impl WatchmanState {
                 }
             }
             "team" => {
-                if self.settings_open
-                    && matches!(self.settings_section, super::SettingsSection::Team)
-                {
-                    self.refresh_team_settings_action();
-                }
+                self.refresh_team_settings_action();
+                self.refresh_network_teams_and_roster();
             }
             "project" => {
                 self.refresh_engines();
                 self.refresh_automations();
+                self.refresh_project_board_live();
                 self.sync_project_groups_from_engine();
             }
             _ => {}

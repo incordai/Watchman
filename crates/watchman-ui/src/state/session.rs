@@ -294,9 +294,9 @@ impl WatchmanState {
         self.active_project = idx;
         self.active_popover = None;
         self.ws.reset_for_project();
-        if self.project_board.open {
-            self.refresh_project_board_live();
-        }
+        // Always hydrate Project Board & findings for the newly selected project off-thread
+        // so the sidebar badge and board data stay live even while the Board panel is closed.
+        self.refresh_project_board_live();
         let proj_path = self.engine.projects[idx].path.clone();
         let proj_name = self.project_display_name(&self.engine.projects[idx]);
         self.focus_or_open_project_tab(proj_path, proj_name);

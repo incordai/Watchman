@@ -38,6 +38,8 @@ const AUTHORITY_SHORT: [(u8, &str); 4] = [
     (3, "3 · Full access"),
 ];
 
+/// Renders the per-project Proxy editor panel (header controls, Chat/Settings tabs, and actions).
+/// Topic: automations ui
 pub fn view(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit, overlays: &mut Vec<El>) -> El {
     let d = &s.auto.proxy_draft;
     let is_new = d.is_new;
@@ -231,8 +233,10 @@ pub fn view(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit, overlays: &mut Vec<
     };
 
     let remove_proj = d.project.clone();
+    // Wrap Proxy header rows with `min_w(0.0)` so tabs, Save, Project Board, and Remove never clip.
     let header = col()
         .w_full()
+        .min_w(0.0)
         .px(24.0)
         .pt(16.0)
         .pb(12.0)
@@ -241,12 +245,15 @@ pub fn view(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit, overlays: &mut Vec<
             row()
                 .w_full()
                 .min_w(0.0)
+                .flex_wrap()
                 .center_y()
                 .justify_between()
                 .gap(12.0)
                 .child(text("Proxy").font(typo::page_title()).color(t.content))
                 .child(
                     row()
+                        .min_w(0.0)
+                        .flex_wrap()
                         .center_y()
                         .gap(8.0)
                         .children(chat_settings_tabs)
@@ -257,11 +264,14 @@ pub fn view(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit, overlays: &mut Vec<
             row()
                 .w_full()
                 .min_w(0.0)
+                .flex_wrap()
                 .center_y()
                 .justify_between()
                 .gap(10.0)
                 .child(
                     row()
+                        .min_w(0.0)
+                        .flex_wrap()
                         .center_y()
                         .gap(8.0)
                         .child(toggle_switch(
@@ -293,10 +303,12 @@ pub fn view(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit, overlays: &mut Vec<
                         .child(el().w(1.0).h(12.0).fill(t.stroke))
                         .child(project_slot),
                 )
+                // Allow Project Board and Remove action buttons to wrap cleanly inside narrow panes.
                 .children((!is_new).then(|| {
                     let board_proj = d.project.clone();
                     row()
-                        .shrink_by(0.0)
+                        .min_w(0.0)
+                        .flex_wrap()
                         .center_y()
                         .gap(6.0)
                         .child(button(
@@ -332,11 +344,13 @@ pub fn view(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit, overlays: &mut Vec<
         proxy_settings_view(s, t, kit, overlays)
     };
 
+    // Clip outer Proxy editor column horizontally so content stays inside pane bounds.
     col()
         .key("proxy-editor")
         .grow(1.0)
         .min_w(0.0)
         .h_full()
+        .clip_x()
         .child(header)
         .child(glass_divider(t))
         .child(body)

@@ -236,6 +236,10 @@ impl WatchmanState {
         let target_bid = project_board_id(&proj_path);
         let switching = !self.project_board.last_loaded_project.trim().is_empty()
             && project_board_id(&self.project_board.last_loaded_project) != target_bid;
+        // Avoid stacking overlapping background refreshes for the same project.
+        if self.project_board.loading && !switching {
+            return;
+        }
         if switching {
             // Strict per-project board isolation: wipe prior project's cached findings, Insi
             // report, and feed immediately so Project A can NEVER flash on Project B's board!

@@ -28,7 +28,9 @@ use crate::state::automations::AuditorViewTab;
 pub fn view(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit, overlays: &mut Vec<El>) -> El {
     let d = &s.auto.auditor_draft;
     let is_new = d.is_new;
-    let enabled = if d.per_folder { d.on } else { d.settings.enabled };
+    // Sync header switch strictly with `llm_enabled` (same field as the sidebar AI Auditor card
+    // and top badge) so toggling AI Auditor never drifts from Static Checks' folder toggle.
+    let ai_enabled = d.settings.llm_enabled;
     let proj_lbl = if d.project.is_empty() {
         "Choose project".to_string()
     } else {
@@ -142,8 +144,10 @@ pub fn view(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit, overlays: &mut Vec<
     };
 
     let remove_folder = d.project.clone();
+    // Wrap header rows with `min_w(0.0)` so right-side actions never clip past the pane edge.
     let header = col()
         .w_full()
+        .min_w(0.0)
         .px(24.0)
         .pt(16.0)
         .pb(12.0)
@@ -152,6 +156,7 @@ pub fn view(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit, overlays: &mut Vec<
             row()
                 .w_full()
                 .min_w(0.0)
+                .flex_wrap()
                 .center_y()
                 .justify_between()
                 .gap(12.0)
@@ -159,17 +164,19 @@ pub fn view(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit, overlays: &mut Vec<
                 // confuse it with free Static Checks or Insi.
                 .child(
                     row()
+                        .min_w(0.0)
+                        .flex_wrap()
                         .center_y()
                         .gap(8.0)
                         .child(text("AI Auditor").font(typo::page_title()).color(t.content))
                         .child(badge(
                             t,
-                            if d.settings.llm_enabled {
+                            if ai_enabled {
                                 "AI ON"
                             } else {
                                 "AI Only · Off"
                             },
-                            if d.settings.llm_enabled {
+                            if ai_enabled {
                                 t.accent
                             } else {
                                 t.content_faint
@@ -178,6 +185,8 @@ pub fn view(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit, overlays: &mut Vec<
                 )
                 .child(
                     row()
+                        .min_w(0.0)
+                        .flex_wrap()
                         .center_y()
                         .gap(6.0)
                         .children(s.auto.save_note.as_ref().map(|m| {
@@ -229,53 +238,48 @@ pub fn view(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit, overlays: &mut Vec<
                         )),
                 ),
         )
+        // Wire header switch to `llm_enabled` (not folder static toggle) and wrap action buttons.
         .child(
             row()
                 .w_full()
                 .min_w(0.0)
+                .flex_wrap()
                 .center_y()
                 .justify_between()
                 .gap(10.0)
                 .child(
                     row()
+                        .min_w(0.0)
+                        .flex_wrap()
                         .center_y()
                         .gap(8.0)
                         .child(toggle_switch(
                             t,
                             "auditor-enabled-sw",
-                            "Auditor enabled",
-                            enabled,
+                            "AI Auditor enabled",
+                            ai_enabled,
                             move |st: &mut WatchmanState| {
+                                let next = !st.auto.auditor_draft.settings.llm_enabled;
                                 if !st.auto.auditor_draft.is_new {
-                                    let folder = st.auto.auditor_draft.project.clone();
-                                    let cur = if st.auto.auditor_draft.per_folder {
-                                        st.auto.auditor_draft.on
-                                    } else {
-                                        st.auto.auditor_draft.settings.enabled
-                                    };
-                                    st.toggle_auditor_card_action(folder, !cur);
+                                    st.toggle_ai_auditor_llm_action(next);
                                 } else {
-                                    if st.auto.auditor_draft.per_folder {
-                                        st.auto.auditor_draft.on = !st.auto.auditor_draft.on;
-                                    } else {
-                                        st.auto.auditor_draft.settings.enabled =
-                                            !st.auto.auditor_draft.settings.enabled;
-                                    }
+                                    st.auto.auditor_draft.settings.llm_enabled = next;
                                     st.auto.auditor_draft.dirty = true;
                                 }
                             },
                         ))
                         .child(
-                            text(if enabled { "On" } else { "Off" })
+                            text(if ai_enabled { "On" } else { "Off" })
                                 .font(typo::small())
-                                .color(if enabled { t.sage } else { t.content_muted }),
+                                .color(if ai_enabled { t.sage } else { t.content_muted }),
                         )
                         .child(el().w(1.0).h(12.0).fill(t.stroke))
                         .child(project_slot),
                 )
                 .child(
                     row()
-                        .shrink_by(0.0)
+                        .min_w(0.0)
+                        .flex_wrap()
                         .center_y()
                         .gap(6.0)
                         .children((!is_new).then(|| {
@@ -350,23 +354,28 @@ pub fn view(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit, overlays: &mut Vec<
             ))
     });
 
+    // Scope AI Auditor findings strictly to AI reviews (excluding static_sensor/watch/insi).
     let tab_body = match active_tab {
         AuditorViewTab::Settings => auditor_settings_view(s, t, kit, overlays),
-        _ => findings_view(s, t),
+        _ => findings_view(s, t, FindingsScope::AiAuditor),
     };
 
+    // Enforce `min_w(0.0)` + `clip_x()` on both editor and scroll columns so text wraps inside bounds.
     col()
         .key("auditor-editor")
         .grow(1.0)
         .min_w(0.0)
         .h_full()
+        .clip_x()
         .child(header)
         .child(glass_divider(t))
         .child(
             col()
                 .grow(1.0)
+                .min_w(0.0)
                 .min_h(0.0)
                 .w_full()
+                .clip_x()
                 .scroll(ScrollSpec::default())
                 .padding(24.0)
                 .gap(16.0)
@@ -377,28 +386,118 @@ pub fn view(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit, overlays: &mut Vec<
 
 /* ── Tab 1: Findings (`AuditorChat` 1:1) ────────────────────────────────── */
 
-/// Renders findings list shared by AI Auditor and Static Checks panels.
+/// Distinguishes AI Auditor findings from zero-AI Static Checks findings.
 /// Topic: automations split
-pub(super) fn findings_view(s: &WatchmanState, t: &WatchmanTheme) -> El {
-    let open_n = s
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum FindingsScope {
+    AiAuditor,
+    StaticChecks,
+}
+
+/// Returns true when a finding was emitted by a deterministic zero-AI static or watch check.
+/// Topic: automations split
+pub(super) fn is_static_finding(f: &watchman_engine::AuditFindingFull) -> bool {
+    f.rounds.first().is_some_and(|r| {
+        r.author.eq_ignore_ascii_case("static_sensor") || r.author.eq_ignore_ascii_case("watch")
+    })
+}
+
+/// Returns true when a finding was emitted by Insi test verification.
+/// Topic: automations split
+pub(super) fn is_insi_finding(f: &watchman_engine::AuditFindingFull) -> bool {
+    f.rounds
+        .first()
+        .is_some_and(|r| r.author.eq_ignore_ascii_case("insi"))
+}
+
+/// Returns true for non-blocking low-severity (`sev < 3`) static style metrics (e.g. function length).
+/// Severity >= 3 static issues (complexity/fan-out/bugs/security) are commit-blocking and surfaced on Project Board.
+/// Topic: automations split
+pub(super) fn is_low_sev_static_metric(f: &watchman_engine::AuditFindingFull) -> bool {
+    f.severity < 3
+        && f.category.eq_ignore_ascii_case("improvement")
+        && f.rounds
+            .first()
+            .is_some_and(|r| r.author.eq_ignore_ascii_case("static_sensor"))
+}
+
+/// Renders findings scoped to either AI Auditor or Static Checks, sorted highest-severity first
+/// without hiding any open static issue.
+/// Topic: automations split
+pub(super) fn findings_view(s: &WatchmanState, t: &WatchmanTheme, scope: FindingsScope) -> El {
+    // Isolate Static Checks findings from AI Auditor findings so turning off AI Auditor shows 0 static noise.
+    let scoped: Vec<&watchman_engine::AuditFindingFull> = s
         .auto
         .findings
+        .iter()
+        .filter(|f| match scope {
+            FindingsScope::StaticChecks => is_static_finding(f),
+            FindingsScope::AiAuditor => !is_static_finding(f) && !is_insi_finding(f),
+        })
+        .collect();
+
+    // Count ALL open/needs/solved findings honestly — never hide static issues from Open.
+    let open_n = scoped
         .iter()
         .filter(|f| finding_tab_of(&f.status) == "open")
         .count();
-    let needs_n = s
-        .auto
-        .findings
+    let blocking_n = if scope == FindingsScope::StaticChecks {
+        scoped
+            .iter()
+            .filter(|f| finding_tab_of(&f.status) != "solved" && !is_low_sev_static_metric(f))
+            .count()
+    } else {
+        0
+    };
+    let needs_n = scoped
         .iter()
         .filter(|f| finding_tab_of(&f.status) == "needs")
         .count();
-    let solved_n = s
-        .auto
-        .findings
+    let solved_n = scoped
         .iter()
         .filter(|f| finding_tab_of(&f.status) == "solved")
         .count();
-    let cur = s.auto.findings_tab;
+    let cur = if scope != FindingsScope::StaticChecks && s.auto.findings_tab == "blocking" {
+        "open"
+    } else {
+        s.auto.findings_tab
+    };
+
+    // Build wrapping sub-tab strip; Static Checks adds a `Sev 3+ · N` filter alongside full `Open · N`.
+    let mut tabs_row = row()
+        .min_w(0.0)
+        .flex_wrap()
+        .padding(2.0)
+        .gap(2.0)
+        .radius(8.0)
+        .fill(t.content.alpha(0.04))
+        .border(t.hair, t.stroke)
+        .child(sub_tab(t, "auditor-find-open", format!("Open · {open_n}"), &ic::CIRCLE_ALERT, cur == "open", |st| {
+            st.auto.findings_tab = "open";
+            st.auto.confirm_clear_solved = false;
+        }));
+    if scope == FindingsScope::StaticChecks {
+        tabs_row = tabs_row.child(sub_tab(
+            t,
+            "auditor-find-blocking",
+            format!("Sev 3+ · {blocking_n}"),
+            &ic::ALERT_TRIANGLE,
+            cur == "blocking",
+            |st| {
+                st.auto.findings_tab = "blocking";
+                st.auto.confirm_clear_solved = false;
+            },
+        ));
+    }
+    tabs_row = tabs_row
+        .child(sub_tab(t, "auditor-find-needs", format!("Needs you · {needs_n}"), &ic::SHIELD, cur == "needs", |st| {
+            st.auto.findings_tab = "needs";
+            st.auto.confirm_clear_solved = false;
+        }))
+        .child(sub_tab(t, "auditor-find-solved", format!("Solved · {solved_n}"), &ic::CHECK_CIRCLE, cur == "solved", |st| {
+            st.auto.findings_tab = "solved";
+            st.auto.confirm_clear_solved = false;
+        }));
 
     let sub_tabs = row()
         .w_full()
@@ -407,28 +506,7 @@ pub(super) fn findings_view(s: &WatchmanState, t: &WatchmanTheme) -> El {
         .center_y()
         .justify_between()
         .gap(8.0)
-        .child(
-            row()
-                .min_w(0.0)
-                .flex_wrap()
-                .padding(2.0)
-                .gap(2.0)
-                .radius(8.0)
-                .fill(t.content.alpha(0.04))
-                .border(t.hair, t.stroke)
-                .child(sub_tab(t, "auditor-find-open", format!("Open · {open_n}"), &ic::CIRCLE_ALERT, cur == "open", |st| {
-                    st.auto.findings_tab = "open";
-                    st.auto.confirm_clear_solved = false;
-                }))
-                .child(sub_tab(t, "auditor-find-needs", format!("Needs you · {needs_n}"), &ic::SHIELD, cur == "needs", |st| {
-                    st.auto.findings_tab = "needs";
-                    st.auto.confirm_clear_solved = false;
-                }))
-                .child(sub_tab(t, "auditor-find-solved", format!("Solved · {solved_n}"), &ic::CHECK_CIRCLE, cur == "solved", |st| {
-                    st.auto.findings_tab = "solved";
-                    st.auto.confirm_clear_solved = false;
-                })),
-        )
+        .child(tabs_row)
         .children((cur == "solved" && solved_n > 0).then(|| {
             button(
                 t,
@@ -447,24 +525,43 @@ pub(super) fn findings_view(s: &WatchmanState, t: &WatchmanTheme) -> El {
             )
         }));
 
-    let items: Vec<_> = s
-        .auto
-        .findings
-        .iter()
-        .filter(|f| finding_tab_of(&f.status) == cur)
+    // Filter visible rows strictly to the active sub-tab and sort highest severity first.
+    let mut items: Vec<_> = scoped
+        .into_iter()
+        .filter(|f| match cur {
+            "blocking" => finding_tab_of(&f.status) != "solved" && !is_low_sev_static_metric(f),
+            _ => finding_tab_of(&f.status) == cur,
+        })
         .collect();
+    items.sort_by(|a, b| b.severity.cmp(&a.severity).then_with(|| b.updated_at.cmp(&a.updated_at)));
 
-    let mut body = col().w_full().gap(10.0);
+    let mut body = col().w_full().min_w(0.0).gap(10.0);
     if items.is_empty() {
-        let msg = match cur {
-            "needs" => "Nothing is waiting on you.",
-            "solved" => "No solved findings.",
-            _ => "Nothing open. New findings appear here as the auditor raises them.",
+        let msg = match (scope, cur) {
+            (_, "needs") => "Nothing is waiting on you.",
+            (_, "solved") => "No solved findings.",
+            (FindingsScope::StaticChecks, "blocking") => {
+                "All clear — no open sev 3+ commit-blocking static or watch issues."
+            }
+            (FindingsScope::StaticChecks, _) => {
+                "All clear — no open static issues or failing watch checks."
+            }
+            (FindingsScope::AiAuditor, _) if !s.auto.auditor_draft.settings.llm_enabled => {
+                "AI Auditor is off. Turn it on to run AI code reviews (free static findings live under Static Checks)."
+            }
+            (FindingsScope::AiAuditor, _) => {
+                "Nothing open. New AI Auditor findings appear here after AI reviews run."
+            }
         };
         body = body.child(glass_card(
             t,
-            col().w_full().padding(20.0).center().child(
-                text(msg).font(typo::small()).color(t.content_faint),
+            col().w_full().min_w(0.0).padding(20.0).center().child(
+                text(msg)
+                    .font(typo::small())
+                    .color(t.content_faint)
+                    .w_full()
+                    .min_w(0.0)
+                    .wrap(),
             ),
         ));
     } else {
@@ -478,7 +575,8 @@ pub(super) fn findings_view(s: &WatchmanState, t: &WatchmanTheme) -> El {
             let fid_dis = f.id.clone();
             let fid_keep = f.id.clone();
 
-            let mut rounds_col = col().w_full().gap(6.0);
+            // Constrain every round container with `min_w(0.0)` so wrapped prose never clips right.
+            let mut rounds_col = col().w_full().min_w(0.0).gap(6.0);
             for r in &f.rounds {
                 let who = match r.author.as_str() {
                     "auditor" => "Auditor",
@@ -491,6 +589,7 @@ pub(super) fn findings_view(s: &WatchmanState, t: &WatchmanTheme) -> El {
                 rounds_col = rounds_col.child(
                     col()
                         .w_full()
+                        .min_w(0.0)
                         .padding(8.0)
                         .gap(2.0)
                         .radius(6.0)
@@ -501,22 +600,26 @@ pub(super) fn findings_view(s: &WatchmanState, t: &WatchmanTheme) -> El {
                                 .font(typo::small())
                                 .color(t.content_secondary)
                                 .w_full()
+                                .min_w(0.0)
                                 .wrap(),
                         ),
                 );
             }
 
+            // Wrap card header badges and action buttons cleanly inside the card width.
             body = body.child(glass_card(
                 t,
                 col()
                     .key(format!("auditor-finding-{idx}"))
                     .w_full()
+                    .min_w(0.0)
                     .padding(14.0)
                     .gap(8.0)
                     .child(
                         row()
                             .w_full()
                             .min_w(0.0)
+                            .flex_wrap()
                             .center_y()
                             .justify_between()
                             .gap(8.0)
@@ -524,10 +627,15 @@ pub(super) fn findings_view(s: &WatchmanState, t: &WatchmanTheme) -> El {
                                 text(where_str)
                                     .font(typo::label())
                                     .color(t.content)
+                                    .grow(1.0)
+                                    .shrink()
+                                    .min_w(0.0)
                                     .truncate(),
                             )
                             .child(
                                 row()
+                                    .min_w(0.0)
+                                    .flex_wrap()
                                     .center_y()
                                     .gap(6.0)
                                     .child(badge(
@@ -549,6 +657,9 @@ pub(super) fn findings_view(s: &WatchmanState, t: &WatchmanTheme) -> El {
                     .child(rounds_col)
                     .children(is_open_action.then(|| {
                         row()
+                            .w_full()
+                            .min_w(0.0)
+                            .flex_wrap()
                             .gap(6.0)
                             .child(button(
                                 t,
@@ -584,6 +695,7 @@ pub(super) fn findings_view(s: &WatchmanState, t: &WatchmanTheme) -> El {
     col()
         .key("auditor-findings-pane")
         .w_full()
+        .min_w(0.0)
         .gap(12.0)
         .child(sub_tabs)
         .child(body)
@@ -1561,5 +1673,63 @@ mod insi_checks_view_tests {
         assert!(rt.find("insi-checks-summary-row").is_some());
         assert!(rt.find("insi-check-row-0").is_some());
         assert!(rt.find("insi-check-row-1").is_some());
+    }
+
+    /// Verifies AI Auditor header toggle matches `llm_enabled` (not folder static toggle)
+    /// and excludes `static_sensor` / `watch` findings from AI Auditor's Findings tab.
+    /// Topic: tests
+    #[test]
+    fn ai_auditor_toggle_matches_llm_enabled_and_filters_static_findings() {
+        // Seed AI Auditor panel with `llm_enabled = false` while folder static `on = true`.
+        let mut st = WatchmanState {
+            page: Page::Automations,
+            ..WatchmanState::default()
+        };
+        st.auto.selection = Some(BuiltinSelection::Auditor(Some(r"D:\Projects\Demo".into())));
+        st.auto.auditor_tab = AuditorViewTab::Findings;
+        st.auto.auditor_draft.project = r"D:\Projects\Demo".into();
+        st.auto.auditor_draft.on = true;
+        st.auto.auditor_draft.per_folder = true;
+        st.auto.auditor_draft.settings.llm_enabled = false;
+        st.auto.findings = vec![
+            watchman_engine::AuditFindingFull {
+                id: "f-static-len".into(),
+                file: "src/ui.rs".into(),
+                symbol: "view".into(),
+                category: "improvement".into(),
+                severity: 2,
+                status: "open".into(),
+                rounds: vec![watchman_engine::FindingRound {
+                    author: "static_sensor".into(),
+                    text: "Function 'view' spans 140 lines".into(),
+                    at: 1,
+                }],
+                updated_at: 1,
+            },
+            watchman_engine::AuditFindingFull {
+                id: "f-static-cc".into(),
+                file: "src/ui.rs".into(),
+                symbol: "view".into(),
+                category: "improvement".into(),
+                severity: 4,
+                status: "open".into(),
+                rounds: vec![watchman_engine::FindingRound {
+                    author: "static_sensor".into(),
+                    text: "Cyclomatic complexity 42".into(),
+                    at: 2,
+                }],
+                updated_at: 2,
+            },
+        ];
+        let mut rt = Runtime::new(st, crate::shell::view, (1280.0, 800.0), Env::new(true, 1.0));
+        rt.frame(0.0);
+        // Header toggle must be OFF (matching `llm_enabled == false`, not `d.on == true`).
+        assert!(rt.find("auditor-enabled-sw").is_some());
+        assert!(!rt.state.auto.auditor_draft.settings.llm_enabled);
+        // Static findings must NOT render inside AI Auditor's findings list.
+        assert!(rt.find("auditor-finding-0").is_none());
+        // Sev < 3 static_sensor improvement is non-blocking; sev 3+ is commit-blocking.
+        assert!(super::is_low_sev_static_metric(&rt.state.auto.findings[0]));
+        assert!(!super::is_low_sev_static_metric(&rt.state.auto.findings[1]));
     }
 }

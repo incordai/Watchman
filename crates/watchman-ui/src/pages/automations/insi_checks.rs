@@ -34,8 +34,10 @@ pub fn static_checks_view(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit) -> El
     let board_proj = d.project.clone();
     let open_dir = d.project.clone();
 
+    // Wrap Static Checks header rows with `min_w(0.0)` so right-side buttons never clip.
     let header = col()
         .w_full()
+        .min_w(0.0)
         .px(24.0)
         .pt(16.0)
         .pb(12.0)
@@ -44,11 +46,14 @@ pub fn static_checks_view(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit) -> El
             row()
                 .w_full()
                 .min_w(0.0)
+                .flex_wrap()
                 .center_y()
                 .justify_between()
                 .gap(12.0)
                 .child(
                     row()
+                        .min_w(0.0)
+                        .flex_wrap()
                         .center_y()
                         .gap(8.0)
                         .child(text("Static Checks").font(typo::page_title()).color(t.content))
@@ -56,6 +61,8 @@ pub fn static_checks_view(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit) -> El
                 )
                 .child(
                     row()
+                        .min_w(0.0)
+                        .flex_wrap()
                         .center_y()
                         .gap(6.0)
                         .children((!d.is_new && !board_proj.is_empty()).then(|| {
@@ -84,10 +91,12 @@ pub fn static_checks_view(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit) -> El
                         )),
                 ),
         )
+        // Allow Static Checks toggle/project/GitHub sync badge row to wrap on narrower panes.
         .child(
             row()
                 .w_full()
                 .min_w(0.0)
+                .flex_wrap()
                 .center_y()
                 .gap(8.0)
                 .child(toggle_switch(
@@ -159,25 +168,20 @@ pub fn static_checks_view(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit) -> El
             ),
     );
 
-    // Count ONLY open static findings, split cleanly into Project-Board actionable items vs local-only style metrics.
-    let mut open_actionable_static = 0usize;
-    let mut open_style_static = 0usize;
+    // Count open static/watch findings by commit-blocking severity (`sev >= 3`) vs non-blocking (`sev < 3`).
+    let mut open_blocking_static = 0usize;
+    let mut open_nonblocking_static = 0usize;
     for f in &s.auto.findings {
         if watchman_engine::finding_tab_of(&f.status) == "solved" {
             continue;
         }
-        let is_static = f
-            .rounds
-            .first()
-            .is_some_and(|r| r.author.eq_ignore_ascii_case("static_sensor"));
-        if !is_static {
+        if !super::auditor::is_static_finding(f) {
             continue;
         }
-        let is_low_style = f.severity <= 3 && f.category.eq_ignore_ascii_case("improvement");
-        if is_low_style {
-            open_style_static += 1;
+        if super::auditor::is_low_sev_static_metric(f) {
+            open_nonblocking_static += 1;
         } else {
-            open_actionable_static += 1;
+            open_blocking_static += 1;
         }
     }
     // Format GitHub sync badge using Option<String> login from wp_pages.github_account.
@@ -244,22 +248,22 @@ pub fn static_checks_view(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit) -> El
                     },
                 )),
             ),
-            // Surface open actionable count (matching Project Board), local style metrics, and GitHub sync status.
+            // Surface commit-blocking (sev 3+) vs non-blocking (sev 1-2) open counts and GitHub sync status.
             settings_row(
                 t,
-                "Open actionable (Project Board)",
-                Some("Open bugs, security findings, and sev-4+ items shown on the Project Board (resolved items drop out immediately)."),
+                "Open sev 3+ (blocks commit · Board)",
+                Some("Bugs, security findings, watch failures, and sev 3+ complexity/fan-out issues that block commits until solved."),
                 badge(
                     t,
-                    format!("{open_actionable_static}"),
-                    if open_actionable_static > 0 { t.danger } else { t.sage },
+                    format!("{open_blocking_static}"),
+                    if open_blocking_static > 0 { t.danger } else { t.sage },
                 ),
             ),
             settings_row(
                 t,
-                "Open style metrics (local only)",
-                Some("Low-severity function-length / fan-out metrics kept local in Static Checks (hidden from Project Board and never posted to GitHub)."),
-                badge(t, format!("{open_style_static}"), t.content_muted),
+                "Open sev 1–2 (non-blocking)",
+                Some("Lower-severity refactoring issues (e.g. function length) that stay open to fix without blocking commits."),
+                badge(t, format!("{open_nonblocking_static}"), t.content_muted),
             ),
             settings_row(
                 t,
@@ -270,24 +274,32 @@ pub fn static_checks_view(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit) -> El
         ],
     );
 
+    // Constrain scroll container width and scope findings list strictly to Static Checks.
     col()
         .key("static-checks-editor")
         .grow(1.0)
         .min_w(0.0)
         .h_full()
+        .clip_x()
         .child(header)
         .child(glass_divider(t))
         .child(
             col()
                 .grow(1.0)
+                .min_w(0.0)
                 .min_h(0.0)
                 .w_full()
+                .clip_x()
                 .scroll(ScrollSpec::default())
                 .padding(24.0)
                 .gap(16.0)
                 .child(info_banner)
                 .child(triggers_group)
-                .child(super::auditor::findings_view(s, t)),
+                .child(super::auditor::findings_view(
+                    s,
+                    t,
+                    super::auditor::FindingsScope::StaticChecks,
+                )),
         )
 }
 
@@ -305,8 +317,10 @@ pub fn insi_view(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit) -> El {
     let board_proj = d.project.clone();
     let open_dir = d.project.clone();
 
+    // Wrap Insi header rows with `min_w(0.0)` so Run/Board/Save buttons never clip.
     let header = col()
         .w_full()
+        .min_w(0.0)
         .px(24.0)
         .pt(16.0)
         .pb(12.0)
@@ -315,11 +329,14 @@ pub fn insi_view(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit) -> El {
             row()
                 .w_full()
                 .min_w(0.0)
+                .flex_wrap()
                 .center_y()
                 .justify_between()
                 .gap(12.0)
                 .child(
                     row()
+                        .min_w(0.0)
+                        .flex_wrap()
                         .center_y()
                         .gap(8.0)
                         .child(text("Insi").font(typo::page_title()).color(t.content))
@@ -335,6 +352,8 @@ pub fn insi_view(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit) -> El {
                 )
                 .child(
                     row()
+                        .min_w(0.0)
+                        .flex_wrap()
                         .center_y()
                         .gap(6.0)
                         .children((!d.is_new).then(|| {
@@ -380,10 +399,12 @@ pub fn insi_view(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit) -> El {
                         )),
                 ),
         )
+        // Allow Insi toggle/project/GitHub sync badge row to wrap on narrower panes.
         .child(
             row()
                 .w_full()
                 .min_w(0.0)
+                .flex_wrap()
                 .center_y()
                 .gap(8.0)
                 .child(toggle_switch(
@@ -492,18 +513,22 @@ pub fn insi_view(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit) -> El {
         _ => insi_settings_body(s, t, kit),
     };
 
+    // Constrain Insi editor and scroll body with `min_w(0.0)` + `clip_x()` so check output never clips.
     col()
         .key("insi-editor")
         .grow(1.0)
         .min_w(0.0)
         .h_full()
+        .clip_x()
         .child(header)
         .child(glass_divider(t))
         .child(
             col()
                 .grow(1.0)
+                .min_w(0.0)
                 .min_h(0.0)
                 .w_full()
+                .clip_x()
                 .scroll(ScrollSpec::default())
                 .padding(24.0)
                 .gap(16.0)
