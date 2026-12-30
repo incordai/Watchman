@@ -568,7 +568,22 @@ impl WatchmanState {
         self.engine_polling = false;
         let was_online = self.engine.inmem.online;
         let prev_agents = std::mem::take(&mut self.engine.agents);
-        let prev_active = self.current_project().map(|p| p.path.clone());
+        let prev_active = self
+            .current_project()
+            .map(|p| p.path.clone())
+            .filter(|p| !p.trim().is_empty())
+            .or_else(|| {
+                // On initial launch before `engine.projects` arrives, derive the active project
+                // from the restored open tab or active session so rail & session stay atomically synced.
+                self.active_workspace_tab()
+                    .map(|t| t.project_path.clone())
+                    .filter(|p| !p.trim().is_empty())
+                    .or_else(|| {
+                        self.current_session()
+                            .map(|s| s.project_path.clone())
+                            .filter(|p| !p.trim().is_empty())
+                    })
+            });
         self.engine = snap;
         self.reconcile_live_projects(prev_active.as_deref());
         if self.engine.inmem.online && self.engine.agents.is_empty() && !prev_agents.is_empty() {
@@ -652,28 +667,70 @@ impl WatchmanState {
     }
 
     /// Topic: engine snapshot polling
-    /// Binds an initial empty unbound startup tab to the first live project once hydrated.
+    /// Binds an initial empty unbound startup tab to the active live project once hydrated,
+    /// preferring any existing saved session for that project so launch never mismatches
+    /// the highlighted project rail against the displayed session window.
     fn autobind_initial_startup_tab(&mut self) {
         let Some(proj) = self.current_project().cloned() else {
             return;
         };
-        if proj.path.trim().is_empty()
-            || self.ws_tabs.tabs.len() != 1
-            || !self.ws_tabs.tabs[0].project_path.trim().is_empty()
-            || !self.is_blank_session_tab(&self.ws_tabs.tabs[0])
-        {
+        if proj.path.trim().is_empty() {
             return;
         }
-        let proj_name = self.project_display_name(&proj);
-        self.ws_tabs.tabs[0].project_path = proj.path.clone();
-        self.ws_tabs.tabs[0].project_name = proj_name;
-        if let Some(sid) = self.ws_tabs.tabs[0].session_id.clone()
-            && let Some(sess) = self.sessions.iter_mut().find(|x| x.id == sid)
+        // If startup still shows an unbound blank single tab, attach an existing restored session
+        // for `proj` (when present) or bind the blank tab cleanly to `proj`.
+        if self.ws_tabs.tabs.len() == 1
+            && self.ws_tabs.tabs[0].project_path.trim().is_empty()
+            && self.is_blank_session_tab(&self.ws_tabs.tabs[0])
         {
-            sess.project_path = proj.path.clone();
-            if sess.branch.is_empty() {
-                sess.branch = proj.branch.clone();
+            let proj_name = self.project_display_name(&proj);
+            if let Some(spos) = self.sessions.iter().position(|s| {
+                !s.is_new_project
+                    && !self.ws.archived_session_ids.contains(&s.id)
+                    && !s.project_path.trim().is_empty()
+                    && watchman_engine::same_project_ref(&s.project_path, &proj.path)
+            }) {
+                self.active_session = spos;
+                self.ws_tabs.tabs[0].session_id = Some(self.sessions[spos].id.clone());
+                self.ws_tabs.tabs[0].project_path = proj.path.clone();
+                self.ws_tabs.tabs[0].project_name = proj_name;
+                self.sync_active_session_context();
+                return;
             }
+            self.ws_tabs.tabs[0].project_path = proj.path.clone();
+            self.ws_tabs.tabs[0].project_name = proj_name;
+            if let Some(sid) = self.ws_tabs.tabs[0].session_id.clone()
+                && let Some(sess) = self.sessions.iter_mut().find(|x| x.id == sid)
+            {
+                sess.project_path = proj.path.clone();
+                if sess.branch.is_empty() {
+                    sess.branch = proj.branch.clone();
+                }
+            }
+            return;
+        }
+        // Guard against any startup mismatch where `active_project` points to project A while
+        // the active session/tab belongs to project B: align `active_project` atomically to the
+        // displayed tab's project so the first click on any other project works immediately.
+        let shown_path = self
+            .active_workspace_tab()
+            .map(|t| t.project_path.clone())
+            .filter(|p| !p.trim().is_empty())
+            .or_else(|| {
+                self.current_session()
+                    .filter(|s| !s.is_new_project)
+                    .map(|s| s.project_path.clone())
+                    .filter(|p| !p.trim().is_empty())
+            });
+        if let Some(ref sp) = shown_path
+            && !watchman_engine::same_project_ref(sp, &proj.path)
+            && let Some(pidx) = self
+                .engine
+                .projects
+                .iter()
+                .position(|p| watchman_engine::same_project_ref(&p.path, sp))
+        {
+            self.active_project = pidx;
         }
     }
 
@@ -1128,5 +1185,69 @@ mod tests {
         assert!(sess_after.provider_session_id.is_none());
         assert!(!sess_after.cache_warm);
         assert!(sess_after.memory_session_ids.iter().any(|x| x == "prov-conv-42"));
+    }
+
+    /// Verifies that on initial app launch when saved sessions exist for a project (e.g. Niyam),
+    /// hydrating `engine.projects` atomically aligns `active_project` with the active session's
+    /// project instead of defaulting to index 0 (a different project).
+    /// Topic: tests
+    #[test]
+    fn startup_engine_poll_aligns_active_project_atomically_with_open_session() {
+        let mut st = WatchmanState::default();
+        st.engine.projects.clear();
+        let niyam = r"D:\Projects\niyam";
+        let watchman = r"D:\Projects\Watchman-RUST";
+        st.sessions = vec![crate::state::SessionRecord {
+            id: "session-5".into(),
+            title: "Niyam Lead".into(),
+            project_path: niyam.into(),
+            ..crate::state::SessionRecord::default()
+        }];
+        st.active_session = 0;
+        st.ws_tabs.tabs = vec![crate::state::WorkspaceTabEntry {
+            id: "wtab-1".into(),
+            project_path: niyam.into(),
+            project_name: "niyam".into(),
+            session_id: Some("session-5".into()),
+            terminal_id: None,
+            browser_tab_id: None,
+            group_id: None,
+            editor_files: Vec::new(),
+            active_file_id: None,
+            split_ratio: 0.5,
+        }];
+        st.ws_tabs.active_tab_id = "wtab-1".into();
+
+        let snap = watchman_engine::EngineSnapshot {
+            projects: vec![
+                watchman_engine::ProjectItem {
+                    id: "watchman".into(),
+                    name: "Watchman-RUST".into(),
+                    path: watchman.into(),
+                    branch: "main".into(),
+                    branches: vec!["main".into()],
+                    pinned: false,
+                    additions: 0,
+                    deletions: 0,
+                },
+                watchman_engine::ProjectItem {
+                    id: "niyam".into(),
+                    name: "niyam".into(),
+                    path: niyam.into(),
+                    branch: "main".into(),
+                    branches: vec!["main".into()],
+                    pinned: false,
+                    additions: 0,
+                    deletions: 0,
+                },
+            ],
+            ..watchman_engine::EngineSnapshot::default()
+        };
+        st.apply_engine_snapshot_poll(snap);
+        assert_eq!(st.active_project, 1, "active_project must align atomically to Niyam on launch");
+        assert_eq!(
+            st.current_project().map(|p| p.path.as_str()),
+            Some(niyam)
+        );
     }
 }

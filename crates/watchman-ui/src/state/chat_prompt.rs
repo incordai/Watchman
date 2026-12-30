@@ -752,6 +752,8 @@ pub(crate) fn send_chat_impl(s: &mut WatchmanState) {
             visual_cards: Vec::new(),
         });
     }
+    // Persist user message immediately so Today/Yesterday/old-day chat streams survive restarts.
+    s.persist_local_chat_threads();
 
     // Auto-extract r/<subreddit> & URLs from user Chat message into Personal Research Template signals
     let chat_signals = watchman_engine::extract_chat_research_signals(&content_for_cli);
@@ -1759,6 +1761,8 @@ fn dispatch_chat_llm_turn_inner(
                                 visual_cards,
                             });
                         }
+                        // Persist settled UMA assistant reply into local day-tab history.
+                        s.persist_local_chat_threads();
                         // Never speak raw tool calls, headings, or individual news lists:
                         // always run structured/long replies through `spoken_summary_for_tts` so
                         // the voice speaks ONE synthesized executive summary across all data!

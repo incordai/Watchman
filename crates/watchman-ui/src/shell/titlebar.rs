@@ -28,6 +28,8 @@ pub fn view(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit, maximized: bool) ->
     view_for_window(s, t, kit, maximized, None)
 }
 
+/// Renders the main or secondary window titlebar including workspace tabs and non-destructive closeable UMA chat day tabs.
+/// Topic: chat day tabs
 pub fn view_for_window(
     s: &WatchmanState,
     t: &WatchmanTheme,
@@ -135,15 +137,32 @@ pub fn view_for_window(
             } else {
                 196.0
             };
-            let thread_count = s.chat_threads.len();
-            for (ci, th) in s.chat_threads.iter().take(8).enumerate() {
+            // Render ONLY open chat tabs (`uma.open_chat_tabs`, 1:1 `ChatTabs.tsx`), falling back
+            // to the active thread if empty. Every open chat tab gets a real `×` close button that
+            // closes the tab WITHOUT deleting the conversation or old day from sidebar history!
+            let open_indices: Vec<usize> = if s.uma.open_chat_tabs.is_empty() {
+                let fallback = s.active_chat.min(s.chat_threads.len().saturating_sub(1));
+                vec![fallback]
+            } else {
+                s.uma
+                    .open_chat_tabs
+                    .iter()
+                    .filter_map(|tid| s.chat_threads.iter().position(|t| &t.id == tid))
+                    .collect()
+            };
+            let total_open_tabs = open_indices.len() + s.uma.chat_top_tabs.len();
+            for ci in open_indices {
+                let Some(th) = s.chat_threads.get(ci) else {
+                    continue;
+                };
                 let active = !browsing_other && ci == s.active_chat;
                 let title = if th.title.trim().is_empty() {
                     "Chat".to_string()
                 } else {
                     th.title.clone()
                 };
-                let can_close = thread_count > 1 && !th.is_daily;
+                let tid_close = th.id.clone();
+                let can_close = total_open_tabs > 1 || th.day_key != s.uma.feed_date;
                 tab_strip = tab_strip.child(
                     row()
                         .key(format!("tb-chat-thread-{ci}"))
@@ -159,8 +178,7 @@ pub fn view_for_window(
                         .fill(if active { t.selection } else { Color::TRANSPARENT })
                         .hover(t.selection_subtle)
                         .on_press(move |st: &mut WatchmanState| {
-                            st.uma.side_pane = ChatSidePane::None;
-                            st.select_chat(ci);
+                            st.open_chat_thread_tab(ci);
                         })
                         .child(glass_icon(
                             t,
@@ -184,9 +202,9 @@ pub fn view_for_window(
                                 .center()
                                 .radius(4.0)
                                 .hover(t.content.alpha(0.14))
-                                .help("Close chat tab")
+                                .help("Close tab (keeps history in sidebar)")
                                 .on_press(move |st: &mut WatchmanState| {
-                                    st.delete_chat_thread(ci);
+                                    st.close_chat_thread_tab(&tid_close);
                                 })
                                 .child(glass_icon(t, &ic::CLOSE, 10.0, t.content_muted))
                         })),
@@ -1586,4 +1604,53 @@ pub fn tab_group_menu_overlay(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit) -
                     .child(card),
             ),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::state::{ChatThread, Page, WatchmanState};
+    use rune::{Env, Runtime};
+
+    /// Verifies closing a Chat day tab via the titlebar X closes the tab without deleting history.
+    /// Topic: tests
+    #[test]
+    fn titlebar_chat_tab_close_button_closes_tab_and_preserves_history() {
+        // Initialize Chat titlebar state with two open day tabs via struct-update syntax.
+        let mut st = WatchmanState {
+            page: Page::Chat,
+            active_chat: 1,
+            chat_threads: vec![
+                ChatThread {
+                    id: "daily-2026-12-30".into(),
+                    title: "Today · 2026-12-30".into(),
+                    subtitle: "UMA".into(),
+                    workspace_id: "personal".into(),
+                    day_key: "2026-12-30".into(),
+                    is_daily: true,
+                    updated_at_unix: 200,
+                    messages: Vec::new(),
+                },
+                ChatThread {
+                    id: "daily-2026-12-29".into(),
+                    title: "Yesterday · 2026-12-29".into(),
+                    subtitle: "UMA".into(),
+                    workspace_id: "personal".into(),
+                    day_key: "2026-12-29".into(),
+                    is_daily: true,
+                    updated_at_unix: 100,
+                    messages: Vec::new(),
+                },
+            ],
+            ..WatchmanState::default()
+        };
+        st.uma.open_chat_tabs = vec!["daily-2026-12-30".into(), "daily-2026-12-29".into()];
+
+        let mut rt = Runtime::new(st, crate::shell::view, (1280.0, 800.0), Env::new(true, 1.0));
+        rt.frame(0.0);
+        assert!(rt.find("tb-chat-thread-close-1").is_some(), "close button must render on day tab");
+        rt.click("tb-chat-thread-close-1");
+        rt.frame(0.016);
+        assert_eq!(rt.state.uma.open_chat_tabs, vec!["daily-2026-12-30"]);
+        assert_eq!(rt.state.chat_threads.len(), 2, "thread history must remain intact");
+    }
 }

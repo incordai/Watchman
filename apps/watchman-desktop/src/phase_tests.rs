@@ -553,6 +553,8 @@ fn phase4_agents_orchestrator_sandboxes_and_company_spaces_work() {
     assert!(rt.find("company-coming-soon-card").is_none());
 }
 
+/// Verifies UMA Chat daily briefing rendering, inline Computer Use, multi-tab browser, and Design Studio.
+/// Topic: tests
 #[test]
 fn phase5_chat_modes_multitab_browser_and_design_whiteboard_work() {
     let mut rt = boot_rt();
@@ -595,38 +597,16 @@ fn phase5_chat_modes_multitab_browser_and_design_whiteboard_work() {
             summary: Some("Markets higher overnight.".into()),
             recipient: Some("Uma".into()),
             contact_key: None,
-            timestamp: Some("2026-12-21T08:00:00Z".into()),
-            created_at_unix: 1_797_840_000,
+            // Anchor synthetic test briefing to active feed_date + current unix time for local-day filtering.
+            timestamp: Some(format!("{}T12:00:00Z", s.uma.feed_date)),
+            created_at_unix: watchman_ui::current_unix_ms() / 1000,
             card_id: None,
             payload_sha256: None,
             action_id: None,
             undo_until_unix: None,
             url: None,
             meta: watchman_ui::parse_card_meta_json(
-                r#"{
-                    "executive_summary": "Tech leads; mild weather ahead.",
-                    "charts": [
-                        { "symbol": "NVDA", "name": "NVIDIA", "price": 148.2, "change_pct": 2.4 },
-                        { "symbol": "BTC", "name": "Bitcoin", "price": 98400.0, "change_pct": -1.1, "asset_class": "crypto" }
-                    ],
-                    "weather": {
-                        "location": "Austin, TX",
-                        "temp_c": "21",
-                        "feels_like_c": "20",
-                        "condition": "Clear",
-                        "humidity_pct": "45",
-                        "wind_kmph": "11",
-                        "hi_c": "25",
-                        "lo_c": "14",
-                        "uv_index": 5
-                    },
-                    "news": [
-                        { "id": "n1", "title": "Rust GPU UI", "source": "TrendKia", "category": "AI & Dev", "sentiment": "positive", "summary": "Fast native UI." }
-                    ],
-                    "docs": [
-                        { "id": "d1", "doc_type": "10-Q", "title": "NVDA Filing", "source": "SEC" }
-                    ]
-                }"#,
+                r#"{"executive_summary":"Tech leads; mild weather ahead.","charts":[{"symbol":"NVDA","name":"NVIDIA","price":148.2,"change_pct":2.4},{"symbol":"BTC","name":"Bitcoin","price":98400.0,"change_pct":-1.1,"asset_class":"crypto"}],"weather":{"location":"Austin, TX","temp_c":"21","feels_like_c":"20","condition":"Clear","humidity_pct":"45","wind_kmph":"11","hi_c":"25","lo_c":"14","uv_index":5},"news":[{"id":"n1","title":"Rust GPU UI","source":"TrendKia","category":"AI & Dev","sentiment":"positive","summary":"Fast native UI."}],"docs":[{"id":"d1","doc_type":"10-Q","title":"NVDA Filing","source":"SEC"}]}"#,
             ),
         });
     });

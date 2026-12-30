@@ -138,6 +138,9 @@ impl WatchmanState {
         let preset = UiFontPreset::from_id(&p.ui_font);
         self.general.ui_font = preset;
         self.general.ui_font_synced = preset == UiFontPreset::GeistMono;
+        // Skip mutating the process-global font during unit-test default construction so parallel
+        // Rune tests never race against `font_tests::all_bundled_geist_and_pixel_fonts_*`.
+        #[cfg(not(test))]
         watchman_theme::set_ui_font(preset);
         self.sounds_enabled = p.sounds_enabled;
         self.notifications_enabled = p.notifications_enabled;

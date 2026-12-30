@@ -31,6 +31,11 @@ enum StreamEntry<'a> {
 pub fn view(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit, overlays: &mut Vec<El>) -> El {
     let thread = s.chat_threads.get(s.active_chat).or_else(|| s.chat_threads.first());
     let is_daily = thread.map(|th| th.is_daily).unwrap_or(true);
+    let active_day_key = thread
+        .map(|th| th.day_key.as_str())
+        .filter(|d| !d.trim().is_empty())
+        .unwrap_or(s.uma.feed_date.as_str());
+    let day_cards = s.uma.visible_cards_for_day(active_day_key);
 
     // Gather chronological items sorted oldest -> newest
     let mut entries: Vec<(i64, usize, StreamEntry<'_>)> = Vec::new();
@@ -40,7 +45,8 @@ pub fn view(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit, overlays: &mut Vec<
     let ch_filter = s.uma.channel_filter;
 
     if is_daily {
-        for card in s.uma.visible_cards() {
+        for card in &day_cards {
+            let card = *card;
             if ch_filter != UmaChannelFilter::All && classify_card_channel(card) != ch_filter {
                 continue;
             }
@@ -93,8 +99,8 @@ pub fn view(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit, overlays: &mut Vec<
         .selection_group(true);
 
     // Top compact Today Channel Strip (`So far today · Email / WhatsApp / X / Calendar`) —
-    // shown only when the personal daily feed has cards (matching old `AssistantActivityCards.tsx`).
-    if is_daily && !s.uma.visible_cards().is_empty() {
+    // shown only when the active daily stream has cards (matching old `AssistantActivityCards.tsx`).
+    if is_daily && !day_cards.is_empty() {
         stream = stream.child(cards::today_channel_strip(s, t));
     }
 

@@ -930,7 +930,9 @@ fn session_card(
     sess: &SessionRecord,
     is_pinned: bool,
 ) -> El {
-    let active = idx == s.active_session && s.ws.active_viewer.is_none();
+    // Only highlight a session card as active when its session window is actually visible
+    // (not while the Project Board or an inline file viewer is covering the main pane).
+    let active = idx == s.active_session && !s.project_board.open && s.ws.active_viewer.is_none();
     let renaming = s.ws.renaming_session_id.as_deref() == Some(sess.id.as_str());
     let sess_id_pin = sess.id.clone();
     let sess_id_ren = sess.id.clone();
@@ -1222,21 +1224,10 @@ fn session_card(
         .padding(10.0)
         .gap(5.0)
         .hover(t.selection_subtle)
+        // Clicking any session card closes Project Board/file viewer, opens or focuses that
+        // session's workspace tab (supporting multi-session tabs in one project), and syncs state.
         .on_press(move |s: &mut WatchmanState| {
-            s.active_session = idx;
-            let picked_id = if let Some(ss) = s.sessions.get_mut(idx) {
-                ss.status_done = false;
-                Some(ss.id.clone())
-            } else {
-                None
-            };
-            if let Some(sid) = picked_id
-                && let Some(tab) = s.active_workspace_tab_mut()
-            {
-                tab.session_id = Some(sid);
-                tab.browser_tab_id = None;
-            }
-            s.ws.active_viewer = None;
+            s.open_or_focus_session(idx);
         })
         .child(heading_meta)
         .child(title_row)
@@ -1404,5 +1395,71 @@ mod project_scoping_tests {
         rt.click("wt-agents-toggle-0");
         rt.frame(0.032);
         assert!(rt.find("wt-agent-0-0").is_some());
+    }
+
+    /// Verifies clicking a sidebar session card closes Project Board and opens/switches multi-session
+    /// tabs inside the same project without overwriting another open session's tab.
+    /// Topic: tests
+    #[test]
+    fn clicking_session_card_closes_project_board_and_switches_multi_sessions() {
+        let mut s = WatchmanState {
+            page: Page::Workspace,
+            workspace_tab: WorkspaceTab::Sessions,
+            ..WatchmanState::default()
+        };
+        let proj = r"D:\Work\Multi";
+        s.engine.projects = vec![ProjectItem {
+            id: "multi".into(),
+            name: "Multi".into(),
+            path: proj.into(),
+            branch: "main".into(),
+            branches: vec!["main".into()],
+            pinned: false,
+            additions: 0,
+            deletions: 0,
+        }];
+        let mut s0 = make_session("s-one", "Session One", proj);
+        s0.turns.push(crate::state::SessionTurn {
+            id: 1,
+            user_prompt: "First".into(),
+            ..crate::state::SessionTurn::default()
+        });
+        let mut s1 = make_session("s-two", "Session Two", proj);
+        s1.turns.push(crate::state::SessionTurn {
+            id: 2,
+            user_prompt: "Second".into(),
+            ..crate::state::SessionTurn::default()
+        });
+        s.sessions = vec![s0, s1];
+        s.active_session = 0;
+        s.ws_tabs.tabs = vec![crate::state::WorkspaceTabEntry {
+            id: "wtab-1".into(),
+            project_path: proj.into(),
+            project_name: "Multi".into(),
+            session_id: Some("s-one".into()),
+            terminal_id: None,
+            browser_tab_id: None,
+            group_id: None,
+            editor_files: Vec::new(),
+            active_file_id: None,
+            split_ratio: 0.5,
+        }];
+        s.ws_tabs.active_tab_id = "wtab-1".into();
+        s.project_board.open = true;
+
+        let mut rt = Runtime::new(s, crate::shell::view, (1280.0, 800.0), Env::new(true, 1.0));
+        rt.frame(0.0);
+        // Click Session Two while Project Board is open -> closes board and opens a dedicated tab.
+        rt.click("sess-card-1");
+        rt.frame(0.016);
+        assert!(!rt.state.project_board.open);
+        assert_eq!(rt.state.active_session, 1);
+        assert_eq!(rt.state.ws_tabs.tabs.len(), 2, "second session must open its own tab");
+        // Clicking Session One switches back to wtab-1 without creating a 3rd tab.
+        rt.click("sess-card-0");
+        rt.frame(0.032);
+        assert_eq!(rt.state.active_session, 0);
+        assert_eq!(rt.state.ws_tabs.active_tab_id, "wtab-1");
+        assert_eq!(rt.state.ws_tabs.tabs.len(), 2);
     }
 }

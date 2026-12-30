@@ -15,6 +15,8 @@ pub mod automations_split;
 pub mod availability;
 pub mod boot;
 pub mod browser_host;
+// Persistent UMA Chat day-tab history, calendar bucketing, and non-destructive tab open/close.
+pub mod chat_days;
 pub mod chat_dna;
 pub mod chat_prompt;
 pub mod composer_voice;
@@ -1100,5 +1102,20 @@ impl WatchmanState {
         } else if sec == SettingsSection::Worktrees {
             self.refresh_worktrees_settings_action();
         }
+    }
+}
+
+#[cfg(test)]
+mod state_mod_tests {
+    use super::WatchmanState;
+
+    /// Verifies `chat_days` module integration and default chat day tab hydration on `WatchmanState`.
+    /// Topic: tests
+    #[test]
+    fn state_mod_hydrates_today_chat_tab_via_chat_days() {
+        let mut st = WatchmanState::default();
+        st.hydrate_saved_chat_threads();
+        assert!(!st.uma.open_chat_tabs.is_empty());
+        assert!(!st.chat_threads.is_empty());
     }
 }

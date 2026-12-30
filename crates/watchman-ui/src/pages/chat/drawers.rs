@@ -72,6 +72,8 @@ fn drawer_header(
         )
 }
 
+/// Renders the Proactive Alerts side drawer with watched DNA holdings, Check Now trigger, and active alert cards.
+/// Topic: proactive alerts
 fn alerts_drawer(s: &WatchmanState, t: &WatchmanTheme) -> El {
     let visible = s.uma.visible_alerts();
     let check_btn = button(
@@ -98,9 +100,79 @@ fn alerts_drawer(s: &WatchmanState, t: &WatchmanTheme) -> El {
         body = body.child(text(note.clone()).font(typo::small()).color(t.content_secondary).wrap());
     }
 
-    if visible.is_empty() {
+    // Always surface the user's watched asset holdings and their active alert rules inside the
+    // Proactive Alerts drawer so it is clear which tickers are monitored and at what threshold.
+    let watched_assets: Vec<&watchman_engine::DnaHoldingRecord> = s
+        .dna
+        .snapshot
+        .dna_interests_holdings
+        .iter()
+        .filter(|h| {
+            !h.symbol.trim().is_empty()
+                && !matches!(
+                    h.status.trim().to_ascii_lowercase().as_str(),
+                    "archived" | "ignored" | "paused"
+                )
+        })
+        .collect();
+    if !watched_assets.is_empty() {
+        let mut strip = wrap_row(6.0).w_full().min_w(0.0);
+        for h in &watched_assets {
+            let mut rules = Vec::new();
+            if let Some(p24) = h.watch_rules.pct_move_24h {
+                rules.push(format!("±{p24:.0}% 24h"));
+            }
+            if let Some(p1) = h.watch_rules.pct_move_1h {
+                rules.push(format!("±{p1:.0}% 1h"));
+            }
+            if let Some(lo) = h.watch_rules.price_below_usd {
+                rules.push(format!("<=${lo:.0}"));
+            }
+            if let Some(hi) = h.watch_rules.price_above_usd {
+                rules.push(format!(">=${hi:.0}"));
+            }
+            let rule_str = if rules.is_empty() {
+                "watching".to_string()
+            } else {
+                rules.join(", ")
+            };
+            strip = strip.child(badge(
+                t,
+                format!("{} · {rule_str}", h.symbol.trim().to_ascii_uppercase()),
+                t.sage,
+            ));
+        }
         body = body.child(
-            text("No active alerts. Click Check Now to evaluate your watched holdings and local weather.")
+            row()
+                .w_full()
+                .min_w(0.0)
+                .flex_wrap()
+                .center_y()
+                .justify_between()
+                .gap(6.0)
+                .child(strip)
+                .child(button(
+                    t,
+                    "uma-alerts-edit-assets",
+                    "Edit assets",
+                    ButtonKind::Ghost,
+                    ButtonSize::Xs,
+                    Some(&ic::SETTINGS),
+                    None,
+                    Some("Configure watched assets and alert thresholds in Settings › DNA"),
+                    |st: &mut WatchmanState| st.open_settings(crate::state::SettingsSection::Dna),
+                )),
+        );
+    }
+
+    if visible.is_empty() {
+        let empty_msg = if watched_assets.is_empty() {
+            "No active alerts and no asset tickers configured yet. Add a ticker in Settings › DNA › User › Holdings or click Check Now."
+        } else {
+            "No active alerts right now — your watched assets above are within their configured alert thresholds. Click Check Now to re-check live prices."
+        };
+        body = body.child(
+            text(empty_msg)
                 .font(typo::small())
                 .color(t.content_muted)
                 .wrap(),
@@ -1117,4 +1189,33 @@ fn growth_drawer(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit) -> El {
         ))
         .child(glass_divider(t))
         .child(body)
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::state::{Page, UmaDrawer, WatchmanState};
+    use rune::{Env, Runtime};
+
+    /// Verifies Proactive Alerts drawer renders configured DNA holdings and Edit assets button.
+    /// Topic: tests
+    #[test]
+    fn alerts_drawer_renders_watched_holdings_and_edit_button() {
+        // Initialize state on Page::Chat using struct-update syntax for clippy cleanliness.
+        let mut st = WatchmanState { page: Page::Chat, ..WatchmanState::default() };
+        st.uma.active_drawer = Some(UmaDrawer::Alerts);
+        // Build watched BTC holding with struct-update syntax (satisfies clippy field_reassign_with_default).
+        let mut h = watchman_engine::DnaHoldingRecord {
+            id: "hold-btc".into(),
+            symbol: "BTC".into(),
+            name: "Bitcoin".into(),
+            status: "active".into(),
+            ..watchman_engine::DnaHoldingRecord::default()
+        };
+        h.watch_rules.pct_move_24h = Some(6.0);
+        st.dna.snapshot.dna_interests_holdings.push(h);
+        let mut rt = Runtime::new(st, crate::shell::view, (1280.0, 800.0), Env::new(true, 1.0));
+        rt.frame(0.0);
+        assert!(rt.find("uma-alerts-check-now").is_some());
+        assert!(rt.find("uma-alerts-edit-assets").is_some());
+    }
 }

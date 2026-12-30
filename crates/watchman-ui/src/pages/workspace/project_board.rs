@@ -1228,7 +1228,11 @@ fn collect_project_entries(s: &WatchmanState, proj_path: &str) -> Vec<BoardEntry
                 .or(run.error.as_deref())
                 .unwrap_or("Orchestrator run active on this project")
                 .to_string();
-            let done = matches!(run.status.as_str(), "completed" | "finished" | "done");
+            // Treat finished, stopped, and cancelled orchestration runs as completed (never pending).
+            let done = matches!(
+                run.status.as_str(),
+                "completed" | "finished" | "done" | "stopped" | "cancelled" | "canceled"
+            );
             out.push(BoardEntry {
                 id: format!("pb-orch-{}", run.run_id),
                 at: 1_960_000_000,
@@ -1248,8 +1252,19 @@ fn collect_project_entries(s: &WatchmanState, proj_path: &str) -> Vec<BoardEntry
             for (ti, task) in run.tasks.iter().enumerate() {
                 emitted_task_ids.insert(task.task_id.clone());
                 let st_low = task.status.to_ascii_lowercase();
-                let is_done =
-                    matches!(st_low.as_str(), "completed" | "done" | "accepted" | "merged");
+                // Treat cancelled/stopped/skipped worker tasks as non-pending so finished runs
+                // never leave stale cancelled workers sitting under the Pending tab.
+                let is_done = matches!(
+                    st_low.as_str(),
+                    "completed"
+                        | "done"
+                        | "accepted"
+                        | "merged"
+                        | "cancelled"
+                        | "canceled"
+                        | "stopped"
+                        | "skipped"
+                );
                 let is_urgent = matches!(st_low.as_str(), "failed" | "error" | "blocked");
                 let status_lbl = if task.status.trim().is_empty() {
                     "queued".to_string()
@@ -1508,36 +1523,18 @@ fn collect_project_entries(s: &WatchmanState, proj_path: &str) -> Vec<BoardEntry
     out
 }
 
-/// Compact summary count of live items strictly scoped to THIS project's `board_id`.
+/// Compact summary count of live pending items strictly scoped to THIS project's `board_id`.
+/// Derived directly from [`collect_project_entries`] so the sidebar Project Board badge ALWAYS
+/// matches the board's `Pending (N)` tab count exactly (single source of truth).
+/// Topic: project board
 pub fn project_board_item_count(s: &WatchmanState, proj_path: &str) -> usize {
-    let active_board_id = project_board_id(proj_path);
-    if active_board_id.is_empty() {
+    if project_board_id(proj_path).is_empty() {
         return 0;
     }
-    let cache_matches = s.project_board.last_loaded_project.trim().is_empty()
-        || project_board_id(&s.project_board.last_loaded_project) == active_board_id;
-    let pending = s
-        .notices_ui
-        .pending_cards
-        .iter()
-        .filter(|c| project_board_id(&c.project) == active_board_id)
-        .count();
-    let findings = if cache_matches {
-        s.auto
-            .findings
-            .iter()
-            .filter(|f| f.status != "resolved" && f.status != "dismissed")
-            .count()
-    } else {
-        0
-    };
-    let subagents: usize = s
-        .sessions
-        .iter()
-        .filter(|sess| project_board_id(&sess.project_path) == active_board_id)
-        .map(|sess| sess.subagents.len())
-        .sum();
-    pending + findings + subagents
+    collect_project_entries(s, proj_path)
+        .into_iter()
+        .filter(|e| e.pending)
+        .count()
 }
 
 #[cfg(test)]
@@ -1964,6 +1961,8 @@ mod project_board_view_tests {
         let before_a = collect_project_entries(&s, proj_a);
         assert_eq!(before_a.iter().filter(|e| e.pending).count(), 1);
         assert_eq!(before_a.iter().filter(|e| !e.pending).count(), 1);
+        // Sidebar badge count must match the board's Pending (N) tab count exactly.
+        assert_eq!(project_board_item_count(&s, proj_a), 1);
 
         let completed_a_ids: Vec<String> = before_a
             .iter()
@@ -1978,5 +1977,21 @@ mod project_board_view_tests {
 
         let after_b = collect_project_entries(&s, proj_b);
         assert_eq!(after_b.len(), 1, "clearing Alpha must never affect Beta board");
+
+        // A finished run with cancelled tasks must count as 0 pending (not stale Pending items).
+        let mut sess = make_session("s-fin", "Done run", proj_b);
+        sess.orch_run = Some(crate::state::SessionOrchRun {
+            run_id: "r-fin".into(),
+            status: "finished".into(),
+            tasks: vec![watchman_engine::OrchTaskSnapshot {
+                task_id: "t-canc".into(),
+                status: "cancelled".into(),
+                title: "Cancelled task".into(),
+                ..watchman_engine::OrchTaskSnapshot::default()
+            }],
+            ..crate::state::SessionOrchRun::default()
+        });
+        s.sessions.push(sess);
+        assert_eq!(project_board_item_count(&s, proj_b), 0);
     }
 }

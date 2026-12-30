@@ -1311,16 +1311,22 @@ fn outreach_view(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit, overlays: &mut
     let bs = &s.dna.bi_stats;
     let bi_card_body = col()
         .w_full()
+        .min_w(0.0)
         .gap(8.0)
         .child(
+            // Use `flex_wrap()` + `min_w(0.0)` so the Refresh/Sync action buttons wrap neatly
+            // below the stat badges instead of clipping past the right edge of the card.
             row()
                 .w_full()
+                .min_w(0.0)
+                .flex_wrap()
                 .center_y()
                 .justify_between()
                 .gap(8.0)
                 .child(
                     // Display strictly separated Investor vs. User/Company counts using exact `BiStats` fields.
                     wrap_row(6.0)
+                        .min_w(0.0)
                         .child(badge(
                             t,
                             format!("Investors (VCs): {}", bs.investors),
@@ -1348,9 +1354,8 @@ fn outreach_view(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit, overlays: &mut
                         )),
                 )
                 .child(
-                    row()
-                        .center_y()
-                        .gap(6.0)
+                    wrap_row(6.0)
+                        .min_w(0.0)
                         .child(button(
                             t,
                             "dna-bi-refresh-btn",

@@ -16,6 +16,8 @@ use watchman_theme::{WatchmanTheme, dim, typo};
 
 use crate::state::{ChatSidePane, ChatThread, UmaPopover, WatchmanState};
 
+/// Renders the UMA Chat sidebar with workspace switcher, search, and calendar-grouped daily/custom threads.
+/// Topic: chat day tabs
 pub fn view(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit, overlays: &mut Vec<El>) -> El {
     let q = s.studio.chat_search.text.trim().to_ascii_lowercase();
     let active_ws = s
@@ -322,16 +324,21 @@ pub fn view(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit, overlays: &mut Vec<
         })
         .collect();
 
-    let today_threads: Vec<(usize, &ChatThread)> = matching
-        .iter()
-        .copied()
-        .filter(|(_, th)| th.is_daily || th.day_key == today_key)
-        .collect();
-    let earlier_threads: Vec<(usize, &ChatThread)> = matching
-        .iter()
-        .copied()
-        .filter(|(_, th)| !th.is_daily && th.day_key != today_key)
-        .collect();
+    // Group saved conversations accurately by calendar day (`chatDays.ts`: Today, Yesterday,
+    // Previous 7 days, Previous 30 days, Earlier) so old daily streams never pile into TODAY.
+    const BUCKETS: [&str; 5] = [
+        "TODAY",
+        "YESTERDAY",
+        "PREVIOUS 7 DAYS",
+        "PREVIOUS 30 DAYS",
+        "EARLIER",
+    ];
+    let mut grouped: [Vec<(usize, &ChatThread)>; 5] = Default::default();
+    for (idx, th) in &matching {
+        let bucket = crate::state::chat_days::chat_day_bucket(&th.day_key, today_key);
+        let slot = BUCKETS.iter().position(|&b| b == bucket).unwrap_or(4);
+        grouped[slot].push((*idx, *th));
+    }
 
     let mut list = col()
         .key("chat-thread-list")
@@ -350,24 +357,19 @@ pub fn view(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit, overlays: &mut Vec<
             ),
         );
     } else {
-        if !today_threads.is_empty() {
-            list = list.child(
-                el().px(4.0)
-                    .child(text("TODAY").font(typo::section_title()).color(t.content_faint)),
-            );
-            for (idx, th) in today_threads {
-                list = list.child(thread_card(s, t, kit, idx, th));
+        let mut first_section = true;
+        for (bi, items) in grouped.into_iter().enumerate() {
+            if items.is_empty() {
+                continue;
             }
-        }
-        if !earlier_threads.is_empty() {
-            list = list.child(
-                el().px(4.0).pt(6.0).child(
-                    text("EARLIER")
-                        .font(typo::section_title())
-                        .color(t.content_faint),
-                ),
+            let hdr = el().px(4.0).child(
+                text(BUCKETS[bi])
+                    .font(typo::section_title())
+                    .color(t.content_faint),
             );
-            for (idx, th) in earlier_threads {
+            list = list.child(if first_section { hdr } else { hdr.pt(6.0) });
+            first_section = false;
+            for (idx, th) in items {
                 list = list.child(thread_card(s, t, kit, idx, th));
             }
         }
@@ -388,6 +390,8 @@ pub fn view(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit, overlays: &mut Vec<
         .child(list)
 }
 
+/// Renders a single chat thread row in the sidebar with open-tab click, rename, and delete/clear actions.
+/// Topic: chat day tabs
 fn thread_card(
     s: &WatchmanState,
     t: &WatchmanTheme,
@@ -395,7 +399,7 @@ fn thread_card(
     idx: usize,
     thread: &ChatThread,
 ) -> El {
-    let active = idx == s.active_chat;
+    let active = idx == s.active_chat && s.uma.side_pane == ChatSidePane::None;
     let is_renaming = s.uma.renaming_thread_id.as_deref() == Some(thread.id.as_str());
     let tid_rename = thread.id.clone();
     let title_for_rename = thread.title.clone();
@@ -443,7 +447,7 @@ fn thread_card(
     } else {
         let msg_count = thread.messages.len();
         let sub = if thread.is_daily {
-            let cards = s.uma.visible_cards().len();
+            let cards = s.uma.visible_cards_for_day(&thread.day_key).len();
             format!("{cards} cards · {msg_count} msgs")
         } else if msg_count > 0 {
             format!("{msg_count} messages")
@@ -460,9 +464,9 @@ fn thread_card(
             .gap(6.0)
             .center_y()
             .hover(t.selection_subtle)
+            // Clicking any day or chat in the sidebar opens/focuses its top-bar tab immediately.
             .on_press(move |st: &mut WatchmanState| {
-                st.active_chat = idx;
-                st.uma.renaming_thread_id = None;
+                st.open_chat_thread_tab(idx);
             })
             .child(
                 col()
@@ -527,5 +531,56 @@ fn thread_card(
         neu_raised(inner, t, 10.0)
     } else {
         neu_outset(inner, t, 10.0)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::state::{ChatThread, Page, WatchmanState};
+    use rune::{Env, Runtime};
+
+    /// Verifies Chat sidebar renders both Today and Yesterday threads without dropping old days.
+    /// Topic: tests
+    #[test]
+    fn chat_sidebar_renders_today_and_yesterday_day_threads() {
+        let (today, _) = watchman_engine::current_date_and_slot();
+        // Initialize Chat sidebar state with Today and Yesterday threads via struct-update syntax.
+        let ws_id = "personal".to_string();
+        let st = WatchmanState {
+            page: Page::Chat,
+            rail_open: true,
+            chat_threads: vec![
+                ChatThread {
+                    id: format!("daily-{today}"),
+                    title: format!("Today · {today}"),
+                    subtitle: "UMA".into(),
+                    workspace_id: ws_id.clone(),
+                    day_key: today,
+                    is_daily: true,
+                    updated_at_unix: 200,
+                    messages: Vec::new(),
+                },
+                ChatThread {
+                    id: "daily-2026-12-29".into(),
+                    title: "Yesterday · 2026-12-29".into(),
+                    subtitle: "UMA".into(),
+                    workspace_id: ws_id,
+                    day_key: "2026-12-29".into(),
+                    is_daily: true,
+                    updated_at_unix: 100,
+                    messages: Vec::new(),
+                },
+            ],
+            ..WatchmanState::default()
+        };
+        let mut rt = Runtime::new(st, crate::shell::view, (1280.0, 800.0), Env::new(true, 1.0));
+        rt.frame(0.0);
+        // Verify both Today and Yesterday cards render and clicking Yesterday opens its top-bar tab.
+        assert!(rt.find("chat-thread-0").is_some(), "Today thread card must render");
+        assert!(rt.find("chat-thread-1").is_some(), "Yesterday thread card must render");
+        rt.click("chat-thread-1");
+        rt.frame(0.016);
+        assert_eq!(rt.state.active_chat, 1);
+        assert!(rt.state.uma.open_chat_tabs.iter().any(|id| id == "daily-2026-12-29"));
     }
 }

@@ -422,7 +422,13 @@ fn tabs_view(s: &WatchmanState, t: &WatchmanTheme) -> El {
             "Sessions",
             s.workspace_tab == WorkspaceTab::Sessions,
             Some("Sessions & Git worktrees"),
-            |s: &mut WatchmanState| s.workspace_tab = WorkspaceTab::Sessions,
+            // Clicking the Sessions tab closes Project Board / file viewer and opens the session window.
+            |s: &mut WatchmanState| {
+                s.workspace_tab = WorkspaceTab::Sessions;
+                s.project_board.open = false;
+                s.ws.active_viewer = None;
+                s.navigate(crate::state::Page::Workspace);
+            },
         ))
         .child(tab_item(
             t,
@@ -1147,5 +1153,32 @@ pub(super) fn git_status_color(t: &WatchmanTheme, code: &str) -> Color {
         "D" => t.danger,
         "R" => t.accent,
         _ => t.content_muted,
+    }
+}
+
+#[cfg(test)]
+mod sidebar_tab_tests {
+    use rune::{Env, Runtime};
+
+    use crate::state::{Page, WatchmanState, WorkspaceTab};
+
+    /// Verifies clicking the `Sessions` sidebar tab closes Project Board and returns to the
+    /// active Workspace session window instead of being a no-op when already on the tab.
+    /// Topic: tests
+    #[test]
+    fn clicking_sessions_tab_closes_project_board_and_opens_session_window() {
+        let mut s = WatchmanState {
+            page: Page::Workspace,
+            workspace_tab: WorkspaceTab::Sessions,
+            ..WatchmanState::default()
+        };
+        s.project_board.open = true;
+        let mut rt = Runtime::new(s, crate::shell::view, (1280.0, 800.0), Env::new(true, 1.0));
+        rt.frame(0.0);
+        rt.click("ws-sessions");
+        rt.frame(0.016);
+        assert!(!rt.state.project_board.open, "Sessions tab must close Project Board");
+        assert_eq!(rt.state.page, Page::Workspace);
+        assert_eq!(rt.state.workspace_tab, WorkspaceTab::Sessions);
     }
 }

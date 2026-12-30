@@ -705,6 +705,98 @@ impl WatchmanState {
         }
     }
 
+    /// Opens or focuses a sidebar session by index, closing Project Board and any inline viewer,
+    /// reusing an existing tab for that session (or opening a dedicated tab when another non-blank
+    /// session is already open in the active tab so one project supports multiple concurrent tabs).
+    /// Topic: workspace tabs
+    pub fn open_or_focus_session(&mut self, idx: usize) {
+        let Some((sid, proj_path)) = self.sessions.get_mut(idx).map(|ss| {
+            ss.status_done = false;
+            (ss.id.clone(), ss.project_path.clone())
+        }) else {
+            return;
+        };
+        self.project_board.open = false;
+        self.ws.active_viewer = None;
+        self.active_session = idx;
+
+        // Keep the active project rail synced to this session's project.
+        if !proj_path.trim().is_empty()
+            && let Some(pidx) = self
+                .engine
+                .projects
+                .iter()
+                .position(|p| watchman_engine::same_project_ref(&p.path, &proj_path))
+            && pidx != self.active_project
+        {
+            self.active_project = pidx;
+            self.ws.reset_for_project();
+            self.refresh_workspace_sidebar();
+        }
+
+        // 1. If a top-bar tab already holds this session, switch directly to it.
+        if let Some(tid) = self
+            .ws_tabs
+            .tabs
+            .iter()
+            .find(|t| t.session_id.as_deref() == Some(sid.as_str()))
+            .map(|t| t.id.clone())
+        {
+            self.select_workspace_tab(&tid);
+            return;
+        }
+
+        let proj_name = self
+            .engine
+            .projects
+            .iter()
+            .find(|p| !proj_path.trim().is_empty() && watchman_engine::same_project_ref(&p.path, &proj_path))
+            .map(|p| self.project_display_name(p))
+            .unwrap_or_else(|| {
+                std::path::Path::new(&proj_path)
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .filter(|n| !n.is_empty())
+                    .unwrap_or("Session")
+                    .to_string()
+            });
+
+        // 2. If the active tab is empty/blank (or has no session yet), adopt it cleanly;
+        //    otherwise open a fresh tab so the previous session stays open in its own tab!
+        let can_reuse_active = self.active_workspace_tab().is_some_and(|t| {
+            t.session_id.is_none() || self.is_blank_session_tab(t)
+        });
+        if can_reuse_active && let Some(tab) = self.active_workspace_tab_mut() {
+            tab.session_id = Some(sid);
+            if !proj_path.trim().is_empty() {
+                tab.project_path = proj_path;
+                tab.project_name = proj_name;
+            }
+            tab.browser_tab_id = None;
+        } else {
+            let tab_id = format!("wtab-{}", self.ws_tabs.next_tab_seq);
+            self.ws_tabs.next_tab_seq += 1;
+            self.ws_tabs.tabs.push(WorkspaceTabEntry {
+                id: tab_id.clone(),
+                project_path: proj_path,
+                project_name: proj_name,
+                session_id: Some(sid),
+                terminal_id: None,
+                browser_tab_id: None,
+                group_id: None,
+                editor_files: Vec::new(),
+                active_file_id: None,
+                split_ratio: 0.5,
+            });
+            self.ws_tabs.active_tab_id = tab_id;
+        }
+
+        self.workspace_tab = super::WorkspaceTab::Sessions;
+        self.sync_active_session_context();
+        self.navigate(Page::Workspace);
+        self.sync_voice_surface();
+    }
+
     /// Closes a Top-Bar tab via its `×` button (`Ctrl+W`).
     pub fn close_workspace_tab(&mut self, tab_id: &str) {
         self.ws_tabs.tab_context_menu = None;

@@ -286,7 +286,8 @@ pub struct UmaChatState {
     pub growth_notice: Option<String>,
     pub connectors_context_summary: String,
 
-    // Chat Top-Bar Tabs (`Notes` / `Browser` / `Terminal`, full-width tabs just like Station!)
+    // Chat Top-Bar Tabs (`open_chat_tabs` = open conversation IDs, `chat_top_tabs` = Notes/Browser/Terminal)
+    pub open_chat_tabs: Vec<String>,
     pub side_pane: ChatSidePane,
     pub chat_top_tabs: Vec<ChatSidePane>,
     pub side_split_ratio: f32,
@@ -406,6 +407,7 @@ impl Default for UmaChatState {
             growth_when_input: TextEdit::default(),
             growth_notice: None,
             connectors_context_summary: String::new(),
+            open_chat_tabs: Vec::new(),
             side_pane: ChatSidePane::None,
             chat_top_tabs: Vec::new(),
             side_split_ratio: 0.5,
@@ -421,12 +423,27 @@ impl UmaChatState {
             .collect()
     }
 
+    /// Returns visible daily feed cards filtered to the active `feed_date` in local time.
+    /// Topic: chat day tabs
     pub fn visible_cards(&self) -> Vec<&ActivityCardRecord> {
+        self.visible_cards_for_day(&self.feed_date)
+    }
+
+    /// Returns deduplicated, readable feed cards belonging strictly to `day_key` in the user's
+    /// local timezone (assigning overnight `Good Night` wrap-ups from `00:00..05:00` to Yesterday
+    /// so last night's Good Night never pollutes Today's morning/afternoon stream).
+    /// Topic: chat day tabs
+    pub fn visible_cards_for_day(&self, day_key: &str) -> Vec<&ActivityCardRecord> {
         let kept_indices = watchman_engine::dedupe_daily_feed_cards(&self.feed_cards);
         kept_indices
             .into_iter()
             .filter_map(|i| self.feed_cards.get(i))
-            .filter(|c| !self.dismissed_card_ids.contains(&c.id) && is_card_readable_for_ui(c))
+            .filter(|c| {
+                !self.dismissed_card_ids.contains(&c.id)
+                    && is_card_readable_for_ui(c)
+                    && (day_key.trim().is_empty()
+                        || watchman_engine::card_matches_local_day(c, day_key))
+            })
             .collect()
     }
 
@@ -536,40 +553,46 @@ pub fn is_card_readable_for_ui(card: &ActivityCardRecord) -> bool {
 }
 
 impl WatchmanState {
+    /// Opens and activates the chat thread at `idx` in the top-bar tab strip.
+    /// Topic: chat day tabs
     pub fn select_chat(&mut self, idx: usize) {
-        if idx < self.chat_threads.len() {
-            self.active_chat = idx;
-        }
+        self.open_chat_thread_tab(idx);
     }
 
+    /// Closes the top-bar tab for the chat thread at `idx` without deleting sidebar history.
+    /// Topic: chat day tabs
     pub fn delete_chat_thread(&mut self, idx: usize) {
-        if idx >= self.chat_threads.len() || self.chat_threads.len() <= 1 {
-            return;
-        }
-        if self.chat_threads[idx].is_daily {
-            return;
-        }
-        self.chat_threads.remove(idx);
-        if self.active_chat >= self.chat_threads.len() {
-            self.active_chat = self.chat_threads.len().saturating_sub(1);
+        if let Some(tid) = self.chat_threads.get(idx).map(|t| t.id.clone()) {
+            self.close_chat_thread_tab(&tid);
         }
     }
 
-    /// Ensures today's auto-rollover daily UMA thread exists in the `personal` workspace.
+    /// Ensures today's auto-rollover daily UMA thread exists in the `personal` workspace while
+    /// preserving all prior-day threads intact (and updating past daily titles cleanly).
+    /// Topic: chat day tabs
     pub fn ensure_today_uma_chat(&mut self) -> usize {
         let (today, _) = watchman_engine::current_date_and_slot();
         if self.uma.feed_date != today {
             self.uma.feed_date = today.clone();
         }
+        // Relabel past daily threads after midnight rollover without dropping them from history.
+        for th in &mut self.chat_threads {
+            if th.is_daily && th.day_key != today {
+                th.title = super::chat_days::daily_thread_display_title(&th.day_key, &today);
+            }
+        }
         let daily_id = format!("daily-{today}");
         if let Some(pos) = self.chat_threads.iter().position(|t| t.id == daily_id) {
+            if !self.uma.open_chat_tabs.contains(&daily_id) && self.uma.open_chat_tabs.is_empty() {
+                self.uma.open_chat_tabs.push(daily_id);
+            }
             return pos;
         }
         let now_unix = watchman_engine::current_unix_ms() / 1000;
         self.chat_threads.insert(
             0,
             ChatThread {
-                id: daily_id,
+                id: daily_id.clone(),
                 title: format!("Today · {today}"),
                 subtitle: "UMA Daily Stream".into(),
                 workspace_id: "personal".into(),
@@ -579,6 +602,10 @@ impl WatchmanState {
                 messages: Vec::new(),
             },
         );
+        if !self.uma.open_chat_tabs.contains(&daily_id) {
+            self.uma.open_chat_tabs.insert(0, daily_id);
+        }
+        self.persist_local_chat_threads();
         0
     }
 
@@ -895,6 +922,8 @@ impl WatchmanState {
         }
     }
 
+    /// Commits an inline sidebar thread rename and persists the updated chat thread list to disk.
+    /// Topic: chat day tabs
     pub fn uma_commit_rename_thread(&mut self) {
         let Some(tid) = self.uma.renaming_thread_id.take() else {
             return;
@@ -906,9 +935,12 @@ impl WatchmanState {
         }
         if let Some(th) = self.chat_threads.iter_mut().find(|t| t.id == tid) {
             th.title = next;
+            self.persist_local_chat_threads();
         }
     }
 
+    /// Clears messages for a daily thread or removes a custom thread from history and open tabs, then persists to disk.
+    /// Topic: chat day tabs
     pub fn uma_delete_thread(&mut self, id: &str) {
         let Some(pos) = self.chat_threads.iter().position(|t| t.id == id) else {
             return;
@@ -916,12 +948,15 @@ impl WatchmanState {
         if self.chat_threads[pos].is_daily {
             // Daily thread clears messages instead of disappearing
             self.chat_threads[pos].messages.clear();
+            self.persist_local_chat_threads();
             return;
         }
+        self.uma.open_chat_tabs.retain(|tid| tid != id);
         self.chat_threads.remove(pos);
         if self.active_chat >= self.chat_threads.len() {
             self.active_chat = self.chat_threads.len().saturating_sub(1);
         }
+        self.persist_local_chat_threads();
     }
 
     pub fn uma_attach_file_dialog(&mut self, kind_label: &'static str) {
@@ -1066,6 +1101,8 @@ impl WatchmanState {
         });
     }
 
+    /// Runs a live proactive watch evaluation in the background and reports fired alerts and evaluated asset count.
+    /// Topic: proactive alerts
     pub fn uma_check_alerts_now(&mut self) {
         if self.uma.alerts_checking {
             return;
@@ -1077,12 +1114,13 @@ impl WatchmanState {
             self.uma.alerts_checking = false;
             return;
         };
+        // Run live watcher check with evaluated asset counts so the Alerts drawer confirms checks.
         let _ = rune::task::spawn("watchman-uma-alerts", move || {
-            let res = watchman_engine::run_personal_watch_check();
+            let res = watchman_engine::run_personal_watch_check_with_counts();
             handle.update_if(move |s, _| {
                 s.uma.alerts_checking = false;
                 match res {
-                    Ok((fired, list)) => {
+                    Ok((fired, evaluated, list)) => {
                         for a in &list {
                             s.uma.dismissed_alert_ids.remove(&a.id);
                         }
@@ -1090,9 +1128,15 @@ impl WatchmanState {
                             s.uma.alerts = list;
                         }
                         s.uma.alerts_notice = Some(if fired > 0 {
-                            format!("Check complete: {fired} new alert(s).")
+                            format!(
+                                "Check complete: {fired} new alert(s) across {evaluated} watched asset(s)."
+                            )
+                        } else if evaluated > 0 {
+                            format!(
+                                "Checked {evaluated} watched asset(s) live — all within your configured alert thresholds."
+                            )
                         } else {
-                            "Checked now — no new alerts triggered.".into()
+                            "Checked now — no watched asset tickers configured yet (add one in Settings › DNA).".into()
                         });
                     }
                     Err(e) => {
@@ -1742,5 +1786,65 @@ impl WatchmanState {
                 true
             });
         });
+    }
+}
+
+#[cfg(test)]
+mod chat_day_tabs_tests {
+    use super::*;
+
+    /// Verifies closing a top-bar day tab (Today/Yesterday/older) never deletes the conversation
+    /// from sidebar history and re-clicking it re-opens its top-bar tab cleanly.
+    /// Topic: tests
+    #[test]
+    fn closing_chat_day_tab_preserves_history_and_reopens_cleanly() {
+        // Verify calendar buckets and non-destructive tab close/reopen using struct literal init.
+        assert_eq!(crate::state::chat_days::chat_day_bucket("2026-12-30", "2026-12-30"), "TODAY");
+        assert_eq!(crate::state::chat_days::chat_day_bucket("2026-12-29", "2026-12-30"), "YESTERDAY");
+        assert_eq!(crate::state::chat_days::chat_day_bucket("2026-12-26", "2026-12-30"), "PREVIOUS 7 DAYS");
+        assert_eq!(crate::state::chat_days::chat_day_bucket("2026-12-10", "2026-12-30"), "PREVIOUS 30 DAYS");
+        assert_eq!(crate::state::chat_days::chat_day_bucket("2026-10-01", "2026-12-30"), "EARLIER");
+
+        let mut s = WatchmanState {
+            chat_threads: vec![
+                ChatThread {
+                    id: "daily-2026-12-30".into(),
+                    title: "Today · 2026-12-30".into(),
+                    subtitle: "UMA Daily Stream".into(),
+                    workspace_id: "personal".into(),
+                    day_key: "2026-12-30".into(),
+                    is_daily: true,
+                    updated_at_unix: 200,
+                    messages: Vec::new(),
+                },
+                ChatThread {
+                    id: "daily-2026-12-29".into(),
+                    title: "Yesterday · 2026-12-29".into(),
+                    subtitle: "UMA Daily Stream".into(),
+                    workspace_id: "personal".into(),
+                    day_key: "2026-12-29".into(),
+                    is_daily: true,
+                    updated_at_unix: 100,
+                    messages: Vec::new(),
+                },
+            ],
+            active_chat: 1,
+            ..WatchmanState::default()
+        };
+        s.uma.open_chat_tabs = vec!["daily-2026-12-30".into(), "daily-2026-12-29".into()];
+
+        // Close Yesterday's top-bar tab -> removed from open tabs, preserved in sidebar history.
+        s.close_chat_thread_tab("daily-2026-12-29");
+        assert_eq!(s.chat_threads.len(), 2, "old day thread must NOT be deleted when tab closes");
+        assert_eq!(s.uma.open_chat_tabs, vec!["daily-2026-12-30".to_string()]);
+        assert_eq!(s.active_chat, 0);
+
+        // Re-open Yesterday from sidebar -> adds back to open tabs and activates it.
+        s.open_chat_thread_tab(1);
+        assert_eq!(s.active_chat, 1);
+        assert_eq!(
+            s.uma.open_chat_tabs,
+            vec!["daily-2026-12-30".to_string(), "daily-2026-12-29".to_string()]
+        );
     }
 }

@@ -130,11 +130,9 @@ pub fn local_time_hm() -> (u32, u32) {
     (hour, minute)
 }
 
-/// Returns current local date `YYYY-MM-DD` and current 4-slot greeting using local OS timezone.
-pub fn local_date_and_slot() -> (String, GreetingSlot) {
-    let secs = local_unix_secs();
-    let days = secs.div_euclid(86_400);
-    // Civil date from unix days (Howard Hinnant algorithm)
+/// Formats a Unix-day count into `YYYY-MM-DD` using Howard Hinnant's civil calendar algorithm.
+/// Topic: daily feed timezone
+pub(crate) fn ymd_from_unix_days(days: i64) -> String {
     let z = days + 719_468;
     let era = z.div_euclid(146_097);
     let doe = (z - era * 146_097) as u64;
@@ -145,7 +143,13 @@ pub fn local_date_and_slot() -> (String, GreetingSlot) {
     let d = doy - (153 * mp + 2) / 5 + 1;
     let m = if mp < 10 { mp + 3 } else { mp - 9 };
     let year = y + if m <= 2 { 1 } else { 0 };
-    let ymd = format!("{year:04}-{m:02}-{d:02}");
+    format!("{year:04}-{m:02}-{d:02}")
+}
+
+/// Returns current local date `YYYY-MM-DD` and current 4-slot greeting using local OS timezone.
+pub fn local_date_and_slot() -> (String, GreetingSlot) {
+    let secs = local_unix_secs();
+    let ymd = ymd_from_unix_days(secs.div_euclid(86_400));
 
     let hour = (secs.rem_euclid(86_400) / 3600) as u32;
     let slot = if (5..12).contains(&hour) {

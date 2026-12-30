@@ -1696,8 +1696,8 @@ impl WatchmanState {
         }
     }
 
-    // Cache guard & threshold auto-compact methods live in `session_hooks.rs` to keep file size < 2000 lines.
-
+    /// Creates a new custom chat thread in the active UMA workspace, opens its tab, and navigates to Chat.
+    /// Topic: chat day tabs
     pub fn new_chat(&mut self) {
         let id = format!("chat-{}", self.next_id);
         self.next_id += 1;
@@ -1707,7 +1707,7 @@ impl WatchmanState {
         self.chat_threads.insert(
             0,
             ChatThread {
-                id,
+                id: id.clone(),
                 title: "New chat".into(),
                 subtitle: "UMA Assistant".into(),
                 workspace_id: ws_id,
@@ -1717,7 +1717,7 @@ impl WatchmanState {
                 messages: Vec::new(),
             },
         );
-        self.active_chat = 0;
+        self.open_chat_thread_tab(0);
         self.navigate(Page::Chat);
     }
 
@@ -1804,9 +1804,8 @@ impl WatchmanState {
             });
         }
         self.reconcile_restored_turn_ids();
-        if self.app_handle.is_none() {
-            return;
-        }
+        self.hydrate_saved_chat_threads();
+        if self.app_handle.is_none() { return; }
         self.start_boot_gate();
     }
 

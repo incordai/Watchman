@@ -179,16 +179,13 @@ fn contains_whole_phrase(tokens: &[String], phrase: &str) -> bool {
         .any(|win| win.iter().zip(needle.iter()).all(|(a, b)| a == b))
 }
 
-/// True when the spoken utterance is clearly an explicit question, request, or command for AI,
-/// tolerating STT punctuation/curly apostrophes while matching prefixes on word boundaries.
+/// True when the spoken utterance begins with a recognized AI request/command prefix
+/// (ignoring bare trailing `?` so overheard rhetorical questions never bypass ambient hold).
 /// Topic: haru voice guard
-pub fn has_explicit_ai_request_cue(draft: &str) -> bool {
+pub fn has_explicit_ai_request_prefix(draft: &str) -> bool {
     let trimmed = draft.trim();
     if trimmed.is_empty() {
         return false;
-    }
-    if trimmed.ends_with('?') {
-        return true;
     }
     let words = normalize_voice_words(trimmed);
     if words.is_empty() {
@@ -213,6 +210,20 @@ pub fn has_explicit_ai_request_cue(draft: &str) -> bool {
                 .zip(p_words.iter())
                 .all(|(a, b)| a == b)
     })
+}
+
+/// True when the spoken utterance is clearly an explicit question, request, or command for AI,
+/// tolerating STT punctuation/curly apostrophes while matching prefixes on word boundaries.
+/// Topic: haru voice guard
+pub fn has_explicit_ai_request_cue(draft: &str) -> bool {
+    let trimmed = draft.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    if trimmed.ends_with('?') {
+        return true;
+    }
+    has_explicit_ai_request_prefix(trimmed)
 }
 
 /// True when the spoken utterance invokes a live Watchman personal tool on whole-word boundaries.
@@ -252,9 +263,13 @@ pub fn fallback_hold_label_when_stage3_unavailable(
     if has_side {
         return Some("Held — sounds like a side conversation");
     }
+    let has_prefix = has_explicit_ai_request_prefix(draft);
     let has_explicit = has_explicit_ai_request_cue(draft);
     let has_ambient = has_ambient_chatter_fragment(draft);
-    if has_ambient && !has_work && !has_explicit {
+    // When ambient chatter is present (e.g. overheard "Are you serious?"), bare terminal `?`
+    // must NOT bypass the hold; require a recognized AI request prefix instead.
+    let explicit_allowed = if has_ambient { has_prefix } else { has_explicit };
+    if has_ambient && !has_work && !explicit_allowed {
         return Some("Held — sounds like a side conversation");
     }
     if has_work {
@@ -263,7 +278,7 @@ pub fn fallback_hold_label_when_stage3_unavailable(
     // On coding/orchestrator sessions, require an explicit request or non-ambient topic overlap
     // when Stage 3 could not verify the draft (tool nouns in casual remarks must not bypass hold).
     if is_workspace_session {
-        if has_explicit || (overlap >= 1 && !has_ambient) {
+        if explicit_allowed || (overlap >= 1 && !has_ambient) {
             return None;
         }
         return Some("Held — ambient or unclear voice (say 'send' or 'clear')");
@@ -517,6 +532,29 @@ mod tests {
                 1,
             )
             .is_some()
+        );
+        // Overheard ambient utterance ending in `?` must stay held, while an explicit prefix passes.
+        assert!(
+            fallback_hold_label_when_stage3_unavailable(
+                "Are you serious?",
+                true,
+                false,
+                false,
+                false,
+                0,
+            )
+            .is_some()
+        );
+        assert!(
+            fallback_hold_label_when_stage3_unavailable(
+                "Can you fix the build?",
+                true,
+                false,
+                false,
+                false,
+                0,
+            )
+            .is_none()
         );
     }
 }

@@ -166,14 +166,34 @@ pub fn load_project_prefs() -> ProjectPrefsStore {
     serde_json::from_str(&raw).unwrap_or_default()
 }
 
+/// Persists project preferences atomically via a sibling temp file + `sync_all` + rename
+/// so a crash or disk error mid-write never leaves a truncated/corrupted `project-prefs.json`.
+/// Topic: project prefs
 pub fn save_project_prefs(store: &ProjectPrefsStore) -> Result<(), String> {
     let path = prefs_file_path().ok_or_else(|| "Could not resolve home directory".to_string())?;
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent).map_err(|e| format!("Could not create watchman data dir: {e}"))?;
-    }
+    let parent = path
+        .parent()
+        .ok_or_else(|| "Could not resolve watchman data dir".to_string())?;
+    fs::create_dir_all(parent).map_err(|e| format!("Could not create watchman data dir: {e}"))?;
     let body = serde_json::to_string_pretty(store)
         .map_err(|e| format!("Could not serialize project prefs: {e}"))?;
-    fs::write(&path, body).map_err(|e| format!("Could not write project prefs: {e}"))
+    let tmp = parent.join(format!("project-prefs.{}.tmp", std::process::id()));
+    {
+        use std::io::Write;
+        let mut f = fs::File::create(&tmp)
+            .map_err(|e| format!("Could not create temp project prefs: {e}"))?;
+        f.write_all(body.as_bytes())
+            .map_err(|e| format!("Could not write temp project prefs: {e}"))?;
+        let _ = f.sync_all();
+    }
+    if fs::rename(&tmp, &path).is_err() {
+        let _ = fs::remove_file(&path);
+        fs::rename(&tmp, &path).map_err(|e| {
+            let _ = fs::remove_file(&tmp);
+            format!("Could not commit project prefs: {e}")
+        })?;
+    }
+    Ok(())
 }
 
 fn fnv1a_hex(input: &str) -> String {
@@ -241,12 +261,31 @@ pub fn save_project_logo_file(project_path: &str, source_path: &str) -> Result<S
     Ok(dest.to_string_lossy().to_string())
 }
 
+/// Deletes a managed asset file ONLY when its canonical path resolves strictly inside `managed_dir`
+/// and the target itself is a regular file (never following symlinks or allowing `..` traversal).
+/// Topic: project prefs
+fn remove_managed_asset_file(asset_path: &str, managed_dir: &Path) -> bool {
+    let p = Path::new(asset_path);
+    let Ok(meta) = fs::symlink_metadata(p) else {
+        return false;
+    };
+    if meta.file_type().is_symlink() || !meta.is_file() {
+        return false;
+    }
+    let (Ok(canon_dir), Ok(canon_p)) = (fs::canonicalize(managed_dir), fs::canonicalize(p)) else {
+        return false;
+    };
+    if !canon_p.starts_with(&canon_dir) || canon_p == canon_dir {
+        return false;
+    }
+    fs::remove_file(&canon_p).is_ok()
+}
+
+/// Removes a managed project logo file strictly inside the managed `project-logos` directory.
+/// Topic: project prefs
 pub fn remove_project_logo_file(logo_path: &str) {
-    let p = Path::new(logo_path);
-    if let Some(dir) = logos_dir_path()
-        && p.starts_with(&dir)
-    {
-        let _ = fs::remove_file(p);
+    if let Some(dir) = logos_dir_path() {
+        let _ = remove_managed_asset_file(logo_path, &dir);
     }
 }
 
@@ -311,12 +350,11 @@ pub fn save_project_background_file(
     Ok(dest.to_string_lossy().to_string())
 }
 
+/// Removes a managed project background file strictly inside `project-backgrounds`.
+/// Topic: project prefs
 pub fn remove_project_background_file(bg_path: &str) {
-    let p = Path::new(bg_path);
-    if let Some(dir) = backgrounds_dir_path()
-        && p.starts_with(&dir)
-    {
-        let _ = fs::remove_file(p);
+    if let Some(dir) = backgrounds_dir_path() {
+        let _ = remove_managed_asset_file(bg_path, &dir);
     }
 }
 
@@ -405,14 +443,43 @@ pub fn detect_external_editors() -> Vec<ExternalEditorInfo> {
     found
 }
 
-/// Opens `project_path` inside the chosen external editor command.
+/// Validates an external editor command path, rejecting shell metacharacters so `.cmd` shims
+/// on Windows can never be abused for command injection.
+/// Topic: project prefs
+fn validate_editor_command(editor_cmd: &str) -> Result<&str, String> {
+    let trimmed = editor_cmd.trim();
+    if trimmed.is_empty() {
+        return Err("Editor command is empty.".into());
+    }
+    if trimmed
+        .chars()
+        .any(|c| matches!(c, '&' | '|' | '<' | '>' | '^' | '%' | '!' | ';' | '`' | '\r' | '\n' | '\0'))
+    {
+        return Err("Editor command contains disallowed shell characters.".into());
+    }
+    Ok(trimmed)
+}
+
+/// Opens `project_path` inside the chosen external editor command after validating the command path.
+/// Topic: project prefs
 pub fn open_in_external_editor(editor_cmd: &str, project_path: &str) -> Result<(), String> {
-    let mut cmd = if cfg!(windows) && editor_cmd.to_ascii_lowercase().ends_with(".cmd") {
+    let safe_cmd = validate_editor_command(editor_cmd)?;
+    if cfg!(windows) && safe_cmd.to_ascii_lowercase().ends_with(".cmd") {
+        // Only allow `.cmd` launcher shims that match an existing detected editor file on disk.
+        let p = Path::new(safe_cmd);
+        let is_detected = detect_external_editors()
+            .iter()
+            .any(|e| e.command.eq_ignore_ascii_case(safe_cmd));
+        if !is_detected && !p.is_file() {
+            return Err("Unrecognized .cmd editor launcher.".into());
+        }
+    }
+    let mut cmd = if cfg!(windows) && safe_cmd.to_ascii_lowercase().ends_with(".cmd") {
         let mut c = Command::new("cmd");
-        c.args(["/C", editor_cmd, project_path]);
+        c.args(["/D", "/C", safe_cmd, project_path]);
         c
     } else {
-        let mut c = Command::new(editor_cmd);
+        let mut c = Command::new(safe_cmd);
         c.arg(project_path);
         c
     };
@@ -443,5 +510,34 @@ mod tests {
         assert_eq!(k1, k2);
         let ci = default_project_color_index(&k1);
         assert!((1..PROJECT_COLOR_HSL.len()).contains(&ci));
+    }
+
+    /// Verifies `remove_managed_asset_file` blocks `../` path traversal outside the managed folder
+    /// and `validate_editor_command` rejects shell metacharacters.
+    /// Topic: tests
+    #[test]
+    fn managed_asset_delete_blocks_traversal_and_editor_validation_blocks_shell_chars() {
+        let root = std::env::temp_dir().join(format!("watchman-prefs-sec-{}", std::process::id()));
+        let managed = root.join("logos");
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&managed).expect("create managed dir");
+        let outside = root.join("project-prefs.json");
+        let inside = managed.join("logo.png");
+        fs::write(&outside, "{}").expect("write outside");
+        fs::write(&inside, "png").expect("write inside");
+
+        // Lexical `managed/../project-prefs.json` starts_with(managed) but canonicalizes outside!
+        let traversal = managed.join("..").join("project-prefs.json");
+        assert!(!remove_managed_asset_file(&traversal.to_string_lossy(), &managed));
+        assert!(outside.is_file(), "outside file must never be deleted");
+
+        assert!(remove_managed_asset_file(&inside.to_string_lossy(), &managed));
+        assert!(!inside.exists(), "legitimate inside file should be deleted");
+
+        assert!(validate_editor_command("code.cmd & calc.exe").is_err());
+        assert!(validate_editor_command("code.cmd|whoami").is_err());
+        assert!(validate_editor_command(r"C:\Program Files\VSCode\bin\code.cmd").is_ok());
+
+        let _ = fs::remove_dir_all(&root);
     }
 }

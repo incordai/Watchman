@@ -99,6 +99,40 @@ impl GreetingSlot {
     }
 }
 
+/// Returns `true` when `card` belongs to `target_day_key` (`YYYY-MM-DD`) in local timezone
+/// (`utc_offset_secs`). Overnight `briefing:night` wrap-ups emitted between `00:00` and `04:59`
+/// local time are attributed to the previous day (Yesterday) so last night's Good Night wrap-up
+/// never pollutes Today's morning/afternoon stream.
+/// Topic: daily feed timezone
+pub fn card_belongs_to_local_day(
+    card: &ActivityCardRecord,
+    target_day_key: &str,
+    utc_offset_secs: i64,
+) -> bool {
+    if target_day_key.trim().is_empty() || card.created_at_unix <= 0 {
+        return true;
+    }
+    let local_secs = card.created_at_unix + utc_offset_secs;
+    let mut days = local_secs.div_euclid(86_400);
+    let hour = (local_secs.rem_euclid(86_400) / 3600) as u32;
+    let is_night_wrap = GreetingSlot::parse_connector(&card.connector, &card.title)
+        == Some(GreetingSlot::Night);
+    if is_night_wrap && hour < 5 {
+        days -= 1;
+    }
+    crate::agents::computer_use::ymd_from_unix_days(days) == target_day_key.trim()
+}
+
+/// Convenience wrapper matching `card` against `target_day_key` using the live OS local UTC offset.
+/// Topic: daily feed timezone
+pub fn card_matches_local_day(card: &ActivityCardRecord, target_day_key: &str) -> bool {
+    card_belongs_to_local_day(
+        card,
+        target_day_key,
+        crate::agents::computer_use::local_utc_offset_secs(),
+    )
+}
+
 /// Returns current local date `YYYY-MM-DD` and current 4-slot greeting using local OS timezone.
 pub fn current_date_and_slot() -> (String, GreetingSlot) {
     local_date_and_slot()
@@ -1523,7 +1557,18 @@ pub fn fetch_personal_watch_alerts(limit: usize) -> Result<Vec<WatchAlertItem>, 
     Ok(parse_watch_alerts(&v))
 }
 
+/// Runs a live watcher evaluation pass and returns `(alerts_fired, alerts)` for callers that
+/// only need the fired count and alert list.
+/// Topic: proactive alerts
 pub fn run_personal_watch_check() -> Result<(u32, Vec<WatchAlertItem>), String> {
+    let (fired, _evaluated, alerts) = run_personal_watch_check_with_counts()?;
+    Ok((fired, alerts))
+}
+
+/// Runs a live watcher evaluation pass and returns `(alerts_fired, evaluated_holdings, alerts)`
+/// so the Alerts drawer can explicitly report how many watched assets were evaluated.
+/// Topic: proactive alerts
+pub fn run_personal_watch_check_with_counts() -> Result<(u32, u32, Vec<WatchAlertItem>), String> {
     let client = client_with_timeout(15_000);
     let tok = read_owner_token();
     let v = post_json(
@@ -1534,7 +1579,8 @@ pub fn run_personal_watch_check() -> Result<(u32, Vec<WatchAlertItem>), String> 
     )?;
     let alerts = parse_watch_alerts(&v);
     let fired = i_field(&v, &["alerts_fired"]).unwrap_or(alerts.len() as i64).max(0) as u32;
-    Ok((fired, alerts))
+    let evaluated = i_field(&v, &["evaluated_holdings"]).unwrap_or(0).max(0) as u32;
+    Ok((fired, evaluated, alerts))
 }
 
 fn parse_research_template(v: &Value) -> ResearchTemplateInfo {
@@ -1916,5 +1962,25 @@ mod tests {
         assert!(voice.contains("Santa Rosa De Copan: 18°C"));
         assert!(voice.contains("Health note:"));
         assert!(voice.contains("Personal focus:"));
+    }
+
+    /// Verifies an overnight Good Night wrap-up (00:11 local time) and UTC-shifted previous-evening
+    /// cards belong strictly to Yesterday (`2026-12-29`), never Today (`2026-12-30`).
+    /// Topic: tests
+    #[test]
+    fn overnight_good_night_and_utc_shifted_cards_stay_in_yesterday() {
+        let cst_offset = -6 * 3600;
+        let mk = |id: &str, conn: &str, title: &str, ts: i64| ActivityCardRecord {
+            id: id.into(), kind: "briefing".into(), connector: conn.into(), title: title.into(),
+            summary: None, body: String::new(), status: String::new(), timestamp: None,
+            created_at_unix: ts, card_id: None, payload_sha256: None, action_id: None,
+            undo_until_unix: None, url: None, contact_key: None, recipient: None, meta: json!({}),
+        };
+        let night_wrap = mk("n1", "briefing:night", "Good Night Wrap-Up · Uma", 1798611107);
+        assert!(card_belongs_to_local_day(&night_wrap, "2026-12-29", cst_offset));
+        assert!(!card_belongs_to_local_day(&night_wrap, "2026-12-30", cst_offset));
+        let prev_evening = mk("s1", "social", "Social Growth Radar", 1798591641);
+        assert!(card_belongs_to_local_day(&prev_evening, "2026-12-29", cst_offset));
+        assert!(!card_belongs_to_local_day(&prev_evening, "2026-12-30", cst_offset));
     }
 }
