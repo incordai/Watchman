@@ -101,17 +101,23 @@ pub(super) fn orch_proposal_card(
             .is_some_and(|x| x.orch_run.is_some());
     let mut action_row = row().shrink_by(0.0).flex_wrap().center_y().gap(6.0);
     if has_active_run || has_approved_run {
+        // Open the Task Board drawer (where live worker tasks, tests, and traces live) instead of
+        // switching to the `Sessions` sidebar tab which only lists lead sessions.
         action_row = action_row.child(button(
             t,
             "orch-view-agents-btn",
-            "View agents",
+            "View workers",
             ButtonKind::Secondary,
             ButtonSize::Sm,
             Some(&ic::BOT),
             None,
             None,
             move |st: &mut WatchmanState| {
-                st.workspace_tab = crate::state::WorkspaceTab::Sessions;
+                if !st.tasks_drawer_open {
+                    st.toggle_tasks_drawer();
+                } else {
+                    st.refresh_task_board(None);
+                }
             },
         ));
     } else {
@@ -1729,7 +1735,8 @@ mod tests {
     /// Topic: tests
     #[test]
     fn orch_proposal_card_shows_view_agents_while_run_is_active() {
-        // Seed a real session holding an active run so `has_active_run` evaluates to `true`.
+        // Seed a real session holding both an active run and a proposal so Runtime<WatchmanState>
+        // can dispatch the View workers button callback and open the Task Board drawer.
         let mut s = WatchmanState::default();
         s.sessions.push(crate::state::SessionRecord {
             id: "sess-live".into(),
@@ -1739,24 +1746,25 @@ mod tests {
                 status: "active".into(),
                 ..SessionOrchRun::default()
             }),
+            orch_proposal: Some(SessionOrchProposal {
+                proposal_id: "prop-live".into(),
+                status: "ready".into(),
+                title: "Active run check".into(),
+                ..SessionOrchProposal::default()
+            }),
             ..crate::state::SessionRecord::default()
         });
         s.active_session = 0;
-        let prop = SessionOrchProposal {
-            proposal_id: "prop-live".into(),
-            status: "ready".into(),
-            title: "Active run check".into(),
-            ..SessionOrchProposal::default()
-        };
         let mut rt = Runtime::new(
-            (s, prop),
-            |(st, p), _| {
+            s,
+            |st, _| {
                 let t = watchman_theme::WatchmanTheme::resolve(
                     watchman_theme::AppearanceParams::default(),
                 );
                 let kit = rune_kit::Kit::neutral(true);
                 let mut overlays = Vec::new();
-                orch_proposal_card(st, 0, p, &t, &kit, &mut overlays)
+                let prop = st.sessions[0].orch_proposal.as_ref().expect("proposal");
+                orch_proposal_card(st, 0, prop, &t, &kit, &mut overlays)
             },
             (960.0, 600.0),
             Env::new(true, 1.0),
@@ -1764,5 +1772,9 @@ mod tests {
         rt.frame(0.0);
         assert!(rt.find("orch-view-agents-btn").is_some());
         assert!(rt.find("orch-approve-btn").is_none());
+        // Clicking View workers must open the Task Board drawer instead of a no-op Sessions switch.
+        rt.click("orch-view-agents-btn");
+        rt.frame(0.1);
+        assert!(rt.state.tasks_drawer_open);
     }
 }

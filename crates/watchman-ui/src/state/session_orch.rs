@@ -861,6 +861,9 @@ impl WatchmanState {
             agent_prompt.clone()
         };
 
+        // Record whether this proposal came from "Research more" or follows a finished milestone run.
+        let is_research_more = self.sessions.get(sess_idx).and_then(|s| s.orch_proposal.as_ref()).is_some_and(|p| p.status == "replaced");
+        let had_finished_prior_run = self.sessions.get(sess_idx).and_then(|s| s.orch_run.as_ref()).is_some_and(|r| r.status == "finished");
         let (session_id, turn_gen, initial_psid) = if let Some(sess) = self.sessions.get_mut(sess_idx) {
             if sess.project_path.is_empty() {
                 sess.project_path = cwd.clone();
@@ -1391,7 +1394,10 @@ impl WatchmanState {
             let elapsed = started.elapsed().as_secs_f32();
             let sid_done = session_id.clone();
             handle.update_if(move |s, _| {
+                // Track error notice and whether Proxy 3 / milestone continuation should auto-start.
+                let proxy_now = s.proxy_level.as_u8();
                 let mut err_notice: Option<String> = None;
+                let mut auto_start_title: Option<String> = None;
                 if let Some(sess) = s.sessions.iter_mut().find(|x| x.id == sid_done) {
                     if sess.turn_gen != turn_gen {
                         return false;
@@ -1419,6 +1425,11 @@ impl WatchmanState {
                                     tr.assistant_markdown = last_lead_prose;
                                 }
                             } else {
+                                // Auto-approve ready proposals on Proxy 3 or follow-up milestones in the same run.
+                                let prior_done = had_finished_prior_run || sess.orch_run.as_ref().is_some_and(|r| r.status == "finished");
+                                if super::orch_recovery::should_auto_approve_orch_proposal(&card.status, !card.tasks.is_empty(), card.error.is_some(), proxy_now, prior_done, is_research_more) {
+                                    auto_start_title = Some(card.title.clone());
+                                }
                                 sess.orch_proposal = Some(SessionOrchProposal {
                                     proposal_id: card.proposal_id,
                                     status: card.status.clone(),
@@ -1467,6 +1478,15 @@ impl WatchmanState {
                         }
                     }
                     super::session::persist_session_local(sess);
+                }
+                // Immediately start auto-approved milestones without requiring a manual Go click.
+                if let Some(title) = auto_start_title
+                    && let Some(idx) = s.sessions.iter().position(|x| x.id == sid_done)
+                {
+                    let msg = if had_finished_prior_run { "Continuing next milestone automatically" } else { "Proxy 3 auto-starting orchestration" };
+                    app_log_line("orch.proposal.auto_approve", &format!("sid={sid_done} proxy={proxy_now} prior_finished={had_finished_prior_run}"));
+                    s.push_notice(NoticeKind::Info, msg, Some(title), Some("orchestrator"));
+                    s.orch_proposal_approve_and_start(idx);
                 }
                 if let Some(err) = err_notice {
                     s.push_notice(

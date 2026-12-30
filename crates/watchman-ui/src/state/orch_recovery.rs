@@ -246,6 +246,30 @@ pub(crate) fn orch_run_is_active(run: Option<&SessionOrchRun>) -> bool {
     run.is_some_and(|r| matches!(r.status.as_str(), "active" | "paused"))
 }
 
+/// Returns `true` when a newly settled `ready` orchestration proposal should auto-approve and
+/// start immediately without pausing for a manual `Go` click:
+/// - **Proxy 3 (Full Access)** (`proxy_level >= 3`): auto-starts automatically unless the owner
+///   explicitly clicked `Research more` (`is_research_more`).
+/// - **Same-orchestration milestone continuation** (`had_finished_prior_run`): once the owner
+///   approved an earlier milestone in the same session and Proxy is enabled (`proxy_level >= 1`),
+///   subsequent milestones (`m2`, `m3`, ...) auto-start seamlessly without manual intervention.
+///
+/// Never auto-starts invalid, errored, empty-task, or `Research more` proposals.
+/// Topic: orchestration recovery
+pub(crate) fn should_auto_approve_orch_proposal(
+    card_status: &str,
+    has_tasks: bool,
+    has_error: bool,
+    proxy_level: u8,
+    had_finished_prior_run: bool,
+    is_research_more: bool,
+) -> bool {
+    if card_status != "ready" || !has_tasks || has_error || is_research_more {
+        return false;
+    }
+    proxy_level >= 3 || (had_finished_prior_run && proxy_level >= 1)
+}
+
 /// Detects headless one-shot agent replies that exited early while waiting on a background shell
 /// command or setup step without emitting any question card, docs, or proposal.
 ///
@@ -614,6 +638,30 @@ mod tests {
             };
             assert!(!orch_run_is_active(Some(&run)), "{done} must not block follow-up work");
         }
+    }
+
+    /// Verifies auto-approval fires for Proxy 3 or follow-up milestones in the same orchestration,
+    /// while respecting Proxy 0 (Ask me), Research-more cards, errors, and empty task lists.
+    /// Topic: tests
+    #[test]
+    fn auto_approve_runs_for_proxy3_and_same_orchestration_milestones() {
+        // Proxy 3 auto-starts even the first milestone.
+        assert!(should_auto_approve_orch_proposal("ready", true, false, 3, false, false));
+        // Continuing the same orchestration after m1 finished auto-starts on Proxy 1/2/3.
+        assert!(should_auto_approve_orch_proposal("ready", true, false, 1, true, false));
+        assert!(should_auto_approve_orch_proposal("ready", true, false, 2, true, false));
+        assert!(should_auto_approve_orch_proposal("ready", true, false, 3, true, false));
+        // First milestone on Proxy 0/1/2 still waits for manual Go confirmation.
+        assert!(!should_auto_approve_orch_proposal("ready", true, false, 0, false, false));
+        assert!(!should_auto_approve_orch_proposal("ready", true, false, 1, false, false));
+        assert!(!should_auto_approve_orch_proposal("ready", true, false, 2, false, false));
+        // Proxy 0 (Ask me) always waits even after a finished milestone.
+        assert!(!should_auto_approve_orch_proposal("ready", true, false, 0, true, false));
+        // Never auto-start Research-more, invalid, errored, or empty-task proposals.
+        assert!(!should_auto_approve_orch_proposal("ready", true, false, 3, true, true));
+        assert!(!should_auto_approve_orch_proposal("invalid", true, false, 3, true, false));
+        assert!(!should_auto_approve_orch_proposal("ready", false, false, 3, true, false));
+        assert!(!should_auto_approve_orch_proposal("ready", true, true, 3, true, false));
     }
 
     #[test]
