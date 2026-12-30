@@ -21,6 +21,9 @@ pub struct NotificationLogItem {
     pub unread: bool,
 }
 
+/// Live state for the Unified Inbox page, including work items, Email HTML loading,
+/// and separated Investor/User email template selection.
+/// Topic: inbox email rendering
 pub struct InboxExtState {
     pub search_input: TextEdit,
     pub unread_only: bool,
@@ -37,9 +40,15 @@ pub struct InboxExtState {
     pub email_account_menu_open: bool,
     pub email_plain_mode: bool,
     pub email_body_loading: bool,
+    /// Tracks message IDs whose full HTML/text detail has already been fetched once from the server.
+    pub email_body_fetched_ids: std::collections::HashSet<String>,
     pub compose_open: bool,
     pub compose_from: TextEdit,
     pub compose_from_dd_open: bool,
+    /// Pool filter (`"investors"` or `"users_customers"`) for Inbox Compose & Reply email templates.
+    pub compose_tpl_pool: String,
+    pub compose_tpl_dd_open: bool,
+    pub reply_tpl_dd_open: bool,
     pub compose_attachment_url: TextEdit,
     pub compose_include_booking: bool,
     // Inline reply/forward bar inside Email detail
@@ -63,6 +72,8 @@ pub struct InboxExtState {
 }
 
 impl Default for InboxExtState {
+    /// Builds default Inbox state with empty selections, Users/Customers template pool, and closed popovers.
+    /// Topic: inbox email rendering
     fn default() -> Self {
         Self {
             search_input: TextEdit::new(""),
@@ -77,9 +88,14 @@ impl Default for InboxExtState {
             email_account_menu_open: false,
             email_plain_mode: false,
             email_body_loading: false,
+            email_body_fetched_ids: std::collections::HashSet::new(),
             compose_open: false,
             compose_from: TextEdit::new(""),
             compose_from_dd_open: false,
+            // Default Inbox template picker to Users/Customers pool and keep dropdowns closed.
+            compose_tpl_pool: "users_customers".into(),
+            compose_tpl_dd_open: false,
+            reply_tpl_dd_open: false,
             compose_attachment_url: TextEdit::new(""),
             compose_include_booking: false,
             reply_open: false,
@@ -160,6 +176,8 @@ impl WatchmanState {
         self.inbox_ext.reply_open = false;
     }
 
+    /// Selects an Inbox email and fetches full rich HTML/text detail once if HTML is missing.
+    /// Topic: inbox email rendering
     pub fn select_inbox_email(&mut self, email_id: String) {
         self.inbox_ext.selected_email_id = Some(email_id.clone());
         self.inbox_ext.selected_item_id = None;
@@ -177,10 +195,12 @@ impl WatchmanState {
         {
             self.selected_email = idx;
             em.unread = false;
+            // Always fetch full message detail once when HTML is missing (Resend list rows omit HTML).
             if em.body_html.trim().is_empty()
-                && em.body_text.trim().is_empty()
+                && !self.inbox_ext.email_body_fetched_ids.contains(&em.id)
                 && !em.id.is_empty()
             {
+                self.inbox_ext.email_body_fetched_ids.insert(em.id.clone());
                 needs_body_fetch = Some((em.id.clone(), em.folder.clone()));
             }
         }
@@ -208,6 +228,8 @@ impl WatchmanState {
         }
     }
 
+    /// Opens the Inbox Email Compose pane and hydrates separated email templates if needed.
+    /// Topic: uma email templates
     pub fn open_email_compose(&mut self, to: String, subject: String, body: String) {
         self.inbox_scope = InboxScope::Email;
         self.inbox_ext.compose_open = true;
@@ -225,11 +247,96 @@ impl WatchmanState {
         {
             self.inbox_ext.compose_from = TextEdit::new(&first.address);
         }
+        // Hydrate separated Investor/User email templates for manual Compose selection if not loaded yet.
+        if self.dna.email_templates.is_empty() {
+            self.refresh_uma_email_and_rules_action();
+        }
     }
 
+    /// Closes the Inbox Email Compose pane and dismisses its dropdown menus.
+    /// Topic: uma email templates
     pub fn close_email_compose(&mut self) {
         self.inbox_ext.compose_open = false;
         self.inbox_ext.compose_from_dd_open = false;
+        self.inbox_ext.compose_tpl_dd_open = false;
+    }
+
+    /// Inserts one separated Investor or User email template into either the Inbox Compose pane
+    /// or the Inline Reply box, pre-filling recipient name, project, sender name, and pool From email.
+    /// Topic: uma email templates
+    pub fn apply_inbox_email_template_action(&mut self, template_id: String, for_reply: bool) {
+        let Some(tpl) = self
+            .dna
+            .email_templates
+            .iter()
+            .find(|t| t.id == template_id)
+            .cloned()
+        else {
+            return;
+        };
+        let to_raw = self.host.mail_to_input.text.trim();
+        let recipient_name = to_raw
+            .split('<')
+            .next()
+            .map(str::trim)
+            .filter(|s| !s.is_empty() && !s.contains('@'))
+            .or_else(|| to_raw.split('@').next().map(str::trim).filter(|s| !s.is_empty()))
+            .unwrap_or("there");
+        let project_name = self
+            .engine
+            .projects
+            .first()
+            .map(|p| p.name.as_str())
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or("Watchman");
+        let sender_name = self
+            .profile
+            .name_input
+            .text
+            .split_whitespace()
+            .next()
+            .filter(|s| !s.is_empty())
+            .unwrap_or("Team");
+        let booking_line = {
+            let link = self.dna.outreach_booking_link.text.trim();
+            if link.is_empty() {
+                String::new()
+            } else {
+                format!("Book directly: {link}")
+            }
+        };
+        let render = |raw: &str| -> String {
+            let mut out = raw
+                .replace("{{name}}", recipient_name)
+                .replace("{{project}}", project_name)
+                .replace("{{sender_name}}", sender_name)
+                .replace("{{booking_line}}", &booking_line);
+            while out.contains("\n\n\n") {
+                out = out.replace("\n\n\n", "\n\n");
+            }
+            out.trim().to_string()
+        };
+        let rendered_subj = render(&tpl.subject_template);
+        let rendered_body = render(&tpl.body_template);
+        if for_reply {
+            self.inbox_ext.reply_body = TextEdit::new(&rendered_body);
+            self.inbox_ext.reply_tpl_dd_open = false;
+        } else {
+            if self.host.mail_subject_input.text.trim().is_empty() || !rendered_subj.is_empty() {
+                self.host.mail_subject_input = TextEdit::new(&rendered_subj);
+            }
+            self.host.mail_body_input = TextEdit::new(&rendered_body);
+            self.inbox_ext.compose_tpl_dd_open = false;
+            // Switch `From` automatically to the pool's configured company sender email when set.
+            let pool_from = if tpl.pool == "investors" {
+                self.dna.outreach_investor_sender.text.trim()
+            } else {
+                self.dna.outreach_user_sender.text.trim()
+            };
+            if pool_from.contains('@') {
+                self.inbox_ext.compose_from = TextEdit::new(pool_from);
+            }
+        }
     }
 
     pub fn decide_email_draft(&mut self, card_id: i64, decision: &'static str) {
@@ -263,6 +370,8 @@ impl WatchmanState {
         });
     }
 
+    /// Opens the Inline Reply / Forward composer and hydrates separated email templates if needed.
+    /// Topic: uma email templates
     pub fn start_email_reply(&mut self, mode: &'static str) {
         let Some(email) = self.selected_inbox_email_ref().cloned() else {
             return;
@@ -290,6 +399,10 @@ impl WatchmanState {
             };
             self.host.mail_subject_input = TextEdit::new(subj);
             self.inbox_ext.reply_body = TextEdit::new("");
+        }
+        // Hydrate separated Investor/User email templates for manual Inline Reply selection.
+        if self.dna.email_templates.is_empty() {
+            self.refresh_uma_email_and_rules_action();
         }
     }
 

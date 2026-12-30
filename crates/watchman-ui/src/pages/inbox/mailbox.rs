@@ -8,9 +8,11 @@ use rune::{Color, El, ScrollSpec, col, el, row, text};
 use rune_kit::{Kit, Placement};
 use watchman_engine::{EmailSummary, parse_email_document};
 use watchman_icons as ic;
+// Import dropdown and segmented controls for Inbox Compose/Reply separated email template picker.
 use watchman_kit::{
-    ButtonKind, ButtonSize, badge, button, glass_card, glass_divider, glass_icon, glass_input,
-    glass_popover, glass_textarea, icon_button, menu_item, neu_outset, neu_raised, status_dot,
+    ButtonKind, ButtonSize, DropdownOption, badge, button, dropdown, glass_card, glass_divider,
+    glass_icon, glass_input, glass_popover, glass_textarea, icon_button, menu_item, neu_outset,
+    neu_raised, segment_button, segmented_tray, status_dot,
 };
 use watchman_theme::{WatchmanTheme, dim, typo};
 
@@ -147,11 +149,124 @@ pub fn email_sidebar_row(s: &WatchmanState, t: &WatchmanTheme, idx: usize, email
     }
 }
 
+/// Compact separated Investor vs. User email template picker mounted inside both Inbox Compose
+/// and Inline Reply composers so manual replies reuse the exact same templates as Uma.
+/// Topic: uma email templates
+fn inbox_template_picker_row(
+    s: &WatchmanState,
+    t: &WatchmanTheme,
+    kit: &Kit,
+    overlays: &mut Vec<El>,
+    for_reply: bool,
+) -> El {
+    let pool = if s.inbox_ext.compose_tpl_pool == "investors" {
+        "investors"
+    } else {
+        "users_customers"
+    };
+    let tpls: Vec<DropdownOption> = s
+        .dna
+        .email_templates
+        .iter()
+        .filter(|tpl| tpl.pool == pool)
+        .map(|tpl| DropdownOption::simple(tpl.id.clone(), tpl.label.clone()))
+        .collect();
+    let dd_open = if for_reply {
+        s.inbox_ext.reply_tpl_dd_open
+    } else {
+        s.inbox_ext.compose_tpl_dd_open
+    };
+    let dd_key = if for_reply {
+        "inbox-reply-tpl-dd"
+    } else {
+        "inbox-compose-tpl-dd"
+    };
+    let pfx = if for_reply { "reply" } else { "compose" };
+    let trigger_lbl = if tpls.is_empty() {
+        "Loading templates…"
+    } else {
+        "Insert Template"
+    };
+    let tpl_dd = dropdown(
+        dd_key,
+        t,
+        kit,
+        overlays,
+        dd_open,
+        Placement::BottomStart,
+        280.0,
+        Some(if pool == "investors" {
+            "Investor / VC Templates"
+        } else {
+            "User / Customer Templates"
+        }),
+        trigger_lbl,
+        Some(&ic::FILE_TEXT),
+        false,
+        Some("Insert a pool-separated email template into this message"),
+        &tpls,
+        "",
+        None,
+        move |st: &mut WatchmanState| {
+            if st.dna.email_templates.is_empty() {
+                st.refresh_uma_email_and_rules_action();
+            }
+            if for_reply {
+                st.inbox_ext.reply_tpl_dd_open = !st.inbox_ext.reply_tpl_dd_open;
+            } else {
+                st.inbox_ext.compose_tpl_dd_open = !st.inbox_ext.compose_tpl_dd_open;
+            }
+        },
+        move |st: &mut WatchmanState| {
+            if for_reply {
+                st.inbox_ext.reply_tpl_dd_open = false;
+            } else {
+                st.inbox_ext.compose_tpl_dd_open = false;
+            }
+        },
+        move |st: &mut WatchmanState, id| st.apply_inbox_email_template_action(id, for_reply),
+    );
+    row()
+        .w_full()
+        .min_w(0.0)
+        .center_y()
+        .justify_between()
+        .gap(8.0)
+        .child(segmented_tray(
+            t,
+            vec![
+                segment_button(
+                    t,
+                    format!("inbox-{pfx}-tpl-users"),
+                    "Users",
+                    pool != "investors",
+                    |st: &mut WatchmanState, _| {
+                        st.inbox_ext.compose_tpl_pool = "users_customers".into();
+                    },
+                ),
+                segment_button(
+                    t,
+                    format!("inbox-{pfx}-tpl-investors"),
+                    "Investors",
+                    pool == "investors",
+                    |st: &mut WatchmanState, _| {
+                        st.inbox_ext.compose_tpl_pool = "investors".into();
+                    },
+                ),
+            ],
+        ))
+        .child(tpl_dd)
+}
+
+/// Renders the Inbox Email detail pane with rich HTML/Plain rendering, right-edge clipping guard,
+/// and inline Reply / Forward composer with separated email template selection.
+/// Topic: inbox email rendering
 pub fn email_detail_view(
     s: &WatchmanState,
     t: &WatchmanTheme,
     kit: &Kit,
     email: &EmailSummary,
+    overlays: &mut Vec<El>,
 ) -> El {
     let doc = parse_email_document(&email.body_html, &email.body_text, &email.preview);
     let prov = if email.provider.is_empty() {
@@ -252,6 +367,8 @@ pub fn email_detail_view(
                     None,
                     |st: &mut WatchmanState| &mut st.host.mail_to_input,
                 ))
+                // Offer the same separated Investor vs. User email templates in Inline Reply.
+                .child(inbox_template_picker_row(s, t, kit, overlays, true))
                 .child(glass_textarea(
                     kit,
                     &s.inbox_ext.reply_body,
@@ -313,6 +430,7 @@ pub fn email_detail_view(
             col()
                 .w_full()
                 .min_w(0.0)
+                .clip_rounded(dim::RADIUS_CARD)
                 .padding(18.0)
                 .child(email_html::render_document(
                     &doc,
@@ -426,6 +544,8 @@ pub fn email_detail_view(
 /// - `To` + `From` box (dropdown when multiple connected addresses exist, editable input otherwise)
 /// - `Subject`, `Message`, Attachment link input, `Attach free slots & booking link` toggle
 /// - `Save as Draft` (`send_now: false`) + `Send Now` (`send_now: true`) + `×` Close button
+///
+/// Topic: uma email templates
 pub fn email_compose_pane(
     s: &WatchmanState,
     t: &WatchmanTheme,
@@ -587,6 +707,8 @@ pub fn email_compose_pane(
                     |st: &mut WatchmanState| &mut st.host.mail_subject_input,
                 )),
         )
+        // Offer the exact same separated Investor vs. User email templates in New Email Compose.
+        .child(inbox_template_picker_row(s, t, kit, overlays, false))
         .child(
             col()
                 .w_full()

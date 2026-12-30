@@ -36,6 +36,8 @@ use crate::state::inbox_ext::folder_matches;
 use crate::state::workplace_pages::InboxSettingsTab;
 use crate::state::{InboxFolder, InboxScope, WatchmanState};
 
+/// Renders the Unified Inbox page (source sidebar + horizontally clipped detail pane).
+/// Topic: inbox email rendering
 pub fn view(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit, overlays: &mut Vec<El>) -> El {
     let unread_notifs = s
         .inbox_ext
@@ -654,7 +656,7 @@ pub fn view(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit, overlays: &mut Vec<
     } else if let Some(item) = s.selected_inbox_work_item_ref() {
         item_detail::view(s, t, kit, item)
     } else if let Some(email) = s.selected_inbox_email_ref() {
-        mailbox::email_detail_view(s, t, kit, email)
+        mailbox::email_detail_view(s, t, kit, email, overlays)
     } else {
         col()
             .key("inbox-empty-detail")
