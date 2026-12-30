@@ -171,7 +171,7 @@ fn render_confidence_tile(
                         t,
                         "Witnessed",
                         format_compact(rep.witnessed_total as usize),
-                        Some("2+ identical runs"),
+                        Some(&witnessed_sublabel(rep.witnessed_deterministic)),
                     ))
                     .child(stat_tile(
                         t,
@@ -498,6 +498,12 @@ pub fn view(s: &WatchmanState, t: &WatchmanTheme) -> El {
         )
 }
 
+/// Formats the Witnessed tile subtitle showing how many witnessed records are deterministic.
+/// Topic: watchman adaptive
+fn witnessed_sublabel(deterministic: u64) -> String {
+    format!("{deterministic} deterministic")
+}
+
 fn legend_dot(t: &WatchmanTheme, color: Color, label: String) -> El {
     row()
         .center_y()
@@ -506,10 +512,26 @@ fn legend_dot(t: &WatchmanTheme, color: Color, label: String) -> El {
         .child(text(label).font(typo::small()).color(t.content_secondary))
 }
 
+/// Truncates a string to at most `max` Unicode scalar values in a single pass.
+/// Topic: watchman adaptive
 fn truncate_chars(s: &str, max: usize) -> String {
-    if s.chars().count() <= max {
-        s.to_string()
-    } else {
-        format!("{}…", s.chars().take(max).collect::<String>())
+    match s.char_indices().nth(max) {
+        None => s.to_string(),
+        Some((idx, _)) => format!("{}…", &s[..idx]),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Verifies single-pass Unicode truncation and witnessed deterministic sub-label formatting.
+    /// Topic: tests
+    #[test]
+    fn records_truncate_chars_and_witnessed_sublabel() {
+        assert_eq!(truncate_chars("hello", 5), "hello");
+        assert_eq!(truncate_chars("hello world", 5), "hello…");
+        assert_eq!(truncate_chars("αβγδεζ", 3), "αβγ…");
+        assert_eq!(witnessed_sublabel(14), "14 deterministic");
     }
 }

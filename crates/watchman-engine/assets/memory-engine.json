@@ -412,7 +412,9 @@
         "read": "2026-12-05",
         "input_counts_cache_reads": false,
         "models": {
+          "gemini-4-carbon": [{ "input": 4, "cached_input": 0.2, "output": 20 }],
           "gemini-4-neon": [{ "input": 3, "cached_input": 0.15, "output": 15 }],
+          "gemini-helium": [{ "input": 1.5, "cached_input": 0.075, "output": 7.5 }],
           "gemini-4-hydrogen": [{ "input": 1.5, "cached_input": 0.075, "output": 7.5 }],
           "gemini-3.8-flash": [
             { "until": "2026-12-31", "input": 0.75, "cached_input": 0.075, "output": 3.75 },

@@ -28,12 +28,22 @@ use watchman_theme::{WatchmanTheme, dim, typo};
 
 use crate::state::{SessionRecord, TitleTabDrag, WatchmanState};
 
+/// Pure helper returning `true` ONLY when a scrollable transcript has content below the current
+/// viewport (`max_y > 24.0` and `max_y - offset_y > 28.0`), so the centered scroll-to-bottom
+/// down-arrow button stays hidden at the bottom and appears only when scrolled up.
+/// Topic: workspace transcript scroll
+pub(crate) fn transcript_has_content_below(pos: rune::ScrollPos) -> bool {
+    pos.max[1] > 24.0 && (pos.max[1] - pos.offset[1]) > 28.0
+}
+
 /// Main Workspace Pane (`PaneTree.tsx` 1:1 port):
 /// - `WorkspaceSidebar` sits full-height as Column 2 in `shell/mod.rs`.
 /// - Renders the active Top-Bar tab's split layout:
 ///     * Session + Side-by-Side Editor Pane with a draggable vertical resize sash
 ///     * OR full-width detached File/Diff Editor Pane
 ///     * OR full-width Session Pane (which also accepts Top-Bar file tabs dragged down to split!)
+///
+/// Topic: workspace transcript scroll
 pub fn view(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit, overlays: &mut Vec<El>) -> El {
     if s.project_board.open {
         return row()
@@ -316,6 +326,16 @@ fn session_pane(
                     ScrollSpec::default()
                 } else {
                     ScrollSpec::stick_bottom()
+                })
+                // Track live scroll position so the centered jump-to-bottom button only appears when
+                // scrolled up with content below; call `tx.live_only()` when unchanged to avoid rebuilds.
+                .on_scroll_offset_state(|st: &mut WatchmanState, pos: rune::ScrollPos, tx| {
+                    let below = transcript_has_content_below(pos);
+                    if st.ws_tabs.transcript_has_content_below != below {
+                        st.ws_tabs.transcript_has_content_below = below;
+                    } else {
+                        tx.live_only();
+                    }
                 })
                 .pl(28.0)
                 .pr(if show_outline { 12.0 } else { 28.0 })
@@ -662,13 +682,18 @@ fn session_pane(
     } else {
         // Exact 1:1 `ComposerRunner.tsx`: the runner pet & jump game float TRANSPARENTLY over the
         // bottom of the coding transcript (0px layout height — NEVER a separate empty black box!).
-        // Centered scroll-to-bottom down-arrow button (`[data-jump-to-bottom]`) sits on the rim and
-        // serves both as a 1-click scroll-to-bottom control and as a hurdle for the idle runner pet.
-        let show_jump_to_bottom = sess.is_some_and(|x| !x.turns.is_empty());
+        // Centered scroll-to-bottom down-arrow button (`[data-jump-to-bottom]`) sits on the rim ONLY
+        // when scrolled up with content below the viewport (`transcript_has_content_below`).
+        let show_jump_to_bottom =
+            sess.is_some_and(|x| !x.turns.is_empty()) && s.ws_tabs.transcript_has_content_below;
         let jump_to_bottom_btn = show_jump_to_bottom.then(|| {
-            el().key("session-jump-to-bottom-wrap")
+            // Use a full-width horizontal `row()` with `justify_center()` so the down-arrow button
+            // sits dead-center above the composer instead of left-aligned (`el().items_center()`).
+            row()
+                .key("session-jump-to-bottom-wrap")
+                .w_full()
                 .pin(Some(0.0), None, Some(0.0), Some(8.0))
-                .items_center()
+                .justify_center()
                 .child(
                     watchman_kit::glass_floating(
                         t,
@@ -682,6 +707,7 @@ fn session_pane(
                             .hover(t.selection_subtle)
                             .on_press(|st: &mut WatchmanState| {
                                 st.phase7.prompt_outline_selected_turn = None;
+                                st.ws_tabs.transcript_has_content_below = false;
                                 st.ws_tabs.scroll_to_bottom_seq =
                                     st.ws_tabs.scroll_to_bottom_seq.wrapping_add(1);
                             })
@@ -958,4 +984,34 @@ pub(super) fn diff_row(t: &WatchmanTheme, path: &str, status: &str, add: u32, de
                 ),
         )
         .child(diff_stat(t, add, del))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Verifies that `transcript_has_content_below` stays `false` when non-scrollable or at the
+    /// bottom, and returns `true` only when scrolled up with content remaining below the viewport.
+    /// Topic: tests
+    #[test]
+    fn jump_to_bottom_only_shows_when_content_remains_below() {
+        let mut pos = rune::ScrollPos::default();
+        // Short transcript (no overflow) -> hidden.
+        pos.max = [0.0, 0.0];
+        pos.offset = [0.0, 0.0];
+        assert!(!transcript_has_content_below(pos));
+
+        // Long transcript scrolled all the way to the bottom -> hidden.
+        pos.max = [0.0, 800.0];
+        pos.offset = [0.0, 800.0];
+        assert!(!transcript_has_content_below(pos));
+
+        // Within 28px of the bottom -> hidden.
+        pos.offset = [0.0, 780.0];
+        assert!(!transcript_has_content_below(pos));
+
+        // Scrolled up with >28px below -> visible.
+        pos.offset = [0.0, 420.0];
+        assert!(transcript_has_content_below(pos));
+    }
 }

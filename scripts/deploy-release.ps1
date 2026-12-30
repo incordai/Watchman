@@ -1,10 +1,11 @@
-param(
+﻿param(
     [switch]$SkipTests,
     [switch]$SkipBuild,
     [switch]$SkipCompanions,
     [switch]$RebuildInmem,
     [switch]$RebuildInveda,
     [switch]$CreateZip,
+    [switch]$InstallLocal,
     [string]$ProjectsRoot = "D:\Projects",
     [string]$ExternalBinariesSource = "D:\Projects\watchman\src-tauri\binaries",
     [string]$ResourcesSource = "D:\Projects\watchman\src-tauri\resources",
@@ -200,6 +201,52 @@ if (Test-Path $VerifyScript) {
 
 $TotalMb = [math]::Round(((Get-ChildItem -Recurse -File $DistDir | Measure-Object -Property Length -Sum).Sum / 1MB), 1)
 Write-Host "[5/5] Staged watchman.exe + all source-built apps + $StagedCount/$($ExternalSidecars.Count) external sidecars ($TotalMb MB) -> $DistDir" -ForegroundColor Green
+
+if ($InstallLocal) {
+    # Install the full bundle into `%LOCALAPPDATA%\Incord\Watchman`, `%LOCALAPPDATA%\Incord\bin`,
+    # and user `~/.incord/bin`, add both dirs to User PATH, and create Desktop/Start Menu shortcuts.
+    $InstallDir = Join-Path $env:LOCALAPPDATA "Incord\Watchman"
+    $InstallBin = Join-Path $env:LOCALAPPDATA "Incord\bin"
+    New-Item -ItemType Directory -Force -Path $InstallDir, $InstallBin | Out-Null
+    Get-ChildItem $DistDir -Filter "*.exe" | ForEach-Object {
+        Copy-Item -Force $_.FullName (Join-Path $InstallDir $_.Name)
+    }
+    if (Test-Path (Join-Path $DistDir "resources")) {
+        Copy-Item -Recurse -Force (Join-Path $DistDir "resources") (Join-Path $InstallDir "resources")
+    }
+    foreach ($b in @("inmem.exe","watchman-cli.exe","inagent.exe","insi.exe","incode.exe","incu.exe","insbx.exe")) {
+        $src = Join-Path $InstallDir $b
+        if (Test-Path $src) {
+            Copy-Item -Force $src (Join-Path $InstallBin $b)
+        }
+    }
+    $userPath = [Environment]::GetEnvironmentVariable("Path", "User")
+    $parts = @($userPath -split ';' | Where-Object { $_.Trim() -ne "" })
+    $changed = $false
+    foreach ($dirToAdd in @($InstallBin, $InstallDir)) {
+        if (-not ($parts | Where-Object { $_.TrimEnd('\').Equals($dirToAdd.TrimEnd('\'), [System.StringComparison]::OrdinalIgnoreCase) })) {
+            $parts += $dirToAdd
+            $changed = $true
+        }
+    }
+    if ($changed) {
+        [Environment]::SetEnvironmentVariable("Path", ($parts -join ';'), "User")
+        Write-Host "Added $InstallBin and $InstallDir to User PATH" -ForegroundColor Green
+    }
+    $wsh = New-Object -ComObject WScript.Shell
+    foreach ($lnkPath in @(
+        (Join-Path ([Environment]::GetFolderPath("Desktop")) "Watchman.lnk"),
+        (Join-Path ([Environment]::GetFolderPath("Programs")) "Watchman.lnk")
+    )) {
+        $sc = $wsh.CreateShortcut($lnkPath)
+        $sc.TargetPath = Join-Path $InstallDir "watchman.exe"
+        $sc.WorkingDirectory = $InstallDir
+        $sc.IconLocation = (Join-Path $InstallDir "watchman.exe") + ",0"
+        $sc.Description = "Watchman — Incord AI Native Workspace"
+        $sc.Save()
+    }
+    Write-Host "Installed Watchman + shortcuts + PATH ($InstallDir / $InstallBin)" -ForegroundColor Green
+}
 
 if ($CreateZip) {
     $ZipPath = Join-Path (Split-Path -Parent $DistDir) "Watchman-RUST-windows-x64.zip"

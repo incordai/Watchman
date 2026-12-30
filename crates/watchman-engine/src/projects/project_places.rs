@@ -116,19 +116,23 @@ fn strip_verbatim(path: PathBuf) -> PathBuf {
     path
 }
 
+/// Lexically cleans `.` and `..` components while preserving unresolved leading `..`
+/// on relative paths so parent-directory targets are never collapsed into the working directory.
+/// Topic: projects
 fn clean(path: &Path) -> PathBuf {
     let mut out = PathBuf::new();
     for component in path.components() {
         match component {
             Component::CurDir => {}
-            Component::ParentDir => {
-                if !matches!(
-                    out.components().next_back(),
-                    None | Some(Component::RootDir | Component::Prefix(_))
-                ) {
+            Component::ParentDir => match out.components().next_back() {
+                Some(Component::Normal(_)) => {
                     out.pop();
                 }
-            }
+                Some(Component::RootDir | Component::Prefix(_)) => {}
+                None | Some(Component::ParentDir | Component::CurDir) => {
+                    out.push(Component::ParentDir.as_os_str());
+                }
+            },
             other => out.push(other.as_os_str()),
         }
     }
@@ -887,5 +891,17 @@ mod tests {
         assert!(parse_github_clone_url("--upload-pack=evil").is_err());
         assert!(parse_github_clone_url("file:///C:/secret").is_err());
         assert!(parse_github_clone_url("https://github.com/incordai/Watchman bad").is_err());
+    }
+
+    /// Verifies `clean` preserves unresolved leading `..` components on relative paths.
+    /// Topic: tests
+    #[test]
+    fn clean_preserves_leading_parent_dirs_on_relative_paths() {
+        assert_eq!(clean(Path::new("../projects")), PathBuf::from("../projects"));
+        assert_eq!(
+            clean(Path::new("../../a/b/../c")),
+            PathBuf::from("../../a/c")
+        );
+        assert_eq!(clean(Path::new("a/b/../c")), PathBuf::from("a/c"));
     }
 }

@@ -263,6 +263,9 @@ pub struct WorkspaceTabsState {
     pub roadmap_last_orch_sig: String,
     /// Monotonic jump-to-bottom trigger bumped by the centered down-arrow button to snap scroll to latest turn.
     pub scroll_to_bottom_seq: u64,
+    /// True ONLY when the coding transcript is scrolled up with content remaining below the viewport
+    /// so the centered down-arrow button hides automatically at the bottom.
+    pub transcript_has_content_below: bool,
 }
 
 impl Default for WorkspaceTabsState {
@@ -304,6 +307,7 @@ impl Default for WorkspaceTabsState {
             roadmap_poll_inflight: false,
             roadmap_last_orch_sig: String::new(),
             scroll_to_bottom_seq: 0,
+            transcript_has_content_below: false,
         }
     }
 }

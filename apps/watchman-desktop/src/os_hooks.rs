@@ -15,6 +15,19 @@ use tray_icon::{
 use watchman_ui::{RunningWork, TrayAction, state::WatchmanState};
 
 const WATCHMAN_TRAY_PNG: &[u8] = include_bytes!("../icons/32x32.png");
+/// Embedded 512×512 PNG application logo registered with Rune's native taskbar/window icon API.
+/// Topic: desktop launch
+const WATCHMAN_APP_ICON_PNG: &[u8] = include_bytes!("../icons/icon.png");
+
+/// Registers Watchman's 512×512 PNG logo with Rune's native cross-platform window/taskbar
+/// icon hook (`rune::set_app_icon`) BEFORE `App::new(...)` so the Windows taskbar, titlebar,
+/// Alt+Tab, macOS Dock, and Linux Wayland/X11 windows display Watchman's logo instead of a blank icon.
+/// Topic: desktop launch
+pub fn apply_desktop_taskbar_icon() {
+    if let Err(err) = rune::set_app_icon(WATCHMAN_APP_ICON_PNG.to_vec()) {
+        watchman_ui::app_log_line("app.icon.err", &err);
+    }
+}
 
 /// Loads the official 32×32 Watchman coral swirl logo (`icons/32x32.png`) for the OS System Tray.
 fn build_tray_rgba_icon() -> Option<TrayIconImage> {

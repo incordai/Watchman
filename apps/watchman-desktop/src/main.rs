@@ -85,6 +85,8 @@ fn main() {
         return;
     }
 
+    // Register Watchman's app/taskbar icon BEFORE creating the window so Windows taskbar & Alt+Tab use it.
+    os_hooks::apply_desktop_taskbar_icon();
     let launch = os_hooks::parse_launch_flags(std::env::args());
     let init_boot = WatchmanState::default();
     let init_backdrop = if init_boot.body_glass { WindowBackdrop::Acrylic } else { WindowBackdrop::None };
