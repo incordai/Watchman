@@ -1407,6 +1407,10 @@ fn outreach_view(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit, overlays: &mut
             bi_card_body,
         ))
         .child(targeting_group)
+        // Render Company Email Access, Separated Templates, and Platform Rules groups.
+        .child(super::outreach_email_rules::email_and_rules_sections(
+            s, t, kit, overlays,
+        ))
         .child(cfg_group)
         .children(lead_graph_card)
         .child(form_surface(
@@ -1439,5 +1443,87 @@ mod tests {
         let _el = view(&s, &t, &kit, &mut overlays);
         assert_eq!(s.dna.bi_stats.investors, 3120);
         assert_eq!(s.dna.bi_stats.organizations, 7450);
+    }
+
+    /// Verifies Company Email Sender Selection, Separated Investor vs. User Email Templates,
+    /// and Platform Posting Policies render cleanly and isolate pools strictly.
+    /// Topic: tests
+    #[test]
+    fn outreach_email_senders_templates_and_platform_rules_render_cleanly() {
+        let mut s = WatchmanState::default();
+        s.dna.agent_sub_tab = DnaAgentSubTab::Outreach;
+        s.dna.email_accounts = watchman_engine::UmaEmailAccountsSnapshot {
+            can_read: true,
+            can_draft: true,
+            can_send: true,
+            active_send_route: Some("resend".into()),
+            default_account: Some("founders@incord.ai".into()),
+            accounts: vec![
+                watchman_engine::UmaEmailAccountSummary {
+                    provider: "resend".into(),
+                    address: "founders@incord.ai".into(),
+                    can_read: true,
+                    can_draft: true,
+                    can_send: true,
+                },
+                watchman_engine::UmaEmailAccountSummary {
+                    provider: "resend".into(),
+                    address: "hello@incord.ai".into(),
+                    can_read: true,
+                    can_draft: true,
+                    can_send: true,
+                },
+            ],
+            next_step: None,
+            investor_sender_email: Some("founders@incord.ai".into()),
+            user_sender_email: Some("hello@incord.ai".into()),
+        };
+        s.dna.email_templates = vec![
+            watchman_engine::OutreachEmailTemplate {
+                id: "investor_cold_intro".into(),
+                pool: "investors".into(),
+                purpose: "cold_intro".into(),
+                label: "Investor — Cold Thesis Intro".into(),
+                description: String::new(),
+                subject_template: "{{project}} × {{company}}".into(),
+                body_template: "Hi {{name}}, {{hook}}".into(),
+                builtin: true,
+            },
+            watchman_engine::OutreachEmailTemplate {
+                id: "user_beta_invite".into(),
+                pool: "users_customers".into(),
+                purpose: "beta_invite".into(),
+                label: "User — Developer Beta".into(),
+                description: String::new(),
+                subject_template: "{{project}} for {{company}}".into(),
+                body_template: "Hi {{name}}, {{cta}}".into(),
+                builtin: true,
+            },
+        ];
+        s.dna.platform_rules = vec![watchman_engine::PlatformRuleSummary {
+            platform: "linkedin".into(),
+            display_name: "LinkedIn".into(),
+            max_chars: 3000,
+            max_hashtags: 5,
+            recommended_hashtags: "3-5 bottom hashtags".into(),
+            supports_markdown: false,
+            requires_assisted_submit: true,
+            best_style_tip: "210-char hook + Unicode bullets".into(),
+            formatting_rules: vec![],
+            avoid_rules: vec![],
+        }];
+
+        s.select_email_template_pool_action("investors");
+        assert_eq!(s.dna.email_tpl_selected_id, "investor_cold_intro");
+        assert!(s.dna.email_tpl_subject.text.contains("{{project}}"));
+
+        s.select_email_template_pool_action("users_customers");
+        assert_eq!(s.dna.email_tpl_selected_id, "user_beta_invite");
+        assert!(s.dna.email_tpl_body.text.contains("{{cta}}"));
+
+        let t = WatchmanTheme::resolve(watchman_theme::AppearanceParams::default());
+        let kit = Kit::neutral(true);
+        let mut overlays = Vec::new();
+        let _el = view(&s, &t, &kit, &mut overlays);
     }
 }

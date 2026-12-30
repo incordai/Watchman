@@ -16,9 +16,12 @@ use crate::{
     OutreachProjectTargeting, apply_surgical_section_edit, bi_graph_stats, client_with_timeout,
     create_git_worktree, current_unix_ms, dispatch_app_tool_action, draft_outreach_lead,
     engine_api, enrich_outreach_lead, fetch_chat_request_block, fetch_dna_snapshot_full,
+    // Import live company email accounts, separated templates, and platform formatting policy APIs.
     fetch_live_agent_peers, fetch_live_terminal_agents, fetch_outreach_dna_full,
-    fetch_station_ram_states, get_json, inbrowse_capabilities, inbrowse_dork, inbrowse_extract,
-    inbrowse_health, inbrowse_snapshot, list_git_worktrees, list_outreach_playbooks,
+    fetch_outreach_templates_live, fetch_platform_rules_live, fetch_station_ram_states,
+    fetch_uma_email_accounts_live, get_json, inbrowse_capabilities, inbrowse_dork,
+    inbrowse_extract, inbrowse_health, inbrowse_snapshot, list_git_worktrees,
+    list_outreach_playbooks,
     load_note_revisions, load_notes, load_outreach_project_targeting, post_json,
     process_outreach_reply, put_dna_entry_typed, query_ai_kb_full, queue_bi_campaign_to_inagent,
     read_owner_token, record_note_revision, record_outreach_outcome, refine_ai_dna_rule,
@@ -131,7 +134,8 @@ bi_search_users (USER/CUSTOMER COMPANIES ONLY — never mix with investors), \
 bi_search_opportunities, bi_refresh, bi_sync_graph, bi_queue_campaign (push separated Investor OR User batch into Inagent), \
 social_growth_status, social_growth_refresh, social_growth_config, social_growth_draft, \
 outreach_status, outreach_prospect, outreach_enrich, outreach_draft, outreach_config, outreach_suppress, \
-outreach_playbooks, outreach_reply_process, outreach_run_followups, outreach_record_outcome, \
+outreach_playbooks, outreach_templates, outreach_reply_process, outreach_run_followups, outreach_record_outcome, \
+email_accounts, platform_rules, \
 inbrowse_health, inbrowse_capabilities, inbrowse_snapshot, inbrowse_extract, inbrowse_dork, \
 coding_ram_state, coding_live_sessions, coding_peers, coding_message, \
 notes_list, notes_read, notes_write, notes_create_explainer, notes_surgical_edit, notes_revisions, notes_restore_revision, \
@@ -176,9 +180,13 @@ pub fn is_uma_extra_tool(tool_name: &str) -> bool {
             | "outreach_config"
             | "outreach_suppress"
             | "outreach_playbooks"
+            // Direct company email access, separated email templates, and platform formatting rules tools.
+            | "outreach_templates"
             | "outreach_reply_process"
             | "outreach_run_followups"
             | "outreach_record_outcome"
+            | "email_accounts"
+            | "platform_rules"
             | "inbrowse_health"
             | "inbrowse_capabilities"
             | "inbrowse_snapshot"
@@ -676,6 +684,41 @@ pub fn execute_uma_extra_tool(tool: &str, query: &str, args: &Value) -> Result<S
             }
             let v = suppress_outreach_lead(&target)?;
             Ok(format!("### outreach_suppress ({target})\n```json\n{v}\n```"))
+        }
+        // Inspect live configured company email accounts and per-pool sender settings.
+        "email_accounts" => {
+            let snap = fetch_uma_email_accounts_live()?;
+            Ok(format!(
+                "### email_accounts\n```json\n{}\n```",
+                serde_json::to_string_pretty(&snap).unwrap_or_default()
+            ))
+        }
+        // Inspect strictly separated Investor vs. User email templates.
+        "outreach_templates" => {
+            let pool = arg_str(args, &["pool"]);
+            let tpls =
+                fetch_outreach_templates_live((!pool.is_empty()).then_some(pool.as_str()))?;
+            Ok(format!(
+                "### outreach_templates\n```json\n{}\n```",
+                serde_json::to_string_pretty(&tpls).unwrap_or_default()
+            ))
+        }
+        // Inspect native platform formatting, Markdown, length, and hashtag policies.
+        "platform_rules" => {
+            let rules = fetch_platform_rules_live()?;
+            let filter = arg_str(args, &["platform"]);
+            let filtered: Vec<_> = if filter.is_empty() {
+                rules
+            } else {
+                rules
+                    .into_iter()
+                    .filter(|r| r.platform.eq_ignore_ascii_case(&filter))
+                    .collect()
+            };
+            Ok(format!(
+                "### platform_rules\n```json\n{}\n```",
+                serde_json::to_string_pretty(&filtered).unwrap_or_default()
+            ))
         }
         "inbrowse_health" => Ok(format!("### inbrowse_health\nonline={}", inbrowse_health())),
         "inbrowse_capabilities" => {
@@ -1642,6 +1685,10 @@ mod tests {
             "project_memory_context",
             "project_facts",
             "project_roadmap",
+            // Verify company email access, separated templates, and platform rules tools.
+            "email_accounts",
+            "outreach_templates",
+            "platform_rules",
         ] {
             assert!(is_uma_extra_tool(tool), "missing Uma tool: {tool}");
             assert!(

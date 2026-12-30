@@ -9,21 +9,24 @@ use std::collections::HashSet;
 use rune::TextEdit;
 // Import Prospect Intelligence Graph stats, delta refresh, campaign queue, follow-ups, and Inmem sync actions.
 use watchman_engine::{
+    // Import company email access, separated templates, and platform rules client types/helpers.
     AiDnaExemplarRecord, AiKbHitRecord, AiKbStatusRecord, BiCampaignQueueOptions, BiStats,
     DnaAccessGrantRecord, DnaAuditEntryRecord, DnaSnapshotRecord, OutreachDnaSnapshotRecord,
-    PermanentSoulRecord, SoulEmotionRecord, add_dna_holding_entry, add_dna_learning_entry,
-    bi_graph_stats, delete_dna_entry_typed, draft_outreach_lead, enrich_outreach_lead,
-    fetch_ai_dna_pack, fetch_ai_kb_status_full, fetch_ai_soul_full, fetch_dna_audit_list,
-    fetch_dna_grants_list, fetch_dna_snapshot_full, fetch_outreach_dna_full,
-    fix_all_missing_whatsapp_codes, infer_country_dial_code, inspect_whatsapp_contact_phone,
-    make_dna_slug_id, normalize_whatsapp_e164, parse_csv_tokens, query_ai_kb_full,
-    queue_bi_campaign_to_inagent, refine_ai_dna_rule, revoke_dna_grant_typed,
-    run_bi_delta_refresh, run_outreach_followups, run_outreach_prospect_query, save_ai_soul_full,
-    save_contact_whatsapp_number, save_dna_grant_typed, save_dna_identity_entry,
-    set_dna_contact_tone_notes, set_dna_entry_locked, suppress_outreach_lead,
-    sync_bi_to_inmem_graph, sync_people_contacts_live, trigger_outreach_heartbeat,
-    update_dna_relationship_identity, update_dna_relationship_relation, update_outreach_dna_config,
-    write_media_sharing_policy, write_relationship_aliases,
+    OutreachEmailTemplate, PermanentSoulRecord, PlatformRuleSummary, SoulEmotionRecord,
+    UmaEmailAccountsSnapshot, add_dna_holding_entry, add_dna_learning_entry, bi_graph_stats,
+    delete_dna_entry_typed, draft_outreach_lead, enrich_outreach_lead, fetch_ai_dna_pack,
+    fetch_ai_kb_status_full, fetch_ai_soul_full, fetch_dna_audit_list, fetch_dna_grants_list,
+    fetch_dna_snapshot_full, fetch_outreach_dna_full, fetch_outreach_templates_live,
+    fetch_platform_rules_live, fetch_uma_email_accounts_live, fix_all_missing_whatsapp_codes,
+    infer_country_dial_code, inspect_whatsapp_contact_phone, make_dna_slug_id,
+    normalize_whatsapp_e164, parse_csv_tokens, query_ai_kb_full, queue_bi_campaign_to_inagent,
+    refine_ai_dna_rule, revoke_dna_grant_typed, run_bi_delta_refresh, run_outreach_followups,
+    run_outreach_prospect_query, save_ai_soul_full, save_contact_whatsapp_number,
+    save_dna_grant_typed, save_dna_identity_entry, set_dna_contact_tone_notes,
+    set_dna_entry_locked, suppress_outreach_lead, sync_bi_to_inmem_graph,
+    sync_people_contacts_live, trigger_outreach_heartbeat, update_dna_relationship_identity,
+    update_dna_relationship_relation, update_outreach_dna_config, write_media_sharing_policy,
+    write_relationship_aliases,
 };
 use watchman_kit::NoticeKind;
 
@@ -259,6 +262,22 @@ pub struct DnaPageState {
     pub bi_stats: BiStats,
     pub bi_busy: bool,
 
+    // Company Email Access, Per-Pool Sender Selection, Separated Templates, and Platform Rules
+    pub email_accounts: UmaEmailAccountsSnapshot,
+    pub outreach_investor_sender: TextEdit,
+    pub outreach_user_sender: TextEdit,
+    pub outreach_inv_sender_dd_open: bool,
+    pub outreach_usr_sender_dd_open: bool,
+    pub email_templates: Vec<OutreachEmailTemplate>,
+    pub email_tpl_pool: String,
+    pub email_tpl_selected_id: String,
+    pub email_tpl_subject: TextEdit,
+    pub email_tpl_body: TextEdit,
+    pub email_tpl_dd_open: bool,
+    pub platform_rules: Vec<PlatformRuleSummary>,
+    pub platform_rule_selected: String,
+    pub platform_rule_dd_open: bool,
+
     // Policy: Data Protection Grants & Audit Log
     pub grants: Vec<DnaAccessGrantRecord>,
     pub audit: Vec<DnaAuditEntryRecord>,
@@ -386,6 +405,22 @@ impl Default for DnaPageState {
             bi_stats: BiStats::default(),
             bi_busy: false,
 
+            // Initialize company email sender pickers, separated templates, and platform rules.
+            email_accounts: UmaEmailAccountsSnapshot::default(),
+            outreach_investor_sender: TextEdit::default(),
+            outreach_user_sender: TextEdit::default(),
+            outreach_inv_sender_dd_open: false,
+            outreach_usr_sender_dd_open: false,
+            email_templates: Vec::new(),
+            email_tpl_pool: "investors".into(),
+            email_tpl_selected_id: "investor_cold_intro".into(),
+            email_tpl_subject: TextEdit::default(),
+            email_tpl_body: TextEdit::default(),
+            email_tpl_dd_open: false,
+            platform_rules: Vec::new(),
+            platform_rule_selected: "linkedin".into(),
+            platform_rule_dd_open: false,
+
             grants: Vec::new(),
             audit: Vec::new(),
             audit_filter: "all".into(),
@@ -413,6 +448,11 @@ impl DnaPageState {
         self.outreach_proj_dd_open = false;
         self.outreach_aud_dd_open = false;
         self.outreach_src_dd_open = false;
+        // Close company email sender, email template, and platform rules dropdowns.
+        self.outreach_inv_sender_dd_open = false;
+        self.outreach_usr_sender_dd_open = false;
+        self.email_tpl_dd_open = false;
+        self.platform_rule_dd_open = false;
         self.policy_preset_dd_open = false;
         self.policy_tables_dd_open = false;
     }
@@ -463,6 +503,10 @@ impl WatchmanState {
             let outreach = fetch_outreach_dna_full();
             // Load separated Investor/User counts from local `prospect_graph.redb`.
             let bi_stats = bi_graph_stats(None);
+            // Load live company email accounts, separated templates, and platform posting rules.
+            let email_accounts = fetch_uma_email_accounts_live();
+            let email_templates = fetch_outreach_templates_live(None);
+            let platform_rules = fetch_platform_rules_live();
             let grants = fetch_dna_grants_list();
             let audit = fetch_dna_audit_list(50);
 
@@ -553,6 +597,21 @@ impl WatchmanState {
                 // Apply refreshed `prospect_graph.redb` counts to Settings › DNA › Agent › Outreach.
                 if let Ok(bs) = bi_stats {
                     st.dna.bi_stats = bs;
+                }
+                // Hydrate live company email accounts, per-pool senders, templates, and platform rules.
+                if let Ok(a) = email_accounts {
+                    st.dna.outreach_investor_sender =
+                        TextEdit::new(a.investor_sender_email.as_deref().unwrap_or(""));
+                    st.dna.outreach_user_sender =
+                        TextEdit::new(a.user_sender_email.as_deref().unwrap_or(""));
+                    st.dna.email_accounts = a;
+                }
+                if let Ok(tpls) = email_templates {
+                    st.dna.email_templates = tpls;
+                    st.hydrate_selected_email_template_editor();
+                }
+                if let Ok(rules) = platform_rules {
+                    st.dna.platform_rules = rules;
                 }
                 true
             });

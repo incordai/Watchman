@@ -25,6 +25,7 @@ pub mod setup_sources;
 pub mod snapshot;
 pub mod sse;
 pub mod teams;
+pub mod uma_email_policy;
 
 pub use agent_settings::*;
 pub use agents_full::*;
@@ -48,3 +49,4 @@ pub use setup_sources::*;
 pub use snapshot::*;
 pub use sse::*;
 pub use teams::*;
+pub use uma_email_policy::*;

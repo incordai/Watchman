@@ -428,26 +428,30 @@ fn phase3_automations_proxy_auditor_and_jobs_builtin_panes_work() {
     assert!(rt.find("proxy-handoff-sw").is_some());
     assert!(rt.find("proxy-watch-agent-sw").is_some());
 
-    // 3. Open Auditor -> all 6 tabs (Findings, Runtime errors, Insi checks, Research, Issues, Settings)
+    // 3. Open AI Auditor -> strictly 2 AI-only tabs (Findings, Settings); Insi tabs moved to standalone Insi panel.
     click(&mut rt, "auto-card-auditor-0");
     assert!(rt.find("auditor-tab-findings").is_some());
-    assert!(rt.find("auditor-tab-errors").is_some());
-    assert!(rt.find("auditor-tab-checks").is_some());
-    assert!(rt.find("auditor-tab-research").is_some());
-    assert!(rt.find("auditor-tab-issues").is_some());
     assert!(rt.find("auditor-tab-settings").is_some());
-
-    click(&mut rt, "auditor-tab-errors");
-    assert_eq!(rt.state.auto.auditor_tab, watchman_ui::state::AuditorViewTab::Errors);
-    assert!(rt.find("auditor-err-copy-dsn").is_some());
+    assert!(rt.find("auditor-tab-errors").is_none());
+    assert!(rt.find("auditor-tab-checks").is_none());
 
     click(&mut rt, "auditor-tab-settings");
     assert_eq!(rt.state.auto.auditor_tab, watchman_ui::state::AuditorViewTab::Settings);
     assert!(rt.find("auditor-llm-sw").is_some());
     assert!(rt.find("auditor-cold-sw").is_some());
-    assert!(rt.find("auditor-insi-research-sw").is_some());
-    assert!(rt.find("auditor-insi-run-btn").is_some());
-    assert!(rt.find("auditor-github-manage").is_some());
+
+    // 3b. Open standalone Insi panel -> owns Checks, Runtime errors, Issues, AI Research, and Insi Settings.
+    click(&mut rt, "auto-card-insi-0");
+    assert!(rt.find("insi-tab-checks").is_some());
+    assert!(rt.find("insi-tab-errors").is_some());
+    assert!(rt.find("insi-tab-issues").is_some());
+    assert!(rt.find("insi-tab-research").is_some());
+    assert!(rt.find("insi-tab-settings").is_some());
+    click(&mut rt, "insi-tab-errors");
+    assert_eq!(rt.state.auto.auditor_tab, watchman_ui::state::AuditorViewTab::Errors);
+    assert!(rt.find("auditor-err-copy-dsn").is_some());
+    click(&mut rt, "insi-tab-settings");
+    assert!(rt.find("insi-research-sw").is_some());
 
     // 4. Open Background Jobs
     click(&mut rt, "auto-card-jobs");

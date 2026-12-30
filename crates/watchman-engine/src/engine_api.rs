@@ -1474,6 +1474,29 @@ pub mod inagent {
     pub fn email_draft() -> String {
         inagent_api_url("personal/email/draft")
     }
+    /// Company email accounts & per-pool sender readiness endpoint.
+    /// Topic: uma email access
+    pub fn email_accounts() -> String {
+        inagent_api_url("personal/email/accounts")
+    }
+    /// Platform-native formatting, Markdown & hashtag rules endpoint.
+    /// Topic: platform posting rules
+    pub fn platform_rules() -> String {
+        inagent_api_url("personal/platform/rules")
+    }
+    /// Separated Investor vs. User email templates collection endpoint.
+    /// Topic: uma email templates
+    pub fn outreach_templates(pool: Option<&str>) -> String {
+        match pool.map(str::trim).filter(|s| !s.is_empty()) {
+            Some(p) => inagent_api_url(&format!("personal/outreach/templates?pool={}", url_encode(p))),
+            None => inagent_api_url("personal/outreach/templates"),
+        }
+    }
+    /// Single email template delete/reset endpoint by id.
+    /// Topic: uma email templates
+    pub fn outreach_template(id: &str) -> String {
+        inagent_api_url(&format!("personal/outreach/templates/{}", url_encode(id)))
+    }
     pub fn draft_social() -> String {
         inagent_api_url("personal/draft/social")
     }

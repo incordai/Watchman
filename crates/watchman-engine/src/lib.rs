@@ -123,11 +123,15 @@ pub use harness::{
     parse_acp_update_events, parse_opencode_sse_event, parse_pi_rpc_line,
     read_opencode_sse_stream, run_local_text_prompt, run_opencode_turn,
 };
+// Re-export roadmap, team, and Uma company email / template / platform policy client helpers.
 pub use memory_engine::{
-    P2pTeamMessage, ProjectRoadmapMilestone, ProjectRoadmapPart, ProjectRoadmapView,
-    add_roadmap_milestone_live, add_roadmap_part_live, fetch_ai_kb_joke,
-    fetch_engine_embeddings, fetch_project_roadmap_live, fetch_team_messages_live,
-    mark_roadmap_part_done_live, mark_roadmap_proxy_done_live, post_team_message_live,
+    OutreachEmailTemplate, P2pTeamMessage, PlatformRuleSummary, ProjectRoadmapMilestone,
+    ProjectRoadmapPart, ProjectRoadmapView, UmaEmailAccountSummary, UmaEmailAccountsSnapshot,
+    add_roadmap_milestone_live, add_roadmap_part_live, delete_outreach_template_live,
+    fetch_ai_kb_joke, fetch_engine_embeddings, fetch_outreach_templates_live,
+    fetch_platform_rules_live, fetch_project_roadmap_live, fetch_team_messages_live,
+    fetch_uma_email_accounts_live, mark_roadmap_part_done_live, mark_roadmap_proxy_done_live,
+    post_team_message_live, save_outreach_sender_emails_live, save_outreach_template_live,
 };
 // Re-export bounded project search (`SearchLimits`, `ProjectSearchOutcome`) and git helpers.
 pub use projects::{

@@ -16,6 +16,7 @@
 mod agent;
 mod contacts;
 mod helix_3d;
+mod outreach_email_rules;
 mod policy;
 mod tables;
 

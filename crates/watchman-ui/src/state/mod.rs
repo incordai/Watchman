@@ -20,6 +20,7 @@ pub mod chat_prompt;
 pub mod composer_voice;
 pub mod connectors;
 pub mod dna;
+pub mod dna_outreach;
 pub mod general;
 pub mod haru_voice_guard;
 pub mod host;
