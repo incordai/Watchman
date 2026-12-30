@@ -14,6 +14,10 @@ pub mod heartbeat_runtime;
 pub mod inmetric;
 pub mod live;
 pub mod live_codex;
+// Export orchestrator efficiency module (auto-trim, checkpoint handoff, host capability manifest, pre-review gate, adaptive tiering).
+pub mod orch_efficiency;
+#[cfg(test)]
+mod orch_efficiency_tests;
 pub mod orch_parity;
 pub mod orch_plan_helpers;
 pub mod orchestrator;
@@ -41,6 +45,7 @@ pub use heartbeat_runtime::*;
 pub use inmetric::*;
 pub use live::*;
 pub use live_codex::*;
+pub use orch_efficiency::*;
 pub use orch_parity::*;
 pub use orch_plan_helpers::*;
 pub use orchestrator::*;

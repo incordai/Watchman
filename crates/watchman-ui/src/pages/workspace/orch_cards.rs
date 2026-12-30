@@ -785,8 +785,51 @@ fn orch_task_model_picker_popover(
     )
 }
 
-/// Exact `LeadRunNotice.tsx` 1:1: shown right above the composer (never blocking the composer)
-/// whenever the session has a paused orchestration run or a failed worker.
+/// Maps an orchestration worker or run error message to a concrete, actionable next-step solution
+/// so every error banner tells the owner both what failed and how Watchman / the user resolves it.
+/// Topic: orchestration ui
+pub(crate) fn orchestration_error_solution(error: &str) -> &'static str {
+    let low = error.to_ascii_lowercase();
+    if low.contains("subscriber fell behind")
+        || low.contains("conversation update stream lost")
+        || low.contains("connection to the agent was interrupted")
+        || low.contains("stream lost")
+        || low.contains("broken pipe")
+        || low.contains("connection reset")
+    {
+        "Solution: Transient agent stream drop — Watchman auto-retries on transport drops, or the Lead will re-dispatch this task on its retained worktree."
+    } else if low.contains("quota")
+        || low.contains("rate limit")
+        || low.contains("429")
+        || low.contains("usage limit")
+        || low.contains("resource_exhausted")
+    {
+        "Solution: Provider limit hit — automatic fallback switches to the next healthy account/model; add another account or provider in Settings › Providers if all are exhausted."
+    } else if low.contains("not signed in")
+        || low.contains("token has expired")
+        || low.contains("unauthorized")
+        || low.contains("authentication")
+        || low.contains("401")
+    {
+        "Solution: Provider login expired — re-authenticate in Settings › Providers › Accounts and resume the run."
+    } else if low.contains("e_accessdenied")
+        || low.contains("e_target")
+        || low.contains("sandbox")
+        || low.contains("docker")
+        || low.contains("wsl")
+    {
+        "Solution: Host/sandbox capability boundary — Lead can verify outside the sandbox or accept with `leadVerifiedEvidence`."
+    } else if low.contains("timeout") || low.contains("timed out") {
+        "Solution: Command or turn timed out — Lead will narrow the test scope and retry on the retained worktree."
+    } else {
+        "Solution: Expand the failed worker card above to inspect the full error, then let the Lead retry or pick another model."
+    }
+}
+
+/// Exact `LeadRunNotice.tsx` 1:1: shown right above the composer (aligned cleanly inside the
+/// 860px composer frame, never clipping) whenever the session has a paused orchestration run
+/// or a failed worker, pairing every error with an actionable Solution line.
+/// Topic: orchestration ui
 pub(super) fn lead_run_notice(
     sess_idx: usize,
     run: &SessionOrchRun,
@@ -804,26 +847,47 @@ pub(super) fn lead_run_notice(
     if !paused && !budget_hold && failed_count == 0 {
         return None;
     }
-    let detail = if budget_hold {
-        "Orchestration paused on token budget hold — click Continue (Unlimited) to finish."
-            .to_string()
+    let (headline, solution) = if budget_hold {
+        (
+            "Orchestration paused on token budget hold.".to_string(),
+            "Solution: Click Continue (Unlimited) to finish the remaining tasks, or Stop run."
+                .to_string(),
+        )
     } else if paused {
-        run.last_pause_reason
+        let reason = run
+            .last_pause_reason
             .as_deref()
             .filter(|s| !s.trim().is_empty())
-            .unwrap_or("Orchestration is paused. You can still message the lead, or resume workers.")
-            .to_string()
+            .unwrap_or("Orchestration is paused.");
+        (
+            reason.to_string(),
+            "Solution: Message the lead to adjust the plan, or click Resume to continue workers."
+                .to_string(),
+        )
     } else {
-        let first_err = failed_tasks
+        let raw_err = failed_tasks
             .first()
             .and_then(|tk| tk.error.as_deref())
             .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(|e| format!(" ({e})"))
-            .unwrap_or_default();
-        format!(
-            "{failed_count} orchestration {} failed{first_err}",
-            if failed_count == 1 { "worker" } else { "workers" }
+            .unwrap_or("");
+        let short_err = if raw_err.is_empty() {
+            String::new()
+        } else {
+            let one_line = raw_err.replace(['\r', '\n'], " ");
+            if one_line.chars().count() > 140 {
+                let head: String = one_line.chars().take(139).collect();
+                format!(" — {head}…")
+            } else {
+                format!(" — {one_line}")
+            }
+        };
+        let sol = orchestration_error_solution(raw_err).to_string();
+        (
+            format!(
+                "{failed_count} orchestration {} failed{short_err}",
+                if failed_count == 1 { "worker" } else { "workers" }
+            ),
+            sol,
         )
     };
     let dot_col = if paused || budget_hold {
@@ -831,17 +895,27 @@ pub(super) fn lead_run_notice(
     } else {
         t.danger
     };
+    // Center inside the same 860px max width as the composer dock and clip cleanly so long
+    // worker errors never cut across the right frame or collide with the scrollbar.
     Some(
-        col()
-            .key("lead-run-notice")
+        el().key("lead-run-notice")
             .w_full()
-            .fill(dot_col.alpha(0.08))
-            .child(el().w_full().h(t.hair).fill(dot_col.alpha(0.28)))
+            .min_w(0.0)
+            .px(24.0)
+            .pt(4.0)
+            .pb(2.0)
+            .items_center()
             .child(
                 row()
                     .w_full()
-                    .px(16.0)
-                    .py(7.0)
+                    .max_w(860.0)
+                    .min_w(0.0)
+                    .px(12.0)
+                    .py(8.0)
+                    .radius(10.0)
+                    .clip_rounded(10.0)
+                    .fill(dot_col.alpha(0.09))
+                    .border(t.hair, dot_col.alpha(0.32))
                     .center_y()
                     .justify_between()
                     .gap(10.0)
@@ -849,19 +923,29 @@ pub(super) fn lead_run_notice(
                         row()
                             .grow(1.0)
                             .min_w(0.0)
-                            .center_y()
+                            .shrink()
                             .gap(8.0)
-                            .child(status_dot(dot_col, 7.0, None))
-                            // Constrain notice detail text inside the horizontal row so long worker
-                            // errors wrap cleanly instead of pushing past the right edge.
+                            .child(el().pt(4.0).shrink_by(0.0).child(status_dot(dot_col, 7.0, None)))
                             .child(
-                                text(detail)
-                                    .font(typo::small())
-                                    .color(t.content)
+                                col()
                                     .grow(1.0)
                                     .min_w(0.0)
                                     .shrink()
-                                    .wrap(),
+                                    .gap(2.0)
+                                    .child(
+                                        text(headline)
+                                            .font(typo::small())
+                                            .color(t.content)
+                                            .selectable(true)
+                                            .wrap(),
+                                    )
+                                    .child(
+                                        text(solution)
+                                            .font(typo::badge())
+                                            .color(t.content_muted)
+                                            .selectable(true)
+                                            .wrap(),
+                                    ),
                             ),
                     )
                     .child(

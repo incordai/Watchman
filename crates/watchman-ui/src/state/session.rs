@@ -519,9 +519,9 @@ impl WatchmanState {
             self.new_session();
         }
         let sess_idx = self.active_session.min(self.sessions.len().saturating_sub(1));
-        // Atomic close across desktop, MiniBar, and mobile: answering in the session closes any
-        // open `continuation`/`agent` decision card for this session immediately (`IncordCardToasts.tsx`).
+        // Settle open owner cards and auto-resume any paused orchestration run on owner prompt.
         self.settle_session_owner_cards(sess_idx, &display_prompt);
+        self.maybe_auto_resume_paused_orch_on_prompt(sess_idx, &display_prompt);
 
         // Owner-only ephemeral DNA + Personal Graph observation from Code Station user prompt:
         // strips code blocks/secrets and NEVER duplicates coding sessions into `user_chat`.

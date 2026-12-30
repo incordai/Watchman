@@ -287,9 +287,13 @@ fn session_pane(
                 turns_col = turns_col.child(q_card);
             }
 
-            // Exact `SessionReview.tsx` semantics: show ONLY when this session is settled
-            // and actually edited files itself (never dump unrelated repo-wide `git_changes`).
-            if !sess.busy && !sess.edited_files.is_empty() {
+            // Hide the per-session changed-files strip while an orchestration run is active/paused
+            // (worker diffs live in task cards & Sidebar › Changes; showing a bottom strip mid-run
+            // collided with the runner mascot and displayed incomplete lead-only scratch edits).
+            let orch_in_flight = sess.orch_run.as_ref().is_some_and(|r| {
+                matches!(r.status.as_str(), "active" | "paused")
+            });
+            if !sess.busy && !orch_in_flight && !sess.edited_files.is_empty() {
                 turns_col = turns_col.child(transcript::session_review_strip(s, sess, t));
             }
 
@@ -299,6 +303,8 @@ fn session_pane(
             });
             let show_outline = sess.turns.len() >= 2 && s.ws.active_viewer.is_none();
             // Scroll container snaps to bottom on normal streaming or when the centered down-arrow button is clicked.
+            // Extra 68px bottom padding ensures the last turn and Changed-files bar always clear the
+            // pinned runner mascot & centered scroll-to-bottom button cleanly.
             let scroll_key = format!("session-scroll-{}", s.ws_tabs.scroll_to_bottom_seq);
             let scroll_view = col()
                 .key(scroll_key)
@@ -313,7 +319,8 @@ fn session_pane(
                 })
                 .pl(28.0)
                 .pr(if show_outline { 12.0 } else { 28.0 })
-                .py(22.0)
+                .pt(22.0)
+                .pb(68.0)
                 .child(turns_col);
 
             let (outline_rail, outline_preview) = if show_outline {

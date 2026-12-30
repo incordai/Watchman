@@ -211,6 +211,9 @@ pub fn classify_turn_failure(err: &str) -> TurnFailureKind {
         return TurnFailureKind::QuotaLimit;
     }
 
+    // Treat unexpected stream/transport drops (e.g. Antigravity gRPC `subscriber fell behind
+    // updates` or interrupted connections) as retryable crash/transport failures so Watchman
+    // auto-recovers/falls back instead of permanently failing a worker after 10+ minutes of work.
     if (low.contains(" exited ") && low.contains("no answer"))
         || contains_any(
             &low,
@@ -228,6 +231,12 @@ pub fn classify_turn_failure(err: &str) -> TurnFailureKind {
                 "could not start",
                 "is not recognized as",
                 "no such file or directory",
+                "conversation update stream lost",
+                "subscriber fell behind",
+                "connection to the agent was interrupted",
+                "stream lost",
+                "broken pipe",
+                "connection reset",
             ],
         )
     {

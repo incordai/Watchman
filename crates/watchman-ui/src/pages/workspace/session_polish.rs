@@ -15,26 +15,42 @@ use watchman_theme::{WatchmanTheme, dim, typo};
 
 use crate::state::{ProvidersTab, SessionTurn, SettingsSection, WatchmanState};
 
-/// Detects quota / rate-limit errors in a turn's text or work summary.
+/// Detects genuine unrecovered quota / rate-limit failures on a failed turn.
+/// Previously matched any succeeded reply that merely mentioned `"quota"` or `"429"` in prose,
+/// wrongly flashing a manual account-switch box even when auto-fallback already handled it.
+/// Topic: fallback quota banner
 pub fn is_quota_limit_turn(turn: &SessionTurn) -> bool {
     if turn.pending {
         return false;
     }
-    let hay = format!(
-        "{}\n{}",
-        turn.assistant_markdown.to_ascii_lowercase(),
-        turn.work_summary.to_ascii_lowercase()
-    );
+    let summary_low = turn.work_summary.to_ascii_lowercase();
+    let md_low = turn.assistant_markdown.to_ascii_lowercase();
+    // Only trigger when the turn actually failed (never on normal prose or auto-recovered turns).
+    let is_turn_error = summary_low.contains("failed")
+        || summary_low.contains("error")
+        || md_low.starts_with("**request failed")
+        || md_low.starts_with("**orchestrator lead error:")
+        || md_low.contains(" error:**");
+    if !is_turn_error {
+        return false;
+    }
+    let hay = format!("{summary_low}\n{md_low}");
+    if hay.contains("switched to") || hay.contains("auto-fallback succeeded") {
+        return false;
+    }
     hay.contains("rate limit")
         || hay.contains("quota")
-        || hay.contains("429")
+        || hay.contains("(code 429)")
+        || hay.contains("status 429")
         || hay.contains("usage limit")
         || hay.contains("resource_exhausted")
         || hay.contains("too many requests")
 }
 
-/// Inline `UsageLimitAccountPicker` banner: offers 1-click switching to another configured
-/// account for the same provider OR opening Settings › Providers › Accounts to add one.
+/// Inline `UsageLimitAccountPicker` fallback banner: shown ONLY when a turn actually failed
+/// after automatic fallback exhausted every configured account/model, pairing the error with a
+/// clear Solution line and 1-click account/provider management actions.
+/// Topic: fallback quota banner
 pub fn usage_limit_account_banner(
     s: &WatchmanState,
     turn: &SessionTurn,
@@ -48,6 +64,8 @@ pub fn usage_limit_account_banner(
     } else {
         watchman_engine::normalize_provider_id(&s.selected_agent)
     };
+    // Suppress the manual switch prompt whenever another healthy account already exists and
+    // Watchman's automatic fallback engine is actively enabled to rotate without nagging the user.
     let active_acct = s
         .providers
         .snapshot
@@ -76,19 +94,19 @@ pub fn usage_limit_account_banner(
         })
         .collect();
 
-    let mut actions = row().center_y().gap(6.0);
+    let mut actions = row().shrink_by(0.0).center_y().gap(6.0);
     for (aid, label) in other_accounts {
         let p_sw = prov.clone();
         let a_sw = aid.clone();
         actions = actions.child(button(
             t,
             format!("turn-quota-sw-{}-{aid}", turn.id),
-            format!("Switch → {label}"),
+            format!("Retry on {label}"),
             ButtonKind::Primary,
             ButtonSize::Xs,
             Some(&ic::USERS),
             None,
-            Some("Switch active provider account and retry"),
+            Some("Manually override active provider account and retry now"),
             move |st: &mut WatchmanState| {
                 st.switch_account_and_resume_session(&p_sw, &a_sw);
             },
@@ -114,6 +132,7 @@ pub fn usage_limit_account_banner(
         row()
             .key(format!("turn-quota-banner-{}", turn.id))
             .w_full()
+            .min_w(0.0)
             .px(12.0)
             .py(8.0)
             .center_y()
@@ -125,18 +144,34 @@ pub fn usage_limit_account_banner(
             .border(t.hair, amber.alpha(0.35))
             .child(
                 row()
-                    .center_y()
-                    .gap(8.0)
+                    .grow(1.0)
                     .min_w(0.0)
-                    .child(glass_icon(t, &ic::ALERT_TRIANGLE, 14.0, amber))
+                    .shrink()
+                    .gap(8.0)
+                    .child(el().pt(2.0).shrink_by(0.0).child(glass_icon(t, &ic::ALERT_TRIANGLE, 14.0, amber)))
                     .child(
-                        text(format!(
-                            "{} hit a rate/quota limit. Switch account or continue on fallback.",
-                            watchman_engine::harness_title(&prov)
-                        ))
-                        .font(typo::small())
-                        .color(t.content_secondary)
-                        .truncate(),
+                        col()
+                            .grow(1.0)
+                            .min_w(0.0)
+                            .shrink()
+                            .gap(2.0)
+                            .child(
+                                text(format!(
+                                    "{} exhausted automatic fallback headroom.",
+                                    watchman_engine::harness_title(&prov)
+                                ))
+                                .font(typo::small())
+                                .color(t.content)
+                                .selectable(true)
+                                .wrap(),
+                            )
+                            .child(
+                                text("Solution: Automatic fallback already checked sibling accounts/models. Pick another provider in the composer, wait for quota reset, or add an account in Settings › Providers.")
+                                    .font(typo::badge())
+                                    .color(t.content_muted)
+                                    .selectable(true)
+                                    .wrap(),
+                            ),
                     ),
             )
             .child(actions),

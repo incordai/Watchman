@@ -405,6 +405,9 @@ pub fn wrap_agy_sandbox_args_with_profile(
         args.push("--set-env".into());
         args.push(format!("WATCHMAN_TOOLS_DIR={}", tools_dir.display()));
     }
+    // Enable automatic `inmem trim` output compression inside sandboxed workers to cut token burn.
+    args.push("--set-env".into());
+    args.push(format!("{}=1", super::orch_efficiency::INMEM_TRIM_AUTO_ENV));
     for (k, v) in extra_env {
         args.push("--set-env".into());
         args.push(format!("{k}={v}"));

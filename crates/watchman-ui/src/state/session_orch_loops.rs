@@ -36,6 +36,9 @@ use super::session_fallback::{
 use super::{MessageMode, ReasoningEffort, SessionTurn, SubagentRun, WatchmanState};
 
 static ORCH_LOOP_STOPS: OnceLock<Mutex<HashMap<String, Arc<AtomicBool>>>> = OnceLock::new();
+/// Per-worker compact `<2K` checkpoint handoffs populated when a worker crosses the token budget (T1.3).
+/// Topic: orchestrator efficiency
+static WORKER_CHECKPOINT_HANDOFFS: OnceLock<Mutex<HashMap<String, String>>> = OnceLock::new();
 
 pub(crate) fn register_orch_loop_stop(run_id: &str) -> Arc<AtomicBool> {
     let map = ORCH_LOOP_STOPS.get_or_init(|| Mutex::new(HashMap::new()));
@@ -44,6 +47,19 @@ pub(crate) fn register_orch_loop_stop(run_id: &str) -> Arc<AtomicBool> {
         prev.store(true, Ordering::SeqCst);
     }
     Arc::clone(g.get(run_id).expect("just inserted"))
+}
+
+/// Returns true only if `flag` is still the active loop instance registered for `run_id`,
+/// preventing a superseded loop from revoking a newly resumed run's Lead control token.
+/// Topic: orchestration host loops
+fn is_current_orch_loop(run_id: &str, flag: &Arc<AtomicBool>) -> bool {
+    let Some(map) = ORCH_LOOP_STOPS.get() else {
+        return false;
+    };
+    map.lock()
+        .ok()
+        .and_then(|g| g.get(run_id).map(|cur| Arc::ptr_eq(cur, flag)))
+        .unwrap_or(false)
 }
 
 pub(crate) fn cancel_orch_loop(run_id: &str) {
@@ -140,7 +156,10 @@ pub(crate) fn spawn_orch_host_loops(
                         true
                     });
                     if terminal {
-                        watchman_engine::revoke_lead_control_grant(&sid_v);
+                        // Only revoke the lead control grant if this loop is still the active instance.
+                        if is_current_orch_loop(&rid_v, &stop_v) {
+                            watchman_engine::revoke_lead_control_grant(&sid_v);
+                        }
                         let _ = watchman_engine::orch_run_token_forget(&rid_v);
                         let _ = watchman_engine::control_save(watchman_engine::SavedControlState {
                             session_id: sid_v.clone(),
@@ -204,7 +223,56 @@ pub(crate) fn spawn_orch_host_loops(
                         // or retrying a worker so it never falsely exits with "Stopped by owner".
                         watchman_engine::clear_session_cancelled(&sid);
                         let harness = intent.payload.get("harness").and_then(|v| v.as_str()).unwrap_or("incode").to_string();
-                        let model = intent.payload.get("model").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                        let raw_model = intent.payload.get("model").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                        let task_title_hint = intent
+                            .payload
+                            .get("title")
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("");
+                        let attempt_num = intent
+                            .payload
+                            .get("attempt")
+                            .and_then(|v| v.as_u64())
+                            .unwrap_or(1) as u32;
+                        let task_files: Vec<String> = intent
+                            .payload
+                            .get("files")
+                            .and_then(|v| v.as_array())
+                            .map(|arr| {
+                                arr.iter()
+                                    .filter_map(|x| x.as_str().map(String::from))
+                                    .collect()
+                            })
+                            .unwrap_or_default();
+                        let requested_effort = intent
+                            .payload
+                            .pointer("/model_settings/effort")
+                            .or_else(|| intent.payload.get("effort"))
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("");
+                        // Apply adaptive worker tiering (T3.7): start routine/docs tasks on fast/medium
+                        // tier and escalate automatically to the heavy model + high effort on retries.
+                        let adaptive = watchman_engine::select_adaptive_worker_tier(
+                            task_title_hint,
+                            &task_files,
+                            attempt_num,
+                            &raw_model,
+                            requested_effort,
+                        );
+                        let model = adaptive.model;
+                        let adaptive_effort_override = if adaptive.escalated
+                            || (!adaptive.effort.is_empty() && adaptive.effort != requested_effort)
+                        {
+                            Some(adaptive.effort.clone())
+                        } else {
+                            None
+                        };
+                        if adaptive.escalated || model != raw_model || adaptive_effort_override.is_some() {
+                            app_log_line(
+                                "orch.start_worker.adaptive_tier",
+                                &format!("sid={sid} raw={raw_model} picked={model} effort={} {}", adaptive.effort, adaptive.reason),
+                            );
+                        }
                         let policy = intent.payload.get("workspace_policy").and_then(|v| v.as_str()).unwrap_or("worktree");
                         let sandbox_req = intent
                             .payload
@@ -222,7 +290,8 @@ pub(crate) fn spawn_orch_host_loops(
                             );
                             continue;
                         }
-                        if let Ok(view) = orch_fetch_run_view(&run_id, &cwd)
+                        // Use lightweight `?summary=1` run view for fast existence validation (T2.6a).
+                        if let Ok(view) = watchman_engine::orch_fetch_run_summary(&run_id, &cwd)
                             && !view.tasks.is_empty()
                             && !view.tasks.iter().any(|t| t.task_id == task_id)
                         {
@@ -289,14 +358,19 @@ pub(crate) fn spawn_orch_host_loops(
                         let role_choice = orch_roles
                             .get(&format!("{lead_norm}:{role}"))
                             .or_else(|| orch_roles.get(&format!("{}:{role}", lead_cfg.0)));
-                        let worker_effort = intent
-                            .payload
-                            .pointer("/model_settings/effort")
-                            .or_else(|| intent.payload.get("effort"))
-                            .and_then(|v| v.as_str())
-                            .map(str::trim)
-                            .filter(|s| !s.is_empty())
-                            .map(String::from)
+                        // Prefer adaptive tier effort override (medium on routine attempt 1, high on retry)
+                        // instead of always keeping raw payload effort, which previously ignored T3.7 downgrades/escalations.
+                        let worker_effort = adaptive_effort_override
+                            .or_else(|| {
+                                intent
+                                    .payload
+                                    .pointer("/model_settings/effort")
+                                    .or_else(|| intent.payload.get("effort"))
+                                    .and_then(|v| v.as_str())
+                                    .map(str::trim)
+                                    .filter(|s| !s.is_empty())
+                                    .map(String::from)
+                            })
                             .or_else(|| {
                                 role_choice
                                     .map(|r| r.effort.trim().to_string())
@@ -599,15 +673,20 @@ pub(crate) fn spawn_orch_host_loops(
                     }
                 }
             }
-            if let Ok(snap) = orch_fetch_run_view(&run_id, &cwd)
+            // Use lightweight `?summary=1` run poll for terminal-state check (81 KB -> <3 KB).
+            if let Ok(snap) = watchman_engine::orch_fetch_run_summary(&run_id, &cwd)
                 && matches!(snap.status.as_str(), "finished" | "stopped")
             {
                 stop_i.store(true, Ordering::SeqCst);
                 break;
             }
         }
-        watchman_engine::revoke_lead_control_grant(&lead_session_id);
-        cancel_orch_loop(&run_id);
+        // Only clean up the lead control grant and stop-slot when this loop was NOT replaced by
+        // a newly resumed loop instance — previously an exiting old loop revoked the new loop's token.
+        if is_current_orch_loop(&run_id, &stop_i) {
+            watchman_engine::revoke_lead_control_grant(&lead_session_id);
+            cancel_orch_loop(&run_id);
+        }
     });
 }
 
@@ -792,6 +871,24 @@ impl WatchmanState {
         .collect();
         let host_info = self.build_orch_host_info(&sess_id, &cwd, max_workers);
         let host_id = self.orch_host_id.clone();
+        // Register the Lead's control grant synchronously BEFORE spawning any background work or
+        // lead turn so `watchman-cli control` works immediately on millisecond 0 after resume.
+        let sync_tok = if run_token.trim().is_empty() {
+            watchman_engine::orch_run_token_load(&run_id)
+                .ok()
+                .flatten()
+                .unwrap_or_default()
+        } else {
+            run_token.clone()
+        };
+        if !sync_tok.is_empty() {
+            let _ = watchman_engine::register_lead_control_grant(
+                &sess_id,
+                &run_id,
+                &sync_tok,
+                &cwd,
+            );
+        }
         if let Some(handle) = self.app_handle.clone() {
             let _ = rune::task::spawn("watchman-orch-resume", move || {
                 if let Err(err) = orch_run_resume_host(&run_id, &host_info) {
@@ -843,6 +940,33 @@ impl WatchmanState {
                     active_accounts,
                 );
             });
+        }
+    }
+
+    /// Auto-resumes a paused orchestration run when the owner sends a follow-up prompt in the
+    /// session box (e.g. `"resume the work"`), unless the run is on a budget hold or the prompt
+    /// explicitly asks to stop/cancel. Refreshes the Lead control grant and restarts host loops.
+    /// Topic: orchestration host loops
+    pub(crate) fn maybe_auto_resume_paused_orch_on_prompt(
+        &mut self,
+        sess_idx: usize,
+        prompt: &str,
+    ) {
+        let should_resume = self.sessions.get(sess_idx).is_some_and(|sess| {
+            sess.orch_run
+                .as_ref()
+                .is_some_and(|r| r.status == "paused" && !r.budget_hold)
+        });
+        if !should_resume {
+            return;
+        }
+        let low = prompt.trim().to_ascii_lowercase();
+        let is_stop_intent = low == "stop"
+            || low.starts_with("stop ")
+            || low.starts_with("cancel ")
+            || low == "cancel";
+        if !is_stop_intent {
+            self.orch_run_resume_active(sess_idx);
         }
     }
 
@@ -1181,6 +1305,36 @@ fn spawn_orch_turn_thread(launch: OrchTurnLaunch) {
                             );
                             turn_mem_parts.push(pkt.text);
                         }
+                        // Inject compact `<orchestration_resume_state>` for Lead cold/resumed turns
+                        // so the Lead knows exact accepted/failed task IDs immediately without re-reading the repo.
+                        if is_lead
+                            && let Ok(snap) = watchman_engine::orch_fetch_run_summary(&rid_w, &cwd_w)
+                            && !snap.tasks.is_empty()
+                        {
+                            turn_mem_parts
+                                .push(watchman_engine::build_orch_resume_context_block(&snap));
+                        }
+                        // Inject host & sandbox capability manifest (T2.4) + auto-trim guidance (T1.2)
+                        // on cold start so planners/workers never loop on platform-impossible tests
+                        // or dump untrimmed multi-KB build logs into context.
+                        let cap_manifest = watchman_engine::detect_host_capabilities_manifest(&cwd_w);
+                        turn_mem_parts.push(watchman_engine::format_host_capabilities_block(
+                            &cap_manifest,
+                        ));
+                        // Inject compact `<2K` mid-task checkpoint handoff if this worker rotated threads (T1.3).
+                        if !is_lead
+                            && let Some(handoff) = WORKER_CHECKPOINT_HANDOFFS
+                                .get_or_init(|| Mutex::new(HashMap::new()))
+                                .lock()
+                                .ok()
+                                .and_then(|mut g| g.remove(&sid))
+                        {
+                            turn_mem_parts.push(handoff);
+                        }
+                        if !is_lead {
+                            turn_mem_parts
+                                .push(watchman_engine::WORKER_AUTO_TRIM_GUIDANCE.to_string());
+                        }
                         if !is_lead
                             && let Some(cli) = watchman_engine::resolve_watchman_control_cli_path()
                         {
@@ -1454,11 +1608,63 @@ fn spawn_orch_turn_thread(launch: OrchTurnLaunch) {
                     Err(e)
                 }
             };
+            // Apply Tier 1.2 output trimming, Tier 1.3 mid-task checkpoint rotation (>=120K tokens),
+            // and Tier 2.5 zero-LLM pre-review classification before reporting TurnSettled to Lead.
             let mut fact = match settled {
                 Ok((txt, tok)) => {
-                    let total_chars = txt.chars().count();
+                    if !is_lead
+                        && watchman_engine::should_checkpoint_worker_context(tok, 50_000)
+                    {
+                        app_log_line(
+                            "orch.worker.checkpoint_rotated",
+                            &format!("run={rid_w} sid={sid} used={tok} rotating to fresh thread"),
+                        );
+                        // Build and stash compact `<2K` live-diff handoff for the next fresh worker turn (T1.3).
+                        let checkpoint = watchman_engine::build_worker_checkpoint_handoff_prompt(
+                            &slot.task_id,
+                            &slot.work_cwd,
+                            "run the task's required build/test verification",
+                            &txt,
+                        );
+                        if let Ok(mut g) = WORKER_CHECKPOINT_HANDOFFS
+                            .get_or_init(|| Mutex::new(HashMap::new()))
+                            .lock()
+                        {
+                            g.insert(sid.clone(), checkpoint);
+                        }
+                        slot.provider_session_id = None;
+                        if let Ok(mut g) = workers_w.lock()
+                            && let Some(entry) = g.get_mut(&sid)
+                        {
+                            entry.provider_session_id = None;
+                        }
+                    }
+                    let mut final_txt = if txt.chars().count() > 20_000 {
+                        watchman_engine::trim_worker_shell_output(&txt, 220)
+                    } else {
+                        txt
+                    };
+                    if !is_lead {
+                        match watchman_engine::classify_worker_pre_review(&final_txt, 0, 0) {
+                            watchman_engine::PreReviewVerdict::ReadyForLeadAccept {
+                                host_capability_only: true,
+                            } => {
+                                final_txt.push_str(
+                                    "\n\n[Watchman Pre-Review: remaining items are external host/sandbox capability skips only (`SKIP_HOST_CAPABILITY`); eligible for Lead accept with `leadVerifiedEvidence`.]",
+                                );
+                            }
+                            watchman_engine::PreReviewVerdict::AutoNudgeWorker(ref note) => {
+                                app_log_line(
+                                    "orch.worker.pre_review_note",
+                                    &format!("run={rid_w} sid={sid} note={note}"),
+                                );
+                            }
+                            _ => {}
+                        }
+                    }
+                    let total_chars = final_txt.chars().count();
                     let skip = total_chars.saturating_sub(20_000);
-                    let tail: String = txt.chars().skip(skip).collect();
+                    let tail: String = final_txt.chars().skip(skip).collect();
                     serde_json::json!({
                         "fact": "turn_settled",
                         "session_id": &sid,

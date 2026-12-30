@@ -1152,6 +1152,15 @@ pub mod orch {
             url_encode(cwd)
         ))
     }
+    /// Lightweight summary polling URL (`?summary=1`) avoiding multi-KB task result serialization.
+    /// Topic: orchestrator summary polling
+    pub fn run_summary(id: &str, cwd: &str) -> String {
+        inmem_api_url(&format!(
+            "orch/runs/{}?cwd={}&summary=1",
+            url_encode(id),
+            url_encode(cwd)
+        ))
+    }
     pub fn run_wait(id: &str, cwd: &str, rev: u64, timeout_s: u64) -> String {
         inmem_api_url(&format!(
             "orch/runs/{}/wait?cwd={}&rev={rev}&timeout_s={timeout_s}",

@@ -399,11 +399,12 @@ pub(super) fn turn_view(
     }
 
     // Inline `"Sign in in Settings → Providers"` CTA right under auth/sign-in error banners
-    // (`AgentTranscript.tsx:58-61` exact parity)
+    // with an explicit Solution line and constrained width so it never clips the frame.
     if is_auth_error_turn(turn) {
         let auth_banner = row()
             .key(format!("turn-auth-cta-{}", turn.id))
             .w_full()
+            .min_w(0.0)
             .px(12.0)
             .py(8.0)
             .center_y()
@@ -415,31 +416,49 @@ pub(super) fn turn_view(
             .border(t.hair, t.danger.alpha(0.32))
             .child(
                 row()
-                    .center_y()
-                    .gap(8.0)
+                    .grow(1.0)
                     .min_w(0.0)
-                    .child(glass_icon(t, &ic::ALERT_CIRCLE, 14.0, t.danger))
+                    .shrink()
+                    .gap(8.0)
+                    .child(el().pt(2.0).shrink_by(0.0).child(glass_icon(t, &ic::ALERT_CIRCLE, 14.0, t.danger)))
                     .child(
-                        text("Provider authentication expired or not signed in.")
-                            .font(typo::small())
-                            .color(t.content_secondary)
-                            .truncate(),
+                        col()
+                            .grow(1.0)
+                            .min_w(0.0)
+                            .shrink()
+                            .gap(2.0)
+                            .child(
+                                text("Provider authentication expired or not signed in.")
+                                    .font(typo::small())
+                                    .color(t.content)
+                                    .selectable(true)
+                                    .wrap(),
+                            )
+                            .child(
+                                text("Solution: Automatic fallback checked other accounts. Sign in again in Settings › Providers › Accounts to restore this provider.")
+                                    .font(typo::badge())
+                                    .color(t.content_muted)
+                                    .selectable(true)
+                                    .wrap(),
+                            ),
                     ),
             )
-            .child(button(
-                t,
-                format!("turn-auth-signin-{}", turn.id),
-                "Sign in in Settings → Providers",
-                ButtonKind::Primary,
-                ButtonSize::Xs,
-                Some(&ic::LOG_IN),
-                None,
-                Some("Open Settings › Providers › Accounts to sign in"),
-                |st: &mut WatchmanState| {
-                    st.providers.tab = ProvidersTab::Accounts;
-                    st.open_settings(SettingsSection::Providers);
-                },
-            ));
+            .child(
+                el().shrink_by(0.0).child(button(
+                    t,
+                    format!("turn-auth-signin-{}", turn.id),
+                    "Sign in in Settings → Providers",
+                    ButtonKind::Primary,
+                    ButtonSize::Xs,
+                    Some(&ic::LOG_IN),
+                    None,
+                    Some("Open Settings › Providers › Accounts to sign in"),
+                    |st: &mut WatchmanState| {
+                        st.providers.tab = ProvidersTab::Accounts;
+                        st.open_settings(SettingsSection::Providers);
+                    },
+                )),
+            );
         turn_col = turn_col.child(auth_banner);
     }
     if let Some(quota_banner) = super::session_polish::usage_limit_account_banner(s, turn, t) {
@@ -1455,9 +1474,16 @@ pub(super) fn session_review_strip(s: &WatchmanState, sess: &SessionRecord, t: &
     let ckpt_items = watchman_engine::checkpoint_status(&sess.id, &cwd);
     let has_ckpt = !ckpt_items.is_empty();
     let has_undoable = has_ckpt && ckpt_items.iter().all(|c| c.undoable);
+    // Exclude internal `.incord/` scratchpad/temp/worktree paths so the Changed-files bar
+    // only reports real project edits and hides itself cleanly when nothing user-facing changed.
+    let is_internal = |p: &str| {
+        let norm = p.replace('\\', "/").to_ascii_lowercase();
+        norm.starts_with(".incord/") || norm.contains("/.incord/")
+    };
     let matched: Vec<(String, String, u32, u32, bool)> = if has_ckpt {
         ckpt_items
             .into_iter()
+            .filter(|c| !is_internal(&c.path))
             .map(|c| {
                 let status = if c.existed_before { "M" } else { "A" };
                 (c.path, status.to_string(), c.additions, c.deletions, c.undoable)
@@ -1466,6 +1492,7 @@ pub(super) fn session_review_strip(s: &WatchmanState, sess: &SessionRecord, t: &
     } else {
         sess.edited_files
             .iter()
+            .filter(|edited| !is_internal(edited))
             .map(|edited| {
                 let hit = s.engine.git_changes.iter().find(|g| {
                     g.path == *edited
@@ -1479,6 +1506,9 @@ pub(super) fn session_review_strip(s: &WatchmanState, sess: &SessionRecord, t: &
             })
             .collect()
     };
+    if matched.is_empty() {
+        return el();
+    }
     let total_add: u32 = matched.iter().map(|(_, _, a, _, _)| *a).sum();
     let total_del: u32 = matched.iter().map(|(_, _, _, d, _)| *d).sum();
     let count = matched.len();
@@ -1773,6 +1803,56 @@ mod explain_tool_tests {
         assert!(is_hidden_thinking_step(&mk("Thinking", "plan")));
         assert!(!is_hidden_thinking_step(&mk("Read", "src/main.rs")));
         assert!(!is_hidden_thinking_step(&mk("Edit", "src/lib.rs")));
+    }
+
+    /// Verifies stream-drop errors classify as retryable, every orchestration error maps to a
+    /// concrete Solution line, and the manual quota-switch banner never triggers on succeeded turns.
+    /// Topic: tests
+    #[test]
+    fn stream_drop_retry_error_solutions_and_quota_banner_guards() {
+        assert_eq!(
+            crate::state::session_fallback::classify_turn_failure(
+                "Antigravity: the connection to the agent was interrupted before the response finished: conversation update stream lost: subscriber fell behind updates, stalled for 16s"
+            ),
+            crate::state::session_fallback::TurnFailureKind::CrashedEmpty
+        );
+        assert!(
+            super::super::orch_cards::orchestration_error_solution("subscriber fell behind updates")
+                .starts_with("Solution:")
+        );
+        assert!(
+            super::super::orch_cards::orchestration_error_solution("HTTP 429 rate limit exceeded")
+                .contains("automatic fallback")
+        );
+        assert!(
+            super::super::orch_cards::orchestration_error_solution("E_TARGET: Linux only")
+                .contains("leadVerifiedEvidence")
+        );
+
+        let mk_turn = |work_summary: &str, md: &str| crate::state::SessionTurn {
+            id: 1,
+            user_prompt: "test".into(),
+            agent: "antigravity".into(),
+            model: "gemini-4-carbon-high".into(),
+            attachments: Vec::new(),
+            work_summary: work_summary.into(),
+            work_open: false,
+            phases: Vec::new(),
+            subagents: Vec::new(),
+            assistant_markdown: md.into(),
+            pending: false,
+            copied: false,
+            timestamp: String::new(),
+            duration: String::new(),
+            metrics_tooltip: String::new(),
+        };
+        // Normal succeeded reply discussing quota/429 must NEVER pop up the manual account-switch banner.
+        let ok_turn = mk_turn("Worked 12s", "Watchman handles quota 429 rate limits automatically.");
+        assert!(!super::super::session_polish::is_quota_limit_turn(&ok_turn));
+
+        // Genuine failed unrecovered quota turn triggers the banner with its Solution line.
+        let failed_turn = mk_turn("Failed after 5s", "**Request failed:** resource_exhausted (code 429)");
+        assert!(super::super::session_polish::is_quota_limit_turn(&failed_turn));
     }
 
     /// Handoff divider labels split cleanly around `·` so the centered memory icon replaces

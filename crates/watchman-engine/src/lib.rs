@@ -72,6 +72,17 @@ pub use projects::{
     RepoEnsureOutcome, ensure_project_repository, sync_project_env_secrets_once,
 };
 pub use sessions::clear_station_ram_state;
+// Re-export orchestrator efficiency, host capability manifest, resume-state checkpointing,
+// summary polling, and adaptive tiering helpers for UI and CLI crates.
+pub use agents::{
+    AdaptiveTierChoice, HostCapabilityManifest, INMEM_TRIM_AUTO_ENV, PreReviewVerdict,
+    WORKER_AUTO_TRIM_GUIDANCE, WORKER_CHECKPOINT_HARD_TOKENS, WORKER_CHECKPOINT_MAX_CHARS,
+    WORKER_CHECKPOINT_MIN_FLOOR, build_orch_resume_context_block,
+    build_worker_checkpoint_handoff_prompt, classify_worker_pre_review,
+    detect_host_capabilities_manifest, format_host_capabilities_block,
+    is_host_capability_mismatch_issue, orch_fetch_run_summary, select_adaptive_worker_tier,
+    should_checkpoint_worker_context, trim_worker_shell_output,
+};
 
 pub use app::{
     VoiceAckKind, VoiceHelpAudioPlayer, VoiceHelpCatalog, VoiceHelpEntry, VoiceHelpMatch,
