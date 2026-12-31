@@ -137,11 +137,10 @@ impl WatchmanState {
             .agents
             .iter()
             .filter(|a| {
-                let norm = Self::normalize_provider_id(&a.name);
-                let active_acct = self.active_account_id_for(&norm);
-                a.installed
-                    && self.provider_unavailable_reason(&a.name).is_none()
-                    && self.is_account_in_credit(&norm, &active_acct, None)
+                // Report every installed, available harness in `host.catalog` so a single account
+                // temporarily hitting 98% quota never causes `POST /orch/runs/{id}/resume` to
+                // fail with `HTTP 400: Choose installed worker harnesses`.
+                a.installed && self.provider_unavailable_reason(&a.name).is_none()
             })
             .map(|a| {
                 let norm = Self::normalize_provider_id(&a.name);

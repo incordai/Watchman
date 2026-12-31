@@ -732,6 +732,8 @@ impl WatchmanState {
         let mut active_agent = agent.clone();
         let mut active_model = model.clone();
         let mut active_account_id = account_id.clone();
+        // Track sibling-account switches so the old profile's `provider_session_id` is cleared before launch.
+        let mut switched_account = false;
         if let Some(hop) = self.proactive_fallback_at_98(&active_agent, &active_model, &active_account_id) {
             watchman_engine::app_log_line(
                 "session.proactive_fallback_98",
@@ -740,6 +742,7 @@ impl WatchmanState {
                     hop.agent, hop.model, hop.account_id, hop.reason
                 ),
             );
+            switched_account = hop.account_id != active_account_id;
             active_agent = hop.agent;
             active_model = hop.model;
             active_account_id = hop.account_id;
@@ -793,12 +796,15 @@ impl WatchmanState {
                 && cache_guard_on
                 && (sess.provider_session_id.is_some() || !sess.memory_session_ids.is_empty())
                 && (!sess.cache_warm || cache_expired);
-            if switching_agent || cold_restart {
+            // Clear provider window on agent switch, sibling-account switch, or cold cache restart.
+            if switching_agent || switched_account || cold_restart {
                 if let Some(prev_psid) = sess.provider_session_id.clone() {
                     record_linked_memory_session(&mut sess.memory_session_ids, &prev_psid);
                 }
                 let occasion = if switching_agent {
                     "switched to another agent"
+                } else if switched_account {
+                    "switched provider account"
                 } else {
                     "cold session restart"
                 };
