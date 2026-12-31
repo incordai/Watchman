@@ -1676,6 +1676,8 @@ fn spawn_orch_turn_thread(launch: OrchTurnLaunch) {
                         );
                         let settled_ts = watchman_engine::format_local_datetime_now();
                         handle.update_if(move |s, _| {
+                            // Track settlement so queued owner follow-ups drain after dropping `&mut SessionRecord`.
+                            let mut drained = false;
                             if let Some(sess) = s.sessions.iter_mut().find(|x| x.id == l_id)
                                 && sess.turn_gen == tgen
                             {
@@ -1699,7 +1701,9 @@ fn spawn_orch_turn_thread(launch: OrchTurnLaunch) {
                                     }
                                 }
                                 super::session::persist_session_local(sess);
+                                drained = true;
                             }
+                            if drained { super::chat_prompt::drain_session_followup_queue(s, &l_id); }
                             true
                         });
                     }
@@ -1714,6 +1718,8 @@ fn spawn_orch_turn_thread(launch: OrchTurnLaunch) {
                         );
                         let failed_ts = watchman_engine::format_local_datetime_now();
                         handle.update_if(move |s, _| {
+                            // Track failure settlement so queued owner follow-ups drain after dropping `&mut SessionRecord`.
+                            let mut drained = false;
                             if let Some(sess) = s.sessions.iter_mut().find(|x| x.id == l_id)
                                 && sess.turn_gen == tgen
                             {
@@ -1721,21 +1727,12 @@ fn spawn_orch_turn_thread(launch: OrchTurnLaunch) {
                                 sess.active_activity.clear();
                                 sess.updated = failed_ts.clone();
                                 if let Some(tr) = sess.turns.iter_mut().rev().find(|t| t.id == tid) {
-                                    // Always surface the exact failure reason + actionable next step
-                                    // even when partial assistant markdown was already streamed.
                                     tr.pending = false;
                                     tr.work_open = false;
                                     tr.timestamp = failed_ts;
                                     tr.duration = elapsed_lbl;
-                                    let short_err: String = e_u
-                                        .lines()
-                                        .next()
-                                        .unwrap_or(&e_u)
-                                        .chars()
-                                        .take(96)
-                                        .collect();
-                                    tr.work_summary =
-                                        format!("Orchestrator lead failed: {short_err}");
+                                    let short_err: String = e_u.lines().next().unwrap_or(&e_u).chars().take(96).collect();
+                                    tr.work_summary = format!("Orchestrator lead failed: {short_err}");
                                     let guidance = if e_u.to_ascii_lowercase().contains("usage limit")
                                         || e_u.to_ascii_lowercase().contains("rate limit")
                                         || e_u.to_ascii_lowercase().contains("quota")
@@ -1744,9 +1741,7 @@ fn spawn_orch_turn_thread(launch: OrchTurnLaunch) {
                                     } else {
                                         "Next step: Check the error above; Watchman's bounded wake loop will retry or escalate to Proxy/Owner if it repeats."
                                     };
-                                    let err_block = format!(
-                                        "**Orchestrator lead error:** {e_u}\n\n> {guidance}"
-                                    );
+                                    let err_block = format!("**Orchestrator lead error:** {e_u}\n\n> {guidance}");
                                     if tr.assistant_markdown.trim().is_empty() {
                                         tr.assistant_markdown = err_block;
                                     } else {
@@ -1755,7 +1750,9 @@ fn spawn_orch_turn_thread(launch: OrchTurnLaunch) {
                                     }
                                 }
                                 super::session::persist_session_local(sess);
+                                drained = true;
                             }
+                            if drained { super::chat_prompt::drain_session_followup_queue(s, &l_id); }
                             true
                         });
                     }

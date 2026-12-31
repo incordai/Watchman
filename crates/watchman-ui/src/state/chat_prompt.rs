@@ -1933,21 +1933,23 @@ pub(crate) fn enqueue_busy_session_followup(
 }
 
 /// Auto-drains the next queued follow-up for `session_id` right after a turn settles.
+/// Topic: session followup queue
 pub(crate) fn drain_session_followup_queue(s: &mut WatchmanState, session_id: &str) {
     let Some(next) = pop_session_followup(session_id) else { return; };
     let Some(idx) = s.sessions.iter().position(|x| x.id == session_id) else { return; };
-    if s.sessions[idx].busy {
-        push_session_followup(session_id, next, true);
-        return;
-    }
+    if s.sessions[idx].busy { push_session_followup(session_id, next, true); return; }
+    // Preserve any live composer draft and bind `session_input_owner_id` to `session_id` so
+    // `sync_active_session_context()` inside `send_session_turn()` never wipes `next.raw_prompt`.
     let prev_active = s.active_session;
+    let prev_owner = std::mem::replace(&mut s.session_input_owner_id, session_id.to_string());
+    let prev_input = std::mem::replace(&mut s.session_input, TextEdit::new(&next.raw_prompt));
+    let prev_atts = std::mem::replace(&mut s.session_attachments, next.attachments);
     s.active_session = idx;
-    s.session_input = TextEdit::new(&next.raw_prompt);
-    s.session_attachments = next.attachments;
     s.send_session_turn();
-    if prev_active < s.sessions.len() && prev_active != idx {
-        s.active_session = prev_active;
-    }
+    s.session_input_owner_id = prev_owner;
+    s.session_input = prev_input;
+    s.session_attachments = prev_atts;
+    if prev_active < s.sessions.len() && prev_active != idx { s.active_session = prev_active; }
 }
 
 // Re-exported from `haru_voice_guard` to keep `chat_prompt.rs` safely below the 2,000-line ceiling.
@@ -1971,5 +1973,22 @@ mod tests {
         let msg = st.chat_threads[0].messages.first().expect("msg added");
         assert_ne!(msg.timestamp, "now");
         assert!(msg.timestamp.contains(':'));
+    }
+
+    /// Verifies `stop_active_session_turn` drains queued follow-ups instead of stranding them.
+    /// Topic: tests
+    #[test]
+    fn stop_active_session_turn_drains_queued_followup() {
+        // Initialize directly via struct literal so Clippy's `field_reassign_with_default` passes.
+        let mut st = WatchmanState {
+            active_modes: Vec::new(),
+            sessions: vec![crate::state::SessionRecord { id: "sess-stop-drain".into(), busy: true, ..Default::default() }],
+            active_session: 0,
+            ..Default::default()
+        };
+        push_session_followup("sess-stop-drain", QueuedSessionTurn { raw_prompt: "follow-up after stop".into(), attachments: Vec::new() }, false);
+        st.stop_active_session_turn();
+        assert!(pop_session_followup("sess-stop-drain").is_none());
+        assert!(st.sessions[0].turns.iter().any(|t| t.user_prompt == "follow-up after stop"));
     }
 }

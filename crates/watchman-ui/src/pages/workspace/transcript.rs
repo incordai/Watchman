@@ -163,26 +163,32 @@ pub(super) fn turn_view(
 
     let user_ts = (!turn.timestamp.trim().is_empty() && turn.timestamp != "now")
         .then(|| turn.timestamp.clone());
+    // Render user prompts with `wrap_anywhere(true)` so long unbroken GitHub/CI URLs wrap cleanly
+    // inside the bubble instead of clipping past the right border, and stay clickable in-app.
+    let user_prompt_el = Markdown::new(&turn.user_prompt)
+        .selectable(true)
+        .wrap_anywhere(true)
+        .on_link(|st: &mut WatchmanState, url| {
+            st.open_link_in_watchman_browser(url.to_string());
+        })
+        .build(kit)
+        .key(format!("turn-user-md-{}", turn.id));
     let user_bubble = row()
         .key(format!("turn-user-{}", turn.id))
         .w_full()
+        .min_w(0.0)
         .justify_end()
         .pl(56.0)
         .child(neu_raised(
             col()
                 .max_w(576.0)
+                .min_w(0.0)
+                .shrink()
                 .px(14.0)
                 .py(10.0)
                 .gap(6.0)
                 .children(att_row)
-                // Make user prompt text natively selectable and copyable inside the transcript group.
-                .child(
-                    text(turn.user_prompt.clone())
-                        .font(typo::body())
-                        .color(t.content)
-                        .selectable(true)
-                        .wrap(),
-                )
+                .child(user_prompt_el)
                 // Show real date & time on every user message bubble inside the coding session.
                 .children(user_ts.map(|ts| {
                     row()

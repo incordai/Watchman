@@ -295,12 +295,11 @@ impl WatchmanState {
                 let _ = orch_run_pause_cwd(&run_id, &cwd, "Stopped by owner");
             });
         }
-        self.push_notice(
-            NoticeKind::Info,
-            "Turn stopped",
-            Some("Stopped active Session turn.".into()),
-            Some("session"),
-        );
+        self.push_notice(NoticeKind::Info, "Turn stopped", Some("Stopped active Session turn.".into()), Some("session"));
+        // Deliver any owner follow-up queued while the stopped turn was running so it is never stranded.
+        if !sid_to_kill.is_empty() {
+            super::chat_prompt::drain_session_followup_queue(self, &sid_to_kill);
+        }
     }
 
     /// Opens the OS file dialog (`file` | `image` | `video` | `audio` | `pdf`) and attaches
