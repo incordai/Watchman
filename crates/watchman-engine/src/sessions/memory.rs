@@ -989,7 +989,14 @@ pub fn settle_cli_turn_memory_engine(
     if !full_log && conv_id.is_none() {
         return None;
     }
-    let mut seq = capture_seq;
+    // `inmem` tracks `accepted_through_seq` independently per `(watchman_session_id,
+    // provider_session_id)`. Whenever a turn produces a brand-new `conv_id` (e.g. cold restart,
+    // fallback, or stale conversation recovery), start its capture ledger at `seq = 1`.
+    let mut seq = if conv_id.is_some() && conv_id != prev_psid {
+        0
+    } else {
+        capture_seq
+    };
     let mut cap_events = Vec::with_capacity(tool_caps.len() + 2);
     if keep_prompt {
         seq += 1;

@@ -21,6 +21,41 @@ pub(crate) fn push_handoff_divider(sess: &mut SessionRecord, label: impl Into<St
     });
 }
 
+/// Clears provider-window runtime state whenever a session detaches from its old provider
+/// conversation (cold restart, agent switch, compact, or clear) so the next conversation starts
+/// with a fresh memory prime and `capture_seq = 0`.
+/// Topic: session cache
+pub(crate) fn reset_provider_window_fields(sess: &mut SessionRecord) {
+    sess.provider_session_id = None;
+    sess.memory_primed_agent = None;
+    sess.cache_warm = false;
+    sess.cache_last_used_ms = 0;
+    sess.context_tokens = 0;
+    sess.context_pct = 0;
+    sess.capture_seq = 0;
+}
+
+/// Applies the settled capture sequence after a CLI turn completes, resetting `capture_seq` when
+/// the turn switched onto a brand-new provider conversation so seq numbers never inherit an older
+/// conversation's counter.
+/// Topic: session capture
+pub(crate) fn apply_settled_capture_seq(
+    sess: &mut SessionRecord,
+    new_conv_id: Option<&str>,
+    cap_accepted: Option<u64>,
+) {
+    let switched_conv = new_conv_id
+        .filter(|c| !c.trim().is_empty())
+        .is_some_and(|c| sess.provider_session_id.as_deref() != Some(c));
+    if switched_conv {
+        sess.capture_seq = cap_accepted.unwrap_or(0);
+    } else if let Some(acc) = cap_accepted
+        && acc > sess.capture_seq
+    {
+        sess.capture_seq = acc;
+    }
+}
+
 /// Clears a dead provider conversation ID (`provider_session_id`) when a CLI returns a missing
 /// conversation/session/thread error, archiving it into `memory_session_ids` so the next turn
 /// primes cleanly from Incord's session memory packet instead of looping forever.
@@ -39,6 +74,7 @@ pub(crate) fn clear_stale_provider_conversation_on_err(
     sess.memory_primed_agent = None;
     sess.cache_warm = false;
     sess.cache_last_used_ms = 0;
+    sess.capture_seq = 0;
     watchman_engine::app_log_line(
         "session.stale_conversation_cleared",
         &format!("sid={} prev_provider_sid={prev}", sess.id),
@@ -134,10 +170,12 @@ mod session_recovery_tests {
             provider_session_id: Some("604fed1f-f36b-49b7-afe8-375928d76419".into()),
             memory_primed_agent: Some("antigravity".into()),
             cache_warm: true,
+            capture_seq: 42,
             ..SessionRecord::default()
         };
         assert!(clear_stale_provider_conversation_on_err(&mut sess, "HTTP 429 rate limit").is_none());
         assert!(sess.provider_session_id.is_some());
+        assert_eq!(sess.capture_seq, 42);
 
         let cleared = clear_stale_provider_conversation_on_err(
             &mut sess,
@@ -147,7 +185,18 @@ mod session_recovery_tests {
         assert!(sess.provider_session_id.is_none());
         assert!(sess.memory_primed_agent.is_none());
         assert!(!sess.cache_warm);
+        assert_eq!(sess.capture_seq, 0);
         assert!(sess.memory_session_ids.iter().any(|x| x == "604fed1f-f36b-49b7-afe8-375928d76419"));
+
+        // Settling a brand-new conversation resets `capture_seq` rather than inheriting the old one.
+        sess.provider_session_id = Some("conv-old".into());
+        sess.capture_seq = 42;
+        apply_settled_capture_seq(&mut sess, Some("conv-new"), Some(2));
+        assert_eq!(sess.capture_seq, 2);
+
+        reset_provider_window_fields(&mut sess);
+        assert!(sess.provider_session_id.is_none());
+        assert_eq!(sess.capture_seq, 0);
 
         push_handoff_divider(&mut sess, "Fresh thread");
         assert_eq!(sess.turns.len(), 1);

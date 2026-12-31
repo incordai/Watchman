@@ -543,6 +543,7 @@ impl WatchmanState {
                 }
                 sess.cache_warm = false;
                 sess.memory_primed_agent = None;
+                sess.capture_seq = 0;
                 watchman_engine::app_log_line(
                     "session.hibernated",
                     &format!(

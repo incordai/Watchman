@@ -21,6 +21,9 @@ use crate::{client_with_timeout, engine_api, get_json, post_json, read_owner_tok
 
 const MAX_BATCH_EVENTS: usize = 500;
 const MAX_PERSISTED_EVENTS: usize = 4_000;
+/// Maximum consecutive `HTTP 409` sequence-reconciliation retries before dropping a stuck batch.
+/// Topic: session capture
+const MAX_409_RETRIES: u8 = 3;
 const DEBOUNCE: Duration = Duration::from_secs(2);
 const MAX_DEBOUNCE: Duration = Duration::from_secs(10);
 const QUEUE_FILE: &str = "capture-queue.json";
@@ -90,10 +93,13 @@ pub fn enqueue_capture_event(ev: SessionLogEvent) {
     let _ = ensure_worker().send(ev);
 }
 
+/// Drives the background session-capture queue, debouncing live events and bounding 409 retries.
+/// Topic: session capture
 fn run_loop(rx: mpsc::Receiver<SessionLogEvent>) {
     let mut pending: BTreeMap<(String, String), Vec<SessionLogEvent>> = queue_path()
         .map(|p| load_persisted_queue_from(&p))
         .unwrap_or_default();
+    let mut conflict_retries: BTreeMap<(String, String), u8> = BTreeMap::new();
     let mut first_queued: Option<Instant> = (!pending.is_empty()).then(Instant::now);
 
     loop {
@@ -117,7 +123,7 @@ fn run_loop(rx: mpsc::Receiver<SessionLogEvent>) {
             }
             Err(mpsc::RecvTimeoutError::Timeout) => {
                 if !pending.is_empty() {
-                    flush_pending(&mut pending);
+                    flush_pending(&mut pending, &mut conflict_retries);
                     if let Some(p) = queue_path() {
                         persist_pending_queue_to(&p, &pending);
                     }
@@ -129,7 +135,12 @@ fn run_loop(rx: mpsc::Receiver<SessionLogEvent>) {
     }
 }
 
-fn flush_pending(pending: &mut BTreeMap<(String, String), Vec<SessionLogEvent>>) {
+/// Ships queued per-conversation event batches to `inmem` and reconciles `409 Conflict` sequence gaps.
+/// Topic: session capture
+fn flush_pending(
+    pending: &mut BTreeMap<(String, String), Vec<SessionLogEvent>>,
+    conflict_retries: &mut BTreeMap<(String, String), u8>,
+) {
     let keys: Vec<(String, String)> = pending.keys().cloned().collect();
     for key in keys {
         let Some(items) = pending.get_mut(&key) else {
@@ -137,9 +148,10 @@ fn flush_pending(pending: &mut BTreeMap<(String, String), Vec<SessionLogEvent>>)
         };
         if items.is_empty() {
             pending.remove(&key);
+            conflict_retries.remove(&key);
             continue;
         }
-        items.sort_by_key(|e| e.seq);
+        items.sort_by_key(|e| (e.seq, e.at_ms));
         let take_n = items.len().min(MAX_BATCH_EVENTS);
         let batch: Vec<SessionLogEvent> = items[..take_n].to_vec();
         let first = &batch[0];
@@ -178,6 +190,7 @@ fn flush_pending(pending: &mut BTreeMap<(String, String), Vec<SessionLogEvent>>)
             tok.as_deref(),
         ) {
             Ok(_) => {
+                conflict_retries.remove(&key);
                 items.drain(0..take_n);
                 if items.is_empty() {
                     pending.remove(&key);
@@ -185,8 +198,9 @@ fn flush_pending(pending: &mut BTreeMap<(String, String), Vec<SessionLogEvent>>)
             }
             Err(err) if err.starts_with("HTTP 409") => {
                 // Reconcile sequence mismatch (`GAP-P1-12`): ask `inmem` for the provider
-                // session's `accepted_through_seq` and drop already-acknowledged events so the
-                // next tick resumes cleanly.
+                // session's `accepted_through_seq`, drop already-acknowledged events, and re-base
+                // any forward gap (e.g. a fresh provider window starting at seq > 1) so the next
+                // tick succeeds instead of looping forever.
                 if let Ok(state) = fetch_capture_state(&first.watchman_session_id)
                     && let Some(last_seq) =
                         extract_capture_last_seq(&state, &first.provider_session_id)
@@ -194,7 +208,21 @@ fn flush_pending(pending: &mut BTreeMap<(String, String), Vec<SessionLogEvent>>)
                     reconcile_acked_events(items, last_seq);
                     if items.is_empty() {
                         pending.remove(&key);
+                        conflict_retries.remove(&key);
+                        continue;
                     }
+                }
+                if record_409_attempt(conflict_retries, &key) {
+                    crate::app_log_line(
+                        "capture.409_dropped",
+                        &format!(
+                            "sid={} psid={} dropped={} retries={MAX_409_RETRIES}",
+                            key.0,
+                            key.1,
+                            items.len()
+                        ),
+                    );
+                    pending.remove(&key);
                 }
             }
             Err(_) => {}
@@ -202,21 +230,45 @@ fn flush_pending(pending: &mut BTreeMap<(String, String), Vec<SessionLogEvent>>)
     }
 }
 
+/// Increments the consecutive `409 Conflict` counter for a capture key and returns `true` once
+/// `MAX_409_RETRIES` is reached so an unrecoverable batch is dropped instead of looping forever.
+/// Topic: session capture
+fn record_409_attempt(
+    conflict_retries: &mut BTreeMap<(String, String), u8>,
+    key: &(String, String),
+) -> bool {
+    let attempts = conflict_retries.entry(key.clone()).or_insert(0);
+    *attempts = attempts.saturating_add(1);
+    if *attempts >= MAX_409_RETRIES {
+        conflict_retries.remove(key);
+        true
+    } else {
+        false
+    }
+}
+
+/// Extracts `accepted_through_seq` for `provider_session_id` from `inmem`'s capture state response.
+/// When `state["sessions"]` is an authoritative array without `provider_session_id`, returns `Some(0)`
+/// so fresh conversations whose first event had a stale non-1 sequence re-base cleanly to `1`.
+/// Topic: session capture
 fn extract_capture_last_seq(state: &serde_json::Value, provider_session_id: &str) -> Option<u64> {
     // 1. Canonical `inmem` `GET /capture/watchman/state` schema:
     //    `{ "sessions": [{ "provider_session_id": "...", "accepted_through_seq": N, ... }] }`
-    if let Some(arr) = state.get("sessions").and_then(serde_json::Value::as_array)
-        && let Some(entry) = arr.iter().find(|e| {
+    if let Some(arr) = state.get("sessions").and_then(serde_json::Value::as_array) {
+        if let Some(entry) = arr.iter().find(|e| {
             e.get("provider_session_id")
                 .and_then(serde_json::Value::as_str)
                 == Some(provider_session_id)
-        })
-        && let Some(seq) = entry
-            .get("accepted_through_seq")
-            .and_then(serde_json::Value::as_i64)
-        && seq >= 0
-    {
-        return Some(seq as u64);
+        }) {
+            let seq = entry
+                .get("accepted_through_seq")
+                .and_then(serde_json::Value::as_i64)
+                .unwrap_or(0);
+            return Some(seq.max(0) as u64);
+        }
+        // `inmem` returned the authoritative session list for this Watchman session and has
+        // accepted zero events for `provider_session_id` so far (`expected_seq = 1`).
+        return Some(0);
     }
     // 2. Fallback flat/nested shapes
     if let Some(v) = state
@@ -240,8 +292,21 @@ fn extract_capture_last_seq(state: &serde_json::Value, provider_session_id: &str
         .and_then(|n| n.checked_sub(1))
 }
 
+/// Drops events at or below `server_last_seq` and contiguously re-bases remaining events from
+/// `server_last_seq + 1` whenever a forward gap or duplicate sequence would re-trigger `HTTP 409`.
+/// Topic: session capture
 fn reconcile_acked_events(items: &mut Vec<SessionLogEvent>, server_last_seq: u64) {
     items.retain(|ev| ev.seq > server_last_seq);
+    items.sort_by_key(|ev| (ev.seq, ev.at_ms));
+    let contiguous = items
+        .iter()
+        .enumerate()
+        .all(|(idx, ev)| ev.seq == server_last_seq + 1 + idx as u64);
+    if !contiguous {
+        for (idx, ev) in items.iter_mut().enumerate() {
+            ev.seq = server_last_seq + 1 + idx as u64;
+        }
+    }
 }
 
 /// Reads `inmem`'s capture ledger state for one Watchman session (`GET .../capture/watchman/state`).
@@ -372,5 +437,54 @@ mod tests {
         reconcile_acked_events(&mut items, 2);
         assert_eq!(items.len(), 1);
         assert_eq!(items[0].seq, 3);
+    }
+
+    /// Verifies missing `provider_session_id` in `state["sessions"]` returns `Some(0)`, forward
+    /// gaps/duplicates re-base contiguously from `server_last_seq + 1`, and 409 retries are capped.
+    /// Topic: tests
+    #[test]
+    fn reconcile_409_rebases_forward_gaps_and_caps_retries() {
+        let state_missing = json!({
+            "sessions": [
+                { "provider_session_id": "older-conv", "accepted_through_seq": 42 }
+            ]
+        });
+        assert_eq!(extract_capture_last_seq(&state_missing, "fresh-conv"), Some(0));
+
+        let mk = |seq: u64, at_ms: i64| SessionLogEvent {
+            watchman_session_id: "s1".into(),
+            agent: "antigravity".into(),
+            provider_session_id: "fresh-conv".into(),
+            cwd: "/w".into(),
+            project: None,
+            seq,
+            at_ms,
+            kind: "user_prompt".into(),
+            origin: None,
+            text: None,
+            model: None,
+            payload: String::new(),
+            is_final: false,
+        };
+        let mut stale_new_conv = vec![mk(43, 10), mk(44, 20)];
+        reconcile_acked_events(&mut stale_new_conv, 0);
+        assert_eq!(
+            stale_new_conv.iter().map(|e| e.seq).collect::<Vec<_>>(),
+            vec![1, 2]
+        );
+
+        let mut gapped = vec![mk(1, 1), mk(2, 2), mk(7, 3), mk(7, 4), mk(9, 5)];
+        reconcile_acked_events(&mut gapped, 2);
+        assert_eq!(
+            gapped.iter().map(|e| e.seq).collect::<Vec<_>>(),
+            vec![3, 4, 5]
+        );
+
+        let mut retries = BTreeMap::new();
+        let key = ("s1".to_string(), "fresh-conv".to_string());
+        assert!(!record_409_attempt(&mut retries, &key));
+        assert!(!record_409_attempt(&mut retries, &key));
+        assert!(record_409_attempt(&mut retries, &key));
+        assert!(!retries.contains_key(&key));
     }
 }

@@ -816,12 +816,7 @@ impl WatchmanState {
                         sess.memory_topics.clone(),
                     ));
                 }
-                sess.provider_session_id = None;
-                sess.memory_primed_agent = None;
-                sess.cache_warm = false;
-                sess.cache_last_used_ms = 0;
-                sess.context_tokens = 0;
-                sess.context_pct = 0;
+                super::session_recovery::reset_provider_window_fields(sess);
                 // Insert a visible terminal divider so the owner sees the exact handoff boundary.
                 let div_label = if switching_agent {
                     format!("Switched to {} · starting fresh with Incord session packet", watchman_engine::harness_title(&norm_agent))
@@ -1459,7 +1454,7 @@ impl WatchmanState {
                             if let Some(p) = mem_proj { sess.memory_project = Some(p); }
                             if let Some(t) = mem_topics { sess.memory_topics = t; }
                             if mem_primed_ok && res.is_ok() { sess.memory_primed_agent = Some(src_label.clone()); }
-                            if let Some(acc) = cap_accepted && acc > sess.capture_seq { sess.capture_seq = acc; }
+                            super::session_recovery::apply_settled_capture_seq(sess, res.as_ref().ok().and_then(|o| o.conversation_id.as_deref()), cap_accepted);
                             if let Some(turn) = sess.turns.iter_mut().rev().find(|t| t.id == turn_id) {
                                 turn.pending = false;
                                 turn.duration = format!("{elapsed:.1}s");
@@ -1584,15 +1579,10 @@ impl WatchmanState {
         if let Some(prev_psid) = psid.as_deref() {
             record_linked_memory_session(&mut sess.memory_session_ids, prev_psid);
         }
-        sess.memory_primed_agent = None;
-        sess.cache_warm = false;
-        sess.cache_last_used_ms = 0;
-        sess.cache_spell_acted = true;
-        sess.context_tokens = 0;
-        sess.context_pct = 0;
         // Always detach the old provider window on BOTH compact and clear so the next turn
-        // starts fresh from `GET /v1/memory/session/packet` instead of resuming a bloated window.
-        sess.provider_session_id = None;
+        // starts fresh from `GET /v1/memory/session/packet` with `capture_seq = 0`.
+        super::session_recovery::reset_provider_window_fields(sess);
+        sess.cache_spell_acted = true;
         let div_label = if is_clear {
             "Session cleared with handoff · next turn loads fresh memory packet"
         } else {
