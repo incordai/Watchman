@@ -25,6 +25,7 @@ Thumbs.db
 .incord/worktrees/
 .incord/generated/
 .incord/repo-map.md
+.incord/ALLOW_ONCE
 .incode/
 .insi-work/
 

@@ -7,6 +7,8 @@ pub mod composer;
 mod composer_pickers;
 pub mod orch_cards;
 pub mod pickers;
+// Composer plus-mode and proxy-authority popovers split out of `pickers.rs`.
+mod pickers_menus;
 pub mod project_board;
 pub mod question_card;
 mod session_polish;

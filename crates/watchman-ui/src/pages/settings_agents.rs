@@ -129,6 +129,12 @@ fn canonical_api_short_name(id: &str, raw_name: &str) -> String {
         "openrouter" => "OpenRouter".into(),
         "anthropic" => "Anthropic".into(),
         "zai" => "Z.ai".into(),
+        // Short display labels for the newly added free-tier OpenAI-compatible gateways.
+        "groq" => "Groq".into(),
+        "cerebras" => "Cerebras".into(),
+        "kilo" => "Kilo".into(),
+        "nvidia" => "NVIDIA".into(),
+        "alibaba" | "dashscope" => "Alibaba".into(),
         "fal" => "Fal.ai".into(),
         "runware" => "Runware".into(),
         "atlascloud" => "Atlas Cloud".into(),

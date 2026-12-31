@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 
 use super::catalog::{ApiModelModality, enrich_pool_with_live_catalogs};
 use super::clis::default_true;
-use super::registry::user_home;
+use super::registry::{API_POOL_PROVIDERS, user_home};
 use crate::{
     client_with_timeout, delete_json, engine_api, get_json, post_json, put_json, read_owner_token,
 };
@@ -423,25 +423,68 @@ pub fn save_incode_api_fallback(entries: &[String]) -> Result<(), String> {
     save_incode_api_fallback_to(&path, entries)
 }
 
+/// Topic: api provider models
+/// Registers a user-supplied OpenAI- or Anthropic-compatible custom API endpoint into `admin.json`.
+/// Only `url` is strictly required; `group`, `name`, `model`, and `key_env` are optional so local
+/// or keyless custom APIs work without forcing dummy parameters.
 pub fn add_incode_api_service_to(path: &Path, svc: &CustomApiService) -> Result<(), String> {
-    let name = svc.name.trim().to_ascii_lowercase();
-    let group = svc.group.trim();
     let url = svc.url.trim();
-    let key_env = svc.key_env.trim();
-    let model = svc.model.trim();
-    if name.is_empty()
-        || !name
+    if url.is_empty() {
+        return Err("Endpoint Address (https:// or local http://) is required.".into());
+    }
+    if !url.starts_with("https://")
+        && !url.starts_with("http://127.0.0.1")
+        && !url.starts_with("http://localhost")
+        && !url.starts_with("http://[::1]")
+    {
+        return Err("Address must start with https:// (or local loopback http://).".into());
+    }
+    let host_fallback = url
+        .split("://")
+        .nth(1)
+        .unwrap_or("custom-api")
+        .split(['/', ':'])
+        .next()
+        .filter(|h| !h.is_empty())
+        .unwrap_or("custom-api");
+    let group = if svc.group.trim().is_empty() {
+        host_fallback.to_string()
+    } else {
+        svc.group.trim().to_string()
+    };
+    let name = if svc.name.trim().is_empty() {
+        let slug: String = group
+            .to_ascii_lowercase()
             .chars()
-            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_')
+            .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+            .collect();
+        let trimmed = slug.trim_matches('-').to_string();
+        if trimmed.is_empty() {
+            "custom-api".to_string()
+        } else {
+            trimmed
+        }
+    } else {
+        svc.name.trim().to_ascii_lowercase()
+    };
+    if !name
+        .chars()
+        .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_')
     {
         return Err("Service name must be lower-case letters, digits, '-' or '_'.".into());
     }
-    if group.is_empty() || url.is_empty() || key_env.is_empty() || model.is_empty() {
-        return Err("Heading, Address, Model id, and Key variable name are all required.".into());
+    // Never let a custom endpoint reuse a built-in provider id so `auth: "none"` cannot apply to built-in routes.
+    if API_POOL_PROVIDERS.iter().any(|(id, _, _)| *id == name) {
+        return Err(format!(
+            "'{name}' is a built-in provider name; pick a distinct custom service name."
+        ));
     }
-    if !url.starts_with("https://") && !url.starts_with("http://127.0.0.1") && !url.starts_with("http://localhost") {
-        return Err("Address must start with https:// (or local loopback http://).".into());
-    }
+    let key_env = svc.key_env.trim();
+    let model = if svc.model.trim().is_empty() {
+        "default"
+    } else {
+        svc.model.trim()
+    };
     let fmt = if svc.format == "anthropic" {
         "anthropic"
     } else {
@@ -470,16 +513,23 @@ pub fn add_incode_api_service_to(path: &Path, svc: &CustomApiService) -> Result<
     {
         return Err(format!("An API service named '{name}' already exists."));
     }
-    arr.push(json!({
+    let mut entry = json!({
         "name": name,
         "group": group,
+        "custom": true,
         "format": fmt,
         "url": url,
-        "key_env": key_env,
         "model": model,
         "max_tokens": 0,
         "max_steps": 0,
-    }));
+    });
+    // `auth: "none"` is only emitted for custom endpoints (`custom: true`), never built-in providers.
+    if key_env.is_empty() {
+        entry["auth"] = Value::String("none".into());
+    } else {
+        entry["key_env"] = Value::String(key_env.into());
+    }
+    arr.push(entry);
 
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).map_err(|e| e.to_string())?;
@@ -488,8 +538,56 @@ pub fn add_incode_api_service_to(path: &Path, svc: &CustomApiService) -> Result<
     fs::write(path, format!("{out}\n")).map_err(|e| e.to_string())
 }
 
+/// Topic: api provider models
+/// Saves a custom API service into the user's default `~/.incode/admin.json`.
 pub fn add_incode_api_service(svc: &CustomApiService) -> Result<(), String> {
     let path = incode_admin_path().ok_or("No home directory for Incode admin.json")?;
     add_incode_api_service_to(&path, svc)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Topic: tests
+    /// Verifies custom API endpoints work with only a URL (optional name, model, and key_env).
+    #[test]
+    fn custom_api_service_allows_keyless_and_minimal_params() {
+        let dir = std::env::temp_dir().join(format!(
+            "watchman-custom-api-test-{}",
+            std::process::id()
+        ));
+        let path = dir.join("admin.json");
+        let _ = fs::remove_file(&path);
+        let svc = CustomApiService {
+            name: String::new(),
+            group: String::new(),
+            format: "openai".into(),
+            url: "http://127.0.0.1:11434/v1/chat/completions".into(),
+            key_env: String::new(),
+            model: String::new(),
+        };
+        add_incode_api_service_to(&path, &svc).expect("keyless local custom endpoint must save");
+        let saved: Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+        let entry = &saved["api_models"][0];
+        assert_eq!(entry["custom"], true);
+        assert_eq!(entry["auth"], "none");
+        assert_eq!(entry["model"], "default");
+        assert!(entry.get("key_env").is_none());
+        // Verify custom endpoints cannot collide with a built-in provider id like "openai".
+        let builtin_collision = CustomApiService {
+            name: "openai".into(),
+            group: "OpenAI".into(),
+            format: "openai".into(),
+            url: "https://api.openai.com/v1/chat/completions".into(),
+            key_env: String::new(),
+            model: String::new(),
+        };
+        assert!(
+            add_incode_api_service_to(&path, &builtin_collision).is_err(),
+            "custom endpoints must never shadow built-in provider names"
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
 }
 

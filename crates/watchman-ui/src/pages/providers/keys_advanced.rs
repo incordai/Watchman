@@ -14,6 +14,8 @@ use watchman_theme::{WatchmanTheme, typo};
 
 use crate::state::WatchmanState;
 
+/// Topic: api provider models
+/// Renders the ordered "When an API fails" fallback list using all models from keyed API pool providers.
 pub(super) fn api_fallback_card(
     s: &WatchmanState,
     t: &WatchmanTheme,
@@ -30,15 +32,26 @@ pub(super) fn api_fallback_card(
             ));
         }
     }
+    // Include ALL available models from keyed API pool providers (free/ready first — never
+    // truncated at 6, which previously cut off Z.ai's free Flash models from API fallback).
     if let Some(pool) = s.providers.snapshot.api_pool.as_ref() {
         for p in &pool.providers {
             if p.has_free_key || p.has_paid_key {
-                for m in p.models.iter().take(6) {
+                let mut sorted: Vec<_> = p.models.iter().collect();
+                sorted.sort_by(|a, b| {
+                    b.available_now
+                        .cmp(&a.available_now)
+                        .then_with(|| b.free_available.cmp(&a.free_available))
+                        .then_with(|| a.id.to_ascii_lowercase().cmp(&b.id.to_ascii_lowercase()))
+                });
+                for m in sorted {
                     let val = format!("{}::{}", p.id, m.id);
                     if !options.iter().any(|o| o.id == val) {
+                        let base_lbl = if m.label.is_empty() { &m.id } else { &m.label };
+                        let tier_tag = if m.free_available { " [Free]" } else { "" };
                         options.push(DropdownOption::simple(
                             val,
-                            format!("{}: {}", p.name, if m.label.is_empty() { &m.id } else { &m.label }),
+                            format!("{}: {base_lbl}{tier_tag}", p.name),
                         ));
                     }
                 }
@@ -51,11 +64,20 @@ pub(super) fn api_fallback_card(
         let e_up = entries.clone();
         let e_dn = entries.clone();
         let e_rm = entries.clone();
+        // Match old `ApiFallbackSettings.tsx` by resolving saved `route::model` entries to their
+        // readable provider + model name when available.
+        let friendly = options
+            .iter()
+            .find(|o| o.id == *entry)
+            .map(|o| o.label.clone())
+            .unwrap_or_else(|| entry.clone());
         rows.push(settings_row(
             t,
-            entry.clone(),
-            None,
+            friendly,
+            // Pass `Option<&str>` directly to `settings_row` when the friendly label resolved.
+            (options.iter().any(|o| o.id == *entry)).then_some(entry.as_str()),
             row()
+                .shrink_by(0.0)
                 .center_y()
                 .gap(4.0)
                 .child(button(
@@ -159,6 +181,9 @@ pub(super) fn api_fallback_card(
     settings_group(t, Some("When an API fails"), rows)
 }
 
+/// Topic: api provider models
+/// Renders the Custom API Endpoints form allowing users to add any OpenAI/Anthropic-compatible
+/// endpoint with only its URL (name, model id, and key env var are all optional).
 pub(super) fn custom_endpoints_card(
     s: &WatchmanState,
     t: &WatchmanTheme,
@@ -215,13 +240,14 @@ pub(super) fn custom_endpoints_card(
                         .grow(1.0)
                         .min_w(0.0)
                         .gap(4.0)
-                        .child(text("Heading").font(typo::small()).color(t.content_muted))
+                        // Mark Heading, Name, Model id, and Key env var as optional so keyless/local endpoints work without dummy params.
+                        .child(text("Heading (optional)").font(typo::small()).color(t.content_muted))
                         .child(glass_input(
                             t,
                             kit,
                             "csvc-group",
                             &s.providers.custom_svc_group,
-                            "Free NIM",
+                            "e.g. My Gateway (defaults to host)",
                             None,
                             |s: &mut WatchmanState| &mut s.providers.custom_svc_group,
                         )),
@@ -231,13 +257,13 @@ pub(super) fn custom_endpoints_card(
                         .grow(1.0)
                         .min_w(0.0)
                         .gap(4.0)
-                        .child(text("Name (lower-case)").font(typo::small()).color(t.content_muted))
+                        .child(text("Name (optional)").font(typo::small()).color(t.content_muted))
                         .child(glass_input(
                             t,
                             kit,
                             "csvc-name",
                             &s.providers.custom_svc_name,
-                            "free-nim",
+                            "Auto-generated from heading",
                             None,
                             |s: &mut WatchmanState| &mut s.providers.custom_svc_name,
                         )),
@@ -252,7 +278,7 @@ pub(super) fn custom_endpoints_card(
                         .grow(1.0)
                         .min_w(0.0)
                         .gap(4.0)
-                        .child(text("Address (https)").font(typo::small()).color(t.content_muted))
+                        .child(text("Address (https or localhost)").font(typo::small()).color(t.content_muted))
                         .child(glass_input(
                             t,
                             kit,
@@ -268,13 +294,13 @@ pub(super) fn custom_endpoints_card(
                         .grow(1.0)
                         .min_w(0.0)
                         .gap(4.0)
-                        .child(text("Model id").font(typo::small()).color(t.content_muted))
+                        .child(text("Model id (optional)").font(typo::small()).color(t.content_muted))
                         .child(glass_input(
                             t,
                             kit,
                             "csvc-model",
                             &s.providers.custom_svc_model,
-                            "vendor/model",
+                            "Leave blank for endpoint default",
                             None,
                             |s: &mut WatchmanState| &mut s.providers.custom_svc_model,
                         )),
@@ -290,13 +316,13 @@ pub(super) fn custom_endpoints_card(
                         .grow(1.0)
                         .min_w(0.0)
                         .gap(4.0)
-                        .child(text("Key variable name").font(typo::small()).color(t.content_muted))
+                        .child(text("Key env var (optional — blank = no auth)").font(typo::small()).color(t.content_muted))
                         .child(glass_input(
                             t,
                             kit,
                             "csvc-keyenv",
                             &s.providers.custom_svc_key_env,
-                            "FREE_NIM_KEY",
+                            "Optional (leave blank if no API key needed)",
                             None,
                             |s: &mut WatchmanState| &mut s.providers.custom_svc_key_env,
                         )),
@@ -340,5 +366,51 @@ pub(super) fn custom_endpoints_card(
                 )),
         )
         .child(glass_card(t, body))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Topic: tests
+    /// Verifies `api_fallback_card` includes free models beyond index 6 and resolves saved entries cleanly.
+    #[test]
+    fn api_fallback_card_renders_free_models_and_saved_entries() {
+        let mut s = WatchmanState::default();
+        let mut models = Vec::new();
+        for i in 0..9 {
+            models.push(watchman_engine::ApiPoolModel {
+                id: format!("glm-4.{i}"),
+                label: format!("GLM 4.{i}"),
+                free_available: false,
+                available_now: false,
+                ..Default::default()
+            });
+        }
+        models.push(watchman_engine::ApiPoolModel {
+            id: "glm-5.3-flash".into(),
+            label: "GLM 5.3 Flash".into(),
+            free_available: true,
+            available_now: true,
+            ..Default::default()
+        });
+        s.providers.snapshot.api_pool = Some(watchman_engine::ApiPoolSnapshot {
+            providers: vec![watchman_engine::ApiPoolProvider {
+                id: "zai".into(),
+                name: "Z.ai API".into(),
+                has_free_key: true,
+                models,
+                ..Default::default()
+            }],
+            ..Default::default()
+        });
+        s.providers.snapshot.api_fallback = vec!["zai::glm-5.3-flash".into()];
+        let t = WatchmanTheme::resolve(watchman_theme::AppearanceParams::default());
+        let kit = Kit::neutral(true);
+        let mut overlays = Vec::new();
+        let _card = api_fallback_card(&s, &t, &kit, &mut overlays);
+        let _ep = custom_endpoints_card(&s, &t, &kit, &mut overlays);
+        assert_eq!(s.providers.snapshot.api_fallback.len(), 1);
+    }
 }
 

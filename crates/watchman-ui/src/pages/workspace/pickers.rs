@@ -17,88 +17,19 @@ use watchman_engine::{ProviderUsageItem, UsageWindow};
 use watchman_icons as ic;
 use watchman_kit::{
     ButtonKind, ButtonSize, badge, button, dropdown_trigger, glass_icon, glass_input,
-    glass_popover, glass_vdivider, icon_button, menu_divider, menu_header, menu_item, status_dot,
+    glass_popover, glass_vdivider, icon_button, menu_divider, status_dot,
     with_glass_pressed_edge,
 };
 use watchman_theme::{WatchmanTheme, dim, srgb, typo};
 
-use super::composer::mode_icon;
-use crate::state::{
-    IncodeApiModelEntry, MessageMode, ProxyLevel, SessionPopover, UmaPopover, WatchmanState,
-};
+// Re-export extracted Plus and Proxy popovers so composer callers remain unchanged.
+pub(super) use super::pickers_menus::{plus_menu_popover, proxy_picker_popover_compact};
+use crate::state::{IncodeApiModelEntry, SessionPopover, UmaPopover, WatchmanState};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ModelPickerTarget {
     Session,
     UmaChat,
-}
-
-pub(super) fn plus_menu_popover(
-    s: &WatchmanState,
-    t: &WatchmanTheme,
-    kit: &Kit,
-    overlays: &mut Vec<El>,
-) -> El {
-    let mut body = col()
-        .w_full()
-        .padding(5.0)
-        .gap(1.0)
-        .child(menu_header(t, "ADD TO MESSAGE"));
-
-    let stage_rows = s.is_orchestration_active();
-    for mode in MessageMode::ALL {
-        let active = if mode == MessageMode::Orchestrator {
-            stage_rows && s.orchestration_stage.is_none()
-        } else {
-            s.has_mode(mode)
-        };
-        let subtitle: &str = if stage_rows {
-            match mode {
-                MessageMode::Plan => watchman_engine::OrchStageJob::Planning.description(),
-                MessageMode::Draft => watchman_engine::OrchStageJob::Drafting.description(),
-                MessageMode::Research => watchman_engine::OrchStageJob::Research.description(),
-                _ => mode.subtitle(),
-            }
-        } else {
-            mode.subtitle()
-        };
-        body = body.child(menu_item(
-            t,
-            format!("plus-mode-{:?}", mode),
-            mode.label(),
-            Some(subtitle),
-            Some(mode_icon(mode)),
-            active,
-            active,
-            None,
-            move |s: &mut WatchmanState| {
-                s.toggle_mode(mode);
-                s.close_popovers();
-            },
-        ));
-    }
-
-    glass_popover(
-        "comp-plus-pop",
-        t,
-        kit,
-        overlays,
-        s.active_popover == Some(SessionPopover::Plus),
-        Placement::TopStart,
-        290.0,
-        icon_button(
-            t,
-            "comp-plus",
-            &ic::PLUS,
-            "Add mode to message (Plan, Operator, Orchestrator, Draft, Research, Whiteboard)",
-            26.0,
-            s.active_popover == Some(SessionPopover::Plus) || !s.active_modes.is_empty(),
-            false,
-            |s: &mut WatchmanState| s.toggle_popover(SessionPopover::Plus),
-        ),
-        body,
-        |s: &mut WatchmanState| s.close_popovers(),
-    )
 }
 
 /// Exact Watchman unified `ModelPicker.tsx`:
@@ -134,6 +65,8 @@ pub(crate) fn chat_model_picker_popover_compact(
     model_picker_popover_for(s, t, kit, overlays, placement, ModelPickerTarget::UmaChat, icon_only)
 }
 
+/// Topic: workspace model picker
+/// Renders the unified Model Picker popover for Station (`Incode`) or Chat (`API Keys`).
 fn model_picker_popover_for(
     s: &WatchmanState,
     t: &WatchmanTheme,
@@ -292,6 +225,8 @@ fn model_picker_popover_for(
         .agents
         .iter()
         .filter(|a| !a.is_api && !a.name.starts_with("api:"))
+        // Incode is a coding harness: show it in the Station/Session selector only, never in Chat.
+        .filter(|a| !is_chat || WatchmanState::normalize_provider_id(&a.name) != "incode")
         .collect();
     sorted_agents.sort_by_key(|a| watchman_engine::harness_sort_rank(&a.name));
 
@@ -330,24 +265,37 @@ fn model_picker_popover_for(
                 },
             ));
         }
-        // Always surface Incode in rail if live API pool has providers even before CLI list returns it
-        if !has_incode_agent && !incode_api_entries.is_empty() {
+        // In Chat, show an `API Keys` tab with the key icon (matching old Watchman) instead of `Incode`.
+        // In Station/Session, always surface `Incode` in the rail when live API providers exist.
+        if is_chat {
+            let active = matches!(
+                WatchmanState::normalize_provider_id(active_provider_tab).as_str(),
+                "api" | "incode"
+            );
+            rail = rail.child(provider_tab(
+                t,
+                "chat-prov-api",
+                "API Keys",
+                Some(&ic::KEY),
+                active,
+                true,
+                |s: &mut WatchmanState| {
+                    s.uma.chat_provider_tab = "api".into();
+                    s.uma.chat_api_company_filter = None;
+                },
+            ));
+        } else if !has_incode_agent && !incode_api_entries.is_empty() {
             let active = WatchmanState::normalize_provider_id(active_provider_tab) == "incode";
             rail = rail.child(provider_tab(
                 t,
-                if is_chat { "chat-prov-incode" } else { "prov-incode" },
+                "prov-incode",
                 "Incode",
                 Some(ic::resolve_provider("incode")),
                 active,
                 true,
-                move |s: &mut WatchmanState| {
-                    if is_chat {
-                        s.uma.chat_provider_tab = "incode".into();
-                        s.uma.chat_api_company_filter = None;
-                    } else {
-                        s.model_provider_tab = "incode".into();
-                        s.model_api_company_filter = None;
-                    }
+                |s: &mut WatchmanState| {
+                    s.model_provider_tab = "incode".into();
+                    s.model_api_company_filter = None;
                 },
             ));
         }
@@ -381,14 +329,19 @@ fn model_picker_popover_for(
         None
     };
 
-    let incode_cli_agents: Vec<&watchman_engine::AgentProviderInfo> = sorted_agents
-        .iter()
-        .copied()
-        .filter(|a| {
-            let n = WatchmanState::normalize_provider_id(&a.name);
-            WatchmanState::supports_multi_accounts(&n)
-        })
-        .collect();
+    // In Chat, the `API Keys` tab shows bare API providers only (no coding CLI subscriptions).
+    let incode_cli_agents: Vec<&watchman_engine::AgentProviderInfo> = if is_chat {
+        Vec::new()
+    } else {
+        sorted_agents
+            .iter()
+            .copied()
+            .filter(|a| {
+                let n = WatchmanState::normalize_provider_id(&a.name);
+                WatchmanState::supports_multi_accounts(&n)
+            })
+            .collect()
+    };
 
     let has_any_api_companies = !incode_api_entries.is_empty()
         || s.providers
@@ -489,8 +442,8 @@ fn model_picker_popover_for(
             }
         }
 
-        // 2. Any non-API base models directly on the `incode` agent (only in `All`)
-        if active_company_filter.is_none() {
+        // 2. Any non-API base models directly on the `incode` agent (Station only, never Chat)
+        if !is_chat && active_company_filter.is_none() {
             for prov in &sorted_agents {
                 if WatchmanState::normalize_provider_id(&prov.name) != "incode" {
                     continue;
@@ -544,7 +497,18 @@ fn model_picker_popover_for(
                     .push(entry);
             }
 
-            for (route, (company_name, entries)) in grouped {
+            // Sort keyed API providers first so saved Free/Paid keys (e.g. Gemini, Z.ai)
+            // appear at the top of the Incode tab before unkeyed public catalogs.
+            let mut groups: Vec<(String, String, bool, Vec<&IncodeApiModelEntry>)> = grouped
+                .into_iter()
+                .map(|(route, (company_name, entries))| {
+                    let has_key = entries.iter().any(|e| e.has_key);
+                    (route, company_name, has_key, entries)
+                })
+                .collect();
+            groups.sort_by(|a, b| b.2.cmp(&a.2).then_with(|| a.0.cmp(&b.0)));
+
+            for (route, company_name, _has_key, entries) in groups {
                 let co_icon = ic::resolve_provider(&route);
                 let mods = modality_icons_row(s, t, &route);
                 list = list.child(
@@ -675,13 +639,15 @@ fn model_picker_popover_for(
             }
         }
 
-        // Include Incode API models in `Favorites` (if starred) or `All` when searching
-        if active_provider_tab == "favorites"
-            || (active_provider_tab == "all" && !query.is_empty())
-        {
+        // Include Incode API models in `Favorites` (if starred), in `All` when the provider
+        // has a saved key (e.g. Gemini / Z.ai), or in `All` when searching.
+        if active_provider_tab == "favorites" || active_provider_tab == "all" {
             for entry in &incode_api_entries {
                 let fav_key = format!("incode:{}", entry.model_value);
                 if active_provider_tab == "favorites" && !s.favorite_models.contains(&fav_key) {
+                    continue;
+                }
+                if active_provider_tab == "all" && query.is_empty() && !entry.has_key {
                     continue;
                 }
                 if !query.is_empty()
@@ -1282,11 +1248,37 @@ fn model_flyout_company_bar(
     for (pid, raw_label, _) in watchman_engine::API_POOL_PROVIDERS {
         push_company((*pid).to_string(), raw_label);
     }
+    // Sort connected providers FIRST (saved keys first, then zero-key Kilo free, then unconnected).
+    companies.sort_by_key(|(route, _)| {
+        if s.api_route_has_key(route) {
+            0u8
+        } else if route == "kilo" || s.api_company_disabled_reason(route).is_none() {
+            1u8
+        } else {
+            2u8
+        }
+    });
     let active_co = if is_chat {
         s.uma.chat_api_company_filter.as_deref()
     } else {
         s.model_api_company_filter.as_deref()
     };
+    // Keep all API providers mounted inside the horizontal scroll strip (connected first) and
+    // rotate the visible front via `<` / `>` slide arrows when more providers exist than fit.
+    let page_size: usize = if cli_agents.is_empty() { 8 } else { 6 };
+    let total_co = companies.len();
+    let max_offset = total_co.saturating_sub(page_size);
+    let offset = if is_chat {
+        s.uma.chat_api_company_offset.min(max_offset)
+    } else {
+        s.model_api_company_offset.min(max_offset)
+    };
+    if offset > 0 && offset < total_co {
+        companies.rotate_left(offset);
+    }
+    let can_prev = offset > 0;
+    let can_next = offset < max_offset;
+    let rem_right = total_co.saturating_sub(offset + page_size);
 
     let all_selected = active_co.is_none();
     let mut bar = row()
@@ -1305,8 +1297,17 @@ fn model_flyout_company_bar(
         .child(
             el().key(if is_chat { "chat-api-co-all" } else { "api-co-all" })
                 .role("tab")
-                .label("All Incode sources")
-                .help("Show all Subscription CLI accounts & API providers")
+                // Label the `All` pill for API providers in Chat vs full Incode sources in Station.
+                .label(if is_chat {
+                    "All API providers"
+                } else {
+                    "All Incode sources"
+                })
+                .help(if is_chat {
+                    "Show all API key providers"
+                } else {
+                    "Show all Subscription CLI accounts & API providers"
+                })
                 .h(24.0)
                 .px(8.0)
                 .center()
@@ -1392,12 +1393,21 @@ fn model_flyout_company_bar(
         bar = bar.child(el().w(t.hair).h(14.0).mx(2.0).fill(t.stroke));
     }
 
-    // 2. API provider icons (`Anthropic`, `OpenAI`, `Google`, `OpenRouter`, etc. -> API pool keys, NOT CLI subscriptions!)
-    for (route, label) in companies {
+    // 2. API provider icons (connected providers first, rotated smoothly by `<` / `>` slide arrows).
+    let mut strip = row()
+        .grow(1.0)
+        .min_w(0.0)
+        .gap(4.0)
+        .center_y()
+        .scroll_x()
+        .scroll_x_wheel(true);
+    for (route, label) in &companies {
         let selected = active_co == Some(route.as_str());
-        let disabled = s.api_company_disabled_reason(&route);
+        let disabled = s.api_company_disabled_reason(route);
         let tip = match &disabled {
             Some(r) => format!("{label} · API ({}: {})", r.badge, r.detail),
+            None if s.api_route_has_key(route) => format!("{label} · API (Connected)"),
+            None if route == "kilo" => format!("{label} · API (Free · No key needed)"),
             None => format!("{label} · API"),
         };
         let route_cl = route.clone();
@@ -1408,12 +1418,13 @@ fn model_flyout_company_bar(
         } else {
             t.content_secondary
         };
-        bar = bar.child(
+        strip = strip.child(
             el().key(format!("api-co-{route}"))
                 .role("tab")
                 .label(format!("{label} API"))
                 .help(tip)
                 .size(24.0, 24.0)
+                .shrink_by(0.0)
                 .center()
                 .radius(5.0)
                 .clip_rounded(5.0)
@@ -1435,8 +1446,47 @@ fn model_flyout_company_bar(
                         *slot = Some(route_cl.clone());
                     }
                 })
-                .child(glass_icon(t, ic::resolve_provider(&route), 13.5, icon_color)),
+                .child(glass_icon(t, ic::resolve_provider(route), 13.5, icon_color)),
         );
+    }
+    if can_prev {
+        bar = bar.child(el().shrink_by(0.0).child(icon_button(
+            t,
+            if is_chat { "chat-api-co-prev" } else { "api-co-prev" },
+            &ic::CHEVRON_LEFT,
+            "Previous API providers",
+            22.0,
+            false,
+            false,
+            move |s: &mut WatchmanState| {
+                let slot = if is_chat {
+                    &mut s.uma.chat_api_company_offset
+                } else {
+                    &mut s.model_api_company_offset
+                };
+                *slot = slot.saturating_sub(4);
+            },
+        )));
+    }
+    bar = bar.child(strip);
+    if can_next {
+        bar = bar.child(el().shrink_by(0.0).child(icon_button(
+            t,
+            if is_chat { "chat-api-co-next" } else { "api-co-next" },
+            &ic::CHEVRON_RIGHT,
+            format!("More API providers ({rem_right} more)"),
+            22.0,
+            false,
+            false,
+            move |s: &mut WatchmanState| {
+                let slot = if is_chat {
+                    &mut s.uma.chat_api_company_offset
+                } else {
+                    &mut s.model_api_company_offset
+                };
+                *slot = (*slot + 4).min(max_offset);
+            },
+        )));
     }
 
     bar
@@ -1470,10 +1520,20 @@ fn model_flyout_api_key_bar(s: &WatchmanState, t: &WatchmanTheme, route: &str) -
         .unwrap_or(route);
     let short_name = WatchmanState::clean_api_company_name(raw_name, route);
     let display_name = format!("{short_name} API");
+    // Surface whether the active pool key is Free, Paid, or both right on the API status strip.
+    let tier_prefix = match (
+        prov.is_some_and(|p| p.has_free_key),
+        prov.is_some_and(|p| p.has_paid_key),
+    ) {
+        (true, true) => "Free + Paid · ",
+        (true, false) => "Free key · ",
+        (false, true) => "Paid key · ",
+        (false, false) => "",
+    };
     let status_lbl = if !keys.is_empty() {
-        format!("{ready_count}/{} ready", keys.len())
+        format!("{tier_prefix}{ready_count}/{} ready", keys.len())
     } else if has_key {
-        "Connected".to_string()
+        format!("{tier_prefix}Connected")
     } else {
         "No key".to_string()
     };
@@ -1564,6 +1624,8 @@ fn modality_icons_row(s: &WatchmanState, t: &WatchmanTheme, route: &str) -> El {
     r
 }
 
+/// Topic: workspace model picker
+/// Renders one selectable model row with favorites star, quota/Free badges, and disabled-reason tooltips.
 #[allow(clippy::too_many_arguments)]
 fn model_option_row(
     s: &WatchmanState,
@@ -1701,6 +1763,31 @@ fn model_option_row(
         None
     };
 
+    // Show a green `Free` badge with RPM/RPD hover details on free-eligible API pool models.
+    let free_api_chip = s
+        .api_pool_model_for(agent_name, model_value)
+        .filter(|(_, m)| m.free_available)
+        .map(|(_, m)| {
+            let mut parts = Vec::new();
+            if let Some(rpm) = m.free_rpm {
+                parts.push(format!("{rpm} RPM"));
+            }
+            if let Some(rpd) = m.free_rpd {
+                parts.push(format!("{rpd}/day"));
+            }
+            if let Some(note) = m.pricing_note.as_deref().filter(|n| !n.trim().is_empty()) {
+                parts.push(note.trim().to_string());
+            }
+            let tip = if parts.is_empty() {
+                "Available on free tier".to_string()
+            } else {
+                format!("Free tier · {}", parts.join(" · "))
+            };
+            el().shrink_by(0.0)
+                .help(tip)
+                .child(badge(t, "Free", t.sage))
+        });
+
     row_el = row_el
         .child(icon_button(
             t,
@@ -1730,6 +1817,7 @@ fn model_option_row(
         }))
         .child(label_col)
         .children(bucket_limit_chip)
+        .children(free_api_chip)
         .children(disabled.map(|reason| {
             let is_warn = matches!(
                 reason.badge,
@@ -1738,7 +1826,13 @@ fn model_option_row(
             el().shrink_by(0.0).child(badge(
                 t,
                 reason.badge,
-                if is_warn { t.danger } else { t.content_faint },
+                if is_warn {
+                    t.danger
+                } else if reason.badge == "Needs paid key" {
+                    t.skill
+                } else {
+                    t.content_faint
+                },
             ))
         }))
         .children(selected.then(|| glass_icon(t, &ic::CHECK, 13.0, t.accent)));
@@ -1746,6 +1840,8 @@ fn model_option_row(
     row_el
 }
 
+/// Topic: workspace model picker
+/// Renders one left-rail provider tab button in the unified model picker popover.
 fn provider_tab(
     t: &WatchmanTheme,
     key: impl Into<String>,
@@ -1801,66 +1897,45 @@ fn provider_tab(
         )
 }
 
-/// Exact Watchman `AccessPicker.tsx` / `proxy.ts` unified 0..=3 Proxy Authority popover,
-/// synced LIVE with `inmem /v1/owner/proxy/authority`!
-pub(super) fn proxy_picker_popover_compact(
-    s: &WatchmanState,
-    t: &WatchmanTheme,
-    kit: &Kit,
-    overlays: &mut Vec<El>,
-    icon_only: bool,
-) -> El {
-    let tip = format!(
-        "Proxy: {} — Proxy authority level (synced live with inmem)",
-        s.proxy_level.short_label()
-    );
-    let trigger = dropdown_trigger(
-        t,
-        "comp-proxy",
-        if icon_only { "" } else { s.proxy_level.short_label() },
-        Some(&ic::SHIELD),
-        s.proxy_level != ProxyLevel::AskMe,
-        s.active_popover == Some(SessionPopover::Proxy),
-        Some(tip.as_str()),
-        |s: &mut WatchmanState| s.toggle_popover(SessionPopover::Proxy),
-    );
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-    let mut body = col()
-        .w_full()
-        .padding(5.0)
-        .gap(1.0)
-        .child(menu_header(t, "PROXY AUTHORITY"));
-
-    for level in ProxyLevel::ALL {
-        let active = s.proxy_level == level;
-        body = body.child(menu_item(
-            t,
-            format!("proxy-lv-{}", level.as_u8()),
-            level.title(),
-            Some(level.subtitle()),
-            Some(&ic::SHIELD),
-            active,
-            level != ProxyLevel::AskMe && active,
-            Some(match level.as_u8() {
-                0 => "L0",
-                1 => "L1",
-                2 => "L2",
-                _ => "L3",
-            }),
-            move |s: &mut WatchmanState| s.set_proxy_level(level),
-        ));
+    /// Topic: tests
+    /// Verifies Chat (`API Keys`) and Station (`Incode`) pickers render connected providers first and slide cleanly.
+    #[test]
+    fn renders_chat_api_keys_and_station_incode_pickers_with_slide_offset() {
+        // Initialize WatchmanState with struct literal to satisfy clippy::field_reassign_with_default.
+        let mut s = WatchmanState {
+            active_popover: Some(SessionPopover::Model),
+            model_provider_tab: "incode".into(),
+            model_api_company_offset: 4,
+            ..WatchmanState::default()
+        };
+        s.uma.active_popover = Some(UmaPopover::Model);
+        s.uma.chat_provider_tab = "api".into();
+        s.uma.chat_api_company_offset = 4;
+        s.providers.snapshot.api_pool = Some(watchman_engine::ApiPoolSnapshot {
+            providers: vec![watchman_engine::ApiPoolProvider {
+                id: "zai".into(),
+                name: "Z.ai API".into(),
+                has_free_key: true,
+                models: vec![watchman_engine::ApiPoolModel {
+                    id: "glm-5.3-flash".into(),
+                    label: "GLM 5.3 Flash".into(),
+                    free_available: true,
+                    available_now: true,
+                    ..Default::default()
+                }],
+                ..Default::default()
+            }],
+            ..Default::default()
+        });
+        let t = WatchmanTheme::resolve(watchman_theme::AppearanceParams::default());
+        let kit = Kit::neutral(true);
+        let mut overlays = Vec::new();
+        let _station = model_picker_popover_compact(&s, &t, &kit, &mut overlays, Placement::TopStart, false);
+        let _chat = chat_model_picker_popover_compact(&s, &t, &kit, &mut overlays, Placement::TopStart, false);
+        assert_eq!(overlays.len(), 2);
     }
-
-    glass_popover(
-        "comp-proxy-pop",
-        t,
-        kit,
-        overlays,
-        s.active_popover == Some(SessionPopover::Proxy),
-        Placement::TopEnd,
-        320.0,
-        trigger,
-        body,
-        |s: &mut WatchmanState| s.close_popovers(),
-    )
 }

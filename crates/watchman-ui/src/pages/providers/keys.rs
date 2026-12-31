@@ -3,7 +3,8 @@
 
 #![forbid(unsafe_code)]
 
-use rune::{El, col, row, text};
+// Import `el` alongside layout primitives so badge wrappers can set `shrink_by(0.0)`.
+use rune::{El, col, el, row, text};
 use rune_kit::{Kit, Placement};
 use watchman_engine::{
     API_POOL_PROVIDERS, ApiModelModality, ApiPoolKeyStatus, ApiPoolModel, ApiPoolProvider,
@@ -20,6 +21,9 @@ use watchman_theme::{WatchmanTheme, dim, typo};
 use super::keys_advanced::{api_fallback_card, custom_endpoints_card};
 use crate::state::WatchmanState;
 
+/// Topic: api provider models
+/// Renders the Settings › Providers › Keys tab: Global API Key Pool, Google Realtime Voice services,
+/// live model catalog, API fallback ordering, and custom OpenAI/Anthropic endpoints.
 pub fn view(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit, overlays: &mut Vec<El>) -> El {
     let pool = s.providers.snapshot.api_pool.as_ref();
     let serial_fallback = pool.map(|p| p.serial_fallback).unwrap_or(true);
@@ -135,11 +139,34 @@ pub fn view(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit, overlays: &mut Vec<
         ));
 
     // 2. Google Realtime Voice & Meeting Services (when returned by inmem)
+    // Truncate long limit strings and put full Free / Paid / Fallback details in tooltips so
+    // rows never collide with the Ready badge or look cluttered.
     let voice_card = pool
         .filter(|p| !p.google_voice_services.is_empty())
         .map(|p| {
             let mut list = col().w_full().padding(12.0).gap(6.0);
             for svc in &p.google_voice_services {
+                // Format `Option<String>` use_case alongside Free/Paid/Fallback limits for the tooltip.
+                let use_case = svc
+                    .use_case
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|u| !u.is_empty());
+                let mut tip_lines = Vec::new();
+                if let Some(uc) = use_case {
+                    tip_lines.push(uc.to_string());
+                }
+                tip_lines.push(format!("Free: {}", svc.free_limit));
+                tip_lines.push(format!("Paid: {}", svc.paid_limit));
+                if !svc.fallback.trim().is_empty() {
+                    tip_lines.push(format!("Fallback: {}", svc.fallback.trim()));
+                }
+                let full_tip = tip_lines.join("\n");
+                let compact_sub = if let Some(uc) = use_case {
+                    uc.to_string()
+                } else {
+                    format!("Free: {} · Paid: {}", svc.free_limit, svc.paid_limit)
+                };
                 list = list.child(
                     row()
                         .w_full()
@@ -147,48 +174,77 @@ pub fn view(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit, overlays: &mut Vec<
                         .radius(dim::RADIUS_CHIP)
                         .fill(t.content.alpha(0.03))
                         .border(t.hair, t.stroke)
+                        .center_y()
                         .justify_between()
                         .gap(10.0)
+                        .help(full_tip.clone())
                         .child(
                             col()
                                 .grow(1.0)
+                                .shrink()
                                 .min_w(0.0)
                                 .gap(2.0)
                                 .child(
                                     row()
+                                        .w_full()
+                                        .min_w(0.0)
                                         .center_y()
                                         .gap(6.0)
-                                        .child(text(svc.name.clone()).font(typo::label()).color(t.content))
-                                        .child(badge(t, "Free + Paid", t.sage))
-                                        .child(text(svc.model.clone()).font(typo::mono()).color(t.content_faint)),
+                                        .child(
+                                            text(svc.name.clone())
+                                                .font(typo::label())
+                                                .color(t.content)
+                                                .truncate(),
+                                        )
+                                        .child(el().shrink_by(0.0).child(badge(t, "Free + Paid", t.sage)))
+                                        .child(
+                                            text(svc.model.clone())
+                                                .font(typo::mono())
+                                                .color(t.content_faint)
+                                                .truncate(),
+                                        ),
                                 )
                                 .child(
-                                    text(format!(
-                                        "Free: {} · Paid: {}",
-                                        svc.free_limit, svc.paid_limit
-                                    ))
-                                    .font(typo::small())
-                                    .color(t.content_muted),
+                                    text(compact_sub)
+                                        .font(typo::small())
+                                        .color(t.content_muted)
+                                        .truncate(),
                                 ),
                         )
-                        .child(badge(
-                            t,
-                            if svc.ready {
-                                format!("Ready ({})", svc.active_keys)
-                            } else {
-                                "Add Gemini key".into()
-                            },
-                            if svc.ready { t.sage } else { t.content_faint },
-                        )),
+                        .child(
+                            row()
+                                .shrink_by(0.0)
+                                .center_y()
+                                .gap(6.0)
+                                .child(info_tooltip(t, full_tip))
+                                .child(badge(
+                                    t,
+                                    if svc.ready {
+                                        format!("Ready ({})", svc.active_keys)
+                                    } else {
+                                        "Add Gemini key".into()
+                                    },
+                                    if svc.ready { t.sage } else { t.content_faint },
+                                )),
+                        ),
                 );
             }
             col()
                 .w_full()
                 .gap(8.0)
                 .child(
-                    text("GOOGLE REALTIME VOICE & MEETING SERVICES")
-                        .font(typo::section_title())
-                        .color(t.content_faint),
+                    row()
+                        .center_y()
+                        .gap(6.0)
+                        .child(
+                            text("GOOGLE REALTIME VOICE & MEETING SERVICES")
+                                .font(typo::section_title())
+                                .color(t.content_faint),
+                        )
+                        .child(info_tooltip(
+                            t,
+                            "Powered by your Gemini API keys above. Consumes Free-tier quotas first (rotating serially across keys) and falls back silently to local on-device Voice/STT/TTS when limits hit or offline.",
+                        )),
                 )
                 .child(glass_card(t, list))
         });
@@ -211,6 +267,8 @@ pub fn view(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit, overlays: &mut Vec<
         .child(custom_ep_card)
 }
 
+/// Topic: api provider models
+/// Renders the form to add a new free or paid API key to the global multi-provider key pool.
 fn add_pool_key_form(
     s: &WatchmanState,
     t: &WatchmanTheme,
@@ -256,6 +314,7 @@ fn add_pool_key_form(
         },
         |s: &mut WatchmanState| s.providers.pool_provider_dd_open = false,
         |s: &mut WatchmanState, id| {
+            // Default to Free tier for all providers with an official free API tier.
             let has_free = s
                 .providers
                 .snapshot
@@ -263,7 +322,11 @@ fn add_pool_key_form(
                 .as_ref()
                 .and_then(|p| p.providers.iter().find(|x| x.id == id))
                 .map(|x| x.has_free_tier)
-                .unwrap_or(matches!(id.as_str(), "gemini" | "openrouter" | "zai"));
+                // Include Alibaba Model Studio alongside the other official free-tier API gateways.
+                .unwrap_or(matches!(
+                    id.as_str(),
+                    "gemini" | "openrouter" | "zai" | "groq" | "cerebras" | "kilo" | "nvidia" | "alibaba"
+                ));
             s.providers.pool_provider = id;
             s.providers.pool_tier = if has_free { "free".into() } else { "paid".into() };
             s.providers.pool_provider_dd_open = false;
@@ -518,6 +581,8 @@ fn saved_pool_keys_block(s: &WatchmanState, t: &WatchmanTheme) -> El {
         .child(body)
 }
 
+/// Topic: api provider models
+/// Renders one saved API pool key row with tier, scope, live RPM/RPD usage, cooldown reset, and remove controls.
 fn saved_pool_key_row(
     s: &WatchmanState,
     t: &WatchmanTheme,
@@ -602,9 +667,10 @@ fn saved_pool_key_row(
         ));
     }
 
+    // Keep row actions non-shrinking so long labels or error badges never push buttons off-edge.
     let id_reset = entry.id.clone();
     let id_rm = entry.id.clone();
-    let mut actions = row().center_y().gap(6.0);
+    let mut actions = row().shrink_by(0.0).center_y().gap(6.0);
     if !entry.ready || entry.cooldown_secs > 0 {
         actions = actions.child(button(
             t,
@@ -641,9 +707,11 @@ fn saved_pool_key_row(
         .center_y()
         .justify_between()
         .gap(10.0)
+        // Allow the key metadata column to shrink and truncate cleanly inside narrow windows.
         .child(
             col()
                 .grow(1.0)
+                .shrink()
                 .min_w(0.0)
                 .gap(3.0)
                 .child(meta_row)
@@ -659,6 +727,8 @@ fn saved_pool_key_row(
         .child(actions)
 }
 
+/// Topic: api provider models
+/// Renders the filterable live API model catalog card across LLM, Voice, Image, and Video modalities.
 fn model_catalog_card(s: &WatchmanState, t: &WatchmanTheme) -> El {
     // Count live models per modality across active provider & tier filters
     let (mut total_cnt, mut llm_cnt, mut voice_cnt, mut image_cnt, mut video_cnt) =
@@ -706,21 +776,34 @@ fn model_catalog_card(s: &WatchmanState, t: &WatchmanTheme) -> El {
         }),
     );
 
-    // 2. Provider filter bar
-    let mut filter_bar = row().center_y().gap(4.0).child(tab_item(
-        t,
-        "cat-filter-all",
-        "All",
-        s.providers.catalog_filter == "all",
-        None,
-        |s: &mut WatchmanState| s.providers.catalog_filter = "all".into(),
-    ));
+    // 2. Provider filter bar (horizontally scrollable so all 14 API providers never clip on the right)
+    let mut filter_bar = row()
+        .w_full()
+        .center_y()
+        .gap(4.0)
+        .scroll_x()
+        .scroll_x_wheel(true)
+        .child(tab_item(
+            t,
+            "cat-filter-all",
+            "All",
+            s.providers.catalog_filter == "all",
+            None,
+            |s: &mut WatchmanState| s.providers.catalog_filter = "all".into(),
+        ));
+    // Include Alibaba Model Studio and DeepSeek filter chips in the live catalog bar.
     for (id, short) in [
         ("gemini", "Gemini"),
         ("openai", "OpenAI"),
         ("openrouter", "OpenRouter"),
         ("anthropic", "Anthropic"),
         ("zai", "Z.ai"),
+        ("groq", "Groq"),
+        ("cerebras", "Cerebras"),
+        ("kilo", "Kilo"),
+        ("nvidia", "NVIDIA"),
+        ("alibaba", "Alibaba"),
+        ("deepseek", "DeepSeek"),
         ("fal", "Fal"),
         ("runware", "Runware"),
         ("atlascloud", "Atlas"),
@@ -887,18 +970,40 @@ fn modality_color(m: ApiModelModality, t: &WatchmanTheme) -> rune::Color {
     }
 }
 
+/// Topic: api provider models
+/// Renders one API provider's model catalog block, keeping free/ready models at the top and
+/// showing all models when the user has a saved key instead of truncating at 8 rows.
 fn provider_catalog_block(
     prov: &ApiPoolProvider,
     models: &[&ApiPoolModel],
     group_by_modality: bool,
     t: &WatchmanTheme,
 ) -> El {
-    let source_badge = badge(t, format!("Live · {}", models.len()), t.sage);
+    let is_live = prov.catalog_source.as_deref() == Some("live_api");
+    let source_badge = if is_live {
+        badge(t, format!("Live · {}", models.len()), t.sage)
+    } else if let Some(err) = prov.catalog_error.as_deref().filter(|e| !e.trim().is_empty()) {
+        badge(t, format!("Fallback · {} ({err})", models.len()), t.skill)
+    } else {
+        badge(t, format!("Catalog · {}", models.len()), t.skill)
+    };
+
+    let mut sorted: Vec<&ApiPoolModel> = models.to_vec();
+    sorted.sort_by(|a, b| {
+        b.available_now
+            .cmp(&a.available_now)
+            .then_with(|| b.free_available.cmp(&a.free_available))
+            .then_with(|| a.id.to_ascii_lowercase().cmp(&b.id.to_ascii_lowercase()))
+    });
+
+    let has_key = prov.has_free_key || prov.has_paid_key;
+    let table_limit = if has_key { 60 } else { 12 };
+    let free_count = sorted.iter().filter(|m| m.free_available).count();
 
     let mut sections = col().w_full().gap(8.0);
     if group_by_modality {
         for modality in ApiModelModality::ALL {
-            let subset: Vec<&ApiPoolModel> = models
+            let subset: Vec<&ApiPoolModel> = sorted
                 .iter()
                 .copied()
                 .filter(|m| m.modality == modality)
@@ -906,6 +1011,12 @@ fn provider_catalog_block(
             if subset.is_empty() {
                 continue;
             }
+            let free_sub = subset.iter().filter(|m| m.free_available).count();
+            let count_note = if free_sub > 0 {
+                format!("{} models · {} free", subset.len(), free_sub)
+            } else {
+                format!("{} models", subset.len())
+            };
             sections = sections.child(
                 col()
                     .w_full()
@@ -915,17 +1026,24 @@ fn provider_catalog_block(
                             .center_y()
                             .gap(6.0)
                             .child(badge(t, modality.label(), modality_color(modality, t)))
-                            .child(
-                                text(format!("{} live", subset.len()))
-                                    .font(typo::small())
-                                    .color(t.content_faint),
-                            ),
+                            .child(text(count_note).font(typo::small()).color(t.content_faint)),
                     )
-                    .child(models_table(prov, &subset, 8, t)),
+                    .child(models_table(prov, &subset, table_limit, t)),
             );
         }
     } else {
-        sections = sections.child(models_table(prov, models, 20, t));
+        sections = sections.child(models_table(prov, &sorted, table_limit, t));
+    }
+
+    let mut header_left = row()
+        .center_y()
+        .gap(6.0)
+        .child(glass_icon(t, ic::resolve_provider(&prov.id), 14.0, t.content))
+        .child(text(prov.name.clone()).font(typo::label()).color(t.content))
+        .child(text(prov.env_var.clone()).font(typo::mono()).color(t.content_faint))
+        .child(source_badge);
+    if free_count > 0 {
+        header_left = header_left.child(badge(t, format!("{free_count} Free"), t.sage));
     }
 
     col()
@@ -936,15 +1054,7 @@ fn provider_catalog_block(
                 .w_full()
                 .center_y()
                 .justify_between()
-                .child(
-                    row()
-                        .center_y()
-                        .gap(6.0)
-                        .child(glass_icon(t, ic::resolve_provider(&prov.id), 14.0, t.content))
-                        .child(text(prov.name.clone()).font(typo::label()).color(t.content))
-                        .child(text(prov.env_var.clone()).font(typo::mono()).color(t.content_faint))
-                        .child(source_badge),
-                )
+                .child(header_left)
                 .child(
                     text(if prov.has_free_key && prov.has_paid_key {
                         "Free + Paid keys"
@@ -962,6 +1072,8 @@ fn provider_catalog_block(
         .child(sections)
 }
 
+/// Topic: api provider models
+/// Renders the per-model rows showing `Free` tier eligibility, RPM/RPD limits, and key readiness.
 fn models_table(
     prov: &ApiPoolProvider,
     models: &[&ApiPoolModel],
@@ -986,21 +1098,66 @@ fn models_table(
             m.id.clone()
         };
         let free_str = if m.free_available {
-            format!(
-                "{} RPM · {}/day",
-                m.free_rpm.map(|v| v.to_string()).unwrap_or_else(|| "—".into()),
-                m.free_rpd.map(|v| v.to_string()).unwrap_or_else(|| "—".into())
-            )
+            match (m.free_rpm, m.free_rpd) {
+                (Some(rpm), Some(rpd)) => format!("{rpm} RPM · {rpd}/day"),
+                (Some(rpm), None) => format!("{rpm} RPM"),
+                (None, Some(rpd)) => format!("{rpd}/day"),
+                (None, None) => "Free tier".into(),
+            }
         } else {
-            "Paid".into()
+            "Paid only".into()
         };
+        // Show `Free · No key` for Kilo Gateway free models that run anonymously without a saved key.
         let (st_text, st_col) = if m.available_now {
-            ("Ready", t.sage)
+            if prov.id == "kilo" && m.free_available && !prov.has_free_key && !prov.has_paid_key {
+                ("Free · No key", t.sage)
+            } else if m.free_available && prov.has_free_key && !prov.has_paid_key {
+                ("Free · Ready", t.sage)
+            } else {
+                ("Ready", t.sage)
+            }
+        } else if !m.free_available && prov.has_free_key && !prov.has_paid_key {
+            ("Needs paid key", t.skill)
         } else if prov.has_free_key || prov.has_paid_key {
-            ("Needs paid / cooldown", t.skill)
+            ("Cooling down / limit", t.skill)
+        } else if m.free_available {
+            ("Add free key", t.content_faint)
         } else {
-            ("Add key", t.content_faint)
+            ("Add paid key", t.content_faint)
         };
+
+        let mut title_row = row()
+            .center_y()
+            .gap(6.0)
+            .child(
+                text(if m.label.is_empty() { m.id.clone() } else { m.label.clone() })
+                    .font(typo::small())
+                    .color(t.content)
+                    .truncate(),
+            )
+            .child(badge(t, m.modality.label(), modality_color(m.modality, t)));
+        if m.free_available {
+            title_row = title_row.child(badge(t, "Free", t.sage));
+        }
+
+        // Put full model ID, context window, paid RPM, and pricing notes in a hover tooltip
+        // so the row stays crisp and never collides with the status badge.
+        let mut tip_parts = vec![format!("Model ID: {}", m.id)];
+        if m.context_window > 0 {
+            tip_parts.push(format!("Context: {} tokens", format_context(m.context_window)));
+        }
+        if m.free_available {
+            tip_parts.push(format!("Free tier: {free_str}"));
+        } else {
+            tip_parts.push("Tier: Paid API key required".into());
+        }
+        if m.paid_rpm > 0 {
+            tip_parts.push(format!("Paid limit: {} RPM", m.paid_rpm));
+        }
+        if let Some(note) = m.pricing_note.as_deref().filter(|n| !n.trim().is_empty()) {
+            tip_parts.push(format!("Pricing: {}", note.trim()));
+        }
+        let row_tip = tip_parts.join("\n");
 
         table = table.child(
             row()
@@ -1010,23 +1167,14 @@ fn models_table(
                 .center_y()
                 .justify_between()
                 .gap(8.0)
+                .help(row_tip)
                 .child(
                     col()
                         .grow(1.0)
+                        .shrink()
                         .min_w(0.0)
                         .gap(1.0)
-                        .child(
-                            row()
-                                .center_y()
-                                .gap(6.0)
-                                .child(
-                                    text(if m.label.is_empty() { m.id.clone() } else { m.label.clone() })
-                                        .font(typo::small())
-                                        .color(t.content)
-                                        .truncate(),
-                                )
-                                .child(badge(t, m.modality.label(), modality_color(m.modality, t))),
-                        )
+                        .child(title_row)
                         .child(
                             text(subtitle)
                                 .font(typo::mono())
@@ -1036,11 +1184,32 @@ fn models_table(
                 )
                 .child(
                     row()
+                        .shrink_by(0.0)
                         .center_y()
                         .gap(8.0)
-                        .child(text(free_str).font(typo::mono()).color(t.content_muted))
+                        .child(
+                            text(free_str)
+                                .font(typo::mono())
+                                .color(if m.free_available {
+                                    t.sage
+                                } else {
+                                    t.content_muted
+                                }),
+                        )
                         .child(badge(t, st_text, st_col)),
                 ),
+        );
+    }
+    if models.len() > limit {
+        table = table.child(glass_divider(t)).child(
+            row().w_full().px(10.0).py(6.0).child(
+                text(format!(
+                    "+ {} more models — toggle Free only or filter by modality to narrow",
+                    models.len() - limit
+                ))
+                .font(typo::small())
+                .color(t.content_faint),
+            ),
         );
     }
     table
@@ -1059,5 +1228,83 @@ fn format_context(tokens: u64) -> String {
         format!("{}K", (tokens + 500) / 1_000)
     } else {
         tokens.to_string()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Topic: tests
+    /// Verifies Keys catalog renders all saved-key Z.ai models (including free Flash past index 8),
+    /// Kilo zero-key free models, and Google Realtime Voice rows with tooltips without panicking.
+    #[test]
+    fn renders_saved_key_free_models_and_google_voice_tooltips() {
+        let mut s = WatchmanState::default();
+        let mut zai_models = Vec::new();
+        for i in 0..10 {
+            zai_models.push(ApiPoolModel {
+                id: format!("glm-4.{i}"),
+                label: format!("GLM 4.{i}"),
+                free_available: false,
+                available_now: false,
+                ..Default::default()
+            });
+        }
+        zai_models.push(ApiPoolModel {
+            id: "glm-5.3-flash".into(),
+            label: "GLM 5.3 Flash".into(),
+            free_available: true,
+            free_rpm: Some(10),
+            free_rpd: Some(500),
+            available_now: true,
+            ..Default::default()
+        });
+        s.providers.snapshot.api_pool = Some(watchman_engine::ApiPoolSnapshot {
+            providers: vec![
+                ApiPoolProvider {
+                    id: "zai".into(),
+                    name: "Z.ai API".into(),
+                    has_free_tier: true,
+                    has_free_key: true,
+                    catalog_source: Some("live_api".into()),
+                    models: zai_models,
+                    ..Default::default()
+                },
+                ApiPoolProvider {
+                    id: "kilo".into(),
+                    name: "Kilo Gateway API".into(),
+                    has_free_tier: true,
+                    catalog_source: Some("live_api".into()),
+                    models: vec![ApiPoolModel {
+                        id: "kilo-auto/free".into(),
+                        label: "Kilo Auto Free".into(),
+                        free_available: true,
+                        available_now: true,
+                        ..Default::default()
+                    }],
+                    ..Default::default()
+                },
+            ],
+            google_voice_services: vec![watchman_engine::GoogleVoiceServiceStatus {
+                id: "gemini-live".into(),
+                name: "Gemini Live".into(),
+                model: "gemini-2.5-flash-native-audio-preview".into(),
+                use_case: Some("Realtime voice and vision".into()),
+                free_available: true,
+                free_limit: "AI Studio Free tier (3 concurrent sessions)".into(),
+                paid_limit: "1,000 RPM on Paid Gemini API key".into(),
+                fallback: "Local Whisper + Incord TTS".into(),
+                ready: true,
+                active_keys: 1,
+            }],
+            ..Default::default()
+        });
+        let t = WatchmanTheme::resolve(watchman_theme::AppearanceParams::default());
+        let kit = Kit::neutral(true);
+        let mut overlays = Vec::new();
+        let _root = view(&s, &t, &kit, &mut overlays);
+        assert_eq!(format_context(1_000_000), "1M");
+        assert_eq!(format_context(128_000), "128K");
     }
 }

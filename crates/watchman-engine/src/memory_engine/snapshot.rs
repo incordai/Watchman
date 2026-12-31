@@ -927,13 +927,51 @@ pub fn set_active_cli(cli: &str) -> Result<(), String> {
     set_active_cli_with_model(cli, None)
 }
 
-/// Send a real chat/session message via `inmem`'s incode chat endpoint.
+/// Topic: api chat routing
+/// Unwraps Watchman's routed API model syntax (`incode:<route>::<model>` / `api:<route>::<model>`)
+/// into the concrete `(provider_route, model_id)` pair expected by `inmem`'s `/v1/memory/agents/incode/chat`
+/// so Multi-Key API Pool providers (`gemini`, `zai`, `openrouter`, etc.) execute instead of 404ing on `"incode"`.
+pub fn unwrap_api_chat_target(agent: &str, model: &str) -> (String, String) {
+    let ag = agent.trim();
+    let raw_model = model.trim();
+    let stripped = raw_model
+        .strip_prefix("incode:")
+        .or_else(|| raw_model.strip_prefix("api:"))
+        .unwrap_or(raw_model);
+    let has_prefix = stripped.len() != raw_model.len();
+    let is_wrapper = ag.is_empty()
+        || ag.eq_ignore_ascii_case("incode")
+        || ag.eq_ignore_ascii_case("api");
+    if (has_prefix || is_wrapper)
+        && let Some((route, tail)) = stripped.split_once("::")
+    {
+        let r = route.trim();
+        let m = tail.trim();
+        if !r.is_empty() && !m.is_empty() {
+            return (r.to_string(), m.to_string());
+        }
+    }
+    if let Some(stripped_ag) = ag.strip_prefix("api:") {
+        let r = stripped_ag.trim();
+        if !r.is_empty() {
+            return (r.to_string(), stripped.to_string());
+        }
+    }
+    (ag.to_string(), raw_model.to_string())
+}
+
+/// Topic: api chat routing
+/// Send a real chat/session message via `inmem`'s incode chat endpoint, unwrapping routed
+/// `incode:<route>::<model>` targets so Multi-Key API Pool keys execute cleanly.
 pub fn send_engine_chat(
     agent: &str,
     model: &str,
     messages: &[(String, String)],
 ) -> Result<ChatReply, String> {
     let started = std::time::Instant::now();
+    let (resolved_agent, resolved_model) = unwrap_api_chat_target(agent, model);
+    let agent = resolved_agent.as_str();
+    let model = resolved_model.as_str();
     let client = client_with_timeout(60_000);
     let tok = read_owner_token();
     let last_user_prompt = messages
@@ -1022,4 +1060,31 @@ pub fn send_engine_chat(
         input_tokens,
         output_tokens,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::unwrap_api_chat_target;
+
+    /// Topic: tests
+    /// Verifies `send_engine_chat` unwraps `incode:<route>::<model>` into concrete pool targets.
+    #[test]
+    fn unwraps_incode_api_pool_chat_targets() {
+        assert_eq!(
+            unwrap_api_chat_target("incode", "incode:zai::glm-5.3-flash"),
+            ("zai".into(), "glm-5.3-flash".into())
+        );
+        assert_eq!(
+            unwrap_api_chat_target("incode", "incode:gemini::gemini-2.5-flash"),
+            ("gemini".into(), "gemini-2.5-flash".into())
+        );
+        assert_eq!(
+            unwrap_api_chat_target("api:openrouter", "deepseek/r1:free"),
+            ("openrouter".into(), "deepseek/r1:free".into())
+        );
+        assert_eq!(
+            unwrap_api_chat_target("claude", "claude-sonnet-4-6"),
+            ("claude".into(), "claude-sonnet-4-6".into())
+        );
+    }
 }

@@ -529,13 +529,21 @@ pub enum FooterUsageView {
     AddAccount,
 }
 
-/// One routed API model entry shown under the Incode tab inside `ModelPicker`.
+/// Topic: api provider models
+/// One routed API model entry shown under the Incode tab inside `ModelPicker`, carrying
+/// free-tier availability and rate-limit metadata so free models are clearly badged.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct IncodeApiModelEntry {
     pub route: String,
     pub company_name: String,
     pub model_value: String,
     pub model_label: String,
+    pub free_available: bool,
+    pub free_rpm: Option<u64>,
+    pub free_rpd: Option<u64>,
+    pub available_now: bool,
+    pub has_key: bool,
+    pub pricing_note: Option<String>,
 }
 
 /// Exact Watchman `VoiceButton.tsx` hands-free options popover state.
@@ -819,3 +827,29 @@ pub struct ChatThread {
 
 pub const PET_CHOICES: [&str; 4] = ["Off", "Cat", "Fox", "Bot"];
 pub const SCALE_CHOICES: [u32; 6] = [85, 90, 95, 100, 110, 125];
+
+#[cfg(test)]
+mod tests {
+    use super::IncodeApiModelEntry;
+
+    /// Topic: tests
+    /// Verifies `IncodeApiModelEntry` preserves free-tier rate limits and key readiness metadata.
+    #[test]
+    fn incode_api_model_entry_holds_free_tier_metadata() {
+        let entry = IncodeApiModelEntry {
+            route: "zai".into(),
+            company_name: "Z.ai".into(),
+            model_value: "incode:zai::glm-5.3-flash".into(),
+            model_label: "GLM 5.3 Flash".into(),
+            free_available: true,
+            free_rpm: Some(10),
+            free_rpd: Some(500),
+            available_now: true,
+            has_key: true,
+            pricing_note: Some("Free Flash tier + Paid API".into()),
+        };
+        assert!(entry.free_available && entry.available_now && entry.has_key);
+        assert_eq!(entry.free_rpm, Some(10));
+        assert_eq!(entry.free_rpd, Some(500));
+    }
+}

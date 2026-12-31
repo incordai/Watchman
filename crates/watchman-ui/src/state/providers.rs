@@ -1489,6 +1489,25 @@ impl WatchmanState {
         if r == "zai" || r == "z-ai" {
             return "Z.ai".to_string();
         }
+        // Clean short names for Groq, Cerebras, Kilo Gateway, NVIDIA NIM, Alibaba, and DeepSeek.
+        if r == "groq" {
+            return "Groq".to_string();
+        }
+        if r == "cerebras" {
+            return "Cerebras".to_string();
+        }
+        if r == "kilo" || r == "kilo-gateway" {
+            return "Kilo".to_string();
+        }
+        if r == "nvidia" || r == "nvidia-nim" || r == "nim" {
+            return "NVIDIA".to_string();
+        }
+        if r == "alibaba" || r == "dashscope" {
+            return "Alibaba".to_string();
+        }
+        if r == "deepseek" {
+            return "DeepSeek".to_string();
+        }
         if r == "incord" || r == "manthan" {
             return "Manthan".to_string();
         }
@@ -1547,6 +1566,47 @@ impl WatchmanState {
         (text_ok, image_ok, video_ok, audio_ok)
     }
 
+    /// Topic: api provider models
+    /// Looks up the live API pool provider and model record for a routed `incode:<route>::<model>`
+    /// or `api:<route>` selection so pickers can display `Free` badges and rate limits.
+    pub fn api_pool_model_for(
+        &self,
+        agent_name: &str,
+        model_value: &str,
+    ) -> Option<(
+        &watchman_engine::ApiPoolProvider,
+        &watchman_engine::ApiPoolModel,
+    )> {
+        let (route, model_id) = watchman_engine::unwrap_api_chat_target(agent_name, model_value);
+        let pool = self.providers.snapshot.api_pool.as_ref()?;
+        let prov = pool
+            .providers
+            .iter()
+            .find(|p| p.id.eq_ignore_ascii_case(&route))?;
+        let model = prov
+            .models
+            .iter()
+            .find(|m| m.id.eq_ignore_ascii_case(&model_id))?;
+        Some((prov, model))
+    }
+
+    /// Topic: api provider models
+    /// Returns true when the given API pool provider route has at least one saved free or paid key.
+    pub fn api_route_has_key(&self, route: &str) -> bool {
+        let r = route.trim();
+        self.providers
+            .snapshot
+            .api_pool
+            .as_ref()
+            .and_then(|pool| {
+                pool.providers
+                    .iter()
+                    .find(|p| p.id.eq_ignore_ascii_case(r))
+            })
+            .is_some_and(|p| p.has_free_key || p.has_paid_key)
+    }
+
+    /// Topic: api provider models
     /// All BARE API models available under the Incode tab (`incode:<route>::<model>`),
     /// strictly excluding CLI subscription wrappers (`claude-code`, `codex`, `antigravity`, etc.)
     /// which already have their own Subscription CLI tabs & icons!
@@ -1562,6 +1622,7 @@ impl WatchmanState {
                     continue;
                 }
                 let company = Self::clean_api_company_name(&prov.name, &route);
+                let has_key = prov.has_free_key || prov.has_paid_key;
                 for m in &prov.models {
                     let mid = m.id.trim();
                     if mid.is_empty() || Self::looks_like_cli_subscription_model(mid, &m.label) {
@@ -1581,6 +1642,12 @@ impl WatchmanState {
                         company_name: company.clone(),
                         model_value: format!("incode:{dedupe_key}"),
                         model_label: label,
+                        free_available: m.free_available,
+                        free_rpm: m.free_rpm,
+                        free_rpd: m.free_rpd,
+                        available_now: m.available_now,
+                        has_key,
+                        pricing_note: m.pricing_note.clone(),
                     });
                 }
             }
@@ -1628,15 +1695,86 @@ impl WatchmanState {
                 } else {
                     Self::clean_api_company_name(watchman_engine::harness_title(&route), &route)
                 };
+                let is_free = model_part.to_ascii_lowercase().ends_with(":free");
+                let has_key = self.api_route_has_key(&route);
                 out.push(super::IncodeApiModelEntry {
                     route,
                     company_name: company,
                     model_value: format!("incode:{dedupe_key}"),
                     model_label: m.label.clone(),
+                    free_available: is_free,
+                    free_rpm: None,
+                    free_rpd: None,
+                    available_now: has_key,
+                    has_key,
+                    pricing_note: None,
                 });
             }
         }
 
+        // Put keyed providers and free/ready models first so saved Free keys (e.g. Z.ai Flash,
+        // Gemini) appear immediately at the top instead of buried under paid-only entries.
+        out.sort_by(|a, b| {
+            b.has_key
+                .cmp(&a.has_key)
+                .then_with(|| a.route.cmp(&b.route))
+                .then_with(|| b.available_now.cmp(&a.available_now))
+                .then_with(|| b.free_available.cmp(&a.free_available))
+                .then_with(|| a.model_label.to_ascii_lowercase().cmp(&b.model_label.to_ascii_lowercase()))
+        });
+
         out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Topic: tests
+    /// Verifies `incode_api_models` preserves free/RPM metadata, sorts keyed+free models first,
+    /// and formats clean company labels for newly added API providers.
+    #[test]
+    fn incode_api_models_sorts_keyed_free_first_and_maps_new_providers() {
+        let mut s = WatchmanState::default();
+        s.providers.snapshot.api_pool = Some(watchman_engine::ApiPoolSnapshot {
+            providers: vec![watchman_engine::ApiPoolProvider {
+                id: "zai".into(),
+                name: "Z.ai API".into(),
+                has_free_key: true,
+                models: vec![
+                    watchman_engine::ApiPoolModel {
+                        id: "glm-5.4".into(),
+                        label: "GLM 5.4".into(),
+                        free_available: false,
+                        available_now: false,
+                        ..Default::default()
+                    },
+                    watchman_engine::ApiPoolModel {
+                        id: "glm-5.3-flash".into(),
+                        label: "GLM 5.3 Flash".into(),
+                        free_available: true,
+                        free_rpm: Some(10),
+                        free_rpd: Some(500),
+                        available_now: true,
+                        ..Default::default()
+                    },
+                ],
+                ..Default::default()
+            }],
+            ..Default::default()
+        });
+        let list = s.incode_api_models();
+        assert_eq!(list.len(), 2);
+        assert_eq!(list[0].model_value, "incode:zai::glm-5.3-flash");
+        assert!(list[0].free_available && list[0].available_now && list[0].has_key);
+        assert!(s.api_route_has_key("zai"));
+        assert!(s.api_pool_model_for("incode", "incode:zai::glm-5.3-flash").is_some());
+        assert_eq!(WatchmanState::clean_api_company_name("Groq API", "groq"), "Groq");
+        assert_eq!(WatchmanState::clean_api_company_name("Cerebras API", "cerebras"), "Cerebras");
+        assert_eq!(WatchmanState::clean_api_company_name("Kilo Gateway API", "kilo"), "Kilo");
+        assert_eq!(WatchmanState::clean_api_company_name("NVIDIA NIM API", "nvidia"), "NVIDIA");
+        assert_eq!(WatchmanState::clean_api_company_name("Alibaba Model Studio", "alibaba"), "Alibaba");
+        assert_eq!(WatchmanState::clean_api_company_name("DeepSeek API", "deepseek"), "DeepSeek");
     }
 }

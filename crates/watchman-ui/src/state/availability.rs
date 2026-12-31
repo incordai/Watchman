@@ -299,6 +299,8 @@ impl WatchmanState {
         None
     }
 
+    /// Topic: api provider models
+    /// Returns a disabled reason when an API route/model lacks a key, requires a paid key, or is cooling down.
     fn api_route_disabled_reason(
         &self,
         route: &str,
@@ -370,10 +372,46 @@ impl WatchmanState {
         if let Some(pool) = self.providers.snapshot.api_pool.as_ref()
             && let Some(prov) = pool.providers.iter().find(|p| p.id == clean)
         {
+            let model_clean = model_part.trim();
+            let model_entry = (!model_clean.is_empty())
+                .then(|| {
+                    prov.models
+                        .iter()
+                        .find(|m| m.id.eq_ignore_ascii_case(model_clean))
+                })
+                .flatten();
+            // Kilo Gateway officially serves free models anonymously with no API key required.
+            let is_kilo_zero_key_free = clean == "kilo"
+                && (model_entry.is_some_and(|m| m.free_available)
+                    || model_clean.ends_with(":free")
+                    || model_clean.ends_with("-free")
+                    || model_clean.ends_with("/free")
+                    || (model_clean.is_empty() && prov.models.iter().any(|m| m.free_available)));
+            if is_kilo_zero_key_free && !prov.has_free_key && !prov.has_paid_key {
+                return None;
+            }
             if !prov.has_free_key && !prov.has_paid_key {
                 return Some(ModelDisabledReason {
                     badge: "No key",
                     detail: format!("Add a {} key in Settings → Providers → Keys.", prov.name),
+                });
+            }
+            if prov.has_free_key
+                && !prov.has_paid_key
+                && let Some(m) = model_entry
+                && !m.free_available
+            {
+                let lbl = if m.label.is_empty() {
+                    m.id.as_str()
+                } else {
+                    m.label.as_str()
+                };
+                return Some(ModelDisabledReason {
+                    badge: "Needs paid key",
+                    detail: format!(
+                        "{lbl} requires a paid {} API key (your saved key is Free tier).",
+                        prov.name
+                    ),
                 });
             }
             let prov_keys: Vec<_> = pool.keys.iter().filter(|k| k.provider == clean).collect();
@@ -516,6 +554,49 @@ mod tests {
         assert_eq!(
             state.model_disabled_reason("api:openrouter", Some("deepseek/r1:free")),
             None
+        );
+    }
+
+    /// Topic: tests
+    /// Verifies paid-only models under a Free API pool key report `Needs paid key` while free models stay selectable.
+    #[test]
+    fn gates_paid_only_api_pool_model_when_only_free_key_is_saved() {
+        let mut state = WatchmanState::default();
+        state.providers.snapshot.api_pool = Some(watchman_engine::ApiPoolSnapshot {
+            providers: vec![watchman_engine::ApiPoolProvider {
+                id: "zai".into(),
+                name: "Z.ai API".into(),
+                has_free_key: true,
+                has_paid_key: false,
+                models: vec![
+                    watchman_engine::ApiPoolModel {
+                        id: "glm-5.3-flash".into(),
+                        label: "Glm 5.3 Flash".into(),
+                        free_available: true,
+                        available_now: true,
+                        ..Default::default()
+                    },
+                    watchman_engine::ApiPoolModel {
+                        id: "glm-5.4".into(),
+                        label: "Glm 5.4".into(),
+                        free_available: false,
+                        available_now: false,
+                        ..Default::default()
+                    },
+                ],
+                ..Default::default()
+            }],
+            ..Default::default()
+        });
+        assert_eq!(
+            state.model_disabled_reason("incode", Some("incode:zai::glm-5.3-flash")),
+            None
+        );
+        assert_eq!(
+            state
+                .model_disabled_reason("incode", Some("incode:zai::glm-5.4"))
+                .map(|r| r.badge),
+            Some("Needs paid key")
         );
     }
 }

@@ -176,6 +176,8 @@ pub struct UmaChatState {
     pub chat_model: String,
     pub chat_provider_tab: String,
     pub chat_api_company_filter: Option<String>,
+    // Sliding page offset for the API provider icon strip in the Chat model selector.
+    pub chat_api_company_offset: usize,
     pub chat_model_search: TextEdit,
     pub chat_account_by_provider: BTreeMap<String, String>,
 
@@ -314,6 +316,7 @@ impl Default for UmaChatState {
             chat_model: String::new(),
             chat_provider_tab: "all".into(),
             chat_api_company_filter: None,
+            chat_api_company_offset: 0,
             chat_model_search: TextEdit::default(),
             chat_account_by_provider: BTreeMap::new(),
             stream_filter: UmaStreamFilter::All,
@@ -505,6 +508,33 @@ fn parse_hm_str(raw: &str) -> Option<(u32, u32)> {
     (hh < 24 && mm < 60).then_some((hh, mm))
 }
 
+/// Topic: chat cards
+/// Identifies empty X/Twitter niche-radar and hashtag-stub activity cards that add feed noise.
+fn is_x_hashtag_noise(id_low: &str, title_low: &str, summary_low: &str) -> bool {
+    title_low.starts_with("x niche radar")
+        || title_low.contains("trending #hashtag")
+        || title_low.contains("0 trending")
+        || (id_low.starts_with("xgrowth-")
+            && (title_low.contains("trending") || summary_low.contains("draft ideas ready")))
+}
+
+/// Topic: chat cards
+/// Rejects low-signal social posts that have too few real words beyond URLs, hashtags, and mentions.
+fn is_short_social_stub(connector: &str, body: &str) -> bool {
+    let conn_low = connector.trim().to_ascii_lowercase();
+    let is_social = matches!(conn_low.as_str(), "x" | "twitter" | "linkedin")
+        || conn_low.contains("reddit");
+    if !is_social {
+        return false;
+    }
+    let word_count = body
+        .split_whitespace()
+        .filter(|w| !w.starts_with("http") && !w.starts_with('#') && !w.starts_with('@') && w.len() >= 2)
+        .count();
+    body.len() < 24 || word_count < 4
+}
+
+/// Topic: chat cards
 /// 1:1 port of `AssistantActivityCards.tsx::isCardReadableForUi` + `chatCardsData.ts::isRawXHashtagNoise`:
 /// drops raw `"X Niche Radar · 0 trending #hashtags"` stubs, empty social items, and raw JSON blobs
 /// so only real actionable cards, briefings, charts, news, docs, and drafts awaiting approval appear.
@@ -518,36 +548,24 @@ pub fn is_card_readable_for_ui(card: &ActivityCardRecord) -> bool {
     let title_low = card.title.trim().to_ascii_lowercase();
     let summary_low = card.summary.as_deref().unwrap_or("").trim().to_ascii_lowercase();
     let id_low = card.id.trim().to_ascii_lowercase();
-    if title_low.starts_with("x niche radar")
-        || title_low.contains("trending #hashtag")
-        || title_low.contains("0 trending")
-        || (id_low.starts_with("xgrowth-")
-            && (title_low.contains("trending") || summary_low.contains("draft ideas ready")))
-    {
+    if is_x_hashtag_noise(&id_low, &title_low, &summary_low) {
         return false;
     }
-    let has_meta_array = |k: &str| {
+    // Cards carrying structured chart, news, or doc arrays are always actionable even with brief text.
+    if ["charts", "news", "docs"].iter().any(|k| {
         card.meta
-            .get(k)
+            .get(*k)
             .and_then(|v| v.as_array())
             .is_some_and(|a| !a.is_empty())
-    };
-    if has_meta_array("charts") || has_meta_array("news") || has_meta_array("docs") {
+    }) {
         return true;
     }
     let body = card.body.trim();
     if body.starts_with('{') && body.ends_with('}') && body.contains("\":") {
         return false;
     }
-    let conn_low = card.connector.trim().to_ascii_lowercase();
-    if matches!(conn_low.as_str(), "x" | "twitter" | "linkedin") || conn_low.contains("reddit") {
-        let word_count = body
-            .split_whitespace()
-            .filter(|w| !w.starts_with("http") && !w.starts_with('#') && !w.starts_with('@') && w.len() >= 2)
-            .count();
-        if body.len() < 24 || word_count < 4 {
-            return false;
-        }
+    if is_short_social_stub(&card.connector, body) {
+        return false;
     }
     !(body.is_empty() && summary_low.is_empty() && title_low.len() < 12)
 }

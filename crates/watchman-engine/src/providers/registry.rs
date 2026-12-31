@@ -138,12 +138,21 @@ pub fn harness_sort_rank(id: &str) -> usize {
 }
 
 
-pub const API_POOL_PROVIDERS: [(&str, &str, &str); 8] = [
+// Topic: api provider models
+// Canonical API key pool providers including free-tier OpenAI-compatible gateways
+// (Groq, Cerebras, Kilo Gateway, NVIDIA NIM, Alibaba Model Studio) and DeepSeek.
+pub const API_POOL_PROVIDERS: [(&str, &str, &str); 14] = [
     ("gemini", "Google Gemini API", "AIzaSy… (Google AI Studio key)"),
     ("openai", "OpenAI / ChatGPT API", "sk-proj-… (OpenAI / ChatGPT API key)"),
     ("openrouter", "OpenRouter", "sk-or-v1-…"),
     ("anthropic", "Anthropic (Claude)", "sk-ant-…"),
     ("zai", "Z.ai", "Z.ai API key"),
+    ("groq", "Groq API", "gsk_… (Groq API key)"),
+    ("cerebras", "Cerebras API", "csk-… (Cerebras API key)"),
+    ("kilo", "Kilo Gateway API", "Kilo Gateway API key"),
+    ("nvidia", "NVIDIA NIM API", "nvapi-… (NVIDIA NIM API key)"),
+    ("alibaba", "Alibaba Model Studio (Qwen)", "sk-… (Alibaba DashScope key)"),
+    ("deepseek", "DeepSeek API", "sk-… (DeepSeek API key)"),
     ("fal", "Fal.ai (LLM · Image · Video · Audio)", "fal_… (Fal.ai API key)"),
     ("runware", "Runware (LLM · Image · Video · Audio)", "Runware API key"),
     ("atlascloud", "Atlas Cloud (LLM · Image · Video · Audio)", "Atlas Cloud API key"),

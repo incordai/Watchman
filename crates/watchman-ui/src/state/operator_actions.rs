@@ -60,6 +60,202 @@ fn in_str(input: &Value, keys: &[&str]) -> String {
     String::new()
 }
 
+/// Topic: uma operator and tools
+/// Maps spoken/typed provider names and common typos (`antigravet`, `agy`, `claude`, `grok`,
+/// `zai`, `gemini`, `kilo`, etc.) to their canonical CLI or API route ID.
+fn canonical_switch_provider_alias(raw: &str) -> Option<&'static str> {
+    let low = raw.trim().to_ascii_lowercase();
+    if low.is_empty() {
+        return None;
+    }
+    let clean = low
+        .strip_prefix("api:")
+        .or_else(|| low.strip_prefix("incode:"))
+        .unwrap_or(&low);
+    match clean {
+        s if s == "agy" || s.starts_with("antigrav") => Some("antigravity"),
+        s if s == "claude" || s == "claude-code" || s == "claudecode" => Some("claude"),
+        "codex" => Some("codex"),
+        s if s == "grok" || s == "grok-build" || s == "xai" => Some("grok"),
+        s if s == "copilot" || s == "github-copilot" => Some("copilot"),
+        "opencode" => Some("opencode"),
+        "cursor" => Some("cursor"),
+        "incode" => Some("incode"),
+        s if s == "gemini" || s == "google" || s == "google-gemini" => Some("gemini"),
+        s if s == "openai" || s == "chatgpt" => Some("openai"),
+        "openrouter" => Some("openrouter"),
+        "anthropic" => Some("anthropic"),
+        s if s == "zai" || s == "z.ai" => Some("zai"),
+        "groq" => Some("groq"),
+        "cerebras" => Some("cerebras"),
+        s if s == "kilo" || s == "kilo-gateway" => Some("kilo"),
+        s if s == "nvidia" || s == "nim" || s == "nvidia-nim" => Some("nvidia"),
+        s if s == "alibaba" || s == "dashscope" || s == "qwen" => Some("alibaba"),
+        "deepseek" => Some("deepseek"),
+        s if s == "fal" || s == "fal.ai" => Some("fal"),
+        "runware" => Some("runware"),
+        s if s == "atlas" || s == "atlascloud" => Some("atlascloud"),
+        _ => None,
+    }
+}
+
+/// Topic: uma operator and tools
+/// Resolves an Operator `chat.switch_model` request to a verified `(agent, model)` pair,
+/// fixing cases where an LLM passes a provider name in `model` (e.g. `model="antigravity"`
+/// while still on `grok`) or omits `model` when switching providers.
+fn resolve_operator_model_switch(
+    s: &WatchmanState,
+    raw_agent: &str,
+    raw_model: &str,
+) -> Result<(String, String), String> {
+    let ag_in = raw_agent.trim();
+    let mod_in = raw_model.trim();
+    if ag_in.is_empty() && mod_in.is_empty() {
+        return Err("chat.switch_model requires `agent`/`provider` or `model`.".into());
+    }
+
+    // If `model` itself is a provider name/alias (e.g. `{"model":"antigravity"}` or
+    // `{"agent":"grok","model":"antigravity"}`), treat it as switching to that provider's default model.
+    let model_as_provider = canonical_switch_provider_alias(mod_in);
+    let agent_as_provider = canonical_switch_provider_alias(ag_in);
+    let (target_prov, wanted_model) = if let Some(mp) = model_as_provider {
+        (Some(mp.to_string()), "")
+    } else if let Some(ap) = agent_as_provider {
+        (Some(ap.to_string()), mod_in)
+    } else if !ag_in.is_empty() {
+        (Some(ag_in.to_ascii_lowercase()), mod_in)
+    } else {
+        (None, mod_in)
+    };
+
+    // 1. Check installed CLI agents first when targeting a CLI provider or company label.
+    if let Some(ref prov_id) = target_prov {
+        if let Some(ag) = s.engine.agents.iter().find(|a| {
+            WatchmanState::normalize_provider_id(&a.name) == *prov_id
+                || a.name.eq_ignore_ascii_case(prov_id)
+                || a.label.eq_ignore_ascii_case(prov_id)
+        }) {
+            if !ag.installed {
+                return Err(format!("{} is not installed on this machine.", ag.label));
+            }
+            if let Some(reason) = s.provider_unavailable_reason(&ag.name) {
+                return Err(format!("{} is unavailable: {reason}", ag.label));
+            }
+            let models = s.models_for_agent(&ag.name);
+            let picked = if !wanted_model.is_empty() {
+                let low = wanted_model.to_ascii_lowercase();
+                models
+                    .iter()
+                    .find(|m| {
+                        m.value.eq_ignore_ascii_case(wanted_model)
+                            || m.label.eq_ignore_ascii_case(wanted_model)
+                            || m.value.to_ascii_lowercase().contains(&low)
+                            || m.label.to_ascii_lowercase().contains(&low)
+                    })
+                    .map(|m| m.value.clone())
+            } else {
+                None
+            }
+            .or_else(|| {
+                models
+                    .iter()
+                    .find(|m| s.model_disabled_reason(&ag.name, Some(&m.value)).is_none())
+                    .map(|m| m.value.clone())
+            })
+            .or_else(|| models.first().map(|m| m.value.clone()))
+            .or_else(|| ag.models.first().map(|m| m.value.clone()))
+            .unwrap_or_default();
+            if let Some(reason) =
+                s.model_disabled_reason(&ag.name, (!picked.is_empty()).then_some(picked.as_str()))
+            {
+                return Err(format!("{} model unavailable: {}", ag.label, reason.detail));
+            }
+            return Ok((ag.name.clone(), picked));
+        }
+
+        // 2. Otherwise check API pool models by provider route or company display name (`Google`, `Z.ai`, `Alibaba`, etc.).
+        let api_entries = s.incode_api_models();
+        let route_entries: Vec<_> = api_entries
+            .iter()
+            .filter(|e| {
+                e.route.eq_ignore_ascii_case(prov_id)
+                    || e.company_name.eq_ignore_ascii_case(prov_id)
+            })
+            .collect();
+        if !route_entries.is_empty() {
+            let low = wanted_model.to_ascii_lowercase();
+            let picked = if !wanted_model.is_empty() {
+                route_entries
+                    .iter()
+                    .find(|e| {
+                        e.model_value.eq_ignore_ascii_case(wanted_model)
+                            || e.model_label.eq_ignore_ascii_case(wanted_model)
+                            || e.model_value.to_ascii_lowercase().contains(&low)
+                            || e.model_label.to_ascii_lowercase().contains(&low)
+                    })
+                    .copied()
+            } else {
+                None
+            }
+            .or_else(|| {
+                route_entries
+                    .iter()
+                    .find(|e| s.model_disabled_reason("incode", Some(&e.model_value)).is_none())
+                    .copied()
+            })
+            .or_else(|| route_entries.first().copied());
+            if let Some(entry) = picked {
+                if let Some(reason) = s.model_disabled_reason("incode", Some(&entry.model_value)) {
+                    return Err(format!(
+                        "{} ({}) is unavailable: {}",
+                        entry.company_name, entry.model_label, reason.detail
+                    ));
+                }
+                return Ok(("incode".into(), entry.model_value.clone()));
+            }
+        }
+    }
+
+    // 3. No explicit provider (or unrecognized provider): search by exact/substring model name
+    //    across all installed CLI agents first, then ready API pool models.
+    if !wanted_model.is_empty() {
+        let low = wanted_model.to_ascii_lowercase();
+        for ag in &s.engine.agents {
+            if !ag.installed {
+                continue;
+            }
+            let models = s.models_for_agent(&ag.name);
+            if let Some(m) = models.iter().find(|m| {
+                m.value.eq_ignore_ascii_case(wanted_model)
+                    || m.label.eq_ignore_ascii_case(wanted_model)
+                    || m.value.to_ascii_lowercase().contains(&low)
+                    || m.label.to_ascii_lowercase().contains(&low)
+            }) {
+                if let Some(reason) = s.model_disabled_reason(&ag.name, Some(&m.value)) {
+                    return Err(format!("{} unavailable: {}", m.label, reason.detail));
+                }
+                return Ok((ag.name.clone(), m.value.clone()));
+            }
+        }
+        for entry in s.incode_api_models() {
+            if entry.model_value.eq_ignore_ascii_case(wanted_model)
+                || entry.model_label.eq_ignore_ascii_case(wanted_model)
+                || entry.model_value.to_ascii_lowercase().contains(&low)
+                || entry.model_label.to_ascii_lowercase().contains(&low)
+            {
+                if let Some(reason) = s.model_disabled_reason("incode", Some(&entry.model_value)) {
+                    return Err(format!("{} unavailable: {}", entry.model_label, reason.detail));
+                }
+                return Ok(("incode".into(), entry.model_value));
+            }
+        }
+    }
+
+    Err(format!(
+        "Could not find an available provider/model matching agent=`{ag_in}` model=`{mod_in}`."
+    ))
+}
+
 /// Dispatches a Watchman Operator action directly against the live [`WatchmanState`] or
 /// engine HTTP APIs. Returns `Ok(true)` when the action was recognized and sent a reply
 /// on `tx`, or `Ok(false)` when the action is unknown.
@@ -582,23 +778,49 @@ pub(crate) fn dispatch_operator_action_on_ui(
                     Err(format!("Unknown Watchman page `{target}`."))
                 }
             }
+            // Expose full model lists + availability for both installed CLIs and ready API pool providers
+            // so Operator actions know exact provider and model IDs before calling `chat.switch_model`.
             "models.list" => Ok(json!({
                 "selected_agent": s.selected_agent,
                 "selected_model": s.selected_model,
+                "chat_agent": s.uma_effective_agent(),
+                "chat_model": s.uma_effective_model(),
                 "agents": s.engine.agents.iter().map(|a| json!({
-                    "name": a.name, "installed": a.installed
+                    "name": a.name,
+                    "label": a.label,
+                    "installed": a.installed,
+                    "available": a.installed && s.provider_unavailable_reason(&a.name).is_none(),
+                    "models": s.models_for_agent(&a.name).into_iter().map(|m| json!({
+                        "value": m.value,
+                        "label": m.label,
+                    })).collect::<Vec<_>>(),
+                })).collect::<Vec<_>>(),
+                "api_models": s.incode_api_models().into_iter().filter(|e| e.available_now).take(40).map(|e| json!({
+                    "route": e.route,
+                    "company": e.company_name,
+                    "value": e.model_value,
+                    "label": e.model_label,
+                    "free": e.free_available,
                 })).collect::<Vec<_>>(),
             })),
+            // Resolve and validate provider + model before switching so passing a provider name
+            // in `model` (e.g. `{"model":"antigravity"}`) never leaves the old agent (e.g. `grok`)
+            // with a bogus model string.
+            // Accept `company`, `provider`, or `agent` so switching by company name works directly.
             "chat.switch_model" => {
-                let agent = in_str(&input, &["agent", "provider"]);
-                let model = in_str(&input, &["model"]);
-                if !agent.is_empty() {
-                    s.uma.chat_agent = agent.clone();
+                let raw_agent = in_str(&input, &["agent", "provider", "company"]);
+                let raw_model = in_str(&input, &["model"]);
+                match resolve_operator_model_switch(s, &raw_agent, &raw_model) {
+                    Ok((agent, model)) => {
+                        s.uma_select_model(agent.clone(), model.clone());
+                        Ok(json!({
+                            "switched": true,
+                            "agent": s.uma_effective_agent(),
+                            "model": s.uma_effective_model(),
+                        }))
+                    }
+                    Err(err) => Err(err),
                 }
-                if !model.is_empty() {
-                    s.uma.chat_model = model.clone();
-                }
-                Ok(json!({ "switched": true, "agent": s.uma.chat_agent, "model": s.uma.chat_model }))
             }
             // List selected provider accounts from `s.providers.snapshot.accounts.selections`.
             "chat.list_accounts" => Ok(json!({
@@ -918,5 +1140,83 @@ mod tests {
         assert_eq!(parse_operator_page("models"), Some(Page::Agents));
         assert_eq!(parse_operator_page("board"), Some(Page::Company));
         assert_eq!(parse_operator_page("nonexistent-page"), None);
+    }
+
+    /// Topic: tests
+    /// Verifies `chat.switch_model` resolves provider names passed in `model` (such as
+    /// `model="antigravity"` while on `grok`) to the real provider and its valid default model.
+    #[test]
+    fn operator_switch_model_resolves_provider_name_in_model_field() {
+        let mut s = WatchmanState::default();
+        s.uma.chat_agent = "grok".into();
+        s.uma.chat_model = "grok-4.6".into();
+        s.engine.agents = vec![
+            watchman_engine::AgentProviderInfo {
+                name: "grok".into(),
+                label: "Grok Build".into(),
+                installed: true,
+                is_api: false,
+                models: vec![watchman_engine::AgentModelInfo {
+                    value: "grok-4.6".into(),
+                    label: "Grok 4.6".into(),
+                    ..Default::default()
+                }],
+            },
+            watchman_engine::AgentProviderInfo {
+                name: "antigravity".into(),
+                label: "Antigravity".into(),
+                installed: true,
+                is_api: false,
+                models: vec![watchman_engine::AgentModelInfo {
+                    value: "gemini-4-neon".into(),
+                    label: "Gemini Neon".into(),
+                    ..Default::default()
+                }],
+            },
+        ];
+        // Populate explicit `ProviderUsageItem` fields (it does not derive `Default`) so Antigravity is signed in.
+        s.footer_usage.providers.push(watchman_engine::ProviderUsageItem {
+            provider: "antigravity".into(),
+            label: "Antigravity".into(),
+            status: "ok".into(),
+            session: None,
+            weekly: None,
+            monthly: None,
+            groups: Vec::new(),
+            error: None,
+        });
+        assert_eq!(
+            resolve_operator_model_switch(&s, "", "antigravity"),
+            Ok(("antigravity".into(), "gemini-4-neon".into()))
+        );
+        assert_eq!(
+            resolve_operator_model_switch(&s, "grok", "antigravity"),
+            Ok(("antigravity".into(), "gemini-4-neon".into()))
+        );
+        assert_eq!(
+            resolve_operator_model_switch(&s, "antigravet", ""),
+            Ok(("antigravity".into(), "gemini-4-neon".into()))
+        );
+        // Switching by company name (`Z.ai` / `zai`) picks that company's ready API pool model.
+        s.providers.snapshot.api_pool = Some(watchman_engine::ApiPoolSnapshot {
+            providers: vec![watchman_engine::ApiPoolProvider {
+                id: "zai".into(),
+                name: "Z.ai API".into(),
+                has_free_key: true,
+                models: vec![watchman_engine::ApiPoolModel {
+                    id: "glm-5.3-flash".into(),
+                    label: "GLM 5.3 Flash".into(),
+                    free_available: true,
+                    available_now: true,
+                    ..Default::default()
+                }],
+                ..Default::default()
+            }],
+            ..Default::default()
+        });
+        assert_eq!(
+            resolve_operator_model_switch(&s, "z.ai", ""),
+            Ok(("incode".into(), "incode:zai::glm-5.3-flash".into()))
+        );
     }
 }

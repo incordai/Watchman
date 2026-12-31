@@ -455,7 +455,7 @@ pub use memory_engine::{
     load_engine_config, poll_snapshot, restart_inmem_engine, run_inmem_setup_background,
     run_inmem_setup_sync,
     send_engine_chat, set_active_cli, set_active_cli_with_model, set_proxy_authority, start_inmem_service,
-    trigger_inmem_models_replan, write_setup_sources, find_local_binary, HostHttpSummary,
+    trigger_inmem_models_replan, unwrap_api_chat_target, write_setup_sources, find_local_binary, HostHttpSummary,
     fetch_assistant_settings, fetch_audit_findings, fetch_dna_snapshot, fetch_graph_export,
     fetch_guard_enforcement, fetch_insi_report, fetch_local_llm_status, fetch_orch_models,
     fetch_owner_feed, fetch_owner_history, fetch_p2p_bindings, fetch_privacy_settings,

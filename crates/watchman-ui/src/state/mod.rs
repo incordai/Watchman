@@ -216,6 +216,8 @@ pub struct WatchmanState {
     pub selected_model: String,
     pub model_provider_tab: String,
     pub model_api_company_filter: Option<String>,
+    // Sliding page offset for the API provider icon strip in the Station model selector.
+    pub model_api_company_offset: usize,
     pub model_search: TextEdit,
     pub favorite_models: Vec<String>,
     pub reasoning_effort: ReasoningEffort,
@@ -360,6 +362,7 @@ impl Default for WatchmanState {
             selected_model: String::new(),
             model_provider_tab: "all".into(),
             model_api_company_filter: None,
+            model_api_company_offset: 0,
             model_search: TextEdit::default(),
             favorite_models: Vec::new(),
             reasoning_effort: ReasoningEffort::Medium,
