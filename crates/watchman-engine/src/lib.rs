@@ -119,7 +119,8 @@ pub use app::{
 };
 pub use harness::{
     HarnessHttpResponse, LOCAL_MAX_ROUNDS, LOCAL_TIMEOUT_MS, OpenCodeTextTracker,
-    acp_args_for_harness, assert_opencode_loopback, generate_local_session_title, opencode_http,
+    acp_args_for_harness, assert_opencode_loopback, generate_local_session_title,
+    is_stale_provider_conversation_error, opencode_http,
     parse_acp_update_events, parse_opencode_sse_event, parse_pi_rpc_line,
     read_opencode_sse_stream, run_local_text_prompt, run_opencode_turn,
 };
@@ -140,11 +141,13 @@ pub use projects::{
     git_revert_hunk, git_stage_hunk, replace_in_project_files, search_project_content,
     search_project_content_bounded,
 };
+// Re-export phone-link bridge, PWA live-session sync, and local RPC dispatch helpers.
 pub use runtime::{
-    LinkDevice, LinkLocalStatus, allow_link_device, dispatch_engine_request,
-    dispatch_local_rpc_with_access, engine_request_needs_full_access, forget_link_device,
-    link_local_status, load_link_devices, lookup_link_device_access, start_link_local_bridge,
-    sync_lan_phone_server,
+    LinkDevice, LinkLocalStatus, allow_link_device, announce_sessions_changed,
+    clear_session_stream_tail, dispatch_engine_request, dispatch_local_rpc_with_access,
+    engine_request_needs_full_access, forget_link_device, link_local_status, load_link_devices,
+    lookup_link_device_access, set_live_desktop_sessions, set_session_stream_tail,
+    start_link_local_bridge, sync_lan_phone_server,
 };
 pub use sessions::{
     GeneratedSessionTitle, GeneratedWorkItemHint, OwnerQuestion, OwnerQuestionOption,

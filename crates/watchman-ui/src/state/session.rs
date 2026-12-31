@@ -828,7 +828,7 @@ impl WatchmanState {
                 } else {
                     "Cold cache cleared with handoff · starting fresh with Incord session packet".into()
                 };
-                super::session_hooks::push_handoff_divider(sess, div_label);
+                super::session_recovery::push_handoff_divider(sess, div_label);
             }
             sess.turn_gen = sess.turn_gen.wrapping_add(1);
             turn_gen = sess.turn_gen;
@@ -1513,6 +1513,7 @@ impl WatchmanState {
                                         if turn.assistant_markdown.trim().is_empty() {
                                             turn.assistant_markdown = format!("**{ntitle}:** {ndetail}");
                                         }
+                                        super::session_recovery::clear_stale_provider_conversation_on_err(sess, &err);
                                         persist_session_local(sess);
                                         s.push_notice(NoticeKind::Error, ntitle, Some(ndetail), Some(src_label.as_str()));
                                     }
@@ -1597,7 +1598,7 @@ impl WatchmanState {
         } else {
             "Session compacted with handoff · next turn loads fresh memory packet"
         };
-        super::session_hooks::push_handoff_divider(sess, div_label);
+        super::session_recovery::push_handoff_divider(sess, div_label);
         watchman_engine::app_log_line("session.handoff_divider", &format!("sid={sid} occasion={occasion} cwd={cwd}"));
         if has_app {
             persist_session_local(sess);

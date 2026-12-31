@@ -13,19 +13,19 @@ use std::sync::{
 
 use rune::TextEdit;
 // Engine harness & orchestration turn-execution imports used by `spawn_orch_turn_thread`.
+// Import WAG helpers via crate root `watchman_engine` to reduce distinct-module fan-out.
 use watchman_engine::{
     HarnessStreamEvent, HarnessToolKind, HarnessTurnRequest, app_log_line,
-    cancel_active_harness_turn, create_git_worktree, orch_ack_intent, orch_fetch_run_view,
-    orch_git_head_sha, orch_poll_intents, orch_report_fact_retry,
+    cancel_active_harness_turn, create_git_worktree, mint_and_bind_worker_wag, orch_ack_intent,
+    orch_fetch_run_view, orch_git_head_sha, orch_poll_intents, orch_report_fact_retry,
     orch_report_verification_observed, orch_report_write_observed, orch_run_pause_cwd,
-    orch_run_resume_host, orch_wait_run_view, orch_wake_run, run_harness_turn, send_engine_chat,
-    should_use_incode_chat,
+    orch_run_resume_host, orch_wait_run_view, orch_wake_run, revoke_worker_wag, run_harness_turn,
+    send_engine_chat, should_use_incode_chat,
 };
 use watchman_kit::NoticeKind;
 use watchman_engine::agents::os_sandbox::{
     cleanup_worker_scratch_dir, prepare_worker_scratch_dir_in_project,
 };
-use watchman_engine::agents::wag_runtime::{mint_and_bind_worker_wag, revoke_worker_wag};
 use watchman_engine::harness::runner::set_worker_sandbox_required;
 
 // Orchestration turn fallback & approval helpers shared with `session_fallback`.
@@ -904,20 +904,51 @@ impl WatchmanState {
         let Some((run_id, run_token, sess_id, cwd, max_workers, lead_agent, lead_model, lead_psid)) =
             self.sessions.get_mut(sess_idx).and_then(|sess| {
                 let run = sess.orch_run.as_mut()?;
+                // Previously clicking Resume kept reusing a dead provider conversation ID (e.g.
+                // Antigravity `conversation "..." not found`), causing an infinite failure loop.
+                // Clear stale IDs on Resume and archive them so the Lead primes fresh from memory.
+                let paused_on_stale = run
+                    .last_pause_reason
+                    .as_deref()
+                    .is_some_and(watchman_engine::is_stale_provider_conversation_error)
+                    || sess.turns.last().is_some_and(|t| {
+                        watchman_engine::is_stale_provider_conversation_error(&t.assistant_markdown)
+                            || watchman_engine::is_stale_provider_conversation_error(&t.work_summary)
+                    });
+                let run_id = run.run_id.clone();
+                let run_token = run.run_token.clone();
+                let max_workers = run.max_workers;
                 run.status = "active".into();
                 run.stop_requested = false;
                 run.last_pause_reason = None;
+                if paused_on_stale
+                    && let Some(prev) = sess.provider_session_id.take()
+                {
+                    if !prev.trim().is_empty()
+                        && !sess.memory_session_ids.iter().any(|x| x == &prev)
+                    {
+                        sess.memory_session_ids.push(prev.clone());
+                    }
+                    sess.memory_primed_agent = None;
+                    sess.cache_warm = false;
+                    sess.cache_last_used_ms = 0;
+                    app_log_line(
+                        "orch.resume.cleared_stale_conversation",
+                        &format!("run={run_id} sid={} prev_provider_sid={prev}", sess.id),
+                    );
+                    super::session::persist_session_local(sess);
+                }
                 let cwd = if sess.project_path.is_empty() {
                     fallback_cwd
                 } else {
                     sess.project_path.clone()
                 };
                 Some((
-                    run.run_id.clone(),
-                    run.run_token.clone(),
+                    run_id,
+                    run_token,
                     sess.id.clone(),
                     cwd,
-                    run.max_workers,
+                    max_workers,
                     sess.agent.clone(),
                     sess.model.clone(),
                     sess.provider_session_id.clone(),
@@ -1351,6 +1382,10 @@ fn spawn_orch_turn_thread(launch: OrchTurnLaunch) {
             // so a single provider limit never fails a worker or stalls sibling tasks.
             let mut tried_targets: Vec<(String, String, String)> = Vec::new();
             let mut attempt_idx = 0usize;
+            // Track one automatic fresh-thread recovery per turn when a resumed provider
+            // conversation ID vanishes mid-run, carrying its ID to fetch its Incord memory packet.
+            let mut stale_conv_retried = false;
+            let mut stale_prev_psid: Option<String> = None;
             let res = loop {
                 let attempt_res = if should_use_incode_chat(&slot.harness, &slot.model) {
                     send_engine_chat(
@@ -1369,7 +1404,7 @@ fn spawn_orch_turn_thread(launch: OrchTurnLaunch) {
                             &slot.work_cwd,
                             &current_text,
                             Some(&sid),
-                            None,
+                            stale_prev_psid.as_deref(),
                             &[],
                             &slot.harness,
                         );
@@ -1509,6 +1544,50 @@ fn spawn_orch_turn_thread(launch: OrchTurnLaunch) {
                 match attempt_res {
                     Ok(ok) => break Ok(ok),
                     Err(err) => {
+                        // Recover automatically when the provider drops a resumed conversation ID
+                        // (e.g. Antigravity `conversation "..." not found`) instead of failing
+                        // and pausing the orchestration run with the dead ID still attached.
+                        if !watchman_engine::is_session_cancelled(&sid)
+                            && !stale_conv_retried
+                            && slot.provider_session_id.is_some()
+                            && watchman_engine::is_stale_provider_conversation_error(&err)
+                        {
+                            stale_conv_retried = true;
+                            let dead_psid = slot.provider_session_id.take();
+                            stale_prev_psid = dead_psid.clone();
+                            app_log_line(
+                                "orch.stale_conversation_recovered",
+                                &format!(
+                                    "run={rid_w} sid={sid} lead={is_lead} dead_psid={} err={err}",
+                                    dead_psid.as_deref().unwrap_or("-")
+                                ),
+                            );
+                            // Clear the dead conversation ID on shared host state and UI session
+                            // so future turns and manual Resume never reuse it.
+                            if is_lead {
+                                if let Ok(mut g) = lead_psid_w.lock() {
+                                    *g = None;
+                                }
+                                let l_id = lead_sid.clone();
+                                let e_u = err.clone();
+                                handle.update_if(move |s, _| {
+                                    if let Some(sess) = s.sessions.iter_mut().find(|x| x.id == l_id) {
+                                        super::session_recovery::clear_stale_provider_conversation_on_err(
+                                            sess, &e_u,
+                                        );
+                                        sess.active_activity =
+                                            "Lead conversation expired — retrying fresh with Incord memory…".into();
+                                        super::session::persist_session_local(sess);
+                                    }
+                                    true
+                                });
+                            } else if let Ok(mut g) = workers_w.lock()
+                                && let Some(entry) = g.get_mut(&sid)
+                            {
+                                entry.provider_session_id = None;
+                            }
+                            continue;
+                        }
                         if watchman_engine::is_session_cancelled(&sid)
                             || attempt_idx >= 6
                             || !classify_turn_failure(&err).is_fallback_eligible()
@@ -1879,5 +1958,38 @@ mod project_isolation_tests {
         assert!(subs[0].active && !subs[0].failed);
         assert!(!subs[1].active && !subs[1].failed);
         assert!(!subs[2].active && subs[2].failed);
+    }
+
+    /// Verifies clicking Resume on an orchestration run paused by a missing provider conversation
+    /// clears the stale `provider_session_id` and archives it into `memory_session_ids`.
+    /// Topic: tests
+    #[test]
+    fn resume_clears_stale_provider_conversation_id_when_paused_on_missing_conv() {
+        let mut s = WatchmanState::default();
+        s.sessions.clear();
+        s.sessions.push(super::super::SessionRecord {
+            id: "session-lead".into(),
+            agent: "antigravity".into(),
+            model: "gemini-4-carbon-high".into(),
+            provider_session_id: Some("604fed1f-f36b-49b7-afe8-375928d76419".into()),
+            orch_run: Some(super::super::SessionOrchRun {
+                run_id: "01MB4D496TB9H6CFWK868X66FV".into(),
+                status: "paused".into(),
+                last_pause_reason: Some(
+                    r#"Antigravity: conversation "604fed1f-f36b-49b7-afe8-375928d76419" not found"#
+                        .into(),
+                ),
+                ..super::super::SessionOrchRun::default()
+            }),
+            ..super::super::SessionRecord::default()
+        });
+        s.orch_run_resume_active(0);
+        let sess = &s.sessions[0];
+        assert!(sess.provider_session_id.is_none());
+        assert!(
+            sess.memory_session_ids
+                .iter()
+                .any(|x| x == "604fed1f-f36b-49b7-afe8-375928d76419")
+        );
     }
 }

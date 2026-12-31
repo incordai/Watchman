@@ -198,6 +198,8 @@ fn run_link_local_loop() {
     }
 }
 
+/// Serves one live `/v1/link/local` WebSocket connection, forwarding runtime events and RPC replies.
+/// Topic: pwa phone link
 fn serve_link_connection(
     ws: &mut tungstenite::WebSocket<tungstenite::stream::MaybeTlsStream<std::net::TcpStream>>,
     subs: &mut BTreeMap<String, Vec<(u64, mpsc::Receiver<RuntimeEvent>)>>,
@@ -213,7 +215,7 @@ fn serve_link_connection(
                     let frame = json!({
                         "t": "event",
                         "sid": sid,
-                        "sub": sub_id,
+                        "sub": sub_id.to_string(),
                         "event": ev.kind,
                         "payload": ev.payload,
                     })
@@ -286,10 +288,13 @@ fn serve_link_connection(
                             } else {
                                 let (sub_id, rx) = subscribe_runtime_events(&topics);
                                 entry.push((sub_id, rx));
-                                json!({ "t": "res", "sid": sid, "id": id, "ok": true, "result": { "subscription": sub_id } })
+                                // Return string subscription ID so `watchman.incord.ai` (`bridge.ts`) matches `typeof subscription === "string"`.
+                                json!({ "t": "res", "sid": sid, "id": id, "ok": true, "result": { "subscription": sub_id.to_string(), "topics": topics } })
                             }
                         } else if method == "events.unsubscribe" {
-                            let target_sub = params.get("subscription").and_then(Value::as_u64);
+                            let target_sub = params
+                                .get("subscription")
+                                .and_then(|v| v.as_u64().or_else(|| v.as_str().and_then(|s| s.parse().ok())));
                             if let Some(list) = subs.get_mut(&sid) {
                                 list.retain(|(s_id, _)| {
                                     if target_sub.is_none_or(|want| want == *s_id) {
@@ -339,9 +344,17 @@ fn serve_link_connection(
 mod tests {
     use super::*;
 
+    /// Verifies link-device input validation and allow/lookup/forget lifecycle on `link-devices.json`.
+    /// Topic: tests
     #[test]
     fn validates_link_device_inputs() {
         assert!(allow_link_device("", "Phone", DeviceAccess::Read).is_err());
         assert!(allow_link_device("dev-1", "", DeviceAccess::Read).is_err());
+        let id = format!("link-local-test-{}", std::process::id());
+        let dev = allow_link_device(&id, "Test Phone", DeviceAccess::Read).unwrap();
+        assert_eq!(dev.access, DeviceAccess::Read);
+        assert_eq!(lookup_link_device_access(&id), Some(DeviceAccess::Read));
+        assert!(forget_link_device(&id).unwrap());
+        assert_eq!(lookup_link_device_access(&id), None);
     }
 }

@@ -45,23 +45,85 @@ pub fn rpc_method_catalog() -> &'static [RpcMethodSpec] {
         RpcMethodSpec { name: "session.answer_approval", description: "Owner only: decide an owner/proxy approval card: {token, decision}.", owner_only: true },
         RpcMethodSpec { name: "sessions.answerApproval", description: "Full access: decide an approval card: {token|sessionId, decision}.", owner_only: false },
         RpcMethodSpec { name: "sessions.search", description: "Search saved sessions by query: {query, limit?}.", owner_only: false },
-        RpcMethodSpec { name: "sessions.live", description: "Live active sessions summary.", owner_only: false },
+        // Extended `watchman.incord.ai` PWA wire-compatible RPC catalog (sessions, files, git, agents, prefs, services, link.phones).
+        RpcMethodSpec { name: "sessions.live", description: "Live active session IDs running on desktop.", owner_only: false },
+        RpcMethodSpec { name: "sessions.streamTails", description: "Newest streamed blocks of running desktop sessions.", owner_only: false },
+        RpcMethodSpec { name: "sessions.upsert", description: "Full access: save or update a session from a device.", owner_only: false },
+        RpcMethodSpec { name: "sessions.delete", description: "Full access: delete a saved session: {sessionId}.", owner_only: false },
+        RpcMethodSpec { name: "sessions.setArchived", description: "Full access: archive or unarchive a session.", owner_only: false },
+        RpcMethodSpec { name: "sessions.setPinned", description: "Full access: pin or unpin a session.", owner_only: false },
         RpcMethodSpec { name: "engine.request", description: "Proxy allowed local inmem HTTP route: {method, path, contentType?, bodyBase64?}.", owner_only: false },
         RpcMethodSpec { name: "projects.list", description: "List registered Watchman projects.", owner_only: false },
         RpcMethodSpec { name: "desk.homeDir", description: "Host user home directory.", owner_only: false },
         RpcMethodSpec { name: "desk.defaultCwd", description: "Host default working directory.", owner_only: false },
-        RpcMethodSpec { name: "files.list", description: "List project directory entries: {cwd, relPath?}.", owner_only: false },
-        RpcMethodSpec { name: "files.read", description: "Read a UTF-8 file inside a project: {cwd, relPath}.", owner_only: false },
+        RpcMethodSpec { name: "desk.systemResources", description: "Host CPU, memory, and disk usage.", owner_only: false },
+        RpcMethodSpec { name: "desk.permissionsStatus", description: "Host OS permissions readiness.", owner_only: false },
+        RpcMethodSpec { name: "desk.agentMemory", description: "Memory usage of active desktop agents.", owner_only: false },
+        RpcMethodSpec { name: "app.log", description: "Record a phone app diagnostic log line.", owner_only: false },
+        RpcMethodSpec { name: "chat.workspaceDir", description: "Folder Chat runs its agents in on this PC.", owner_only: false },
+        RpcMethodSpec { name: "chats.push", description: "Full access: broadcast live Chat stream update.", owner_only: false },
+        RpcMethodSpec { name: "files.list", description: "List directory entries: {path} or {cwd, relPath?}.", owner_only: false },
+        RpcMethodSpec { name: "files.projectFiles", description: "List all indexed project files: {cwd}.", owner_only: false },
+        RpcMethodSpec { name: "files.read", description: "Read a UTF-8 file: {path} or {cwd, relPath}.", owner_only: false },
+        RpcMethodSpec { name: "files.preview", description: "Preview lines of a file: {path, maxLines?, startLine?}.", owner_only: false },
+        RpcMethodSpec { name: "files.readBinary", description: "Read binary file as base64: {path}.", owner_only: false },
+        RpcMethodSpec { name: "files.stat", description: "Stat modification times for {paths}.", owner_only: false },
+        RpcMethodSpec { name: "files.locateProject", description: "Resolve a project directory: {path}.", owner_only: false },
+        RpcMethodSpec { name: "files.write", description: "Full access: write a file: {path, content}.", owner_only: false },
         RpcMethodSpec { name: "git.status", description: "Git status for {cwd}.", owner_only: false },
         RpcMethodSpec { name: "git.diff", description: "Combined Git diff for {cwd, staged?}.", owner_only: false },
+        RpcMethodSpec { name: "git.diffStats", description: "Working tree addition/deletion stats for {cwd}.", owner_only: false },
+        RpcMethodSpec { name: "git.diffIndex", description: "Changed files and branch info for {cwd}.", owner_only: false },
+        RpcMethodSpec { name: "git.diffFiles", description: "Changed files list for {cwd}.", owner_only: false },
+        RpcMethodSpec { name: "git.fileDiff", description: "Original and modified content of {relative} in {cwd}.", owner_only: false },
+        RpcMethodSpec { name: "git.branches", description: "Local and current branches in {cwd}.", owner_only: false },
+        RpcMethodSpec { name: "git.headMessage", description: "Latest commit message in {cwd}.", owner_only: false },
+        RpcMethodSpec { name: "git.history", description: "Recent commit history in {cwd}.", owner_only: false },
+        RpcMethodSpec { name: "git.stageFile", description: "Full access: stage {relative} in {cwd}.", owner_only: false },
+        RpcMethodSpec { name: "git.unstageFile", description: "Full access: unstage {relative} in {cwd}.", owner_only: false },
+        RpcMethodSpec { name: "git.stageAll", description: "Full access: stage all changes in {cwd}.", owner_only: false },
+        RpcMethodSpec { name: "git.unstageAll", description: "Full access: unstage all changes in {cwd}.", owner_only: false },
+        RpcMethodSpec { name: "git.commit", description: "Full access: create a commit in {cwd}.", owner_only: false },
+        RpcMethodSpec { name: "git.push", description: "Full access: push branch in {cwd}.", owner_only: false },
+        RpcMethodSpec { name: "git.pull", description: "Full access: pull branch in {cwd}.", owner_only: false },
+        RpcMethodSpec { name: "git.checkout", description: "Full access: checkout {branch} in {cwd}.", owner_only: false },
+        RpcMethodSpec { name: "git.createBranch", description: "Full access: create and checkout {branch} in {cwd}.", owner_only: false },
         RpcMethodSpec { name: "worktrees.list", description: "List Git worktrees for {cwd}.", owner_only: false },
         RpcMethodSpec { name: "reminders.set", description: "Full access: replace reminders list.", owner_only: false },
         RpcMethodSpec { name: "reminders.clear", description: "Full access: clear reminders list.", owner_only: false },
         RpcMethodSpec { name: "agents.live", description: "Live running agents reported by inmem.", owner_only: false },
         RpcMethodSpec { name: "agents.locate", description: "Locate a harness CLI binary on this machine: {agent}.", owner_only: false },
         RpcMethodSpec { name: "agents.binaryPaths", description: "Map of installed harness CLI binary paths.", owner_only: false },
-        RpcMethodSpec { name: "agents.write", description: "Full access: write a line to an active interactive CLI harness stdin: {sessionId, data}.", owner_only: false },
+        RpcMethodSpec { name: "agents.spawn", description: "Full access: start a coding agent CLI on desktop for a phone session.", owner_only: false },
+        RpcMethodSpec { name: "agents.exec", description: "Run a safe read-only version/model probe on an installed agent CLI.", owner_only: false },
+        RpcMethodSpec { name: "agents.write", description: "Full access: write a line to an active interactive CLI harness stdin: {sessionId, line|data}.", owner_only: false },
         RpcMethodSpec { name: "agents.kill", description: "Full access: cancel an active CLI harness process: {sessionId}.", owner_only: false },
+        RpcMethodSpec { name: "prefs.getAll", description: "Read synced desktop <-> phone preferences.", owner_only: false },
+        RpcMethodSpec { name: "prefs.set", description: "Full access: update synced desktop <-> phone preferences.", owner_only: false },
+        RpcMethodSpec { name: "link.phones.list", description: "Owner only: relay-linked phones allowed on this desktop.", owner_only: true },
+        RpcMethodSpec { name: "link.phones.allow", description: "Owner only: allow a relay-linked phone {id, name, access}.", owner_only: true },
+        RpcMethodSpec { name: "link.phones.forget", description: "Owner only: revoke a relay-linked phone {id}.", owner_only: true },
+        RpcMethodSpec { name: "inagent.status", description: "Personal assistant service status.", owner_only: false },
+        RpcMethodSpec { name: "inagent.ensure", description: "Ensure personal assistant service is ready.", owner_only: false },
+        RpcMethodSpec { name: "incu.status", description: "Computer-use service status.", owner_only: false },
+        RpcMethodSpec { name: "services.softwareStatus", description: "Local runtime services status.", owner_only: false },
+        RpcMethodSpec { name: "services.webReaderStatus", description: "Local web-reader status.", owner_only: false },
+        RpcMethodSpec { name: "providers.accountsLoad", description: "Saved multi-account provider metadata.", owner_only: false },
+        RpcMethodSpec { name: "providers.keysStatus", description: "Configured API key presence for {provider}.", owner_only: false },
+        RpcMethodSpec { name: "providers.incodeTokenLimits", description: "Configured token limits.", owner_only: false },
+        RpcMethodSpec { name: "cloud.sessionStatus", description: "Incord Cloud sign-in status.", owner_only: false },
+        RpcMethodSpec { name: "github.status", description: "GitHub tracker status.", owner_only: false },
+        RpcMethodSpec { name: "linear.status", description: "Linear tracker status.", owner_only: false },
+        RpcMethodSpec { name: "jira.status", description: "Jira tracker status.", owner_only: false },
+        RpcMethodSpec { name: "gitlab.status", description: "GitLab tracker status.", owner_only: false },
+        RpcMethodSpec { name: "azureDevops.status", description: "Azure DevOps tracker status.", owner_only: false },
+        RpcMethodSpec { name: "orchestration.load", description: "Saved orchestration state for {leadId}.", owner_only: false },
+        RpcMethodSpec { name: "orchestration.unfinished", description: "Unfinished orchestration runs.", owner_only: false },
+        RpcMethodSpec { name: "sessionCapture.get", description: "Session capture preferences.", owner_only: false },
+        RpcMethodSpec { name: "localModels.choices", description: "Local speech/LLM model slots.", owner_only: false },
+        RpcMethodSpec { name: "voice.characters", description: "Installed voice characters.", owner_only: false },
+        RpcMethodSpec { name: "plugins.list", description: "Installed plugins list.", owner_only: false },
+        RpcMethodSpec { name: "inmetric.snapshot", description: "Local telemetry snapshot.", owner_only: false },
         RpcMethodSpec { name: "orch.runs", description: "Orchestrator runs for {cwd}.", owner_only: false },
         RpcMethodSpec { name: "orch.proposals", description: "Pending Orchestrator proposals.", owner_only: false },
         RpcMethodSpec { name: "orch.unfinished", description: "Persisted unfinished Orchestrator runs.", owner_only: false },
@@ -126,11 +188,15 @@ fn dispatch_local_rpc_inner(
     let spec = rpc_method_catalog()
         .iter()
         .find(|m| m.name == method)
-        .ok_or_else(|| ("not_found", format!("Unknown RPC method `{method}`.")))?;
+        // Use exact `"no method <name>"` message so `watchman.incord.ai` (`bridge.ts`) triggers `route.fallback`.
+        .ok_or_else(|| ("not_found", format!("no method {method}")))?;
     if spec.owner_only && !is_owner {
         return Err(("unauthorized", format!("Method `{method}` requires owner authority.")));
     }
     let full = is_owner || is_full_access;
+    if let Some(res) = dispatch_pwa_domain_rpc(method, params, full) {
+        return res;
+    }
     match method {
         "engine.request" => super::engine_proxy::dispatch_engine_request(params, full)
             .map_err(|e| {
@@ -143,6 +209,7 @@ fn dispatch_local_rpc_inner(
             }
             let token = params
                 .get("token")
+                .or_else(|| params.get("requestId"))
                 .or_else(|| params.get("sessionId"))
                 .and_then(Value::as_str)
                 .ok_or(("invalid_params", "Missing `token`.".to_string()))?;
@@ -152,56 +219,6 @@ fn dispatch_local_rpc_inner(
             crate::decide_owner_card_live(token, decision, note, pin)
                 .map_err(|e| ("internal", e))?;
             Ok(json!({ "ok": true, "token": token, "decision": decision }))
-        }
-        "sessions.live" => {
-            let live: Vec<Value> = load_local_sessions()
-                .into_iter()
-                .take(40)
-                .map(|s| json!({
-                    "id": s.id,
-                    "title": s.title,
-                    "cwd": s.project_path,
-                    "agent": s.agent,
-                    "model": s.model,
-                    "turns": s.turns.len(),
-                }))
-                .collect();
-            Ok(json!({ "sessions": live }))
-        }
-        "projects.list" => {
-            let snap = crate::poll_snapshot(None);
-            let projs: Vec<Value> = snap
-                .projects
-                .into_iter()
-                .map(|p| json!({ "name": p.name, "path": p.path, "branch": p.branch }))
-                .collect();
-            Ok(json!({ "projects": projs }))
-        }
-        "desk.homeDir" => {
-            let home = std::env::var("USERPROFILE")
-                .or_else(|_| std::env::var("HOME"))
-                .unwrap_or_default();
-            Ok(json!({ "homeDir": home }))
-        }
-        "desk.defaultCwd" => {
-            let cwd = std::env::current_dir()
-                .map(|p| p.to_string_lossy().into_owned())
-                .unwrap_or_default();
-            Ok(json!({ "cwd": cwd }))
-        }
-        "files.list" => {
-            let cwd = params.get("cwd").and_then(Value::as_str).unwrap_or("");
-            let rel = params.get("relPath").and_then(Value::as_str).unwrap_or("");
-            let entries = crate::projects::list_dir_entries(cwd, rel, false)
-                .map_err(|e| ("invalid_params", e))?;
-            serde_json::to_value(entries).map_err(|e| ("internal", e.to_string()))
-        }
-        "files.read" => {
-            let cwd = params.get("cwd").and_then(Value::as_str).unwrap_or("");
-            let rel = params.get("relPath").and_then(Value::as_str).unwrap_or("");
-            let file = crate::projects::read_file_text(cwd, rel, 256 * 1024)
-                .map_err(|e| ("invalid_params", e))?;
-            serde_json::to_value(file).map_err(|e| ("internal", e.to_string()))
         }
         "git.status" => {
             let cwd = params.get("cwd").and_then(Value::as_str).unwrap_or("");
@@ -224,11 +241,146 @@ fn dispatch_local_rpc_inner(
             let wts = crate::projects::list_git_worktrees(cwd);
             serde_json::to_value(wts).map_err(|e| ("internal", e.to_string()))
         }
+        "reminders.set" | "reminders.clear" | "notes.upsert" | "notes.delete" | "notifications.setMute" => {
+            dispatch_full_access_mutations(method, params, full)
+        }
+        _ => dispatch_core_local_rpc(method, params).map_err(|e| ("internal", e)),
+    }
+}
+
+/// Routes `watchman.incord.ai` PWA session/project/file/git/prefs methods to domain helpers.
+/// Topic: pwa phone link
+fn dispatch_pwa_domain_rpc(
+    method: &str,
+    params: &Value,
+    full: bool,
+) -> Option<Result<Value, (&'static str, String)>> {
+    // Import split PWA sessions, files/prefs/phones, and status handlers from their focused modules.
+    use super::pwa_compat::{
+        live_desktop_sessions, rpc_projects_list, rpc_sessions_get, rpc_sessions_get_older,
+        rpc_sessions_get_tail, rpc_sessions_list, rpc_sessions_mutate, rpc_sessions_upsert,
+        session_stream_tails,
+    };
+    use super::pwa_files::{rpc_files, rpc_link_phones, rpc_prefs_get_all, rpc_prefs_set};
+    if let Some(res) = dispatch_pwa_agents_and_git_rpc(method, params, full) {
+        return Some(res);
+    }
+    if let Some(res) = dispatch_pwa_status_rpc(method, params) {
+        return Some(res);
+    }
+    match method {
+        "projects.list" => Some(Ok(rpc_projects_list())),
+        "sessions.list" => Some(Ok(rpc_sessions_list(params))),
+        "sessions.get" => Some(rpc_sessions_get(params)),
+        "sessions.getTail" => Some(rpc_sessions_get_tail(params)),
+        "sessions.getOlder" => Some(rpc_sessions_get_older(params)),
+        "sessions.live" => Some(Ok(json!(live_desktop_sessions()))),
+        "sessions.streamTails" => Some(Ok(Value::Array(session_stream_tails()))),
+        "sessions.upsert" => Some(require_full(full, || rpc_sessions_upsert(params))),
+        "sessions.delete" | "sessions.setArchived" | "sessions.setPinned" => {
+            Some(require_full(full, || rpc_sessions_mutate(method, params)))
+        }
+        "prefs.getAll" => Some(Ok(rpc_prefs_get_all())),
+        "prefs.set" => Some(require_full(full, || rpc_prefs_set(params))),
+        "link.phones.list" | "link.phones.allow" | "link.phones.forget" => {
+            Some(rpc_link_phones(method, params))
+        }
+        m if m.starts_with("files.") => Some(rpc_files(m, params, full)),
+        _ => None,
+    }
+}
+
+/// Enforces full device access for mutating PWA RPC methods without repeating auth branches.
+/// Topic: pwa phone link
+fn require_full<F>(full: bool, f: F) -> Result<Value, (&'static str, String)>
+where
+    F: FnOnce() -> Result<Value, (&'static str, String)>,
+{
+    if full {
+        f()
+    } else {
+        Err(("unauthorized", "Full device access required.".into()))
+    }
+}
+
+/// Dispatches phone-driven `agents.*` and `git.*` compatibility methods.
+/// Topic: pwa phone link
+fn dispatch_pwa_agents_and_git_rpc(
+    method: &str,
+    params: &Value,
+    full: bool,
+) -> Option<Result<Value, (&'static str, String)>> {
+    use super::pwa_agents_git::{
+        rpc_agents_exec, rpc_agents_kill, rpc_agents_locate, rpc_agents_spawn, rpc_agents_write,
+    };
+    match method {
+        "agents.locate" => Some(rpc_agents_locate(params)),
+        "agents.exec" => Some(rpc_agents_exec(params)),
+        "agents.spawn" => Some(require_full(full, || rpc_agents_spawn(params))),
+        "agents.write" => Some(require_full(full, || rpc_agents_write(params))),
+        "agents.kill" => Some(require_full(full, || rpc_agents_kill(params))),
+        m if m.starts_with("git.") && m != "git.status" && m != "git.diff" => {
+            Some(super::pwa_git::rpc_git_compat(m, params, full))
+        }
+        _ => None,
+    }
+}
+
+/// Dispatches read-only desktop status, provider, and service probe methods for the PWA.
+/// Topic: pwa phone link
+fn dispatch_pwa_status_rpc(
+    method: &str,
+    params: &Value,
+) -> Option<Result<Value, (&'static str, String)>> {
+    const STATUS_METHODS: &[&str] = &[
+        "desk.homeDir",
+        "desk.defaultCwd",
+        "desk.systemResources",
+        "desk.permissionsStatus",
+        "desk.agentMemory",
+        "app.log",
+        "chat.workspaceDir",
+        "chats.push",
+        "inagent.status",
+        "inagent.ensure",
+        "incu.status",
+        "services.softwareStatus",
+        "services.webReaderStatus",
+        "providers.accountsLoad",
+        "providers.keysStatus",
+        "providers.incodeTokenLimits",
+        "cloud.sessionStatus",
+        "github.status",
+        "linear.status",
+        "jira.status",
+        "gitlab.status",
+        "azureDevops.status",
+        "orchestration.load",
+        "orchestration.unfinished",
+        "sessionCapture.get",
+        "localModels.choices",
+        "voice.characters",
+        "plugins.list",
+        "inmetric.snapshot",
+    ];
+    // Route status probes to the dedicated `pwa_status` module.
+    STATUS_METHODS
+        .contains(&method)
+        .then(|| super::pwa_status::rpc_status_and_services(method, params))
+}
+
+/// Handles full-access reminders, notes, and notification mute mutations.
+/// Topic: local rpc methods
+fn dispatch_full_access_mutations(
+    method: &str,
+    params: &Value,
+    full: bool,
+) -> Result<Value, (&'static str, String)> {
+    if !full {
+        return Err(("unauthorized", "Full device access required.".into()));
+    }
+    match method {
         "reminders.set" => {
-            if !full {
-                return Err(("unauthorized", "Full device access required.".into()));
-            }
-            // Reject missing or malformed `items` payloads instead of silently wiping stored reminders.
             let raw_items = params
                 .get("items")
                 .cloned()
@@ -239,16 +391,10 @@ fn dispatch_local_rpc_inner(
             Ok(json!({ "ok": true, "count": items.len() }))
         }
         "reminders.clear" => {
-            if !full {
-                return Err(("unauthorized", "Full device access required.".into()));
-            }
             crate::integrations::save_reminders(&[]).map_err(|e| ("internal", e))?;
             Ok(json!({ "ok": true }))
         }
         "notes.upsert" => {
-            if !full {
-                return Err(("unauthorized", "Full device access required.".into()));
-            }
             let id = params.get("id").and_then(Value::as_str);
             let title = params.get("title").and_then(Value::as_str).unwrap_or("");
             let body = params.get("body").and_then(Value::as_str).unwrap_or("");
@@ -258,12 +404,7 @@ fn dispatch_local_rpc_inner(
             let tags: Vec<String> = params
                 .get("tags")
                 .and_then(Value::as_array)
-                .map(|arr| {
-                    arr.iter()
-                        .filter_map(Value::as_str)
-                        .map(String::from)
-                        .collect()
-                })
+                .map(|arr| arr.iter().filter_map(Value::as_str).map(String::from).collect())
                 .unwrap_or_default();
             let rec = crate::workspace_meta::save_note_full(
                 id, title, body, pinned, project, &tags, archived,
@@ -272,9 +413,6 @@ fn dispatch_local_rpc_inner(
             serde_json::to_value(rec).map_err(|e| ("internal", e.to_string()))
         }
         "notes.delete" => {
-            if !full {
-                return Err(("unauthorized", "Full device access required.".into()));
-            }
             let id = params
                 .get("id")
                 .and_then(Value::as_str)
@@ -282,36 +420,7 @@ fn dispatch_local_rpc_inner(
             let removed = crate::workspace_meta::delete_note(id).map_err(|e| ("internal", e))?;
             Ok(json!({ "removed": removed }))
         }
-        "agents.write" => {
-            if !full {
-                return Err(("unauthorized", "Full device access required.".into()));
-            }
-            let sid = params
-                .get("sessionId")
-                .and_then(Value::as_str)
-                .ok_or(("invalid_params", "Missing `sessionId`.".to_string()))?;
-            let data = params
-                .get("data")
-                .and_then(Value::as_str)
-                .ok_or(("invalid_params", "Missing `data`.".to_string()))?;
-            crate::harness::write_active_harness_stdin(sid, data).map_err(|e| ("internal", e))?;
-            Ok(json!({ "ok": true, "sessionId": sid }))
-        }
-        "agents.kill" => {
-            if !full {
-                return Err(("unauthorized", "Full device access required.".into()));
-            }
-            let sid = params
-                .get("sessionId")
-                .and_then(Value::as_str)
-                .ok_or(("invalid_params", "Missing `sessionId`.".to_string()))?;
-            let killed = crate::harness::cancel_active_harness_turn(sid);
-            Ok(json!({ "ok": true, "killed": killed, "sessionId": sid }))
-        }
         "notifications.setMute" => {
-            if !full {
-                return Err(("unauthorized", "Full device access required.".into()));
-            }
             let mut prefs = crate::app::load_notification_prefs();
             if let Some(en) = params.get("enabled").and_then(Value::as_bool) {
                 prefs.enabled = en;
@@ -322,10 +431,12 @@ fn dispatch_local_rpc_inner(
             crate::app::save_notification_prefs(&prefs).map_err(|e| ("internal", e))?;
             serde_json::to_value(prefs).map_err(|e| ("internal", e.to_string()))
         }
-        _ => dispatch_core_local_rpc(method, params).map_err(|e| ("internal", e)),
+        _ => Err(("not_found", format!("no method {method}"))),
     }
 }
 
+/// Dispatches core local Watchman RPC methods (`status`, `projects`, `notes`, `git`, `files`).
+/// Topic: local rpc methods
 fn dispatch_core_local_rpc(method: &str, params: &Value) -> Result<Value, String> {
     match method {
         "runtime.status" => Ok(json!({
@@ -361,14 +472,8 @@ fn dispatch_core_local_rpc(method: &str, params: &Value) -> Result<Value, String
                 .collect();
             Ok(json!({ "branch": branch, "branches": branches, "changes": ch }))
         }
-        "sessions.list" => {
-            let cwd_filter = params.get("cwd").and_then(Value::as_str).unwrap_or("");
-            let sessions: Vec<_> = load_local_sessions()
-                .into_iter()
-                .filter(|s| cwd_filter.is_empty() || s.project_path == cwd_filter)
-                .collect();
-            serde_json::to_value(sessions).map_err(|e| e.to_string())
-        }
+        // `sessions.list`, `sessions.get`, `sessions.getTail`, `sessions.getOlder`, and `agents.locate`
+        // are now served by `dispatch_pwa_domain_rpc` in exact `watchman.incord.ai` wire shapes.
         "sessions.listLinked" => {
             let idx = crate::sessions::load_session_index();
             serde_json::to_value(crate::sessions::session_list_linked(&idx)).map_err(|e| e.to_string())
@@ -376,58 +481,6 @@ fn dispatch_core_local_rpc(method: &str, params: &Value) -> Result<Value, String
         "sessions.inFlight" => {
             let idx = crate::sessions::load_session_index();
             serde_json::to_value(crate::sessions::session_list_in_flight(&idx)).map_err(|e| e.to_string())
-        }
-        "sessions.get" => {
-            let sid = params
-                .get("sessionId")
-                .and_then(Value::as_str)
-                .ok_or("Missing `sessionId`.")?;
-            let found = load_local_sessions()
-                .into_iter()
-                .find(|s| s.id == sid)
-                .ok_or_else(|| format!("Session `{sid}` not found."))?;
-            serde_json::to_value(found).map_err(|e| e.to_string())
-        }
-        "sessions.getTail" => {
-            let sid = params
-                .get("sessionId")
-                .and_then(Value::as_str)
-                .ok_or("Missing `sessionId`.")?;
-            let limit = params.get("limit").and_then(Value::as_u64).unwrap_or(20) as usize;
-            let found = load_local_sessions()
-                .into_iter()
-                .find(|s| s.id == sid)
-                .ok_or_else(|| format!("Session `{sid}` not found."))?;
-            let total = found.turns.len();
-            let start = total.saturating_sub(limit);
-            Ok(json!({
-                "sessionId": found.id,
-                "total": total,
-                "start": start,
-                "hasMore": start > 0,
-                "turns": &found.turns[start..],
-            }))
-        }
-        "sessions.getOlder" => {
-            let sid = params
-                .get("sessionId")
-                .and_then(Value::as_str)
-                .ok_or("Missing `sessionId`.")?;
-            let before = params.get("before").and_then(Value::as_u64).unwrap_or(0) as usize;
-            let limit = params.get("limit").and_then(Value::as_u64).unwrap_or(20) as usize;
-            let found = load_local_sessions()
-                .into_iter()
-                .find(|s| s.id == sid)
-                .ok_or_else(|| format!("Session `{sid}` not found."))?;
-            let end = before.min(found.turns.len());
-            let start = end.saturating_sub(limit);
-            Ok(json!({
-                "sessionId": found.id,
-                "total": found.turns.len(),
-                "start": start,
-                "hasMore": start > 0,
-                "turns": &found.turns[start..end],
-            }))
         }
         "session.answer_approval" => {
             let token = params.get("token").and_then(Value::as_str).ok_or("Missing `token`.")?;
@@ -452,15 +505,6 @@ fn dispatch_core_local_rpc(method: &str, params: &Value) -> Result<Value, String
             serde_json::to_value(hits).map_err(|e| e.to_string())
         }
         "agents.live" => serde_json::to_value(fetch_agents_live().unwrap_or_default()).map_err(|e| e.to_string()),
-        "agents.locate" => {
-            let agent = params
-                .get("agent")
-                .and_then(Value::as_str)
-                .ok_or("Missing `agent`.")?;
-            let path = crate::providers::resolve_harness_executable(agent)
-                .map(|p| p.display().to_string());
-            Ok(json!({ "agent": agent, "path": path, "found": path.is_some() }))
-        }
         "agents.binaryPaths" => {
             let mut map = serde_json::Map::new();
             for h in crate::providers::HARNESS_DEFS {

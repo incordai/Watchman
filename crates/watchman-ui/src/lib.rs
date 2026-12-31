@@ -30,6 +30,10 @@ pub use watchman_engine::{
     check_upgrade_stamp, claim_instance_lock, collapse_effort_model_variants, current_unix_ms,
     load_phone_access_prefs, perform_clean_shutdown, reap_registered_children, record_crash,
     release_instance_lock, start_notifications_stream, start_owner_stream, sync_lan_phone_server,
+    // Re-export phone-link bridge + live desktop session publishers for `watchman.incord.ai` PWA.
+    allow_link_device, announce_sessions_changed, clear_session_stream_tail, forget_link_device,
+    link_local_status, load_link_devices, set_live_desktop_sessions, set_session_stream_tail,
+    start_link_local_bridge,
     take_pending_handoffs, try_handoff_to_running_instance, write_install_stamp,
     DiagramIr, EXPLAINER_PAGE_TEMPLATE, ExplainerStyle, NoteRevision, RealTestResult,
     RealTestSpec, TaskBoardSnapshot, TaskBoardState, TaskBoardSummary, TaskGateResult, TaskHandoff,
@@ -170,50 +174,100 @@ fn poll_live_background_sync(s: &mut WatchmanState, now: f64) {
     }
 }
 
+/// Advances 3D Network Globe auto-spin and periodic team roster polling.
+/// Topic: desktop shell
+fn poll_network_globe(s: &mut WatchmanState, now: f64) -> bool {
+    if s.settings_open || s.page != state::Page::Network {
+        return false;
+    }
+    let dt = if s.net.last_anim_secs > 0.0 {
+        (now - s.net.last_anim_secs).clamp(0.0, 0.2)
+    } else {
+        0.0
+    };
+    s.net.last_anim_secs = now;
+    s.net.anim_secs = now;
+    if s.net.mode == state::NetworkMapMode::Globe && s.net.auto_spin && !s.net.dragging {
+        s.net.rot_lon = (s.net.rot_lon + (dt as f32) * 3.0) % 360.0;
+    }
+    if s.net.last_poll_secs == 0.0 || now - s.net.last_poll_secs >= 10.0 {
+        s.net.last_poll_secs = now;
+        if !s.net.team_id.is_empty() {
+            s.refresh_network_roster();
+        }
+    }
+    true
+}
+
 /// Advances 3D Network Globe rotation, 3D Knowledge Atlas orbit, and DNA Double-Helix rotation.
 /// Topic: desktop shell
 fn poll_3d_animations(s: &mut WatchmanState, now: f64) -> bool {
-    let mut dirty = false;
-    if !s.settings_open && s.page == state::Page::Network {
-        let dt = if s.net.last_anim_secs > 0.0 {
-            (now - s.net.last_anim_secs).clamp(0.0, 0.2)
-        } else {
-            0.0
-        };
-        s.net.last_anim_secs = now;
-        s.net.anim_secs = now;
-        if s.net.mode == state::NetworkMapMode::Globe && s.net.auto_spin && !s.net.dragging {
-            s.net.rot_lon = (s.net.rot_lon + (dt as f32) * 3.0) % 360.0;
-        }
-        if s.net.last_poll_secs == 0.0 || now - s.net.last_poll_secs >= 10.0 {
-            s.net.last_poll_secs = now;
-            if !s.net.team_id.is_empty() {
-                s.refresh_network_roster();
-            }
-        }
-        dirty = true;
-    }
-    if !s.settings_open
+    // Delegate Network Globe ticking so `poll_3d_animations` stays below cyclomatic threshold.
+    let mut dirty = poll_network_globe(s, now);
+    let atlas_orbiting = !s.settings_open
         && s.page == state::Page::Memory
         && s.mem.memory_tab == state::MemoryTab::Graph
         && s.mem.graph_layout == GraphLayoutMode::Atlas3D
         && s.mem.atlas_auto_orbit
         && !s.mem.atlas_dragging
-        && s.mem.selected_graph_node.is_none()
-    {
+        && s.mem.selected_graph_node.is_none();
+    if atlas_orbiting {
         s.mem.atlas_theta = (s.mem.atlas_theta + 0.0045) % std::f32::consts::TAU;
         dirty = true;
     }
-    if s.settings_open
+    let helix_spinning = s.settings_open
         && s.settings_section == state::SettingsSection::Dna
         && s.dna.top_tab == state::DnaTopTab::User
         && s.dna.user_sub_tab == state::DnaUserSubTab::Identity
-        && !s.dna.helix_paused
-    {
+        && !s.dna.helix_paused;
+    if helix_spinning {
         s.dna.helix_angle = (now as f32 * 0.55) % std::f32::consts::TAU;
         dirty = true;
     }
     dirty
+}
+
+/// Publishes live desktop working sessions to the phone link and steps the composer runner game.
+/// Topic: desktop shell
+fn poll_composer_runner_frame(s: &mut WatchmanState, now: f64, tx: &mut Tx) -> bool {
+    let busy_session_ids: Vec<String> = s
+        .sessions
+        .iter()
+        .filter(|sess| {
+            !s.ws.archived_session_ids.contains(&sess.id)
+                && (sess.busy
+                    || sess
+                        .turns
+                        .iter()
+                        .any(|tr| tr.pending || tr.subagents.iter().any(|sub| sub.active)))
+        })
+        .map(|sess| sess.id.clone())
+        .collect();
+    watchman_engine::set_live_desktop_sessions(busy_session_ids.clone());
+    let any_ai_working = s.uma.busy
+        || !busy_session_ids.is_empty()
+        || s.auto.proxy_chat.sending
+        || s.studio.wb_busy
+        || s.mem.surgical_busy;
+    let runner_busy = shell::composer_runner::active_page_runner_busy(s);
+    if any_ai_working || s.runner_game.exiting {
+        s.thinking_anim_secs = now;
+        s.ensure_pet_sprites_loaded();
+        s.app_ui.pet_anim_ms = (now * 1000.0) as u64;
+        let pet_h = watchman_engine::pet_px(watchman_engine::PET_BASE_PX, &s.app_ui.pet_size);
+        let track_w = shell::composer_runner::composer_runner_track_width(s);
+        s.runner_game.center_hurdle_visible = !s.settings_open
+            && s.page == state::Page::Workspace
+            && s.current_session().is_some_and(|x| !x.turns.is_empty());
+        s.runner_game.tick_frame(now, runner_busy, track_w, pet_h);
+        tx.request_poll();
+        return true;
+    }
+    if s.runner_game.playing {
+        s.runner_game.exit();
+        return true;
+    }
+    false
 }
 
 /// Steps MiniBar/Settings pet sprite animation, remote media cache repaints, and composer runner.
@@ -252,33 +306,8 @@ fn poll_pet_and_runner(s: &mut WatchmanState, now: f64, tx: &mut Tx) -> bool {
         s.notices_ui.design_visuals_version = design_ver;
         dirty = true;
     }
-    let any_ai_working = s.uma.busy
-        || s.sessions.iter().any(|sess| {
-            !s.ws.archived_session_ids.contains(&sess.id)
-                && (sess.busy
-                    || sess
-                        .turns
-                        .iter()
-                        .any(|tr| tr.pending || tr.subagents.iter().any(|sub| sub.active)))
-        })
-        || s.auto.proxy_chat.sending
-        || s.studio.wb_busy
-        || s.mem.surgical_busy;
-    let runner_busy = shell::composer_runner::active_page_runner_busy(s);
-    if any_ai_working || s.runner_game.exiting {
-        s.thinking_anim_secs = now;
-        s.ensure_pet_sprites_loaded();
-        s.app_ui.pet_anim_ms = (now * 1000.0) as u64;
-        let pet_h = watchman_engine::pet_px(watchman_engine::PET_BASE_PX, &s.app_ui.pet_size);
-        let track_w = shell::composer_runner::composer_runner_track_width(s);
-        s.runner_game.center_hurdle_visible = !s.settings_open
-            && s.page == state::Page::Workspace
-            && s.current_session().is_some_and(|x| !x.turns.is_empty());
-        s.runner_game.tick_frame(now, runner_busy, track_w, pet_h);
-        tx.request_poll();
-        dirty = true;
-    } else if s.runner_game.playing {
-        s.runner_game.exit();
+    // Delegate live session publication and composer runner stepping to keep complexity low.
+    if poll_composer_runner_frame(s, now, tx) {
         dirty = true;
     }
     dirty

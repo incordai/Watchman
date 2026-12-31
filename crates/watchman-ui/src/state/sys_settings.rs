@@ -39,6 +39,8 @@ pub enum PermissionsTab {
     Optional,
 }
 
+/// Reactive UI state for Settings › Keybindings, Phones & Devices (remote + LAN), and Permissions.
+/// Topic: pwa phone link
 pub struct SysSettingsState {
     // ── Keybindings ───────────────────────────────────────────────────────
     pub kb_tab: KeybindingsTab,
@@ -55,6 +57,9 @@ pub struct SysSettingsState {
     pub relay_access: DeviceAccess,
     pub relay_busy: bool,
     pub relay_error: Option<String>,
+    // Local desktop `link-devices.json` allowlist & `/v1/link/local` bridge status for `watchman.incord.ai`.
+    pub link_devices: Vec<watchman_engine::LinkDevice>,
+    pub link_bridge_status: watchman_engine::LinkLocalStatus,
 
     pub cloud_box: Option<CloudBoxStatus>,
     pub cloud_box_phones: Vec<CloudBoxPhoneRecord>,
@@ -82,6 +87,8 @@ pub struct SysSettingsState {
 }
 
 impl Default for SysSettingsState {
+    /// Initializes system settings state from persisted keybindings, phone access, and link prefs.
+    /// Topic: pwa phone link
     fn default() -> Self {
         let access = watchman_engine::load_phone_access_prefs();
         let port = if access.port >= MIN_PHONE_PORT {
@@ -103,6 +110,8 @@ impl Default for SysSettingsState {
             relay_access: DeviceAccess::Full,
             relay_busy: false,
             relay_error: None,
+            link_devices: watchman_engine::load_link_devices(),
+            link_bridge_status: watchman_engine::link_local_status(),
 
             cloud_box: None,
             cloud_box_phones: Vec::new(),
@@ -251,6 +260,8 @@ impl WatchmanState {
     // PHONES & DEVICES ACTIONS
     // ═══════════════════════════════════════════════════════════════════════
 
+    /// Refreshes LAN phone prefs, local link-devices allowlist, bridge status, and relay/cloud phones.
+    /// Topic: pwa phone link
     pub fn refresh_phones_all(&mut self) {
         let prefs = watchman_engine::load_phone_access_prefs();
         let port = if prefs.port >= MIN_PHONE_PORT {
@@ -262,6 +273,9 @@ impl WatchmanState {
         self.sys.phone_port_input = TextEdit::new(port.to_string());
         self.sys.phone_pair = watchman_engine::build_lan_pairing_info(port);
         self.sys.local_devices = watchman_engine::load_devices().devices;
+        // Refresh local desktop bridge connection status and allowed relay phones (`link-devices.json`).
+        self.sys.link_devices = watchman_engine::load_link_devices();
+        self.sys.link_bridge_status = watchman_engine::link_local_status();
 
         let Some(handle) = self.app_handle.clone() else {
             return;
@@ -286,7 +300,27 @@ impl WatchmanState {
                         s.sys.relay_error = Some(e);
                     }
                 }
+                // Auto-allow a phone that just finished scanning the active pairing QR using the chosen access tier.
+                if s.sys.relay_pairing.is_some() {
+                    let chosen = s.sys.relay_access;
+                    let known_ids: Vec<String> =
+                        s.sys.relay_phones.iter().map(|p| p.device_id.clone()).collect();
+                    for ph in &relay_phones {
+                        let is_new = !known_ids.iter().any(|k| k == &ph.device_id);
+                        let not_allowed =
+                            !s.sys.link_devices.iter().any(|d| d.id == ph.device_id);
+                        if is_new && not_allowed {
+                            let _ = watchman_engine::allow_link_device(
+                                &ph.device_id,
+                                &ph.name,
+                                chosen,
+                            );
+                        }
+                    }
+                    s.sys.link_devices = watchman_engine::load_link_devices();
+                }
                 s.sys.relay_phones = relay_phones;
+                s.sys.link_bridge_status = watchman_engine::link_local_status();
                 match cloud_box {
                     Ok(b) => {
                         s.sys.cloud_box = Some(b);
@@ -411,7 +445,40 @@ impl WatchmanState {
         });
     }
 
+    /// Grants a relay-paired phone Read or Full access to this Watchman-RUST desktop (`link-devices.json`).
+    /// Topic: pwa phone link
+    pub fn phones_relay_allow(&mut self, device_id: String, name: String, access: DeviceAccess) {
+        let label = if name.trim().is_empty() {
+            device_id.clone()
+        } else {
+            name
+        };
+        match watchman_engine::allow_link_device(&device_id, &label, access) {
+            Ok(_) => {
+                self.sys.link_devices = watchman_engine::load_link_devices();
+                self.sys.relay_error = None;
+                let tier = if matches!(access, DeviceAccess::Full) {
+                    "Full access"
+                } else {
+                    "Read only"
+                };
+                self.push_notice(
+                    NoticeKind::Success,
+                    format!("{label} allowed ({tier})"),
+                    None,
+                    Some("phones"),
+                );
+            }
+            Err(e) => self.sys.relay_error = Some(e),
+        }
+    }
+
+    /// Revokes local desktop access in `link-devices.json` and unpairs `device_id` on the relay.
+    /// Topic: pwa phone link
     pub fn phones_relay_remove(&mut self, device_id: String) {
+        // Immediately revoke local desktop access in `link-devices.json` before unpairing at relay.
+        let _ = watchman_engine::forget_link_device(&device_id);
+        self.sys.link_devices = watchman_engine::load_link_devices();
         let Some(handle) = self.app_handle.clone() else {
             self.sys.relay_phones.retain(|p| p.device_id != device_id);
             return;
@@ -422,6 +489,7 @@ impl WatchmanState {
             handle.update(move |s, _| match res {
                 Ok(phones) => {
                     s.sys.relay_phones = phones;
+                    s.sys.link_devices = watchman_engine::load_link_devices();
                     s.push_notice(NoticeKind::Info, "Phone unpaired", None, Some("phones"));
                 }
                 Err(e) => s.sys.relay_error = Some(e),
@@ -787,5 +855,21 @@ mod sys_settings_tests {
         st.sys.perm_error = Some("stale".into());
         st.refresh_permissions_live();
         assert!(st.sys.perm_error.is_none());
+    }
+
+    /// Verifies `phones_relay_allow` and `phones_relay_remove` sync `link-devices.json` cleanly.
+    /// Topic: tests
+    #[test]
+    fn phones_relay_allow_and_remove_updates_local_link_devices() {
+        let mut st = WatchmanState::default();
+        let dev_id = format!("test-pwa-dev-{}", std::process::id());
+        st.phones_relay_allow(
+            dev_id.clone(),
+            "Unit Test Phone".into(),
+            watchman_engine::DeviceAccess::Full,
+        );
+        assert!(st.sys.link_devices.iter().any(|d| d.id == dev_id));
+        st.phones_relay_remove(dev_id.clone());
+        assert!(!st.sys.link_devices.iter().any(|d| d.id == dev_id));
     }
 }

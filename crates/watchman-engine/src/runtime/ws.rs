@@ -198,9 +198,9 @@ pub(crate) fn serve_ws_session(
         if let Some((sub_id, ref rx)) = active_sub {
             let mut write_failed = false;
             while let Ok(ev) = rx.try_recv() {
-                // Exact mobile wire format (`bridge.ts:965-979`): {subscription, event, payload}
+                // Exact mobile wire format (`bridge.ts:965-979`): string `subscription`, `event`, `payload`.
                 let msg = json!({
-                    "subscription": sub_id,
+                    "subscription": sub_id.to_string(),
                     "event": ev.kind,
                     "topic": ev.topic,
                     "payload": ev.payload,
@@ -253,6 +253,8 @@ pub(crate) fn serve_ws_session(
     Ok(())
 }
 
+/// Parses, authenticates, and dispatches one JSON-RPC or event-subscription WebSocket text frame.
+/// Topic: pwa phone link
 fn handle_ws_rpc_message(
     raw: &str,
     header_authorized: bool,
@@ -306,7 +308,8 @@ fn handle_ws_rpc_message(
             .unwrap_or_default();
         let (sub_id, rx) = subscribe_runtime_events(&topics);
         *active_sub = Some((sub_id, rx));
-        return json!({ "id": id, "ok": true, "result": { "subscription": sub_id } });
+        // Return string subscription ID matching `bridge.ts` (`typeof message.subscription === "string"`).
+        return json!({ "id": id, "ok": true, "result": { "subscription": sub_id.to_string(), "topics": topics } });
     }
     if method == "events.unsubscribe" {
         let removed = active_sub

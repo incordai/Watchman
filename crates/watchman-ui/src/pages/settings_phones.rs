@@ -395,6 +395,8 @@ pub fn view(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit) -> El {
         .child(body)
 }
 
+/// Renders Settings › Phones › Remote (relay bridge status, QR pairing, and per-phone allowlist).
+/// Topic: pwa phone link
 fn remote_tab(s: &WatchmanState, t: &WatchmanTheme) -> El {
     // ── 1. Away from home (Relay Link) ────────────────────────────────────
     let linked = s.sys.relay_status.as_ref().is_some_and(|st| st.linked);
@@ -438,6 +440,20 @@ fn remote_tab(s: &WatchmanState, t: &WatchmanTheme) -> El {
                         "Not linked"
                     },
                     if connected { t.sage } else { t.content_faint },
+                ))
+                // Show desktop `/v1/link/local` bridge status so users can confirm `watchman.incord.ai` reaches this PC.
+                .child(badge(
+                    t,
+                    if s.sys.link_bridge_status.connected {
+                        "Desktop Bridge: Ready"
+                    } else {
+                        "Desktop Bridge: Connecting"
+                    },
+                    if s.sys.link_bridge_status.connected {
+                        t.sage
+                    } else {
+                        t.content_faint
+                    },
                 ))
                 .child(if linked {
                     button(
@@ -608,12 +624,69 @@ fn remote_tab(s: &WatchmanState, t: &WatchmanTheme) -> El {
         );
     } else {
         for ph in &s.sys.relay_phones {
+            let allowed = s
+                .sys
+                .link_devices
+                .iter()
+                .find(|d| d.id == ph.device_id)
+                .map(|d| d.access);
+            let status_desc = match allowed {
+                Some(DeviceAccess::Full) => format!("Full access · {}", ph.device_id),
+                Some(DeviceAccess::Read) => format!("Read only · {}", ph.device_id),
+                None => format!("Paired, not let in yet · {}", ph.device_id),
+            };
+            let id_r = ph.device_id.clone();
+            let name_r = ph.name.clone();
+            let id_f = ph.device_id.clone();
+            let name_f = ph.name.clone();
             let id_rm = ph.device_id.clone();
-            relay_rows.push(settings_row(
-                t,
-                ph.name.clone(),
-                Some(ph.device_id.as_str()),
-                button(
+            // Let the owner grant/switch Read vs Full desktop access per paired phone (`link-devices.json`).
+            let actions = row()
+                .center_y()
+                .gap(6.0)
+                .child(button(
+                    t,
+                    format!("phones-relay-allow-read-{}", ph.device_id),
+                    if allowed == Some(DeviceAccess::Read) {
+                        "Read only"
+                    } else {
+                        "Let in, read"
+                    },
+                    if allowed == Some(DeviceAccess::Read) {
+                        ButtonKind::Primary
+                    } else {
+                        ButtonKind::Secondary
+                    },
+                    ButtonSize::Xs,
+                    None,
+                    None,
+                    None,
+                    move |st: &mut WatchmanState| {
+                        st.phones_relay_allow(id_r.clone(), name_r.clone(), DeviceAccess::Read)
+                    },
+                ))
+                .child(button(
+                    t,
+                    format!("phones-relay-allow-full-{}", ph.device_id),
+                    if allowed == Some(DeviceAccess::Full) {
+                        "Full access"
+                    } else {
+                        "Let in, full"
+                    },
+                    if allowed == Some(DeviceAccess::Full) {
+                        ButtonKind::Primary
+                    } else {
+                        ButtonKind::Secondary
+                    },
+                    ButtonSize::Xs,
+                    None,
+                    None,
+                    None,
+                    move |st: &mut WatchmanState| {
+                        st.phones_relay_allow(id_f.clone(), name_f.clone(), DeviceAccess::Full)
+                    },
+                ))
+                .child(button(
                     t,
                     format!("phones-relay-rm-{}", ph.device_id),
                     "Remove",
@@ -623,7 +696,12 @@ fn remote_tab(s: &WatchmanState, t: &WatchmanTheme) -> El {
                     None,
                     None,
                     move |st: &mut WatchmanState| st.phones_relay_remove(id_rm.clone()),
-                ),
+                ));
+            relay_rows.push(settings_row(
+                t,
+                ph.name.clone(),
+                Some(status_desc.as_str()),
+                actions,
             ));
         }
     }
@@ -1178,4 +1256,33 @@ fn local_tab(s: &WatchmanState, t: &WatchmanTheme, kit: &Kit) -> El {
         .child(access_group)
         .child(add_form)
         .child(settings_group(t, Some("Paired devices"), device_rows))
+}
+
+#[cfg(test)]
+mod phones_remote_tests {
+    use crate::state::{PhonesTab, SettingsSection, WatchmanState};
+    use rune::{Env, Runtime};
+    use watchman_engine::RelayPhoneRecord;
+
+    /// Verifies Settings › Phones › Remote renders Allow Read / Allow Full controls for relay-paired phones.
+    /// Topic: tests
+    #[test]
+    fn remote_tab_renders_allow_controls_for_relay_paired_phones() {
+        let mut st = WatchmanState {
+            settings_open: true,
+            settings_section: SettingsSection::Phones,
+            ..WatchmanState::default()
+        };
+        st.sys.phones_tab = PhonesTab::Remote;
+        st.sys.relay_phones = vec![RelayPhoneRecord {
+            device_id: "phone-test-01".into(),
+            name: "Test iPhone".into(),
+            created_at: 1,
+            last_seen: None,
+        }];
+        let mut rt = Runtime::new(st, crate::shell::view, (1100.0, 780.0), Env::new(true, 1.0));
+        rt.frame(0.0);
+        assert!(rt.find("phones-relay-allow-read-phone-test-01").is_some());
+        assert!(rt.find("phones-relay-allow-full-phone-test-01").is_some());
+    }
 }

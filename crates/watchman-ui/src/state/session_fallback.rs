@@ -376,7 +376,9 @@ pub fn run_cli_turn_with_fallback(
     let total_attempts = 1 + max_hops;
 
     let mut tried_targets: Vec<(String, String, String)> = Vec::new();
-    for attempt in 0..total_attempts {
+    let mut stale_retried = false;
+    let mut attempt = 0usize;
+    while attempt < total_attempts {
         if watchman_engine::is_session_cancelled(session_id) { return (Err("Stopped by owner".into()), used_fallback); }
         let run_res = if should_use_incode_chat(&req.agent, &req.model) {
             std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -415,6 +417,12 @@ pub fn run_cli_turn_with_fallback(
             Ok(out) => return (Ok(out), used_fallback),
             Err(err) => {
                 if watchman_engine::is_session_cancelled(session_id) { return (Err("Stopped by owner".into()), used_fallback); }
+                // Retry once fresh with Incord memory when a resumed provider conversation ID vanished.
+                if !stale_retried && super::session_recovery::recover_stale_cli_req(&mut req, &err, handle, session_id, turn_gen, turn_id) {
+                    stale_retried = true;
+                    clear_live_tts_buffer(session_id, turn_id);
+                    continue;
+                }
                 let kind = classify_turn_failure(&err);
                 if !kind.is_fallback_eligible() || attempt >= max_hops { return (Err(err), used_fallback); }
                 tried_targets.push((
@@ -506,6 +514,7 @@ pub fn run_cli_turn_with_fallback(
                     true
                 });
                 used_fallback = Some(hop);
+                attempt += 1;
             }
         }
     }

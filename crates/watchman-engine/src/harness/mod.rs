@@ -26,6 +26,32 @@ pub use protocol_opencode::{
 pub use protocol_pi::parse_pi_rpc_line;
 pub use runner::*;
 
+/// Returns true when a CLI agent error means the resumed provider conversation/session/thread ID
+/// no longer exists on the provider side (e.g. Antigravity `conversation "..." not found`, Claude
+/// `no conversation found`, Codex `thread "..." not found`) so Watchman must drop the stale
+/// `provider_session_id` and retry fresh with Incord's `<incord_memory>` session packet.
+/// Topic: harness recovery
+pub fn is_stale_provider_conversation_error(err: &str) -> bool {
+    let low = err.to_ascii_lowercase();
+    let has_missing = low.contains("not found")
+        || low.contains("does not exist")
+        || low.contains("unknown conversation")
+        || low.contains("unknown session")
+        || low.contains("unknown thread")
+        || low.contains("invalid conversation")
+        || low.contains("invalid session")
+        || low.contains("no conversation found")
+        || low.contains("no thread found")
+        || low.contains("could not find session")
+        || low.contains("could not find conversation");
+    if !has_missing {
+        return false;
+    }
+    low.contains("conversation")
+        || low.contains("session")
+        || low.contains("thread")
+}
+
 const EXPLAIN_MAX_SENTENCES: usize = 12;
 const EXPLAIN_MAX_CHARS: usize = 300;
 
@@ -224,5 +250,30 @@ mod explain_bridge_tests {
         .expect("bridge");
         let parsed: serde_json::Value = serde_json::from_str(&bridge_json).unwrap();
         assert_eq!(parsed["sentences"].as_array().unwrap().len(), 12);
+    }
+
+    /// Verifies stale provider conversation detection matches Antigravity/Claude/Codex/OpenCode
+    /// missing-conversation errors without false positives on file/auth/rate-limit errors.
+    /// Topic: tests
+    #[test]
+    fn detects_stale_provider_conversation_errors_across_clis() {
+        assert!(is_stale_provider_conversation_error(
+            r#"Antigravity: conversation "604fed1f-f36b-49b7-afe8-375928d76419" not found"#
+        ));
+        assert!(is_stale_provider_conversation_error(
+            "Claude: no conversation found with session ID abc-123"
+        ));
+        assert!(is_stale_provider_conversation_error(
+            "Codex: thread \"thr_99\" not found"
+        ));
+        assert!(is_stale_provider_conversation_error(
+            "OpenCode: session does not exist"
+        ));
+        assert!(!is_stale_provider_conversation_error(
+            "No such file or directory: foo.rs not found"
+        ));
+        assert!(!is_stale_provider_conversation_error(
+            "HTTP 429 rate limit exceeded"
+        ));
     }
 }

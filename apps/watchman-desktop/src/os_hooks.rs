@@ -41,8 +41,11 @@ fn build_tray_rgba_icon() -> Option<TrayIconImage> {
     None
 }
 
-/// Starts the Wi-Fi LAN phone access server on boot if enabled in persisted prefs.
+/// Starts the Wi-Fi LAN phone access server (if enabled) and the remote `watchman.incord.ai`
+/// loopback WebSocket bridge (`ws://127.0.0.1:9180/v1/link/local`) on boot.
+/// Topic: pwa phone link
 pub fn start_lan_phone_server_if_enabled() {
+    watchman_ui::start_link_local_bridge();
     let phone_prefs = watchman_ui::load_phone_access_prefs();
     if phone_prefs.enabled {
         match watchman_ui::sync_lan_phone_server(true, phone_prefs.port) {

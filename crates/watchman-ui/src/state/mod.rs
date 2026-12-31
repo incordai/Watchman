@@ -44,6 +44,8 @@ pub mod session_fallback;
 pub mod session_hooks;
 pub mod session_orch;
 pub mod session_orch_loops;
+// Acyclic leaf helpers for handoff dividers and stale provider conversation recovery.
+pub mod session_recovery;
 pub mod settings_deep;
 pub mod shell_phase7;
 // Modular Social Growth Copilot reactive state (niche research, ready drafts, scheduling).
