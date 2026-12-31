@@ -376,9 +376,11 @@ pub use browser::{
 };
 pub use harness::{
     AgyStreamParser, ClaudeStreamParser, HarnessStreamEvent, HarnessSubagentEvent,
+    // Re-export live mid-turn stdin injection helpers so Orchestrator Lead chat works without queueing.
     HarnessToolKind, HarnessTurnRequest, HarnessTurnResult, cancel_active_harness_turn,
-    clear_session_cancelled, has_active_harness_stdin, is_cli_harness, is_session_cancelled,
-    run_harness_turn, should_use_incode_chat, write_active_harness_stdin,
+    clear_session_cancelled, format_live_harness_user_payload, has_active_harness_stdin,
+    inject_live_harness_user_message, is_cli_harness, is_session_cancelled, run_harness_turn,
+    should_use_incode_chat, write_active_harness_stdin,
 };
 pub use integrations::{
     AGENT_MAIL_KIND, CONNECTOR_CATALOG, CalendarEvent, ConnectorKindSpec, ConnectorPermissionRow,

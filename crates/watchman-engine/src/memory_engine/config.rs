@@ -64,6 +64,37 @@ pub const DEFAULT_ORCH_LONG_POLL_MAX_S: u64 = 25;
 pub const DEFAULT_ORCH_LONG_POLL_MARGIN_MS: u64 = 10_000;
 pub const DEFAULT_ORCH_MAX_WORKERS: usize = 3;
 pub const DEFAULT_ORCH_MAX_REPAIRS: usize = 3;
+/// Topic: runtime config
+/// Default timeouts for Lead control CLI actions, IPC socket I/O, and on-demand research.
+pub const DEFAULT_CONTROL_WAIT_TIMEOUT_S: u64 = 35;
+/// Topic: runtime config
+pub const DEFAULT_CONTROL_ACTION_TIMEOUT_S: u64 = 40;
+/// Topic: runtime config
+pub const DEFAULT_CONTROL_RESEARCH_TIMEOUT_S: u64 = 300;
+/// Topic: runtime config
+pub const DEFAULT_CONTROL_APP_DIALOG_TIMEOUT_S: u64 = 300;
+/// Topic: runtime config
+pub const DEFAULT_CONTROL_APP_DEFAULT_TIMEOUT_S: u64 = 30;
+/// Topic: runtime config
+pub const DEFAULT_CONTROL_IO_TIMEOUT_S: u64 = 3;
+/// Topic: runtime config
+pub const DEFAULT_CONTROL_WRITE_TIMEOUT_S: u64 = 45;
+/// Topic: runtime config
+pub const DEFAULT_CONTROL_REPLY_MARGIN_S: u64 = 10;
+/// Topic: runtime config
+pub const DEFAULT_CONTROL_HTTP_FAST_MS: u64 = 6_000;
+/// Topic: runtime config
+pub const DEFAULT_CONTROL_HTTP_DETAIL_MS: u64 = 5_000;
+/// Topic: runtime config
+pub const DEFAULT_CONTROL_HTTP_SUBMIT_MS: u64 = 32_000;
+/// Topic: runtime config
+pub const DEFAULT_CONTROL_HTTP_RESUME_MS: u64 = 12_000;
+/// Topic: runtime config
+pub const DEFAULT_CONTROL_WAIT_MARGIN_S: u64 = 5;
+/// Topic: runtime config
+pub const DEFAULT_CONTROL_RUN_WAIT_MAX_S: u64 = 30;
+/// Topic: runtime config
+pub const DEFAULT_PROVEN_RESEARCH_TIMEOUT_MS: u64 = 16 * 60 * 1_000;
 
 fn env_url(var: &str, default: &str) -> String {
     std::env::var(var)
@@ -257,6 +288,84 @@ pub fn orch_max_proposal_repairs() -> usize {
     env_u64("INCORD_ORCH_MAX_REPAIRS", DEFAULT_ORCH_MAX_REPAIRS as u64, 1, 5) as usize
 }
 
+/// Topic: runtime config
+/// Timeout in seconds for `watchman-cli control wait` / `owner_wait` (env `INCORD_CONTROL_WAIT_TIMEOUT_S`).
+pub fn control_wait_timeout_s() -> u64 {
+    env_u64("INCORD_CONTROL_WAIT_TIMEOUT_S", DEFAULT_CONTROL_WAIT_TIMEOUT_S, 5, 300)
+}
+
+/// Topic: runtime config
+/// Timeout in seconds for standard `watchman-cli control` actions (env `INCORD_CONTROL_ACTION_TIMEOUT_S`).
+pub fn control_action_timeout_s() -> u64 {
+    env_u64("INCORD_CONTROL_ACTION_TIMEOUT_S", DEFAULT_CONTROL_ACTION_TIMEOUT_S, 5, 600)
+}
+
+/// Topic: runtime config
+/// Timeout in seconds for `watchman-cli control research` (env `INCORD_CONTROL_RESEARCH_TIMEOUT_S`).
+pub fn control_research_timeout_s() -> u64 {
+    env_u64("INCORD_CONTROL_RESEARCH_TIMEOUT_S", DEFAULT_CONTROL_RESEARCH_TIMEOUT_S, 30, 1_800)
+}
+
+/// Topic: runtime config
+/// Timeout in seconds for interactive `watchman-cli app` dialogs/admin commands (env `INCORD_CONTROL_APP_DIALOG_TIMEOUT_S`).
+pub fn control_app_dialog_timeout_s() -> u64 {
+    env_u64("INCORD_CONTROL_APP_DIALOG_TIMEOUT_S", DEFAULT_CONTROL_APP_DIALOG_TIMEOUT_S, 30, 1_800)
+}
+
+/// Topic: runtime config
+/// Timeout in seconds for default `watchman-cli app` commands (env `INCORD_CONTROL_APP_TIMEOUT_S`).
+pub fn control_app_default_timeout_s() -> u64 {
+    env_u64("INCORD_CONTROL_APP_TIMEOUT_S", DEFAULT_CONTROL_APP_DEFAULT_TIMEOUT_S, 5, 300)
+}
+
+/// Topic: runtime config
+/// Local loopback socket connect/read/write I/O timeout in seconds (`INCORD_CONTROL_IO_TIMEOUT_S`).
+pub fn control_io_timeout_s() -> u64 {
+    env_u64("INCORD_CONTROL_IO_TIMEOUT_S", DEFAULT_CONTROL_IO_TIMEOUT_S, 1, 30)
+}
+
+/// Topic: runtime config
+/// Local loopback control-host response write timeout in seconds (`INCORD_CONTROL_WRITE_TIMEOUT_S`).
+pub fn control_write_timeout_s() -> u64 {
+    env_u64("INCORD_CONTROL_WRITE_TIMEOUT_S", DEFAULT_CONTROL_WRITE_TIMEOUT_S, 5, 300)
+}
+
+/// Topic: runtime config
+/// Extra read-deadline margin in seconds for CLI clients waiting on the control host (`INCORD_CONTROL_REPLY_MARGIN_S`).
+pub fn control_reply_margin_s() -> u64 {
+    env_u64("INCORD_CONTROL_REPLY_MARGIN_S", DEFAULT_CONTROL_REPLY_MARGIN_S, 1, 60)
+}
+
+/// Topic: runtime config
+/// HTTP timeout in milliseconds for fast control requests (`INCORD_CONTROL_HTTP_FAST_MS`).
+pub fn control_http_fast_timeout_ms() -> u64 {
+    env_u64("INCORD_CONTROL_HTTP_FAST_MS", DEFAULT_CONTROL_HTTP_FAST_MS, 1_000, 60_000)
+}
+
+/// Topic: runtime config
+/// HTTP timeout in milliseconds for run-detail lookups (`INCORD_CONTROL_HTTP_DETAIL_MS`).
+pub fn control_http_detail_timeout_ms() -> u64 {
+    env_u64("INCORD_CONTROL_HTTP_DETAIL_MS", DEFAULT_CONTROL_HTTP_DETAIL_MS, 1_000, 60_000)
+}
+
+/// Topic: runtime config
+/// HTTP timeout in milliseconds for submitting lead actions (`INCORD_CONTROL_HTTP_SUBMIT_MS`).
+pub fn control_http_submit_timeout_ms() -> u64 {
+    env_u64("INCORD_CONTROL_HTTP_SUBMIT_MS", DEFAULT_CONTROL_HTTP_SUBMIT_MS, 5_000, 180_000)
+}
+
+/// Topic: runtime config
+/// HTTP timeout in milliseconds for resuming an orchestration run (`INCORD_CONTROL_HTTP_RESUME_MS`).
+pub fn control_http_resume_timeout_ms() -> u64 {
+    env_u64("INCORD_CONTROL_HTTP_RESUME_MS", DEFAULT_CONTROL_HTTP_RESUME_MS, 2_000, 120_000)
+}
+
+/// Topic: runtime config
+/// HTTP timeout in milliseconds for cited proven research via Inmem (`INCORD_PROVEN_RESEARCH_TIMEOUT_MS`).
+pub fn proven_research_timeout_ms() -> u64 {
+    env_u64("INCORD_PROVEN_RESEARCH_TIMEOUT_MS", DEFAULT_PROVEN_RESEARCH_TIMEOUT_MS, 30_000, 3_600_000)
+}
+
 // ── API Version & Versioned Endpoint Builders ────────────────────────────────
 
 pub fn api_version() -> String {
@@ -323,5 +432,11 @@ mod tests {
         assert_eq!(host_and_port_from_url("http://127.0.0.1:9187", 9187), ("127.0.0.1".into(), 9187));
         assert!(orch_respond_timeout_ms() > engine_timeout_ms());
         assert!(orch_propose_timeout_ms() > engine_timeout_ms());
+        // Verify centralized control & research timeout config getters expose non-zero defaults.
+        assert_eq!(control_research_timeout_s(), DEFAULT_CONTROL_RESEARCH_TIMEOUT_S);
+        assert_eq!(control_app_dialog_timeout_s(), DEFAULT_CONTROL_APP_DIALOG_TIMEOUT_S);
+        assert_eq!(control_wait_timeout_s(), DEFAULT_CONTROL_WAIT_TIMEOUT_S);
+        assert_eq!(control_action_timeout_s(), DEFAULT_CONTROL_ACTION_TIMEOUT_S);
+        assert_eq!(proven_research_timeout_ms(), DEFAULT_PROVEN_RESEARCH_TIMEOUT_MS);
     }
 }

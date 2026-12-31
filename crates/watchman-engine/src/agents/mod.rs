@@ -9,6 +9,8 @@ pub mod card_extractors;
 pub mod coding_bridge;
 pub mod computer_use;
 pub mod control;
+// Extracted Lead control CLI action handlers (`owner_ask`, `research`, `roadmap`, `resume`, `jobs`).
+pub mod control_actions;
 pub mod design_visuals;
 pub mod heartbeat_runtime;
 pub mod inmetric;

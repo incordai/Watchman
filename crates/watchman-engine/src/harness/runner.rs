@@ -97,6 +97,38 @@ pub fn has_active_harness_stdin(session_id: &str) -> bool {
             .is_some_and(|g| g.contains_key(session_id))
 }
 
+/// Topic: harness live messaging
+/// Formats a live mid-turn user message line matching the interactive JSON protocol of `agy` or `claude`.
+pub fn format_live_harness_user_payload(agent: &str, message: &str) -> Option<String> {
+    let text = message.trim();
+    if text.is_empty() {
+        return None;
+    }
+    match normalize_provider_id(agent).as_str() {
+        "antigravity" | "agy" => Some(
+            json!({ "event": "user", "message": { "content": text } }).to_string(),
+        ),
+        "claude" | "claude-code" => Some(
+            json!({ "type": "user", "message": { "role": "user", "content": text } }).to_string(),
+        ),
+        _ => None,
+    }
+}
+
+/// Topic: harness live messaging
+/// Sends a live user message directly into an active streaming CLI process (`agy` / `claude`)
+/// mid-turn without queueing or stopping workers (mirrors Antigravity `Ctrl+M` messaging).
+pub fn inject_live_harness_user_message(
+    session_id: &str,
+    agent: &str,
+    message: &str,
+) -> Result<(), String> {
+    let payload = format_live_harness_user_payload(agent, message).ok_or_else(|| {
+        format!("Provider `{agent}` does not support live mid-turn stdin injection.")
+    })?;
+    write_active_harness_stdin(session_id, &payload)
+}
+
 fn cancelled_sessions() -> &'static Mutex<HashSet<String>> {
     CANCELLED_SESSIONS.get_or_init(|| Mutex::new(HashSet::new()))
 }
@@ -1563,5 +1595,28 @@ mod tests {
         assert_eq!(v_on["env"]["CLAUDE_CODE_SUBAGENT_EFFORT"], "low");
 
         assert!(claude_subagent_settings_json(Some(&ProviderSubagentPref::default())).is_none());
+    }
+
+    /// Topic: tests
+    /// Verifies live mid-turn JSON payloads for `antigravity` (`agy`) and `claude`, and rejects unsupported providers.
+    #[test]
+    fn formats_live_mid_turn_harness_user_payloads() {
+        let agy: serde_json::Value = serde_json::from_str(
+            &format_live_harness_user_payload("antigravity", "check roadmap").expect("agy payload"),
+        )
+        .unwrap();
+        assert_eq!(agy["event"], "user");
+        assert_eq!(agy["message"]["content"], "check roadmap");
+
+        let claude: serde_json::Value = serde_json::from_str(
+            &format_live_harness_user_payload("claude-code", "run research").expect("claude payload"),
+        )
+        .unwrap();
+        assert_eq!(claude["type"], "user");
+        assert_eq!(claude["message"]["role"], "user");
+        assert_eq!(claude["message"]["content"], "run research");
+
+        assert!(format_live_harness_user_payload("codex", "hi").is_none());
+        assert!(format_live_harness_user_payload("antigravity", "   ").is_none());
     }
 }

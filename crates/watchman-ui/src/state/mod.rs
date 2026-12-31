@@ -33,6 +33,8 @@ pub mod network;
 // Full Watchman Operator desktop dispatcher used by Uma and `watchman-cli app`.
 pub mod notices;
 pub mod operator_actions;
+// Live Orchestrator Lead messaging (zero-queue stdin injection & Lead-only redirect).
+pub mod orch_live;
 pub mod orch_recovery;
 pub mod profile;
 pub mod project_board;

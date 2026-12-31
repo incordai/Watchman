@@ -629,8 +629,10 @@ impl WatchmanState {
             return;
         }
 
-        if self.sessions.get(sess_idx).is_some_and(|s| s.busy) {
-            super::chat_prompt::enqueue_busy_session_followup(self, sess_idx, raw_prompt, attached);
+        // Active Orchestrator Lead delivers owner messages live without queueing; plain sessions queue.
+        if self.sessions.get(sess_idx).is_some_and(|s| s.busy)
+            && !super::orch_live::handle_busy_session_send(self, sess_idx, &agent, &raw_prompt, &attached)
+        {
             return;
         }
         let ack_sid = self

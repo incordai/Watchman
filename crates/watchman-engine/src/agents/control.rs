@@ -19,8 +19,9 @@ use serde_json::{Value, json};
 use super::live::validate_orch_run_id;
 use crate::{client_with_timeout, engine_api, get_json, post_json, read_owner_token};
 
-/// Exact 19 Lead Agent control actions matching `src-tauri/src/agents/control_cli.rs`.
-pub const CONTROL_ACTIONS: [&str; 19] = [
+/// Topic: orchestration control
+/// Exact 21 Lead Agent control actions (19 core control actions + on-demand `research` and `roadmap`).
+pub const CONTROL_ACTIONS: [&str; 21] = [
     "list",
     "delegate",
     "get",
@@ -40,15 +41,19 @@ pub const CONTROL_ACTIONS: [&str; 19] = [
     "jobs",
     "kill_job",
     "reap_zombies",
+    "research",
+    "roadmap",
 ];
 
+/// Authenticated Lead control grant shared with `control_actions::dispatch_control_action`.
+/// Topic: orchestration control
 #[derive(Clone, Debug)]
-struct LeadControlGrant {
-    session_id: String,
-    token: String,
-    run_id: String,
-    run_token: String,
-    cwd: String,
+pub(crate) struct LeadControlGrant {
+    pub(crate) session_id: String,
+    pub(crate) token: String,
+    pub(crate) run_id: String,
+    pub(crate) run_token: String,
+    pub(crate) cwd: String,
 }
 
 #[derive(Clone, Debug)]
@@ -303,50 +308,22 @@ pub fn resolve_watchman_control_cli_path() -> Option<String> {
     crate::find_local_binary("watchman-cli").map(|p| p.to_string_lossy().into_owned())
 }
 
-/// Timeout budget for a single control request (`control.rs::reply_timeout` 1:1).
+/// Topic: orchestration control
+/// Timeout budget for a single control request (`control.rs::reply_timeout` 1:1), read from `memory_engine::config`.
 pub fn control_reply_timeout(namespace: &str, action: &str) -> Duration {
+    use crate::memory_engine::config as cfg;
     match (namespace, action) {
-        ("control", "wait" | "owner_wait") => Duration::from_secs(35),
-        ("control", _) => Duration::from_secs(40),
+        ("control", "research") => Duration::from_secs(cfg::control_research_timeout_s()),
+        ("control", "wait" | "owner_wait") => Duration::from_secs(cfg::control_wait_timeout_s()),
+        ("control", _) => Duration::from_secs(cfg::control_action_timeout_s()),
         ("app", "project.create" | "project.open" | "terminal.run_admin") => {
-            Duration::from_secs(300)
+            Duration::from_secs(cfg::control_app_dialog_timeout_s())
         }
-        _ => Duration::from_secs(30),
+        _ => Duration::from_secs(cfg::control_app_default_timeout_s()),
     }
 }
 
-/// Extracts `(question, detail)` for `control owner_ask`, accepting `question` plus common
-/// Lead aliases (`title`, `message`, `prompt`, `text`) so escalations succeed on the first try.
-/// Topic: orchestration control
-fn extract_owner_ask_fields(input: &Value) -> Result<(String, String), String> {
-    let question = ["question", "title", "message", "prompt", "text"]
-        .iter()
-        .find_map(|k| {
-            input
-                .get(*k)
-                .and_then(Value::as_str)
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-        })
-        .ok_or_else(|| {
-            "owner_ask requires a non-empty `question` (or `title`/`message`).".to_string()
-        })?
-        .to_string();
-    let detail = ["detail", "body", "context", "description"]
-        .iter()
-        .find_map(|k| {
-            input
-                .get(*k)
-                .and_then(Value::as_str)
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-        })
-        .unwrap_or("")
-        .to_string();
-    Ok((question, detail))
-}
-
-/// Dispatches an authenticated Lead control CLI action (`owner_ask`, `list`, `message`, `review`, etc.).
+/// Dispatches an authenticated Lead control CLI action via `control_actions::dispatch_control_action`.
 /// Topic: orchestration control
 fn handle_control_action(
     grant: &LeadControlGrant,
@@ -354,145 +331,64 @@ fn handle_control_action(
     request_id: &str,
     input: Value,
 ) -> Result<Value, String> {
-    if !CONTROL_ACTIONS.contains(&action) {
-        return Err(format!("Unknown control action `{action}`."));
-    }
-    match action {
-        "owner_ask" => {
-            let (question, detail) = extract_owner_ask_fields(&input)?;
-            let choices: Vec<Value> = input
-                .get("choices")
-                .and_then(Value::as_array)
-                .map(|arr| {
-                    arr.iter()
-                        .filter_map(Value::as_str)
-                        .map(|label| json!({ "label": label, "description": "" }))
-                        .collect()
-                })
-                .unwrap_or_default();
-            let client = client_with_timeout(6_000);
-            let tok = read_owner_token();
-            let mut body = json!({
-                "title": question.chars().take(200).collect::<String>(),
-                "detail": if detail.is_empty() {
-                    format!("project: {}\nrun: {}", grant.cwd, grant.run_id)
-                } else {
-                    format!("project: {}\nrun: {}\n{detail}", grant.cwd, grant.run_id)
-                },
-                "severity": 3,
-                "source": "orchestration",
-                "project": grant.cwd,
-                "cwd": grant.cwd,
-                "session_id": grant.session_id,
-                "dedup_key": format!("orch-ask:{}:{request_id}", grant.run_id),
-            });
-            if !choices.is_empty() {
-                body["questions"] = json!([{ "question": question, "options": choices }]);
-            }
-            let ans = post_json(&client, &engine_api::owner::enqueue(), body, tok.as_deref())?;
-            let token = ans
-                .get("token")
-                .and_then(Value::as_str)
-                .filter(|s| !s.is_empty())
-                .ok_or_else(|| "Engine did not issue an owner card token.".to_string())?;
-            Ok(json!({ "token": token }))
-        }
-        "owner_wait" => {
-            let token = input
-                .get("token")
-                .and_then(Value::as_str)
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .ok_or_else(|| "owner_wait requires `token`.".to_string())?;
-            let timeout_s = input
-                .get("timeoutSeconds")
-                .or_else(|| input.get("timeout_seconds"))
-                .and_then(Value::as_u64)
-                .unwrap_or(20)
-                .clamp(1, 25);
-            let client = client_with_timeout((timeout_s + 5) * 1_000);
-            let tok = read_owner_token();
-            let ans = get_json(
-                &client,
-                &engine_api::owner::wait(token, timeout_s),
-                tok.as_deref(),
-            )?;
-            Ok(ans)
-        }
-        "jobs" => {
-            let res = crate::resources::sample_system_resources();
-            Ok(json!({
-                "cpuPercent": res.cpu_percent,
-                "memoryPercent": res.memory_percent,
-                "freeMemoryBytes": res.free_memory_bytes,
-                "totalMemoryBytes": res.total_memory_bytes,
-                "running": [],
-                "queued": [],
-                "zombies": []
-            }))
-        }
-        "kill_job" => {
-            if let Some(pid) = input.get("pid").and_then(Value::as_u64)
-                && pid > 0
-            {
-                crate::harness::runner::kill_process_tree(pid as u32);
-                return Ok(json!({ "killed": true, "pid": pid }));
-            }
-            Ok(json!({ "killed": false }))
-        }
-        "reap_zombies" => {
-            let reaped = crate::app::reaper::reap_registered_children();
-            Ok(json!({ "reaped": reaped }))
-        }
-        "resume" => {
-            // B7 (`engineOrchestrator.ts:1312-1320`): route `resume` to `POST /runs/{id}/resume`
-            // with full `HostBody` fields so `inmem` never rejects with HTTP 422.
-            let client = client_with_timeout(12_000);
-            let tok = read_owner_token();
-            let cli_cmd = resolve_watchman_control_cli_path()
-                .map(|p| super::orch_parity::format_orch_control_cli(&p))
-                .unwrap_or_else(|| "watchman-cli control".to_string());
-            let mut body = json!({
-                "cwd": grant.cwd,
-                "host_id": format!("watchman-cli-{}", grant.session_id),
-                "lead_session_id": grant.session_id,
-                "lead_cwd": grant.cwd,
-                "lead_checkout_cwd": grant.cwd,
-                "lead_busy": false,
-                "busy_sessions": [],
-                "catalog": [],
-                "cli": cli_cmd,
-                "max_workers": crate::orch_max_workers_cap(),
-            });
-            if let Some(in_obj) = input.as_object()
-                && let Some(b_obj) = body.as_object_mut()
-            {
-                for (k, v) in in_obj {
-                    b_obj.insert(k.clone(), v.clone());
-                }
-            }
-            post_json(
-                &client,
-                &engine_api::orch::run_resume(&grant.run_id),
-                body,
-                tok.as_deref(),
-            )
-        }
-        _ => {
-            let body = json!({
-                "action": action,
-                "request_id": request_id,
-                "input": input,
-                "cwd": grant.cwd,
-            });
-            submit_orch_run_action(&grant.run_id, &grant.run_token, body)
-        }
-    }
+    super::control_actions::dispatch_control_action(grant, action, request_id, input)
 }
 
+/// Dispatches an authenticated `"app"` namespace control request (session tool grant or operator token).
+/// Topic: orchestration control
+fn dispatch_app_namespace_request(
+    inner: &Arc<Mutex<ControlHostInner>>,
+    req: ControlWireRequest,
+) -> Result<Value, String> {
+    let (session_grant, is_operator) = {
+        let guard = inner
+            .lock()
+            .map_err(|_| "Control service unavailable".to_string())?;
+        let sg = guard
+            .app_grants
+            .values()
+            .find(|g| g.token == req.token)
+            .cloned();
+        let op = !guard.operator_token.is_empty() && guard.operator_token == req.token;
+        (sg, op)
+    };
+    if let Some(sg) = session_grant {
+        if !super::agent_tools::is_agent_tool_action(&req.action) {
+            return Err(format!(
+                "Action `{}` requires /operator permission or an operator token.",
+                req.action
+            ));
+        }
+        let ctx = super::agent_tools::AppToolContext {
+            session_id: sg.session_id,
+            cwd: sg.cwd,
+        };
+        return super::agent_tools::dispatch_app_tool_action(&ctx, &req.action, req.input);
+    }
+    if !is_operator {
+        return Err("Connection revoked or unauthorized".into());
+    }
+    if super::agent_tools::is_agent_tool_action(&req.action) {
+        let ctx = super::agent_tools::AppToolContext {
+            session_id: "incu-operator".into(),
+            cwd: String::new(),
+        };
+        return super::agent_tools::dispatch_app_tool_action(&ctx, &req.action, req.input);
+    }
+    let port = crate::discover_local_rpc_port().unwrap_or(9199);
+    crate::call_local_rpc(port, &req.action, req.input)
+}
+
+/// Serves one incoming loopback control socket request (`control` or `app` namespace).
+/// Topic: orchestration control
 fn serve_control_stream(mut stream: TcpStream, inner: &Arc<Mutex<ControlHostInner>>) {
-    let _ = stream.set_read_timeout(Some(Duration::from_secs(3)));
-    let _ = stream.set_write_timeout(Some(Duration::from_secs(45)));
+    // Use centralized socket read/write timeouts from `memory_engine::config`.
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(
+        crate::memory_engine::config::control_io_timeout_s(),
+    )));
+    let _ = stream.set_write_timeout(Some(Duration::from_secs(
+        crate::memory_engine::config::control_write_timeout_s(),
+    )));
     let result = (|| -> Result<Value, String> {
         let mut raw = String::new();
         BufReader::new(&mut stream)
@@ -525,47 +421,7 @@ fn serve_control_stream(mut stream: TcpStream, inner: &Arc<Mutex<ControlHostInne
                 };
                 handle_control_action(&grant, &req.action, &req.request_id, req.input)
             }
-            "app" => {
-                let (session_grant, is_operator) = {
-                    let guard = inner
-                        .lock()
-                        .map_err(|_| "Control service unavailable".to_string())?;
-                    let sg = guard
-                        .app_grants
-                        .values()
-                        .find(|g| g.token == req.token)
-                        .cloned();
-                    let op = !guard.operator_token.is_empty() && guard.operator_token == req.token;
-                    (sg, op)
-                };
-                if let Some(sg) = session_grant {
-                    if super::agent_tools::is_agent_tool_action(&req.action) {
-                        let ctx = super::agent_tools::AppToolContext {
-                            session_id: sg.session_id,
-                            cwd: sg.cwd,
-                        };
-                        super::agent_tools::dispatch_app_tool_action(&ctx, &req.action, req.input)
-                    } else {
-                        Err(format!(
-                            "Action `{}` requires /operator permission or an operator token.",
-                            req.action
-                        ))
-                    }
-                } else if is_operator {
-                    if super::agent_tools::is_agent_tool_action(&req.action) {
-                        let ctx = super::agent_tools::AppToolContext {
-                            session_id: "incu-operator".into(),
-                            cwd: String::new(),
-                        };
-                        super::agent_tools::dispatch_app_tool_action(&ctx, &req.action, req.input)
-                    } else {
-                        let port = crate::discover_local_rpc_port().unwrap_or(9199);
-                        crate::call_local_rpc(port, &req.action, req.input)
-                    }
-                } else {
-                    Err("Connection revoked or unauthorized".into())
-                }
-            }
+            "app" => dispatch_app_namespace_request(inner, req),
             _ => Err("Unknown control namespace".into()),
         };
         match &out {
@@ -588,6 +444,7 @@ fn serve_control_stream(mut stream: TcpStream, inner: &Arc<Mutex<ControlHostInne
 }
 
 /// Client call used by `watchman-cli control <ACTION>` (`control_cli.rs` wire protocol 1:1).
+/// Topic: orchestration control
 pub fn execute_control_cli_request(
     endpoint: &str,
     token: &str,
@@ -603,11 +460,14 @@ pub fn execute_control_cli_request(
     if !addr.ip().is_loopback() {
         return Err("Refusing non-loopback WATCHMAN_CONTROL_ENDPOINT.".into());
     }
-    let mut stream = TcpStream::connect_timeout(&addr, Duration::from_secs(3))
+    // Use centralized connect/read/write timeouts and reply margin from `memory_engine::config`.
+    let io_s = crate::memory_engine::config::control_io_timeout_s();
+    let mut stream = TcpStream::connect_timeout(&addr, Duration::from_secs(io_s))
         .map_err(|e| format!("Could not connect to Watchman control host ({endpoint}): {e}"))?;
-    let timeout = control_reply_timeout(namespace, action) + Duration::from_secs(10);
+    let timeout = control_reply_timeout(namespace, action)
+        + Duration::from_secs(crate::memory_engine::config::control_reply_margin_s());
     let _ = stream.set_read_timeout(Some(timeout));
-    let _ = stream.set_write_timeout(Some(Duration::from_secs(3)));
+    let _ = stream.set_write_timeout(Some(Duration::from_secs(io_s)));
     let payload = json!({
         "token": token,
         "namespace": namespace,
@@ -626,14 +486,16 @@ pub fn execute_control_cli_request(
 }
 
 /// Fetches full orchestration run state (`GET /orch/runs/{id}?cwd=...`).
+/// Topic: orchestration control
 pub fn fetch_orch_run_detail(run_id: &str, cwd: &str) -> Result<Value, String> {
     let id = validate_orch_run_id(run_id)?;
-    let client = client_with_timeout(5_000);
+    let client = client_with_timeout(crate::memory_engine::config::control_http_detail_timeout_ms());
     let tok = read_owner_token();
     get_json(&client, &engine_api::orch::run(id, cwd), tok.as_deref())
 }
 
 /// Long-polls an orchestration run for state changes (`GET /orch/runs/{id}/wait`).
+/// Topic: orchestration control
 pub fn wait_orch_run_update(
     run_id: &str,
     cwd: &str,
@@ -641,11 +503,15 @@ pub fn wait_orch_run_update(
     timeout_s: u64,
 ) -> Result<Value, String> {
     let id = validate_orch_run_id(run_id)?;
-    let client = client_with_timeout((timeout_s.clamp(1, 30) + 5) * 1000);
+    // Clamp hold window and HTTP client margin using centralized config constants.
+    let clamped = timeout_s.clamp(1, crate::memory_engine::config::DEFAULT_CONTROL_RUN_WAIT_MAX_S);
+    let client = client_with_timeout(
+        (clamped + crate::memory_engine::config::DEFAULT_CONTROL_WAIT_MARGIN_S) * 1000,
+    );
     let tok = read_owner_token();
     get_json(
         &client,
-        &engine_api::orch::run_wait(id, cwd, rev, timeout_s.clamp(1, 30)),
+        &engine_api::orch::run_wait(id, cwd, rev, clamped),
         tok.as_deref(),
     )
 }
@@ -667,9 +533,10 @@ fn normalize_orch_fact_payload(facts: Value, cwd: Option<&str>) -> Value {
 
 /// Reports execution facts back to the engine (`POST /orch/runs/{id}/facts`).
 /// Wraps raw fact objects without an outer `"fact"` object envelope automatically.
+/// Topic: orchestration control
 pub fn report_orch_run_facts(run_id: &str, facts: Value) -> Result<Value, String> {
     let id = validate_orch_run_id(run_id)?;
-    let client = client_with_timeout(6_000);
+    let client = client_with_timeout(crate::memory_engine::config::control_http_fast_timeout_ms());
     let tok = read_owner_token();
     let payload = normalize_orch_fact_payload(facts, None);
     post_json(
@@ -681,9 +548,10 @@ pub fn report_orch_run_facts(run_id: &str, facts: Value) -> Result<Value, String
 }
 
 /// Reports an execution fact scoped to `cwd` (`POST /orch/runs/{id}/facts`).
+/// Topic: orchestration control
 pub fn report_orch_run_fact_cwd(run_id: &str, cwd: &str, fact: Value) -> Result<Value, String> {
     let id = validate_orch_run_id(run_id)?;
-    let client = client_with_timeout(6_000);
+    let client = client_with_timeout(crate::memory_engine::config::control_http_fast_timeout_ms());
     let tok = read_owner_token();
     let payload = normalize_orch_fact_payload(fact, Some(cwd));
     post_json(
@@ -695,10 +563,11 @@ pub fn report_orch_run_fact_cwd(run_id: &str, cwd: &str, fact: Value) -> Result<
 }
 
 /// Submits a lead action to an orchestration run with its 64-hex run token.
+/// Topic: orchestration control
 pub fn submit_orch_run_action(run_id: &str, run_token: &str, body: Value) -> Result<Value, String> {
     let id = validate_orch_run_id(run_id)?;
     let tok = super::live::validate_orch_run_token(run_token)?;
-    let client = client_with_timeout(32_000);
+    let client = client_with_timeout(crate::memory_engine::config::control_http_submit_timeout_ms());
     post_json(
         &client,
         &engine_api::orch::run_actions(id),
@@ -708,9 +577,10 @@ pub fn submit_orch_run_action(run_id: &str, run_token: &str, body: Value) -> Res
 }
 
 /// Submits an owner response to a pending orchestration proposal (backward-compatible).
+/// Topic: orchestration control
 pub fn respond_orch_proposal(proposal_id: &str, text: &str) -> Result<Value, String> {
     let id = validate_orch_run_id(proposal_id)?;
-    let client = client_with_timeout(6_000);
+    let client = client_with_timeout(crate::memory_engine::config::control_http_fast_timeout_ms());
     let tok = read_owner_token();
     post_json(
         &client,
@@ -722,6 +592,7 @@ pub fn respond_orch_proposal(proposal_id: &str, text: &str) -> Result<Value, Str
 
 /// Submits a project-scoped response to an orchestration proposal
 /// (`POST /v1/orch/proposals/{id}/response` with `{ cwd, can_repair, text }`).
+/// Topic: orchestration control
 pub fn respond_orch_proposal_cwd(
     proposal_id: &str,
     cwd: &str,
@@ -729,7 +600,7 @@ pub fn respond_orch_proposal_cwd(
     text: &str,
 ) -> Result<Value, String> {
     let id = validate_orch_run_id(proposal_id)?;
-    let client = client_with_timeout(6_000);
+    let client = client_with_timeout(crate::memory_engine::config::control_http_fast_timeout_ms());
     let tok = read_owner_token();
     post_json(
         &client,
@@ -846,6 +717,8 @@ mod tests {
     /// Topic: tests
     #[test]
     fn owner_ask_accepts_question_and_common_lead_aliases() {
+        // Import helper from extracted `control_actions` module.
+        use super::super::control_actions::extract_owner_ask_fields;
         let (q, d) = extract_owner_ask_fields(&json!({ "question": "Approve budget?", "detail": "606k tokens" }))
             .expect("question accepted");
         assert_eq!(q, "Approve budget?");
@@ -863,6 +736,9 @@ mod tests {
     fn app_project_create_and_admin_timeouts_match_owner_dialog_window() {
         assert_eq!(control_reply_timeout("control", "wait"), Duration::from_secs(35));
         assert_eq!(control_reply_timeout("control", "list"), Duration::from_secs(40));
+        assert_eq!(control_reply_timeout("control", "research"), Duration::from_secs(300));
+        assert!(CONTROL_ACTIONS.contains(&"research"));
+        assert!(CONTROL_ACTIONS.contains(&"roadmap"));
         assert_eq!(
             control_reply_timeout("app", "project.create"),
             Duration::from_secs(300)
@@ -876,5 +752,41 @@ mod tests {
             Duration::from_secs(300)
         );
         assert_eq!(control_reply_timeout("app", "browser.open"), Duration::from_secs(30));
+    }
+
+    /// Topic: tests
+    /// Verifies Lead `control roadmap` can list and append milestones to `docs/ROADMAP.md` on demand.
+    #[test]
+    fn control_roadmap_lists_and_adds_milestones() {
+        // Import helper from extracted `control_actions` module.
+        use super::super::control_actions::handle_control_roadmap_action;
+        let dir = std::env::temp_dir().join(format!(
+            "watchman-roadmap-ctrl-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        let cwd = dir.to_string_lossy().to_string();
+
+        let added = handle_control_roadmap_action(
+            &cwd,
+            &json!({
+                "op": "add",
+                "id": "m9",
+                "title": "Live Orchestrator Research",
+                "summary": "Allow on-demand cited web research during active runs.",
+                "items": ["Wire control research action", "Verify cited output"]
+            }),
+        )
+        .expect("roadmap add succeeds");
+        assert_eq!(added["added"], true);
+        assert_eq!(added["id"], "m9");
+
+        let listed = handle_control_roadmap_action(&cwd, &json!({ "op": "list" }))
+            .expect("roadmap list succeeds");
+        assert_eq!(listed["exists"], true);
+        let content = listed["content"].as_str().unwrap_or("");
+        assert!(content.contains("## m9: Live Orchestrator Research"));
+        assert!(content.contains("- [ ] Wire control research action"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
